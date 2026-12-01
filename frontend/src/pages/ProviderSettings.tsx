@@ -10,9 +10,9 @@ import {
   useTestProvider,
 } from "../api";
 import { tr, tt } from "../i18n";
+import { type Locality, LocalityBadge } from "../locality";
 import { btn, card, Dialog, ErrorText, field, label, SelectMenu } from "../ui";
 
-type Locality = Provider["locality"];
 type Strict = NonNullable<Provider["strict_locality"]>;
 
 const KINDS = [
@@ -68,29 +68,11 @@ function GoogleKeyNote() {
   );
 }
 
-const LOCALITY_TEXT: Record<Locality, string> = {
-  device: tr("이 기기"),
-  network: tr("내 네트워크"),
-  cloud: tr("클라우드"),
-};
-
 const ORDER: Locality[] = ["device", "network", "cloud"];
 
 /** The stricter of the address's place and the user's "show as" choice. */
 const stricter = (a: Locality, b: Strict | null): Locality =>
   b && ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a;
-
-function LocalityBadge({ locality }: { locality: Locality }) {
-  const tone =
-    locality === "cloud" ? "bg-danger-bg text-danger" : "bg-inset text-text-2";
-  return (
-    <span
-      className={`rounded-full px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${tone}`}
-    >
-      {LOCALITY_TEXT[locality]}
-    </span>
-  );
-}
 
 function CloudWarning() {
   return (

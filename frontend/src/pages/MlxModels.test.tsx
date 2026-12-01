@@ -44,20 +44,11 @@ const mocks = vi.hoisted(() => ({
     idle_unload: 60,
     models: [] as MlxModel[],
   },
-  classifier: { provider: "ollama", model: "small:1b", enabled: true },
-  save: {
-    mutate: vi.fn(),
-    isPending: false,
-    isSuccess: false,
-    error: null as unknown,
-  },
   action: { mutate: vi.fn(), isPending: false, error: null as unknown },
 }));
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   useMlxModels: () => mocks.query(),
-  useClassifierSettings: () => ({ data: mocks.classifier }),
-  useSaveClassifier: () => mocks.save,
   useMlxAction: () => mocks.action,
 }));
 
@@ -70,7 +61,6 @@ beforeEach(() => {
     idle_unload: 60,
     models: [lfm, qwen],
   };
-  mocks.classifier = { provider: "ollama", model: "small:1b", enabled: true };
   mocks.refetch.mockReset();
   mocks.query.mockImplementation(() => ({
     data: mocks.catalog,
@@ -80,7 +70,6 @@ beforeEach(() => {
     error: null,
     refetch: mocks.refetch,
   }));
-  mocks.save.mutate.mockReset();
   mocks.action.mutate.mockReset();
 });
 
@@ -100,10 +89,6 @@ test("download starts only for supported models", () => {
   const buttons = screen.getAllByRole("button", { name: "내려받기" });
   expect(buttons).toHaveLength(1); // LFM3 is unsupported here
   expect(screen.getByText("LFM3는 mlx-vlm이 필요해요")).toBeTruthy();
-  expect(
-    (screen.getByRole("radio", { name: "LFM3-1.7B" }) as HTMLInputElement)
-      .disabled,
-  ).toBe(true);
   fireEvent.click(buttons[0]);
   expect(mocks.action.mutate).toHaveBeenCalledWith({
     key: "qwen3.5-2b",
@@ -139,38 +124,21 @@ test("a failed download shows the error and a retry", () => {
   });
 });
 
-test("picking a downloaded model saves it as the mlx classifier", () => {
-  mocks.catalog.models = [lfm, { ...qwen, state: "ready" }];
-  render(<MlxModels />);
-  const save = screen.getByRole("button", {
-    name: "저장",
-  }) as HTMLButtonElement;
-  fireEvent.click(screen.getByRole("radio", { name: "Qwen3.5-2B" }));
-  fireEvent.click(save);
-  expect(mocks.save.mutate).toHaveBeenCalledWith(
-    { provider: "mlx", model: "qwen3.5-2b" },
-    expect.anything(),
-  );
-});
-
-test("the active model is marked and turning it off saves no model", () => {
-  mocks.classifier = { provider: "mlx", model: "qwen3.5-2b", enabled: true };
+test("files only: picking a model is done where it is used", () => {
   mocks.catalog.models = [
+    lfm,
     { ...qwen, state: "ready", active: true, loaded: true },
   ];
   render(<MlxModels />);
+  expect(screen.getByText("이 Mac (MLX) 모델")).toBeTruthy();
+  expect(screen.getByText("이 기기")).toBeTruthy(); // the place badge
   expect(screen.getByText("사용 중")).toBeTruthy();
   expect(screen.getByText("메모리에 올라감")).toBeTruthy();
-  const save = screen.getByRole("button", {
-    name: "저장",
-  }) as HTMLButtonElement;
-  expect(save.disabled).toBe(true); // nothing changed
-  fireEvent.click(screen.getByRole("radio", { name: /분류 끄기/ }));
-  fireEvent.click(save);
-  expect(mocks.save.mutate).toHaveBeenCalledWith(
-    { provider: "mlx", model: null },
-    expect.anything(),
-  );
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
+  expect(
+    screen.getByText(/인박스 분류나 기본 채팅 모델에서 골라 써요/),
+  ).toBeTruthy();
 });
 
 test("deleting asks first", () => {
@@ -191,7 +159,8 @@ test("English copy", () => {
   localStorage.setItem("argos-language", "en");
   render(<MlxModels />);
   expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
-  expect(screen.getByText(/never leave this Mac/)).toBeTruthy();
+  expect(screen.getByText(/never leaves this Mac/)).toBeTruthy();
+  expect(screen.getByText("This device")).toBeTruthy();
 });
 
 test("a catalog that fails to load says so and can be retried", () => {

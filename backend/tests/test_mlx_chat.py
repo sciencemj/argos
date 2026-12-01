@@ -290,6 +290,8 @@ def test_chat_model_list_and_default_chat_on_mlx(app: TestClient) -> None:
         QWEN,
         None,
     )
+    # MLX ignores the reasoning effort: the picker hides it.
+    assert (body["provider_kind"], body["effort_supported"]) == ("mlx", False)
     catalog = {m["key"]: m["chat"] for m in app.get("/api/v1/settings/mlx").json()["models"]}
     assert catalog == {"lfm3-1.7b": True, "qwen3.5-2b": True, "tev1-0.8b": False, "tev1-4b": False}
 
@@ -466,3 +468,8 @@ def test_a_classifier_that_cannot_chat_leaves_chat_on_the_default_connection(
     runner = Agent(name="argos", display_name="Argos", backend=AgentBackend.NATIVE, is_builtin=True)
     agent = chat_agent(runner, {"provider_id": None, "model": "llama3.2", "effort": None})[0]
     assert agents.local_target(agent, config) == (inherited, "llama3.2")
+
+
+def test_only_openai_compatible_adapters_use_the_reasoning_effort() -> None:
+    kinds = ("ollama", "openai", "mlx", "anthropic", "google")
+    assert [agents.uses_effort(k) for k in kinds] == [True, True, False, False, False]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AgentAvatar, agentInfo } from "../agents";
 import {
@@ -9,11 +9,9 @@ import {
   useUsage,
   useVaultSettings,
 } from "../api";
-import { fmt } from "../dates";
-import { t, tr, tt } from "../i18n";
-import { CheckIcon, MoonIcon, SunIcon } from "../icons";
+import { tr, tt } from "../i18n";
+import { CheckIcon } from "../icons";
 import type { LinkState } from "../realtime";
-import { setThemePref, type ThemePref, useThemePref } from "../theme";
 
 const LINK_TEXT: Record<LinkState, string> = {
   open: tr("실시간 연결됨"),
@@ -21,19 +19,11 @@ const LINK_TEXT: Record<LinkState, string> = {
   closed: tr("연결 끊김 · 다시 시도 중"),
 };
 
-const NEXT: Record<ThemePref, ThemePref> = {
-  system: "light",
-  light: "dark",
-  dark: "system",
-};
-const THEME_TEXT: Record<ThemePref, string> = {
-  system: tr("시스템"),
-  light: tr("라이트"),
-  dark: tr("다크"),
-};
-
 /** "4d15h" / "2h13m" / "38m" until `iso`; null once it has passed. */
-function until(iso: string | null | undefined, now: number): string | null {
+export function until(
+  iso: string | null | undefined,
+  now: number,
+): string | null {
   if (!iso) return null;
   const minutes = Math.floor((Date.parse(iso) - now) / 60_000);
   if (minutes < 0) return null;
@@ -45,7 +35,7 @@ function until(iso: string | null | undefined, now: number): string | null {
     : `${minutes}m`;
 }
 
-function ago(iso: string | null | undefined, now: number): string {
+export function ago(iso: string | null | undefined, now: number): string {
   if (!iso) return "";
   const minutes = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
   if (minutes < 1) return tr("방금");
@@ -120,69 +110,6 @@ function UsageSlot({ usage, now }: { usage: ProviderUsage; now: number }) {
   );
 }
 
-/** Click-through details: reset times, when each value was seen, today's jobs. */
-function UsagePopover({ now, onClose }: { now: number; onClose: () => void }) {
-  const usage = useUsage().data;
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const away = (e: PointerEvent) =>
-      ref.current && !ref.current.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", key);
-    };
-  }, [onClose]);
-  if (!usage) return null;
-  return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-label={tr("사용량 자세히")}
-      className="absolute bottom-9 left-0 z-20 flex w-[340px] flex-col gap-3 rounded-2xl border border-line-soft bg-card p-4 font-sans text-[12.5px] text-text-2 shadow-lg"
-    >
-      {usage.providers.map((p) => (
-        <div key={p.provider} className="flex flex-col gap-1">
-          <span className="font-medium text-ink">
-            {agentInfo(PROVIDER_AGENT[p.provider]).name}
-            {p.plan && <span className="ml-1.5 text-meta">{p.plan}</span>}
-          </span>
-          {p.windows.length === 0 && (
-            <span className="text-text-3">{p.message ?? tr("정보 없음")}</span>
-          )}
-          {p.windows.map((w) => {
-            const left = until(w.resets_at, now);
-            return (
-              <span key={w.name} className="font-mono text-[11.5px]">
-                {w.name} {left ? `${Math.round(w.used_percent)}%` : "—"}
-                {w.resets_at &&
-                  (left
-                    ? tt` · ${left} 뒤 초기화 (${fmt(w.resets_at, "M/d HH:mm")})`
-                    : tr(" · 초기화됨"))}
-              </span>
-            );
-          })}
-          {p.observed_at && (
-            <span className="text-[11px] text-meta">
-              {t(
-                `${ago(p.observed_at, now)} 확인`,
-                `Checked ${ago(p.observed_at, now)}`,
-              )}
-            </span>
-          )}
-        </div>
-      ))}
-      <div className="border-t border-line-soft pt-2 text-[12px]">
-        {tr("코딩 잡: 실행 중") + " "}
-        {usage.jobs_running} {tr("· 오늘") + "  "}
-        {usage.jobs_today}
-      </div>
-    </div>
-  );
-}
-
 /** Sync health: the newest of calendar and vault syncs, or the first error. */
 function SyncSlot({ now }: { now: number }) {
   const icloud = useICloud().data;
@@ -243,15 +170,11 @@ function useNow(ms: number) {
 
 /** Bottom bar (Main design): default agent, plan usage, approvals, sync, theme. */
 export function StatusBar({ link }: { link: LinkState }) {
-  const pref = useThemePref();
   const approvals = usePendingApprovals().data?.length ?? 0;
-
-  const cycle = () => setThemePref(NEXT[pref]);
 
   const now = useNow(30_000);
   const usage = useUsage().data;
   const defaultAgent = useAgentSettings().data?.default_agent;
-  const [details, setDetails] = useState(false);
   const divider = <span className="h-3 w-px bg-line" aria-hidden="true" />;
 
   return (
@@ -287,11 +210,10 @@ export function StatusBar({ link }: { link: LinkState }) {
       {usage && (
         <>
           {divider}
-          <button
-            type="button"
+          {/* A shortcut to the one detail view (Settings → 에이전트 사용량). */}
+          <Link
+            to="/settings#usage"
             aria-label={tr("사용량 자세히 보기")}
-            aria-expanded={details}
-            onClick={() => setDetails((v) => !v)}
             className="flex cursor-pointer items-center gap-4 text-text-3 hover:text-ink"
           >
             {usage.providers.map((p, i) => (
@@ -300,10 +222,7 @@ export function StatusBar({ link }: { link: LinkState }) {
                 <UsageSlot usage={p} now={now} />
               </span>
             ))}
-          </button>
-          {details && (
-            <UsagePopover now={now} onClose={() => setDetails(false)} />
-          )}
+          </Link>
         </>
       )}
       <span className="grow" />
@@ -317,20 +236,6 @@ export function StatusBar({ link }: { link: LinkState }) {
         </>
       )}
       <SyncSlot now={now} />
-      {divider}
-      <button
-        type="button"
-        onClick={cycle}
-        aria-label={tt`테마: ${THEME_TEXT[pref]} (눌러서 바꾸기)`}
-        className="flex cursor-pointer items-center gap-1.5 text-text-3 hover:text-ink"
-      >
-        {document.documentElement.dataset.theme === "dark" ? (
-          <MoonIcon size={13} />
-        ) : (
-          <SunIcon size={13} />
-        )}
-        {THEME_TEXT[pref]}
-      </button>
     </footer>
   );
 }

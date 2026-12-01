@@ -89,13 +89,20 @@ async def test_request_failure_is_a_summary_error() -> None:
 def test_build_summarizer_prefers_the_title_model(settings: Settings) -> None:
     assert build_summarizer(settings) is None
     chat = settings.model_copy(
-        update={"classifier_model": "decide", "classifier_title_model": "writer"}
+        update={
+            "classifier_model": "decide",
+            "classifier_title_model": "writer",
+            "classifier_decision": True,
+        }
     )
     built = build_summarizer(chat)
     assert isinstance(built, OpenAISummarizer) and built.model == "writer"
-    plain = settings.model_copy(update={"classifier_model": "qwen"})
+    plain = settings.model_copy(update={"classifier_model": "qwen", "classifier_decision": False})
     built = build_summarizer(plain)
     assert isinstance(built, OpenAISummarizer) and built.model == "qwen"
+    # Not known yet whether it is a decision model: nothing is summarized.
+    unknown = settings.model_copy(update={"classifier_model": "qwen"})
+    assert build_summarizer(unknown) is None
 
 
 async def seeded(settings: Settings) -> tuple[Maker, str]:
@@ -235,7 +242,9 @@ async def test_start_does_not_queue_when_turned_off(settings: Settings) -> None:
 
 
 def test_reasoning_effort_only_for_ollama_or_when_set(settings: Settings) -> None:
-    ollama = build_summarizer(settings.model_copy(update={"classifier_model": "qwen"}))
+    ollama = build_summarizer(
+        settings.model_copy(update={"classifier_model": "qwen", "classifier_decision": False})
+    )
     hermes = build_summarizer(
         settings.model_copy(update={"classifier_model": "m", "classifier_provider": "hermes"})
     )

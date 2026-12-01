@@ -402,3 +402,38 @@ async def test_a_timeout_ends_the_parallel_title_request() -> None:
             await classifier.classify("운영체제 과제3 다음주 수요일까지 제출", CONTEXT)
     assert started.is_set() and ended == ["cancelled"]
     assert asyncio.all_tasks() == {asyncio.current_task()}  # nothing left running
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (
+            httpx.Response(400, json={"error": "model 'tev1:0.8b' does not support systemone"}),
+            "HTTP 400: model 'tev1:0.8b' does not support systemone",
+        ),
+        (
+            httpx.Response(500, json={"error": {"message": "out of memory"}}),
+            "HTTP 500: out of memory",
+        ),
+        (httpx.Response(502, text="Bad\n  gateway"), "HTTP 502: Bad gateway"),
+        (httpx.Response(503), "HTTP 503"),
+    ],
+)
+async def test_decision_request_errors_say_what_the_server_said(
+    reply: httpx.Response, expected: str
+) -> None:
+    classifier = DecisionClassifier(
+        httpx.AsyncClient(transport=httpx.MockTransport(lambda request: reply)),
+        "http://ollama.test",
+        "tev1:0.8b",
+    )
+    with pytest.raises(ClassifierError) as caught:
+        await classifier.classify("과제 3 내일까지", CONTEXT)
+    assert str(caught.value) == f"classifier request failed: {expected}"
+
+
+def test_long_error_bodies_are_cut() -> None:
+    from argos.classifier import ERROR_DETAIL_CHARS, http_error
+
+    error = http_error(httpx.Response(400, json={"error": "x" * 5000}))
+    assert str(error) == f"classifier request failed: HTTP 400: {'x' * ERROR_DETAIL_CHARS}"

@@ -106,7 +106,7 @@ make release VERSION=0.2.0   # 버전 올림 → 커밋 → 태그 v0.2.0 → �
 - `desktop/web`: 서버가 뜨기 전의 시작 화면(오류도 여기에 표시).
 - `desktop/argos-server.spec`: PyInstaller 설정(한 폴더, onedir). `desktop/build/dist/argos-server/`가
   `tauri.conf.json`의 `bundle.macOS.files`로 `Argos.app/Contents/Resources/argos-server`에 들어가고 셸이
-  거기서 실행한다(시작할 때 풀지 않음). 앱 안 MLX 모델용 mlx·mlx-lm이 함께 들어간다(mlx-vlm은 빠짐).
+  거기서 실행한다(시작할 때 풀지 않음). 앱 안 MLX 모델용 mlx·mlx-lm·mlx-vlm(LFM3, `lfm3` extra)이 함께 들어간다(mlx-vlm의 OpenCV·datasets·mlx-audio 등은 텍스트 경로가 쓰지 않아 뺌).
   Claude SDK에 들어 있는 CLI(~200MB)는 빼고 사용자가 설치한 `claude`를 쓴다.
 - `backend/src/argos/desktop.py`: sidecar 진입점(PATH, 데이터 폴더, 마이그레이션 전 백업, uvicorn).
 - `backend/src/argos/onboarding.py`: 도구 점검, MCP·스킬 설치와 제거(`/api/v1/setup*`).

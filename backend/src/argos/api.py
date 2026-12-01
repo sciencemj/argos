@@ -255,6 +255,8 @@ class ConfigOut(BaseModel):
     classifier_enabled: bool
     job_roots: list[str]
     job_concurrency: int
+    # The app-wide native harness permission mode a channel without its own follows.
+    permission_mode: Literal["auto_edit", "ask"] = "auto_edit"
 
 
 class ChannelsOut(BaseModel):
@@ -1773,6 +1775,10 @@ class ChatSettingsOut(BaseModel):
     provider_name: str | None
     resolved_model: str | None
     problem: str | None
+    # The resolved connection's kind, and whether its adapter uses the reasoning effort
+    # (OpenAI-compatible and Ollama do; in-app MLX, Anthropic and Google ignore it).
+    provider_kind: str | None = None
+    effort_supported: bool = False
 
 
 async def _chat_settings_out(session: AsyncSession, config: Settings) -> ChatSettingsOut:
@@ -1794,6 +1800,8 @@ async def _chat_settings_out(session: AsyncSession, config: Settings) -> ChatSet
             provider_name=name,
             resolved_model=model,
             problem=None,
+            provider_kind=provider.kind,
+            effort_supported=agents.uses_effort(provider.kind),
         )
     except agents.AgentUnavailable as exc:
         return ChatSettingsOut(
@@ -3075,10 +3083,17 @@ async def put_classifier_settings(
     provider = body.provider or request.app.state.settings.classifier_provider
     if provider == "hermes" and base.classifier_provider != "hermes":
         raise services.InvalidError("Hermes 분류는 .env(ARGOS_CLASSIFIER_PROVIDER)에서 설정해요")
+    # Whether the picked model is a decision model (None: not known, e.g. Hermes).
+    decision: bool | None = None
     if provider == "mlx":
         _check_mlx_model(request, model)
         title = ""  # the one in-app model writes its own titles
+        if model:
+            decision = not local_mlx.chats(model)
     target = _classifier_on(request.app.state.settings, body.provider_id)
+    asked = target.model_copy(update={"classifier_provider": provider, "classifier_model": model})
+    asked_target = classifier.classifier_target(asked)
+    chosen_title = title  # what the request says, before an answer about the model
     if (model or title) and provider == "ollama":
         try:
             installed = {
@@ -3091,26 +3106,131 @@ async def put_classifier_settings(
                 raise services.InvalidError(f"Ollama에 설치되지 않은 모델이에요: {name}")
         if title and installed[title].decision:
             raise services.InvalidError("제목 모델은 글을 쓸 수 있는 모델이어야 해요")
-    if body.provider is not None:
-        await services.set_setting(session, "classifier_provider", body.provider, USER)
-    await services.set_setting(session, "classifier_model", model, USER)
-    if title is not None:
-        await services.set_setting(session, "classifier_title_model", title, USER)
-    if body.title_mode is not None:
-        await services.set_setting(session, "classifier_title_mode", body.title_mode, USER)
-    if body.provider_id is not None:
-        await services.set_setting(session, "classifier_provider_id", body.provider_id, USER)
-    overrides = await services.get_settings_overrides(session)
-    request.app.state.settings = classifier.apply_overrides(base, overrides)
-    request.app.state.runner.settings = request.app.state.settings  # the built-in local agent
-    _rebuild_models(request.app.state)
+        if model:
+            decision = installed[model].decision
+            if not decision:
+                title = ""  # a chat model names and summarizes itself: no stale title model
+    # Held from the target check to the rebuilt settings (never across the Ollama call
+    # above): a connection edit lands wholly before or after this save.
+    async with settings_lock(request.app.state):
+        moved = (
+            classifier.classifier_target(
+                _classifier_on(request.app.state.settings, body.provider_id).model_copy(
+                    update={"classifier_provider": provider, "classifier_model": model}
+                )
+            )
+            != asked_target
+        )
+        if moved:
+            # A connection edited while Ollama answered: the answer is about the old
+            # server, so nothing that depends on it (clearing the title model) is applied;
+            # the new server is asked once saved (resettle below).
+            title = chosen_title
+        if body.provider is not None:
+            await services.set_setting(session, "classifier_provider", body.provider, USER)
+        await services.set_setting(session, "classifier_model", model, USER)
+        if title is not None:
+            await services.set_setting(session, "classifier_title_model", title, USER)
+        if model:
+            # Tagged with what was asked: a connection edited while Ollama answered makes
+            # this answer about another server, and apply_overrides then drops it.
+            record = (
+                classifier.decision_record(decision, asked_target) if decision is not None else None
+            )
+            await services.set_setting(session, "classifier_decision", record, USER)
+        if body.title_mode is not None:
+            await services.set_setting(session, "classifier_title_mode", body.title_mode, USER)
+        if body.provider_id is not None:
+            await services.set_setting(session, "classifier_provider_id", body.provider_id, USER)
+        overrides = await services.get_settings_overrides(session)
+        # The base read now, not before Ollama answered: a connection edited meanwhile.
+        request.app.state.settings = classifier.apply_overrides(
+            request.app.state.base_settings, overrides
+        )
+        request.app.state.runner.settings = request.app.state.settings  # the built-in local agent
+        _rebuild_models(request.app.state)
+        if model and request.app.state.settings.classifier_decision is None:
+            resettle_classifier_kind(request.app.state)  # the answer was about another server
     return await _classifier_settings(request, session)
+
+
+def settings_lock(state: Any) -> asyncio.Lock:
+    """Serializes what decides the classifier's target with what records answers about
+    it: a classifier save's target check and write, a probe answer's write, and model
+    connection create/edit/delete with their reload. Never held across a network call
+    to the model server."""
+    lock: asyncio.Lock | None = getattr(state, "settings_lock", None)
+    if lock is None:
+        lock = state.settings_lock = asyncio.Lock()
+    return lock
 
 
 def _rebuild_models(state: Any) -> None:
     """The classifier and summarizer for the current settings (and MLX runtime)."""
     state.classifier = classifier.build_classifier(state.settings, state.mlx)
     state.summarizer = summarizer.build_summarizer(state.settings, state.mlx)
+
+
+async def settle_classifier_kind(state: Any) -> bool:
+    """For a classifier whose model Argos has not recorded as a decision model or not
+    (.env, or saved before it did): asks what the model is, records it and rebuilds
+    the summarizer, so a legacy Tev1 is never asked to summarize and a stale title
+    model is not used for a chat model, without the user picking the model again.
+    True once nothing is left to find out; False to ask again later (Ollama down)."""
+    config: Settings = state.settings
+    if not config.classifier_model or config.classifier_decision is not None:
+        return True
+    target = classifier.classifier_target(config)
+    decision = await classifier.probe_decision(config)
+    if decision is None:
+        return False
+
+    def stale() -> bool:
+        """The answer is about another model or server than the classifier's now (a
+        connection's address edited, the model saved meanwhile): not recorded."""
+        now: Settings = state.settings
+        return now.classifier_decision is not None or classifier.classifier_target(now) != target
+
+    if stale():
+        return state.settings.classifier_decision is not None
+    async with settings_lock(state):  # not across the probe above
+        async with state.sessionmaker() as session:
+            overrides = await services.get_settings_overrides(session)
+            if stale():
+                return state.settings.classifier_decision is not None
+            if "classifier_model" in overrides:  # saved in the app: kept with the model
+                record = classifier.decision_record(decision, target)
+                await services.set_setting_quietly(session, "classifier_decision", record)
+                overrides["classifier_decision"] = record
+            else:  # from .env: only for this run (.env may name another model next time)
+                state.base_settings = state.base_settings.model_copy(
+                    update={"classifier_decision": decision, "classifier_decision_target": target}
+                )
+        state.settings = classifier.apply_overrides(state.base_settings, overrides)
+        state.runner.settings = state.settings
+        _rebuild_models(state)
+        return True
+
+
+SETTLE_RETRY_SECONDS = 60.0
+
+
+async def settle_classifier_kind_later(state: Any, delay: float = SETTLE_RETRY_SECONDS) -> None:
+    """settle_classifier_kind again until it knows (Ollama may start after Argos)."""
+    while True:
+        await asyncio.sleep(delay)
+        delay = SETTLE_RETRY_SECONDS
+        if await settle_classifier_kind(state):
+            return
+
+
+def resettle_classifier_kind(state: Any) -> None:
+    """Asks about the classifier's model again now, in the background, replacing an
+    earlier attempt (whose answer would be about the old server anyway)."""
+    running: asyncio.Task[None] | None = getattr(state, "classifier_kind", None)
+    if running is not None:
+        running.cancel()
+    state.classifier_kind = asyncio.create_task(settle_classifier_kind_later(state, 0))
 
 
 def _check_mlx_model(request: Request, key: str) -> None:
@@ -3390,13 +3510,20 @@ def _provider_out(row: ModelProvider) -> ProviderOut:
 async def _reload_providers(request: Request, session: AsyncSession) -> None:
     """A provider changed: every holder of a Settings copy gets the new snapshot."""
     state = request.app.state
+    before = classifier.classifier_target(state.settings)
     loaded = await providers.load_providers(session, state.provider_keychain)
     state.base_settings = providers.with_providers(state.base_settings, loaded)
     overrides = await services.get_settings_overrides(session)
+    # The classifier may now talk to another server (its connection's address edited,
+    # another default connection): apply_overrides drops what its model was learned to
+    # be on the old one (the record is tagged with its target), and the new one is asked.
     state.settings = classifier.apply_overrides(state.base_settings, overrides)
     state.runner.settings = state.settings
     _rebuild_models(state)
     state.__dict__.pop("model_cache", None)
+    moved = classifier.classifier_target(state.settings) != before
+    if moved and state.settings.classifier_model and state.settings.classifier_decision is None:
+        resettle_classifier_kind(state)
 
 
 async def _keychain(request: Request, action: str, provider_id: str, key: str = "") -> None:
@@ -3438,15 +3565,16 @@ async def list_providers(session: Session) -> list[ProviderOut]:
 async def create_provider(request: Request, session: Session, body: ProviderIn) -> ProviderOut:
     fields = body.model_dump(exclude={"api_key"}, exclude_none=True)
     key = (body.api_key or "").strip()
-    row = await services.create_provider(session, {**fields, "has_api_key": bool(key)}, USER)
-    if key:
-        try:
-            await _keychain(request, "set", row.id, key)
-        except services.InvalidError:
-            await services.delete_provider(session, row.id, USER)
-            raise
-    await _reload_providers(request, session)
-    return _provider_out(row)
+    async with settings_lock(request.app.state):
+        row = await services.create_provider(session, {**fields, "has_api_key": bool(key)}, USER)
+        if key:
+            try:
+                await _keychain(request, "set", row.id, key)
+            except services.InvalidError:
+                await services.delete_provider(session, row.id, USER)
+                raise
+        await _reload_providers(request, session)
+        return _provider_out(row)
 
 
 @router.patch("/providers/{provider_id}")
@@ -3454,28 +3582,30 @@ async def update_provider(
     request: Request, session: Session, provider_id: str, body: ProviderIn
 ) -> ProviderOut:
     changes = body.model_dump(exclude={"api_key"}, exclude_unset=True)
-    # Refuse a bad edit before the Keychain changes: a rejected edit keeps its key.
-    await services.check_provider_update(session, provider_id, changes)
-    if body.api_key is not None:
-        key = body.api_key.strip()
-        await _keychain(request, "set" if key else "delete", provider_id, key)
-        changes["has_api_key"] = bool(key)
-    row = await services.update_provider(session, provider_id, changes, USER)
-    await _reload_providers(request, session)
-    return _provider_out(row)
+    async with settings_lock(request.app.state):
+        # Refuse a bad edit before the Keychain changes: a rejected edit keeps its key.
+        await services.check_provider_update(session, provider_id, changes)
+        if body.api_key is not None:
+            key = body.api_key.strip()
+            await _keychain(request, "set" if key else "delete", provider_id, key)
+            changes["has_api_key"] = bool(key)
+        row = await services.update_provider(session, provider_id, changes, USER)
+        await _reload_providers(request, session)
+        return _provider_out(row)
 
 
 @router.delete("/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(request: Request, session: Session, provider_id: str) -> None:
-    row = await services.get_provider(session, provider_id)
-    had_key = row.has_api_key
-    await services.delete_provider(session, provider_id, USER)
-    if had_key:
-        try:
-            await _keychain(request, "delete", provider_id)
-        except services.InvalidError:  # the provider is gone; a stale item only costs space
-            logger.warning("could not remove the Keychain item of a deleted model provider")
-    await _reload_providers(request, session)
+    async with settings_lock(request.app.state):
+        row = await services.get_provider(session, provider_id)
+        had_key = row.has_api_key
+        await services.delete_provider(session, provider_id, USER)
+        if had_key:
+            try:
+                await _keychain(request, "delete", provider_id)
+            except services.InvalidError:  # the provider is gone; a stale item only costs space
+                logger.warning("could not remove the Keychain item of a deleted model provider")
+        await _reload_providers(request, session)
 
 
 @router.post("/providers/test")
@@ -3651,6 +3781,7 @@ async def get_config(request: Request, config: Config) -> ConfigOut:
         classifier_enabled=request.app.state.classifier is not None,
         job_roots=[str(r.expanduser().resolve()) for r in config.job_roots],
         job_concurrency=config.job_concurrency,
+        permission_mode=config.permission_mode,
     )
 
 

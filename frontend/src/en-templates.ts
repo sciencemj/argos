@@ -66,4 +66,11 @@ export const enTemplates: Record<string, string> = {
   "연결됨 · 모델 {0}개": "Connected · {0} models",
   "{0} 연결 수정": "Edit {0}",
   "모델 {0}개": "{0} models",
+  "앱 기본값 따름 · {0}": "Follow app default · {0}",
+  "기본값 · {0}": "Default · {0}",
+  "/ask 기본값 따름 · {0}": "Follow the /ask default · {0}",
+  "@{0}을(를) /ask 기본값으로": "Make @{0} the /ask default",
+  "에이전트가 검색할 수 있게 색인됨 {0}/{1}": "Indexed for agents {0}/{1}",
+  "LMS 자료 {0}": "LMS materials {0}",
+  "#{0}에서 새 대화": "New conversation in #{0}",
 };

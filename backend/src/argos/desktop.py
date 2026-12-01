@@ -3,6 +3,7 @@ shell starts. It finds the user's tools, applies migrations, then serves the API
 built frontend on one port. Run from a checkout with `uv run python -m argos.desktop`."""
 
 import logging
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -147,6 +148,11 @@ def exit_with_parent() -> None:
 
 
 def main() -> None:
+    # Frozen, `sys.executable` is this server: a helper process multiprocessing starts
+    # (its resource tracker, used by tqdm's lock while mlx-vlm loads a model) would start
+    # a second server, which marks the first one's running answers as interrupted. This
+    # runs such a helper instead and exits.
+    multiprocessing.freeze_support()
     data = prepare_environment()
     logs = data / "logs"
     logs.mkdir(exist_ok=True)

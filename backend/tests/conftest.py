@@ -29,6 +29,18 @@ async def _create_schema(url: str) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_ollama_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """App start asks Ollama what an unrecorded classifier model is; no test reaches a
+    real Ollama. Tests of that patch classifier.probe_decision again."""
+    from argos import classifier
+
+    async def unknown(settings: Settings) -> bool | None:
+        return None
+
+    monkeypatch.setattr(classifier, "probe_decision", unknown)
+
+
+@pytest.fixture(autouse=True)
 def no_real_launchd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test may touch the developer's ~/Library/LaunchAgents or launchctl (an
     uninstall test once removed the real dev service). Tests that check them patch

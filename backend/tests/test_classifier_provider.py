@@ -39,7 +39,7 @@ def test_classifier_defaults_to_default_provider() -> None:
 
 
 def test_summarizer_and_matcher_follow_provider() -> None:
-    chat = classifier_chat(config(classifier_provider_id="gpu"))
+    chat = classifier_chat(config(classifier_provider_id="gpu", classifier_decision=False))
     assert chat is not None
     assert client_url(chat[0]) == "http://gpu.test:11434/v1/"
 

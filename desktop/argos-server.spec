@@ -4,7 +4,8 @@
 # bundle copies the folder to Argos.app/Contents/Resources/argos-server (tauri.conf.json
 # bundle.macOS.files) and the shell starts it from there (lib.rs server_program). Nothing
 # is unpacked at start: a single file would re-extract Python and MLX (~190 MB) every time,
-# and MLX needs libmlx.dylib and mlx.metallib side by side in mlx/lib.
+# and MLX needs libmlx.dylib and mlx.metallib side by side in mlx/lib. mlx-vlm (LFM3) comes
+# along when the build environment has the `lfm3` extra (`make app` installs it).
 # ruff: noqa
 import importlib.util
 from pathlib import Path
@@ -38,12 +39,32 @@ datas = [
 ]
 binaries = []
 
-# In-app MLX models (local_mlx.py). Argos imports mlx and mlx_lm by name at runtime, so
-# the analysis cannot see them; mlx_lm picks a model's code by its config
-# (`mlx_lm.models.<type>`) and transformers loads tokenizer classes lazily.
-# mlx-vlm (LFM3-1.7B, the backend's optional `lfm3` extra) is left out: it brings
-# OpenCV, mlx-audio and datasets, and the catalog says so in the app instead.
-TRANSFORMERS_MODELS = ("auto", "qwen2", "qwen3", "qwen3_5", "lfm2")
+# In-app MLX models (local_mlx.py). Argos imports mlx, mlx_lm and mlx_vlm by name at
+# runtime, so the analysis cannot see them; both pick a model's code by its config
+# (`mlx_lm.models.<type>`, `mlx_vlm.models.<type>`) and transformers loads tokenizer and
+# processor classes lazily.
+TRANSFORMERS_MODELS = ("auto", "encoder_decoder", "qwen2", "qwen3", "qwen3_5", "lfm2")
+# mlx-vlm (LFM3-1.7B; built with the backend's `lfm3` extra): only the catalog's model
+# families, and none of its server, UI or evals. The text path Argos uses imports none of
+# mlx-vlm's heavy dependencies (OpenCV, datasets/pyarrow, mlx-audio, scipy, llguidance,
+# miniaudio): they stay out of the app (EXCLUDED below).
+VLM_MODELS = ("lfm2", "lfm3")
+VLM_SKIPPED = ("server", "chat_ui", "evals", "__main__")
+HEAVY = [
+    "cv2",
+    "datasets",
+    "pyarrow",
+    "mlx_audio",
+    "scipy",
+    "llguidance",
+    "miniaudio",
+    "pandas",
+    "sklearn",
+    "numba",
+    "librosa",
+    "soundfile",
+    "gradio",
+]
 
 
 def _transformers_module(name: str) -> bool:
@@ -51,6 +72,16 @@ def _transformers_module(name: str) -> bool:
         return not name.startswith(("transformers.commands", "transformers.cli"))
     family = name.split(".")[2]
     return family in TRANSFORMERS_MODELS
+
+
+def _vlm_module(name: str) -> bool:
+    parts = name.split(".")
+    if len(parts) > 1 and parts[1] in VLM_SKIPPED:
+        return False
+    if len(parts) > 2 and parts[1] == "models":  # a model family is a package
+        family = VLM_ROOT / "models" / parts[2]
+        return not family.is_dir() or parts[2] in VLM_MODELS
+    return True
 
 
 if importlib.util.find_spec("mlx") and importlib.util.find_spec("mlx_lm"):
@@ -72,6 +103,11 @@ if importlib.util.find_spec("mlx") and importlib.util.find_spec("mlx_lm"):
     datas += collect_data_files("mlx", includes=["lib/*.metallib"])
     for dist in ("mlx", "mlx-metal", "mlx-lm", "transformers", "tokenizers"):
         datas += copy_metadata(dist)
+    if (vlm := importlib.util.find_spec("mlx_vlm")) is not None and vlm.origin:
+        VLM_ROOT = Path(vlm.origin).parent
+        hidden += collect_submodules("mlx_vlm", filter=_vlm_module)
+        datas += collect_data_files("mlx_vlm", excludes=["**/*.py"])
+        datas += copy_metadata("mlx-vlm")
 
 a = Analysis(  # noqa: F821
     [str(BACKEND / "src" / "argos" / "desktop.py")],
@@ -81,7 +117,7 @@ a = Analysis(  # noqa: F821
     datas=datas,
     # Claude Code ships its own CLI inside the SDK (~200 MB); Argos runs the user's
     # installed `claude` instead (agents.py passes cli_path), so leave it out.
-    excludes=["tkinter", "pytest", "pyright", "ruff", "torch", "tensorflow", "jax"],
+    excludes=["tkinter", "pytest", "pyright", "ruff", "torch", "tensorflow", "jax", *HEAVY],
 )
 a.datas = [d for d in a.datas if "claude_agent_sdk/_bundled" not in d[0]]
 a.binaries = [b for b in a.binaries if "claude_agent_sdk/_bundled" not in b[0]]

@@ -13,7 +13,7 @@ import { LmsDigestBanner } from "../lmsDigest";
 import { btn } from "../ui";
 import { FeedTab, useChannel } from "./ChannelPage";
 
-const QUICK_PROMPTS = [
+const QUICK_PROMPTS: { label: string; text: string; courseOnly?: boolean }[] = [
   {
     label: tr("이번 주 마감 정리", "This week's deadlines"),
     text: tr(
@@ -29,11 +29,12 @@ const QUICK_PROMPTS = [
     ),
   },
   {
-    label: tr("최근 공지", "Recent notices"),
+    label: tr("최근 공지", "Recent LMS notices"),
     text: tr(
       "최근 LMS 공지와 과제 안내를 알려 줘",
       "Tell me the recent LMS notices and assignment guidance",
     ),
+    courseOnly: true, // only course channels get LMS notices
   },
   {
     label: tr("오늘 할 일 계획", "Plan today"),
@@ -43,6 +44,11 @@ const QUICK_PROMPTS = [
     ),
   },
 ];
+
+/** The starter prompts a new conversation offers in a channel of `kind`: the LMS one
+ * only in courses. */
+export const quickPrompts = (kind: string) =>
+  QUICK_PROMPTS.filter((p) => !p.courseOnly || kind === "course");
 
 /** The channel's first tab (v0.2 "가안 A"): a clean new conversation with the channel's
  * agent, or (`?session=<root id>`) one conversation from the sidebar's session tree.
@@ -109,7 +115,7 @@ function NewChat({ channel }: { channel: Channel }) {
             )}
           </div>
           <div className="grid w-full max-w-[560px] grid-cols-2 gap-2 max-md:grid-cols-1">
-            {QUICK_PROMPTS.map((p) => (
+            {quickPrompts(channel.kind).map((p) => (
               <button
                 key={p.label}
                 type="button"

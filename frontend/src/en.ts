@@ -35,7 +35,7 @@ export const en: Record<string, string> = {
   유형: "Type",
   제목: "Title",
   채널: "Channel",
-  "새 대화": "New chat",
+  "새 대화": "New conversation",
   코딩: "Coding",
   "코딩 모드 — 작업 폴더에서 파일·셸을 다뤄요 (/로 스킬)":
     "Coding mode — files and shell in the project folder (/ for skills)",

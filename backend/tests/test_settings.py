@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from argos import classifier
+from argos import classifier, providers, summarizer
 from argos.classifier import ClassifierError, OllamaModel, list_ollama_models
 from argos.config import Settings
 from argos.main import create_app
@@ -177,3 +177,51 @@ def test_title_model_for_a_decision_classifier(settings: Settings, ollama: Any) 
             "/api/v1/settings/classifier", json={"model": "tev1:4b", "title_model": ""}
         ).json()
         assert cleared["title_model"] == ""
+
+
+def test_summaries_follow_the_saved_classifier(settings: Settings, ollama: Any) -> None:
+    """Off: no summaries. A chat model: itself, never a title model left from before.
+    A decision model: its title model, or no summaries (never the decision model)."""
+    with TestClient(create_app(settings)) as client:
+        app = cast(FastAPI, client.app)
+
+        def writer() -> str | None:
+            chat = summarizer.classifier_chat(cast(Settings, app.state.settings))
+            return chat[1] if chat else None
+
+        def put(body: dict[str, Any]) -> dict[str, Any]:
+            r = client.put("/api/v1/settings/classifier", json=body)
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        put({"model": "tev1:4b", "title_model": "qwen3.5:9b-mlx"})
+        assert writer() == "qwen3.5:9b-mlx"
+        assert app.state.summarizer.model == "qwen3.5:9b-mlx"
+        # A chat model clears the decision model's title model and writes itself.
+        assert put({"model": "gpt-oss:20b-cloud"})["title_model"] == ""
+        assert writer() == "gpt-oss:20b-cloud"
+        put({"model": "tev1:4b", "title_model": "qwen3.5:9b-mlx"})
+        put({"model": None})  # off: the title model stays saved but writes nothing
+        assert writer() is None
+        assert app.state.summarizer is None
+        put({"model": "tev1:4b", "title_model": ""})
+        assert writer() is None  # a decision model alone never summarizes
+        assert app.state.summarizer is None
+
+
+def test_writer_when_not_known_whether_decision() -> None:
+    """.env, or saved before Argos recorded it: no writer until the app finds out (a
+    legacy Tev1 is never asked to summarize, a stale title model never used)."""
+    base = Settings(_env_file=None, classifier_model="m")  # pyright: ignore[reportCallIssue]
+    titled = base.model_copy(update={"classifier_title_model": "t"})
+    assert providers.classifier_writer(base) == ""
+    assert providers.classifier_writer(titled) == ""
+    assert providers.classifier_writer(titled, if_unknown="m") == "m"  # default chat
+    hermes = titled.model_copy(update={"classifier_provider": "hermes"})
+    assert providers.classifier_writer(hermes) == "m"  # Hermes only chats
+    off = base.model_copy(update={"classifier_model": "", "classifier_title_model": "t"})
+    assert providers.classifier_writer(off) == ""
+    chat = base.model_copy(update={"classifier_decision": False, "classifier_title_model": "t"})
+    assert providers.classifier_writer(chat) == "m"
+    alone = base.model_copy(update={"classifier_decision": True})
+    assert providers.classifier_writer(alone) == ""

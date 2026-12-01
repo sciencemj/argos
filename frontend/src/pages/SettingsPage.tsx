@@ -12,6 +12,7 @@ import {
   useDisconnectICloud,
   useICloud,
   useJobSettings,
+  useMlxModels,
   useOllamaModels,
   useProviders,
   useRefreshUsage,
@@ -29,6 +30,13 @@ import { BASE } from "../base";
 import { fmt } from "../dates";
 import { t, tr, tt } from "../i18n";
 import { LanguagePicker, MascotPicker, ThemePicker } from "../LanguagePicker";
+import { ago, until } from "../layout/StatusBar";
+import {
+  LOCALITY_TEXT,
+  type Locality,
+  LocalityBadge,
+  modelLocality,
+} from "../locality";
 import { btn, card, ErrorText, field, label, SelectMenu } from "../ui";
 import { ChatModelSection } from "./ChatModelSettings";
 import { AgentsSection } from "./CustomAgents";
@@ -197,37 +205,17 @@ export function SettingsPage() {
               <ChatModelSection />
               <ToolsSection />
               <ProviderSection>
-                <ClassifierQuickPick />
+                <MlxModels />
               </ProviderSection>
-              <details
-                className="group flex flex-col"
-                open={anchor === "usage" || undefined}
-              >
-                <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl px-1 py-2 text-[13px] font-semibold tracking-[0.02em] text-text-2 hover:text-ink [&::-webkit-details-marker]:hidden">
-                  <span className="inline-block transition-transform group-open:rotate-90">
-                    ›
-                  </span>
-                  {tr("고급 설정", "Advanced")}
-                  <span className="font-normal text-[12px] text-meta">
-                    {tr(
-                      "인박스 분류 세부, 사용량",
-                      "Inbox classifier details, usage",
-                    )}
-                  </span>
-                </summary>
-                <div className="mt-3 flex flex-col gap-6">
-                  <ClassifierSection />
-                  <UsageSection />
-                </div>
-              </details>
+              <ClassifierSection />
+              <UsageSection />
             </>
           )}
           {current === "integrations" && (
             <>
               <NotifySection />
               <VaultSection />
-              <ICloudSection />
-              <CalendarFeedSection />
+              <CalendarSection />
               <LmsSection />
               <RemoteSection />
             </>
@@ -266,85 +254,10 @@ function DisplaySection() {
   );
 }
 
-/** The inbox classifier's model in one line, under the model connections (the full
- * options stay in 고급 설정 → 인박스 분류). */
-export function ClassifierQuickPick() {
-  const current = useClassifierSettings();
-  const providerId = current.data?.provider_id ?? "";
-  const models = useOllamaModels(providerId || undefined);
-  const providers = useProviders();
-  const save = useSaveClassifier();
-  const active = current.data?.enabled ? (current.data.model ?? OFF) : OFF;
-  const list = models.data?.models ?? [];
-  const where = providers.data?.find((p) => p.id === providerId);
-  const hermes = current.data?.provider === "hermes";
-  return (
-    <div className="flex flex-col gap-1.5 rounded-2xl bg-inset px-4 py-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="flex min-w-0 grow basis-40 flex-col gap-0.5">
-          <span className="text-[13.5px] text-ink">
-            {tr("자동 분류·요약 모델", "Auto classify & summarize model")}
-          </span>
-          <span className="text-[12px] text-text-3">
-            {hermes
-              ? tr(
-                  "Hermes를 쓰는 동안에는 .env의 ARGOS_CLASSIFIER_MODEL로 모델을 정해요.",
-                )
-              : where
-                ? tt`${where.name} · 인박스 정리와 LMS 알림 요약에 써요`
-                : tr(
-                    "인박스 정리와 LMS 알림 요약에 써요",
-                    "Sorts the inbox and summarizes LMS notices",
-                  )}
-          </span>
-        </span>
-        {!hermes && (
-          <SelectMenu
-            ariaLabel={tr(
-              "자동 분류·요약 모델",
-              "Auto classify & summarize model",
-            )}
-            className={`${field} min-w-0 grow basis-56 font-mono text-[13px]`}
-            value={active}
-            disabled={save.isPending || current.isLoading}
-            onChange={(value) =>
-              save.mutate({
-                model: value || null,
-                provider_id: providerId || undefined,
-              })
-            }
-            options={[
-              ...list.map((m) => ({
-                value: m.name,
-                // A plain string label: the menu's type-ahead searches it.
-                label: [
-                  m.name,
-                  m.decision ? tr("판단 모델") : null,
-                  m.remote ? tr("클라우드") : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-              })),
-              ...(active && !list.some((m) => m.name === active)
-                ? [{ value: active, label: active }]
-                : []),
-              { value: OFF, label: tr("분류 끄기") },
-            ]}
-          />
-        )}
-      </div>
-      {models.data && !models.data.reachable && (
-        <span className="text-[12px] text-meta">{models.data.error}</span>
-      )}
-      <ErrorText error={save.error} />
-    </div>
-  );
-}
-
 const SOURCE_TEXT = {
-  app: tr("여기서 선택함"),
-  env: tr(".env 설정"),
-  none: "",
+  app: () => tr("여기서 선택함"),
+  env: () => tr(".env 설정"),
+  none: () => "",
 } as const;
 
 type TitleMode = "parallel" | "sequential";
@@ -366,10 +279,49 @@ const TITLE_MODES: { value: TitleMode; title: string; meta: string }[] = [
   },
 ];
 
-/** Picks which installed Ollama model classifies inbox text (PLAN §9). */
+/** In-app MLX models share the list with the Ollama ones: their values carry this
+ * prefix so a catalog key never clashes with an Ollama model name. */
+const MLX_PICK = "mlx:";
+
+/** One choice in the classifier card: an in-app MLX model or an Ollama model. */
+type Pick = {
+  value: string;
+  title: string;
+  meta: string;
+  locality: Locality;
+  decision: boolean;
+};
+
+/** What LMS notice summaries (and course digests) will run on for a pick: the
+ * classifier's chat model, a decision model's title model, or nothing. */
+export function summaryText(
+  pick: Pick | undefined,
+  titleModel: string,
+): string {
+  if (!pick)
+    return tr("꺼짐 · 분류가 꺼져 있어요", "Off · classification is off");
+  if (!pick.decision) return pick.title;
+  if (pick.value.startsWith(MLX_PICK))
+    return tr(
+      "안 함 · 판단 모델은 글을 쓰지 못해요",
+      "None · a decision model cannot write",
+    );
+  return titleModel
+    ? titleModel
+    : tr(
+        "안 함 · 제목 모델을 고르면 그 모델로 요약해요",
+        "None · pick a title model to summarize with it",
+      );
+}
+
+/** 인박스 분류 (one card, one save): which model sorts messages without a slash —
+ * a downloaded in-app MLX model or an Ollama model — with a decision model's title
+ * model, where the text goes, and what LMS summaries run on. MLX files themselves are
+ * managed under 모델 연결. */
 export function ClassifierSection() {
   const current = useClassifierSettings();
   const providers = useProviders();
+  const mlx = useMlxModels();
   const [providerChoice, setProviderChoice] = useState<string | null>(null);
   const activeProvider = current.data?.provider_id ?? "";
   const selectedProvider = providerChoice ?? activeProvider;
@@ -382,44 +334,76 @@ export function ClassifierSection() {
   const save = useSaveClassifier();
   const [choice, setChoice] = useState<string | null>(null);
   const [titleChoice, setTitleChoice] = useState<string | null>(null);
-  // Where the model runs: an Ollama server, or inside Argos with MLX (local_mlx.py).
-  const activeEngine: Engine =
-    current.data?.provider === "mlx" ? "mlx" : "ollama";
-  const [engineChoice, setEngineChoice] = useState<Engine | null>(null);
-  const engine = engineChoice ?? activeEngine;
+  const [modeChoice, setModeChoice] = useState<TitleMode | null>(null);
+  const hermes = current.data?.provider === "hermes";
 
-  const active =
-    current.data?.enabled && current.data.provider !== "mlx"
-      ? (current.data.model ?? OFF)
-      : OFF;
+  const onMlx = current.data?.provider === "mlx";
+  const model = current.data?.enabled ? (current.data.model ?? OFF) : OFF;
+  const active = model && onMlx ? MLX_PICK + model : model;
   const selected = choice ?? active;
   const list = models.data?.models ?? [];
-  const selectedModel = list.find((m) => m.name === selected);
+  const inApp = mlx.data?.available
+    ? mlx.data.models.filter((m) => m.state === "ready" && m.supported)
+    : [];
+  const picks: Pick[] = [
+    ...inApp.map((m) => ({
+      value: MLX_PICK + m.key,
+      title: m.label,
+      meta: [
+        tr("이 Mac (MLX)", "This Mac (MLX)"),
+        m.chat
+          ? tr("분류·요약", "Classifies and summarizes")
+          : tr("판단 모델 · 분류만 해요", "Decision model · classifies only"),
+      ].join(" · "),
+      locality: "device" as const,
+      decision: !m.chat,
+    })),
+    ...list.map((m) => ({
+      value: m.name,
+      title: m.name,
+      meta: [
+        where?.name ?? "Ollama",
+        m.decision ? tr("판단 모델 · 빠르게 고르기만 해요") : null,
+        m.parameter_size,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      locality: modelLocality(where?.locality, m.remote),
+      decision: m.decision,
+    })),
+  ];
+  const picked = picks.find((p) => p.value === selected);
+  const onOllama = Boolean(selected) && !selected.startsWith(MLX_PICK);
   // Decision models only pick answers: a chat model names tasks and events for them.
   const activeTitle = current.data?.title_model ?? "";
   const selectedTitle = titleChoice ?? activeTitle;
   const chatModels = list.filter((m) => !m.decision);
   const titleModel = chatModels.find((m) => m.name === selectedTitle);
-  const [modeChoice, setModeChoice] = useState<TitleMode | null>(null);
   const activeMode: TitleMode = current.data?.title_mode ?? "parallel";
   const selectedMode = modeChoice ?? activeMode;
+  const ollamaDecision = onOllama && Boolean(picked?.decision);
+  const titleLocality = titleModel
+    ? modelLocality(where?.locality, titleModel.remote)
+    : null;
+  const leaves =
+    picked?.locality === "cloud" ||
+    (ollamaDecision && titleLocality === "cloud");
+  // The Ollama connection is saved only with an Ollama model or Off: with an MLX pick
+  // it is not sent, so changing it alone is not a change.
+  const onMlxPick = selected.startsWith(MLX_PICK);
   const changed =
-    engine !== activeEngine ||
-    selectedProvider !== activeProvider ||
+    (!onMlxPick && selectedProvider !== activeProvider) ||
     selected !== active ||
-    selectedTitle !== activeTitle ||
-    selectedMode !== activeMode;
-  // The active model may be missing from the list (uninstalled since); still show it.
-  const missing =
-    active !== OFF &&
-    models.data?.reachable &&
-    !list.some((m) => m.name === active);
+    (ollamaDecision &&
+      (selectedTitle !== activeTitle || selectedMode !== activeMode));
+  // The active model may be missing (uninstalled or deleted since); still show it.
+  const missing = active !== OFF && !picked && selected === active;
 
   const option = (
     value: string,
     title: string,
     meta?: string,
-    remote?: boolean,
+    locality?: Locality,
   ) => (
     <label
       key={value || "off"}
@@ -433,7 +417,7 @@ export function ClassifierSection() {
         onChange={() => setChoice(value)}
         className="accent-[var(--ink)]"
       />
-      <span className="flex grow flex-col gap-0.5">
+      <span className="flex min-w-0 grow flex-col gap-0.5">
         <span
           className={
             value
@@ -445,13 +429,7 @@ export function ClassifierSection() {
         </span>
         {meta && <span className="text-[12px] text-text-3">{meta}</span>}
       </span>
-      {remote !== undefined && (
-        <span
-          className={`rounded-full px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${remote ? "bg-danger-bg text-danger" : "bg-inset text-text-2"}`}
-        >
-          {remote ? tr("클라우드") : tr("로컬")}
-        </span>
-      )}
+      {locality && <LocalityBadge locality={locality} />}
       {value === active && (
         <span className="text-[11.5px] whitespace-nowrap text-meta">
           {tr("사용 중")}
@@ -460,8 +438,44 @@ export function ClassifierSection() {
     </label>
   );
 
+  const submit = () => {
+    const done = {
+      onSuccess: () => {
+        setProviderChoice(null);
+        setChoice(null);
+        setTitleChoice(null);
+        setModeChoice(null);
+      },
+    };
+    if (onMlxPick) {
+      save.mutate(
+        { provider: "mlx", model: selected.slice(MLX_PICK.length) },
+        done,
+      );
+    } else if (selected) {
+      save.mutate(
+        {
+          provider: "ollama",
+          model: selected,
+          // A chat model writes its own titles and summaries: clear a stale one.
+          title_model: ollamaDecision ? selectedTitle : "",
+          title_mode: ollamaDecision ? selectedMode : undefined,
+          provider_id: selectedProvider || undefined,
+        },
+        done,
+      );
+    } else {
+      // Off keeps the engine and connection; nothing is classified.
+      save.mutate(
+        { model: null, provider_id: selectedProvider || undefined },
+        done,
+      );
+    }
+  };
+
   return (
     <section
+      id="classifier"
       aria-label={tr("인박스 분류")}
       className={`${card} flex w-full flex-col gap-4 p-6`}
     >
@@ -469,11 +483,9 @@ export function ClassifierSection() {
         <h2 className="m-0 grow text-[20px] font-light tracking-[-0.02em] text-ink">
           {tr("인박스 분류")}
         </h2>
-        {current.data && (
+        {current.data && current.data.source !== "none" && (
           <span className="text-[12px] text-meta">
-            {current.data.provider}
-            {current.data.source !== "none" &&
-              ` · ${SOURCE_TEXT[current.data.source]}`}
+            {SOURCE_TEXT[current.data.source]()}
           </span>
         )}
       </div>
@@ -483,57 +495,31 @@ export function ClassifierSection() {
         )}
       </p>
 
-      {current.data && current.data.provider !== "hermes" && (
-        <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
-          <legend className="sr-only">
-            {tr("모델을 돌리는 곳", "Where the model runs")}
-          </legend>
-          {ENGINES.map((e) => (
-            <label
-              key={e.value}
-              className={`flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] ${engine === e.value ? "border-line bg-inset text-ink" : "border-line-soft bg-card text-text-2"}`}
-            >
-              <input
-                type="radio"
-                name="classifier-engine"
-                value={e.value}
-                checked={engine === e.value}
-                onChange={() => setEngineChoice(e.value)}
-                className="accent-[var(--ink)]"
-              />
-              {e.label()}
-            </label>
-          ))}
-        </fieldset>
-      )}
-
-      {current.data?.provider === "hermes" ? (
+      {hermes ? (
         <p className="m-0 text-[13px] text-text-3">
           {tr(
             "Hermes를 쓰는 동안에는 .env의 ARGOS_CLASSIFIER_MODEL로 모델을 정해요.",
           )}
         </p>
-      ) : engine === "mlx" ? (
-        <MlxModels />
       ) : (
         <div className="flex flex-col gap-2">
           {ollamaProviders.length > 1 && (
             <label className="flex flex-col gap-1">
-              <span className={label}>{tr("모델 연결")}</span>
+              <span className={label}>
+                {tr("Ollama 연결", "Ollama connection")}
+              </span>
               <SelectMenu
                 className={field}
                 value={selectedProvider}
                 onChange={(value) => {
                   setProviderChoice(value);
-                  setChoice(null);
+                  if (onOllama) setChoice(null);
                   setTitleChoice(null);
                 }}
-                options={[
-                  ...ollamaProviders.map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                  })),
-                ]}
+                options={ollamaProviders.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                }))}
               />
             </label>
           )}
@@ -554,28 +540,24 @@ export function ClassifierSection() {
               </button>
             </div>
           )}
-          {list.map((m) =>
-            option(
-              m.name,
-              m.name,
-              [
-                m.decision ? tr("판단 모델 · 빠르게 고르기만 해요") : null,
-                m.parameter_size,
-                m.remote
-                  ? tr("입력한 내용이 ollama.com으로 전송돼요")
-                  : RUNS_AT[where?.locality ?? "device"],
-              ]
-                .filter(Boolean)
-                .join(" · "),
-              m.remote,
-            ),
-          )}
+          {picks.map((p) => option(p.value, p.title, p.meta, p.locality))}
           {missing &&
             option(
               active,
-              active,
-              tr("Ollama에서 찾을 수 없어요 · 다른 모델을 골라 주세요"),
+              model,
+              tr(
+                "목록에 없어요 · 다른 모델을 골라 주세요",
+                "Not available any more · pick another model",
+              ),
             )}
+          {mlx.data?.available && inApp.length === 0 && (
+            <p className="m-0 px-1 text-[12px] text-meta">
+              {tr(
+                "이 Mac (MLX) 모델은 위의 모델 연결에서 내려받으면 여기에 나와요.",
+                "This Mac (MLX) models appear here once downloaded under Model connections above.",
+              )}
+            </p>
+          )}
           {option(
             OFF,
             tr("분류 끄기"),
@@ -584,7 +566,16 @@ export function ClassifierSection() {
         </div>
       )}
 
-      {engine === "ollama" && selectedModel?.decision && (
+      {!hermes && picked?.decision && !onOllama && (
+        <p className="m-0 rounded-2xl border border-line-soft px-4 py-3 text-[12.5px] leading-relaxed text-text-3">
+          {tr(
+            "판단 모델은 유형과 채널만 골라요. 할 일·일정의 제목은 원문에서 날짜만 뺀 글이 돼요.",
+            "A decision model only picks the type and channel. Task and event titles are the text without its dates.",
+          )}
+        </p>
+      )}
+
+      {!hermes && ollamaDecision && (
         <div className="flex flex-col gap-2 rounded-2xl border border-line-soft px-4 py-3.5">
           <label
             htmlFor="classifier-title-model"
@@ -594,7 +585,8 @@ export function ClassifierSection() {
           </label>
           <p className="m-0 text-[12.5px] leading-relaxed text-text-3">
             {tr(
-              "판단 모델은 유형과 채널만 골라요. 할 일·일정의 제목은 여기서 고른 모델이 다듬어요. 고르지 않으면 원문에서 날짜만 뺀 글이 제목이 돼요.",
+              "판단 모델은 유형과 채널만 골라요. 할 일·일정의 제목과 LMS 알림 요약은 여기서 고른 모델이 써요. 고르지 않으면 원문에서 날짜만 뺀 글이 제목이 돼요.",
+              "A decision model only picks the type and channel. Task and event titles and LMS notice summaries come from the model picked here. Without one, a title is the text without its dates.",
             )}
           </p>
           <SelectMenu
@@ -608,8 +600,8 @@ export function ClassifierSection() {
                 value: m.name,
                 label: (
                   <>
-                    {m.name}
-                    {m.remote ? ` · ${tr("클라우드")}` : ""}
+                    {m.name} ·{" "}
+                    {LOCALITY_TEXT[modelLocality(where?.locality, m.remote)]()}
                   </>
                 ),
               })),
@@ -656,54 +648,38 @@ export function ClassifierSection() {
         </div>
       )}
 
-      {engine === "ollama" &&
-      ((titleModel?.remote &&
-        selectedTitle !== activeTitle &&
-        selectedModel?.decision) ||
-        (selectedModel?.remote && selected !== active)) ? (
+      {!hermes && leaves && (
         <p
           role="alert"
           className="m-0 rounded-xl bg-danger-bg px-3.5 py-2.5 text-[12.5px] text-danger"
         >
           {tr(
-            "클라우드 모델은 메시지 내용을 ollama.com 서버로 보내요. 개인 일정이 밖으로 나가도 괜찮을 때만 고르세요.",
+            "클라우드 모델이에요. 메시지 내용이 이 기기와 내 네트워크 밖의 서버로 가요. 개인 일정이 밖으로 나가도 괜찮을 때만 쓰세요.",
+            "A cloud model: message text goes to a server outside this device and your network. Use it only if your personal schedule may leave.",
           )}
         </p>
-      ) : null}
-      {engine === "ollama" && <ErrorText error={save.error} />}
-      {engine === "ollama" && (
+      )}
+
+      {!hermes && (
+        <p className="m-0 text-[12.5px] text-text-3">
+          <span className="text-text-2">
+            {tr("LMS 알림 요약", "LMS notice summaries")}:
+          </span>{" "}
+          {summaryText(
+            selected ? (picked ?? undefined) : undefined,
+            ollamaDecision ? selectedTitle : "",
+          )}
+        </p>
+      )}
+
+      {!hermes && <ErrorText error={save.error} />}
+      {!hermes && (
         <div className="flex items-center gap-3">
           <button
             type="button"
             className={btn.cta}
-            disabled={
-              save.isPending || !changed || current.data?.provider === "hermes"
-            }
-            onClick={() =>
-              save.mutate(
-                {
-                  provider:
-                    current.data?.provider === "hermes" ? undefined : "ollama",
-                  model: selected || null,
-                  title_model: selectedModel?.decision
-                    ? selectedTitle
-                    : undefined,
-                  title_mode: selectedModel?.decision
-                    ? selectedMode
-                    : undefined,
-                  provider_id: selectedProvider || undefined,
-                },
-                {
-                  onSuccess: () => {
-                    setEngineChoice(null);
-                    setProviderChoice(null);
-                    setChoice(null);
-                    setTitleChoice(null);
-                    setModeChoice(null);
-                  },
-                },
-              )
-            }
+            disabled={save.isPending || !changed}
+            onClick={submit}
           >
             {tr("저장")}
           </button>
@@ -717,23 +693,6 @@ export function ClassifierSection() {
     </section>
   );
 }
-
-type Engine = "ollama" | "mlx";
-
-const ENGINES: { value: Engine; label: () => string }[] = [
-  { value: "ollama", label: () => tr("Ollama", "Ollama") },
-  {
-    value: "mlx",
-    label: () =>
-      tr("In-app MLX (로컬 직접 구동)", "In-app MLX (runs on this Mac)"),
-  },
-];
-
-const RUNS_AT = {
-  device: tr("이 컴퓨터에서만 실행돼요"),
-  network: tr("내 네트워크의 서버에서 실행돼요"),
-  cloud: tr("입력한 내용이 외부 서버로 전송돼요"),
-} as const;
 
 /** Folders coding jobs may write in (PLAN §8.1 allowlist), managed by the user. */
 function JobRootsSection() {
@@ -817,6 +776,24 @@ function JobRootsSection() {
 }
 
 /** ICS feed URL for Apple Calendar to subscribe to (PLAN 7a, one-way). */
+/** 캘린더: iCloud two-way sync, with the read-only subscription address (no account)
+ * as an alternative inside the same card. */
+export function CalendarSection() {
+  return (
+    <section
+      id="calendar"
+      aria-label={tr("캘린더", "Calendar")}
+      className={`${card} flex w-full flex-col gap-4 p-6`}
+    >
+      <h2 className="m-0 text-[20px] font-light tracking-[-0.02em] text-ink">
+        {tr("캘린더", "Calendar")}
+      </h2>
+      <ICloudSection />
+      <CalendarFeedSection />
+    </section>
+  );
+}
+
 function CalendarFeedSection() {
   const feed = useCalendarFeed();
   const rotate = useRotateCalendarFeed();
@@ -826,16 +803,25 @@ function CalendarFeedSection() {
     : "";
 
   return (
-    <section
+    <details
       aria-label={tr("애플 캘린더 구독")}
-      className={`${card} flex w-full flex-col gap-4 p-6`}
+      className="group flex flex-col gap-4 rounded-2xl border border-line-soft px-4 py-3"
     >
-      <h2 className="m-0 text-[20px] font-light tracking-[-0.02em] text-ink">
-        {tr("애플 캘린더 구독")}
-      </h2>
-      <p className="m-0 text-[13px] leading-relaxed text-text-3">
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-[13.5px] text-ink [&::-webkit-details-marker]:hidden">
+        <span className="inline-block text-meta transition-transform group-open:rotate-90">
+          ›
+        </span>
+        <span className="grow">
+          {tr(
+            "대안: 읽기 전용 구독 주소",
+            "Alternative: read-only subscription address",
+          )}
+        </span>
+      </summary>
+      <p className="m-0 mt-3 text-[13px] leading-relaxed text-text-3">
         {tr(
-          'Argos의 일정과 마감(완료하지 않은 할 일)을 캘린더 앱에서 볼 수 있어요. 캘린더 앱에서 "구독 캘린더 추가"에 아래 주소를 넣으면 10분마다 새로 가져와요. 읽기 전용이라 캘린더 앱에서 고친 내용은 Argos에 반영되지 않아요.',
+          'iCloud 계정을 연결하지 않고 Argos의 일정과 마감(완료하지 않은 할 일)을 캘린더 앱에서 볼 수 있어요. 캘린더 앱에서 "구독 캘린더 추가"에 아래 주소를 넣으면 10분마다 새로 가져와요. 읽기 전용이라 캘린더 앱에서 고친 내용은 Argos에 반영되지 않아요.',
+          'Without connecting an iCloud account, see Argos events and deadlines (open tasks) in your calendar app: add the address below with "New Calendar Subscription" and it refreshes every 10 minutes. It is read-only, so changes made in the calendar app do not come back to Argos.',
         )}
       </p>
       <div className="flex items-center gap-3 rounded-2xl border border-line-soft bg-card px-4 py-3">
@@ -879,7 +865,7 @@ function CalendarFeedSection() {
           {tr("새 주소로 바꾸기")}
         </button>
       </div>
-    </section>
+    </details>
   );
 }
 
@@ -916,14 +902,14 @@ export function ICloudSection() {
     : null;
 
   return (
-    <section
+    <fieldset
       aria-label={tr("iCloud 캘린더")}
-      className={`${card} flex w-full flex-col gap-4 p-6`}
+      className="m-0 flex w-full min-w-0 flex-col gap-4 border-0 p-0"
     >
       <div className="flex items-baseline gap-2">
-        <h2 className="m-0 grow text-[20px] font-light tracking-[-0.02em] text-ink">
-          {tr("iCloud 캘린더")}
-        </h2>
+        <h3 className="m-0 grow text-[15px] font-medium text-ink">
+          {tr("iCloud 동기화", "iCloud sync")}
+        </h3>
         {data?.connected && (
           <span className="text-[12px] text-meta">
             {data.username} {tr("· 연결됨") + " "}
@@ -1153,7 +1139,7 @@ export function ICloudSection() {
           </div>
         </>
       )}
-    </section>
+    </fieldset>
   );
 }
 
@@ -1417,27 +1403,56 @@ export function VaultSection() {
 }
 
 /** Plan usage in the status bar (PLAN Phase 9): connect Claude Code, see Codex. */
+/** The one place for plan usage (the status bar's numbers link here): each window
+ * with its reset time, when it was read, today's coding jobs, and a refresh. */
 function UsageSection() {
   const usage = useUsage();
   const refresh = useRefreshUsage();
   const data = usage.data;
+  const now = Date.now();
   const row = (name: string, title: string, how: string) => {
     const p = data?.providers.find((x) => x.provider === name);
-    const values = p?.windows.length
-      ? p.windows
-          .map((w) => `${w.name} ${Math.round(w.used_percent)}%`)
-          .join(" · ")
-      : (p?.message ?? "");
     return (
       <div className="flex flex-col gap-1 rounded-2xl border border-line-soft px-4 py-3">
         <div className="flex items-baseline gap-2">
-          <span className="grow text-[13.5px] text-ink">{title}</span>
-          <span
-            className={`text-right text-[12px] ${p?.state === "error" ? "text-danger" : "text-text-3"}`}
-          >
-            {values}
+          <span className="grow text-[13.5px] text-ink">
+            {title}
+            {p?.plan && (
+              <span className="ml-1.5 text-[12px] text-meta">{p.plan}</span>
+            )}
           </span>
+          {p?.observed_at && (
+            <span className="text-[11.5px] text-meta">
+              {t(
+                `${ago(p.observed_at, now)} 확인`,
+                `Checked ${ago(p.observed_at, now)}`,
+              )}
+            </span>
+          )}
         </div>
+        {p?.windows.length ? (
+          p.windows.map((w) => {
+            const left = until(w.resets_at, now);
+            return (
+              <span
+                key={w.name}
+                className={`font-mono text-[12px] ${p.state === "error" ? "text-danger" : "text-text-2"}`}
+              >
+                {w.name} {left ? `${Math.round(w.used_percent)}%` : "—"}
+                {w.resets_at &&
+                  (left
+                    ? tt` · ${left} 뒤 초기화 (${fmt(w.resets_at, "M/d HH:mm")})`
+                    : tr(" · 초기화됨"))}
+              </span>
+            );
+          })
+        ) : (
+          <span
+            className={`text-[12px] ${p?.state === "error" ? "text-danger" : "text-text-3"}`}
+          >
+            {p?.message ?? tr("정보 없음")}
+          </span>
+        )}
         <span className="text-[12px] leading-relaxed text-meta">{how}</span>
       </div>
     );
@@ -1464,6 +1479,13 @@ function UsageSection() {
         ),
       )}
       {row("codex", "Codex", tr("로그인한 Codex CLI에게 사용량을 물어봐요."))}
+      {data && (
+        <p className="m-0 text-[12.5px] text-text-3">
+          {tr("코딩 잡: 실행 중") + " "}
+          {data.jobs_running} {tr("· 오늘") + "  "}
+          {data.jobs_today}
+        </p>
+      )}
       <div>
         <button
           type="button"

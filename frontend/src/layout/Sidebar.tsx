@@ -435,7 +435,7 @@ function ChannelSessions({
 }) {
   const threads = useChannelThreads(channelId);
   const [params] = useSearchParams();
-  // 내 공간's inbox tab is not its chat: "+ 새 세션" is current only on the chat view.
+  // 내 공간's inbox tab is not its chat: "+ 새 대화" is current only on the chat view.
   const onChat = useMatch(base) !== null;
   const [all, setAll] = useState(false);
   const current = params.get("session");
@@ -454,7 +454,9 @@ function ChannelSessions({
         className={item}
       >
         <PlusIcon size={12} />
-        <span className="grow truncate">{tr("새 세션", "New session")}</span>
+        <span className="grow truncate">
+          {tr("새 대화", "New conversation")}
+        </span>
       </Link>
       {shown.map((t) => (
         <Link
@@ -615,6 +617,7 @@ function AgentSection() {
             type="button"
             title={a.available ? undefined : (a.problem ?? undefined)}
             aria-current={active ? "page" : undefined}
+            data-navigates
             onClick={() =>
               openDM.mutate(a.name, {
                 onSuccess: (dm) => navigate(`/c/${dm.id}`),
@@ -635,7 +638,9 @@ function AgentSection() {
               </span>
             ) : (
               settings.data?.default_agent === a.name && (
-                <span className="text-[11.5px] text-meta">{tr("기본")}</span>
+                <span className="text-[11.5px] text-meta">
+                  {tr("/ask 기본값", "/ask default")}
+                </span>
               )
             )}
           </button>

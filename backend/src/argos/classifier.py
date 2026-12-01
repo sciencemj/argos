@@ -13,7 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -118,6 +118,33 @@ class ClassifyContext:
 
 class ClassifierError(Exception):
     pass
+
+
+ERROR_DETAIL_CHARS = 300
+
+
+def http_error(response: httpx2.Response) -> "ClassifierError":
+    """A failed request with what the server said: Ollama's JSON `error` (e.g. a model
+    format this endpoint does not support), an OpenAI-style `error.message`, or the
+    start of the body."""
+    error: Any = None
+    try:
+        data: Any = response.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        body = cast(dict[str, Any], data)
+        error = body.get("error") or body.get("detail")
+    if isinstance(error, dict):
+        error = cast(dict[str, Any], error).get("message")
+    detail = error if isinstance(error, str) and error else response.text
+    detail = " ".join(detail.split())[:ERROR_DETAIL_CHARS]
+    status = f"HTTP {response.status_code}"
+    return ClassifierError(
+        f"classifier request failed: {status}: {detail}"
+        if detail
+        else f"classifier request failed: {status}"
+    )
 
 
 class Classifier(Protocol):
@@ -642,9 +669,12 @@ class DecisionClassifier:
         try:
             try:
                 response = await self._http.post(f"{self._root}/v1/systemone", json=body)
-                response.raise_for_status()
+                if response.is_error:
+                    raise http_error(response)
                 answers: dict[str, Any] = response.json()["answers"]
                 suggestion = read_decision(answers, text, context)
+            except ClassifierError:
+                raise
             except (KeyError, TypeError, ValueError, ValidationError) as exc:
                 raise ClassifierError(f"unusable decision output: {exc}") from exc
             except Exception as exc:
@@ -689,7 +719,8 @@ class OllamaClassifier:
                 )
                 if response.status_code == 404:
                     raise ClassifierError(f"model not installed in Ollama: {self._model}")
-                response.raise_for_status()
+                if response.is_error:
+                    raise http_error(response)
                 capabilities: list[str] = response.json().get("capabilities") or []
             except ClassifierError:
                 raise
@@ -807,6 +838,49 @@ def build_classifier(settings: Settings, mlx: "MlxRuntime | None" = None) -> Cla
     )
 
 
+def classifier_target(settings: Settings) -> tuple[str, str, str, str]:
+    """What an answer about the classifier's model is about: engine, connection,
+    address and model. A recorded decision-model answer holds only while all four stay
+    the same (the same name on another server may be another model)."""
+    provider = settings.classifier_provider
+    if provider == "mlx":
+        return (provider, "", "", settings.classifier_model)
+    connection = providers.classifier_provider(settings).id if provider == "ollama" else ""
+    return (provider, connection, classifier_endpoint(settings)[0], settings.classifier_model)
+
+
+PROBE_TIMEOUT = 5.0
+
+
+async def probe_decision(settings: Settings) -> bool | None:
+    """Whether the classifier's model is a decision model, for a classifier saved
+    before Argos recorded it (or set in .env). Hermes only chats; an MLX model's
+    catalog entry says; Ollama is asked (/api/show capabilities, as OllamaClassifier
+    does). None when it cannot tell: no model, Ollama not running, not installed."""
+    model = settings.classifier_model
+    if not model:
+        return None
+    if settings.classifier_provider == "hermes":
+        return False
+    if settings.classifier_provider == "mlx":
+        from argos import local_mlx
+
+        entry = local_mlx.MLX_MODELS.get(model)
+        return entry.decision if entry is not None else None
+    base_url, _ = classifier_endpoint(settings)
+    root = base_url.removesuffix("/").removesuffix("/v1")
+    try:
+        async with httpx2.AsyncClient(timeout=PROBE_TIMEOUT) as http:
+            response = await http.post(f"{root}/api/show", json={"model": model})
+        if response.is_error:
+            return None
+        capabilities: list[str] = response.json().get("capabilities") or []
+    except Exception as exc:
+        log.info("cannot ask Ollama what %s is: %s", model, type(exc).__name__)
+        return None
+    return "decision" in capabilities
+
+
 # --- runtime settings ------------------------------------------------------------
 
 # Keys in the app_setting table that override the matching Settings fields.
@@ -840,7 +914,44 @@ def apply_overrides(settings: Settings, overrides: dict[str, Any]) -> Settings:
         update["job_roots"] = [Path(p) for p in update["job_roots"]]
     if update.get("vault_path"):
         update["vault_path"] = Path(update["vault_path"])
-    return settings.model_copy(update=update) if update else settings
+    return bind_decision(settings.model_copy(update=update) if update else settings, overrides)
+
+
+def decision_record(decision: bool, target: tuple[str, str, str, str]) -> dict[str, Any]:
+    """How the app stores whether the classifier's model is a decision model: with
+    what it was learned about, so a later connection edit cannot reuse it."""
+    return {"decision": decision, "target": list(target)}
+
+
+def bind_decision(settings: Settings, overrides: dict[str, Any]) -> Settings:
+    """classifier_decision only while it is about the classifier's current target.
+    Saved in the app: the stored record; a model from .env: what this run learned (the
+    base settings). A record without a target (saved by an earlier build), or one about
+    another server or model (an edit landed between asking and saving, or the app
+    stopped in between): not known, so the app asks again (api.settle_classifier_kind)."""
+    if "classifier_decision" in overrides:
+        record = overrides["classifier_decision"]
+    elif "classifier_model" in overrides:
+        record = None  # saved in the app before Argos recorded it
+    else:
+        record = {
+            "decision": settings.classifier_decision,
+            "target": settings.classifier_decision_target,
+        }
+    decision: bool | None = None
+    tag: tuple[str, str, str, str] | None = None
+    if isinstance(record, dict):
+        found = cast(dict[str, Any], record)
+        stored, where = found.get("decision"), found.get("target")
+        if isinstance(stored, bool) and isinstance(where, (list, tuple)):
+            candidate = tuple(str(x) for x in cast(list[Any], where))
+            if candidate == classifier_target(settings):
+                decision, tag = stored, classifier_target(settings)
+    if (decision, tag) == (settings.classifier_decision, settings.classifier_decision_target):
+        return settings
+    return settings.model_copy(
+        update={"classifier_decision": decision, "classifier_decision_target": tag}
+    )
 
 
 # "*-cloud" models run on ollama.com (remote); decision models classify but cannot chat.

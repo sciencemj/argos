@@ -25,7 +25,13 @@ from argos import (
     usage,
     vault,
 )
-from argos.api import install_error_handlers, router, ws_router
+from argos.api import (
+    install_error_handlers,
+    router,
+    settle_classifier_kind,
+    settle_classifier_kind_later,
+    ws_router,
+)
 from argos.classifier import apply_overrides, build_classifier
 from argos.config import Settings, settings
 from argos.db import make_engine, make_sessionmaker
@@ -69,6 +75,12 @@ def create_app(
         app.state.summarizer = build_summarizer(app.state.settings, app.state.mlx)
         app.state.runner = Runner(app.state.sessionmaker, app.state.settings)
         app.state.runner.classifier = lambda: app.state.classifier
+        # A classifier from .env or saved before Argos recorded whether its model is a
+        # decision model: find out (summaries stay off until then).
+        app.state.settings_lock = asyncio.Lock()  # api.settings_lock
+        app.state.classifier_kind = None
+        if not await settle_classifier_kind(app.state):
+            app.state.classifier_kind = asyncio.create_task(settle_classifier_kind_later(app.state))
         # Native harness tools (v0.2): Argos tools, workspace files/shell, then plugins.
         argos_tools.register_argos_tools(core_tools)
         register_file_tools(core_tools)
@@ -155,6 +167,9 @@ def create_app(
         async with mcp.session_manager.run():
             yield
         stop_listening()
+        if app.state.classifier_kind is not None:
+            app.state.classifier_kind.cancel()
+            await asyncio.gather(app.state.classifier_kind, return_exceptions=True)
         app.state.knowledge_index.cancel()
         await asyncio.gather(app.state.knowledge_index, return_exceptions=True)
         if starting := getattr(app.state, "remote_start", None):

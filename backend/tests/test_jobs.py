@@ -171,6 +171,7 @@ def test_config_lists_job_roots(app: TestClient, tmp_path: Path) -> None:
     config = app.get("/api/v1/config").json()
     assert config["job_roots"] == [str((tmp_path / "jobs").resolve())]
     assert config["job_concurrency"] == 1
+    assert config["permission_mode"] == "auto_edit"  # what channels without one follow
 
 
 def test_user_manages_job_folders(app: TestClient, tmp_path: Path) -> None:

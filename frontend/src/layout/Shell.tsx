@@ -3,6 +3,7 @@ import {
   Link,
   Navigate,
   Outlet,
+  useLocation,
   useParams,
   useSearchParams,
 } from "react-router";
@@ -15,6 +16,7 @@ import { useRealtime } from "../realtime";
 import { Toaster } from "../toast";
 import { btn, useEnterOnChange, useIsMobile } from "../ui";
 import { WhatsNew } from "../whatsNew";
+import { isBrowsing } from "./drawer";
 import { QuickSwitcher } from "./QuickSwitcher";
 import { Rail } from "./Rail";
 import { Sidebar } from "./Sidebar";
@@ -128,6 +130,20 @@ export function Shell() {
   );
 }
 
+/** The phone drawer's open state. Any navigation closes it, including one a button
+ * starts after a request (an agent's DM opens once its channel exists), except an
+ * area picked on the rail (BROWSING). */
+export function useDrawer(): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(false);
+  const location = useLocation();
+  const [seenKey, setSeenKey] = useState(location.key);
+  if (seenKey !== location.key) {
+    setSeenKey(location.key);
+    if (!isBrowsing(location.state)) setOpen(false);
+  }
+  return [open, setOpen];
+}
+
 /** Phone layout: a top bar, the page full width, and the rail + sidebar in a drawer.
  * Task and thread panels cover the page instead of sitting beside it. */
 function MobileShell({
@@ -147,7 +163,7 @@ function MobileShell({
   setSwitcherOpen: (open: boolean) => void;
   children: ReactNode;
 }) {
-  const [drawer, setDrawer] = useState(false);
+  const [drawer, setDrawer] = useDrawer();
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-page pb-[env(safe-area-inset-bottom)]">
@@ -202,13 +218,15 @@ function MobileShell({
           className={`absolute inset-0 cursor-default bg-black/30 transition-opacity duration-200 ${drawer ? "opacity-100" : "opacity-0"}`}
           onClick={() => setDrawer(false)}
         />
-        {/* Following a link (a channel, settings) closes the drawer; picking an area
-            in the rail keeps it open to show that area's channels. */}
+        {/* Following a link or another destination (a channel, an agent's DM,
+            settings) closes the drawer; picking an area in the rail keeps it open to
+            show that area's channels. */}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates link clicks */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: links handle their own keys */}
         <div
           onClick={(e) => {
-            if ((e.target as HTMLElement).closest("a")) setDrawer(false);
+            if ((e.target as HTMLElement).closest("a, [data-navigates]"))
+              setDrawer(false);
           }}
           className={`absolute inset-y-0 left-0 grid w-[324px] max-w-[88vw] grid-cols-[68px_minmax(0,1fr)] bg-sidebar pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-lift transition-transform duration-200 ease-out ${drawer ? "translate-x-0" : "-translate-x-full"}`}
         >

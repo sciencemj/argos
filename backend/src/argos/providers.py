@@ -361,6 +361,26 @@ def classifier_provider(settings: "Settings") -> ProviderConfig:
     return resolve(settings, settings.classifier_provider_id)
 
 
+def classifier_writer(settings: "Settings", *, if_unknown: str = "") -> str:
+    """The model that writes for the classifier (LMS summaries, course matching), ""
+    for none. Off: none, whatever title model is left. A chat model: itself (a title
+    model left from an earlier decision model is stale). A decision model (Tev1): its
+    title model, or none; a decision model is never asked to write. Hermes only chats.
+    Not known yet whether the model is a decision model (classifier_decision None: .env
+    or saved before Argos recorded it, until api.settle_classifier_kind asks Ollama):
+    `if_unknown`, by default none."""
+    model = settings.classifier_model
+    if not model:
+        return ""
+    if settings.classifier_provider == "hermes":
+        return model
+    if settings.classifier_decision is None:
+        return if_unknown
+    if settings.classifier_decision:
+        return settings.classifier_title_model
+    return model
+
+
 def _default(settings: "Settings") -> ProviderConfig:
     for p in settings.model_providers:
         if p.is_default:

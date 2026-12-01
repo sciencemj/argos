@@ -178,3 +178,24 @@ def test_newer_database_message_goes_to_the_app(capsys: pytest.CaptureFixture[st
         raise desktop.NewerDatabase("이 데이터는 더 새 버전의 Argos에서 만들어졌어요.")
     err = capsys.readouterr().err
     assert "ARGOS_STARTUP_ERROR: 이 데이터는 더 새 버전의 Argos에서 만들어졌어요." in err
+
+
+def test_main_runs_multiprocessing_helpers_before_starting_a_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frozen, a multiprocessing helper (tqdm's lock starts a resource tracker) is this
+    same program: freeze_support must divert it before anything else starts."""
+    calls: list[str] = []
+
+    class Stop(Exception):
+        pass
+
+    def prepare() -> Path:
+        calls.append("prepare")
+        raise Stop
+
+    monkeypatch.setattr(desktop.multiprocessing, "freeze_support", lambda: calls.append("freeze"))
+    monkeypatch.setattr(desktop, "prepare_environment", prepare)
+    with pytest.raises(Stop):
+        desktop.main()
+    assert calls == ["freeze", "prepare"]

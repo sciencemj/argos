@@ -130,6 +130,8 @@ def test_chat_settings_pick_connection_model_and_effort(
         "llama3",
         "high",
     )
+    # The adapter for this kind sends the effort, so the picker offers it.
+    assert (picked["provider_kind"], picked["effort_supported"]) == ("ollama", True)
     assert client.put("/api/v1/settings/chat", json={"effort": "max"}).status_code == 422
     assert client.put("/api/v1/settings/chat", json={"provider_id": "nope"}).status_code == 404
     back = client.put("/api/v1/settings/chat", json={"provider_id": None}).json()

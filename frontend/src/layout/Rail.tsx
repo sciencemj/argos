@@ -22,8 +22,9 @@ import {
 } from "../api";
 import { AreaIconPicker } from "../areaIcons";
 import { tr, tt } from "../i18n";
-import { AreaIcon, DogIcon, HomeIcon, PlusIcon, SettingsIcon } from "../icons";
+import { AreaIcon, HomeIcon, PlusIcon, SettingsIcon } from "../icons";
 import { btn, ContextMenu, Dialog, ErrorText, field, label } from "../ui";
+import { BROWSING } from "./drawer";
 
 // The active look (card, border, shadow) is one pill that slides between buttons.
 const railButton =
@@ -89,7 +90,8 @@ export function Rail({
     onPickArea(id);
     const first = data?.channels.find((c) => c.area_id === id);
     // An empty area has its own page: "/" would bounce to the last channel (v0.2).
-    navigate(first ? `/c/${first.id}` : `/area/${id}`);
+    // On a phone the drawer stays open to browse the area's channels.
+    navigate(first ? `/c/${first.id}` : `/area/${id}`, { state: BROWSING });
   };
 
   return (
@@ -107,29 +109,20 @@ export function Rail({
           style={{ top: pill.top }}
         />
       )}
+      {/* The one Home: Today (the sidebar keeps the counted "today" row). "/" would
+          go to the last open channel instead (HomeRedirect). */}
       <Link
         to="/today"
         aria-label={tr("홈 · 오늘")}
         title={tr("홈 · 오늘")}
-        onClick={() => onPickArea(null)}
-        className="flex size-[42px] shrink-0 items-center justify-center rounded-xl bg-step-5 text-on-dark transition-[scale] duration-200 ease-out active:scale-90"
-      >
-        <DogIcon />
-      </Link>
-      <div className="my-1 h-px w-6 bg-line" />
-      <button
-        type="button"
-        aria-label={tr("홈 · 오늘")}
         data-active={activeKey === "home" || undefined}
         aria-current={activeKey === "home" ? "page" : undefined}
         className={`${railButton} ${activeKey === "home" ? active : idle}`}
-        onClick={() => {
-          onPickArea(null);
-          navigate("/today");
-        }}
+        onClick={() => onPickArea(null)}
       >
         <HomeIcon size={19} />
-      </button>
+      </Link>
+      <div className="my-0.5 h-px w-6 bg-line" />
       {data?.areas.map((area) => (
         <button
           key={area.id}

@@ -7,7 +7,6 @@ import {
   useAgentSettings,
   useAgents,
   useAgentTools,
-  useChannels,
   useClassifierSettings,
   useDeleteAgent,
   useImportAgent,
@@ -163,17 +162,17 @@ export function AgentsSection() {
   const defaultControl = (a: Agent) =>
     a.name === active ? (
       <span className="shrink-0 rounded-full bg-inset px-2.5 py-0.5 text-[11.5px] font-medium whitespace-nowrap text-text-2">
-        {tr("기본")}
+        {tr("/ask 기본값", "/ask default")}
       </span>
     ) : (
       <button
         type="button"
         className={`${btn.ghost} shrink-0 whitespace-nowrap`}
         disabled={saveDefault.isPending || !a.available}
-        aria-label={tt`@${a.name}을(를) 기본 에이전트로`}
+        aria-label={tt`@${a.name}을(를) /ask 기본값으로`}
         onClick={() => saveDefault.mutate(a.name)}
       >
-        {tr("기본으로", "Make default")}
+        {tr("/ask 기본값으로", "Make /ask default")}
       </button>
     );
 
@@ -210,8 +209,8 @@ export function AgentsSection() {
       </div>
       <p className="m-0 text-[13px] leading-relaxed text-text-3">
         {tr(
-          "기본 에이전트가 /ask를 받아요(채널마다 따로 정할 수도 있어요). 다른 에이전트는 메시지에 @이름으로 불러요. 내장 에이전트의 모델은 코딩 잡에도 같이 써요.",
-          "The default agent answers /ask (channels can pick their own). Call any other agent with @name. A built-in agent's model is also used for its coding jobs.",
+          "/ask 기본값 에이전트가 /ask를 받아요. 채널마다 다른 에이전트는 그 채널의 설정에서 정해요. 다른 에이전트는 메시지에 @이름으로 불러요. 내장 에이전트의 모델은 코딩 잡에도 같이 써요.",
+          "The /ask default agent answers /ask; a channel picks its own in that channel's settings. Call any other agent with @name. A built-in agent's model is also used for its coding jobs.",
         )}
       </p>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -347,7 +346,6 @@ function AgentDialog({
 }) {
   const save = useSaveAgent();
   const tools = useAgentTools();
-  const channels = useChannels();
   const providers = useProviders();
   const providerList = providers.data ?? [];
   const defaultProvider = providerList.find((p) => p.is_default);
@@ -371,12 +369,6 @@ function AgentDialog({
   const openai = local && chosenProvider?.kind === "openai";
   const [prompt, setPrompt] = useState(agent?.system_prompt ?? "");
   const [allowed, setAllowed] = useState<string[]>(agent?.tools ?? []);
-  const [channelIds, setChannelIds] = useState<string[]>(
-    agent?.channel_ids ?? [],
-  );
-  const choosable = (channels.data?.channels ?? []).filter(
-    (c) => c.kind !== "system" && c.kind !== "dm",
-  );
 
   const toggle = (list: string[], value: string) =>
     list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
@@ -394,7 +386,7 @@ function AgentDialog({
         model: model.trim() || null,
         system_prompt: prompt.trim() || null,
         tools: allowed,
-        channel_ids: channelIds,
+        // /ask channels are set in each channel's settings, not here.
         provider_id:
           local && chosenProvider && !chosenProvider.is_default
             ? chosenProvider.id
@@ -568,27 +560,6 @@ function AgentDialog({
               </div>
             </div>
           ))}
-        </fieldset>
-        <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-          <legend className={`${label} mb-1`}>
-            {tr("/ask를 맡을 채널 (선택)")}
-          </legend>
-          <div className="flex flex-wrap gap-1.5">
-            {choosable.map((c) => (
-              <label
-                key={c.id}
-                className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] ${channelIds.includes(c.id) ? "border-line bg-inset text-ink" : "border-line-soft text-text-3"}`}
-              >
-                <input
-                  type="checkbox"
-                  className="accent-[var(--ink)]"
-                  checked={channelIds.includes(c.id)}
-                  onChange={() => setChannelIds(toggle(channelIds, c.id))}
-                />
-                # {c.name}
-              </label>
-            ))}
-          </div>
         </fieldset>
         <ErrorText error={save.error} />
         <div className="flex justify-end gap-2">

@@ -15,9 +15,9 @@ vi.mock("../api", () => ({
 beforeEach(() => localStorage.setItem("argos-language", "ko"));
 afterEach(cleanup);
 
-// "/" sends the app to the channel last open (HomeRedirect); the logo is labelled
+// "/" sends the app to the channel last open (HomeRedirect); Home is labelled
 // 홈 · 오늘, so it must go to the Today page instead.
-test("the logo opens the Today page, not the last channel", () => {
+test("the one Home icon opens the Today page, not the last channel", () => {
   render(
     <MemoryRouter initialEntries={["/c/some-channel"]}>
       <Rail areaId={null} onPickArea={() => {}} />
@@ -28,10 +28,9 @@ test("the logo opens the Today page, not the last channel", () => {
       </Routes>
     </MemoryRouter>,
   );
-  const logo = screen
-    .getAllByRole("link", { name: "홈 · 오늘" })
-    .find((a) => a.querySelector("svg"));
-  expect(logo).toBeDefined();
-  fireEvent.click(logo as HTMLElement);
+  const homes = screen.getAllByRole("link", { name: "홈 · 오늘" });
+  expect(homes).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "홈 · 오늘" })).toBeNull();
+  fireEvent.click(homes[0]);
   expect(screen.getByText("today page")).toBeTruthy();
 });

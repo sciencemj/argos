@@ -14,6 +14,7 @@ from argos import services
 from argos.classifier import classifier_endpoint
 from argos.config import Settings
 from argos.models import LmsNotice
+from argos.providers import classifier_writer
 
 if TYPE_CHECKING:
     from argos.local_mlx import MlxRuntime
@@ -87,10 +88,10 @@ class OpenAISummarizer:
 
 
 def classifier_chat(settings: Settings) -> tuple[AsyncOpenAI, str, str | None] | None:
-    """Client, model and reasoning effort of the classifier's chat model: the title
-    writer when the classifier is a decision-only model. None when none is set up, or
-    when the classifier is an in-app MLX model (no OpenAI endpoint: build_text_model)."""
-    model = settings.classifier_title_model or settings.classifier_model
+    """Client, model and reasoning effort of the classifier's writer (classifier_writer).
+    None when there is none, or when the classifier is an in-app MLX model (no OpenAI
+    endpoint: build_text_model)."""
+    model = classifier_writer(settings)
     if not model or settings.classifier_provider == "mlx":
         return None
     base_url, api_key = classifier_endpoint(settings)

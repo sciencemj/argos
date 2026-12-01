@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Link } from "react-router";
 import {
   type Channel,
   useChannelFiles,
@@ -75,6 +76,7 @@ export function WorkspacePanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [confirm]);
   const lms = (docs.data ?? []).filter((d) => d.source === "lms");
+  const lmsIndexed = lms.filter((d) => d.chars > 0).length;
   const uploads = files.data ?? [];
   const searchable =
     uploads.filter((f) => f.indexed).length +
@@ -254,38 +256,26 @@ export function WorkspacePanel({
           ))}
         </section>
 
+        {/* The files themselves are browsed in the 자료 tab; here only how many the
+            agents can search, and the way there. */}
         <section className="flex flex-col gap-1">
           <h3 className="m-0 px-1 text-[11.5px] font-medium text-meta">
             {tt`LMS 자료 ${lms.length}`}
           </h3>
-          {docs.isSuccess && lms.length === 0 && (
-            <p className="m-0 px-1 text-[12.5px] text-text-3">
-              {tr(
-                "LMS에서 받은 강의 자료가 여기 색인돼요.",
-                "Course materials from the LMS are indexed here.",
-              )}
-            </p>
-          )}
-          {lms.map((d) => (
-            <div
-              key={d.id}
-              className="flex items-center gap-2 rounded-xl px-2 py-1.5"
-            >
-              <FileIcon size={14} />
-              <div className="flex min-w-0 grow flex-col">
-                <span
-                  className="truncate text-[12.5px] text-ink"
-                  title={d.title}
-                >
-                  {d.title}
-                </span>
-                <span className="text-[11px] text-meta">
-                  {fileSize(d.size)}
-                </span>
-              </div>
-              <IndexBadge indexed={d.chars > 0} />
-            </div>
-          ))}
+          <p className="m-0 px-1 text-[12.5px] text-text-3">
+            {lms.length === 0
+              ? tr(
+                  "LMS에서 받은 강의 자료가 여기 색인돼요.",
+                  "Course materials from the LMS are indexed here.",
+                )
+              : tt`에이전트가 검색할 수 있게 색인됨 ${lmsIndexed}/${lms.length}`}
+          </p>
+          <Link
+            to={`/c/${channel.id}/materials`}
+            className="self-start rounded-full px-1 text-[12.5px] text-ink underline-offset-2 hover:underline"
+          >
+            {tr("자료 탭에서 보기 →", "Open in the Materials tab →")}
+          </Link>
         </section>
 
         <LinkedFolders channel={channel} />

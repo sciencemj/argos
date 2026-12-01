@@ -1414,7 +1414,9 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
     if mlx_classifier:  # the catalog key, which only the MLX connection knows
         borrowed = settings.classifier_model if classifier_conn is not None else ""
     else:
-        borrowed = settings.classifier_title_model or settings.classifier_model
+        # What summaries use too; not known yet whether it is a decision model: the
+        # model itself (a chat with a decision model fails visibly, unlike a summary).
+        borrowed = providers.classifier_writer(settings, if_unknown=settings.classifier_model)
     model = agent.model or (borrowed if shares else None)
     if model and provider.kind == "mlx":
         return provider, _mlx_chat_model(settings, model)
@@ -1431,6 +1433,15 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
             "기본 채팅 모델이 정해지지 않았어요 (설정 → 기본 채팅 모델에서 골라 주세요)"
         )
     raise AgentUnavailable("로컬 모델이 정해지지 않았어요 (설정 → 인박스 분류)")
+
+
+# Connection kinds whose native harness adapter sends default chat's reasoning effort
+# (OpenAIChatLLM); MLX, Anthropic and Google adapters ignore it.
+EFFORT_KINDS = ("ollama", "openai")
+
+
+def uses_effort(kind: str) -> bool:
+    return kind in EFFORT_KINDS
 
 
 def classifier_connection(settings: Settings) -> providers.ProviderConfig | None:

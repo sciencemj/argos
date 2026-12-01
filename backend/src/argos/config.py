@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     # "parallel": both models fit in memory, the title is written alongside the decision.
     # "sequential": they do not; the suggestion comes first, the title after it.
     classifier_title_mode: Literal["parallel", "sequential"] = "parallel"
+    # Whether classifier_model is a decision model, recorded when the app saves it (it
+    # cannot write, so it never summarizes; providers.classifier_writer). None: not
+    # known yet (.env, or saved before this was recorded) until the app asks Ollama
+    # at start (api.settle_classifier_kind); nothing is summarized until then.
+    classifier_decision: bool | None = None
+    # What classifier_decision was learned about (classifier.classifier_target: engine,
+    # connection, address, model). Set by the app, not .env: a decision whose target is
+    # not the classifier's current one counts as not known (classifier.apply_overrides).
+    classifier_decision_target: tuple[str, str, str, str] | None = None
     # hermes: read on every start. ollama: only the first start reads it, to create the
     # default model provider (PLAN Phase 20); after that the app's provider settings rule.
     classifier_base_url: str | None = None  # default per provider, see classifier.py

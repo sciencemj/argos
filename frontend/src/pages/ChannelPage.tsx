@@ -12,6 +12,7 @@ import {
 import { AgentAvatar } from "../agents";
 import {
   type Channel,
+  useAgentSettings,
   useAgents,
   useChannels,
   useDmSessions,
@@ -24,7 +25,7 @@ import {
 import { ChannelDeleteDialog } from "../ChannelDeleteDialog";
 import { fmt } from "../dates";
 import { FEED_COLUMN, Feed } from "../feed";
-import { tr } from "../i18n";
+import { tr, tt } from "../i18n";
 import { FolderIcon, PlusIcon, SettingsIcon } from "../icons";
 import { LAST_CHANNEL } from "../lastChannel";
 import { btn, Dialog, ErrorText, field, label, SelectMenu } from "../ui";
@@ -444,10 +445,13 @@ function ChannelSettings({
   const [areaId, setAreaId] = useState(channel.area_id ?? "");
   const [vaultPath, setVaultPath] = useState(channel.vault_path ?? "");
   const [agentId, setAgentId] = useState(channel.default_agent_id ?? "");
+  // The app's /ask default (Settings → 에이전트), which a channel without its own uses.
+  const defaultName = useAgentSettings().data?.default_agent;
   const [workspace, setWorkspace] = useState(channel.workspace_path ?? "");
   const [folderOpen, setFolderOpen] = useState(false);
   const [folderQuery, setFolderQuery] = useState("");
   const agents = useAgents();
+  const appAgent = (agents.data ?? []).find((a) => a.name === defaultName);
   const areas = useChannels().data?.areas ?? [];
   const vault = useVaultSettings();
   const folders = useVaultFolders(open && Boolean(vault.data?.path));
@@ -508,13 +512,18 @@ function ChannelSettings({
           </label>
         )}
         <label className="flex flex-col gap-1">
-          <span className={label}>{tr("기본 에이전트 (/ask를 받음)")}</span>
+          <span className={label}>{tr("/ask 에이전트", "/ask agent")}</span>
           <SelectMenu
             className={field}
             value={agentId}
             onChange={(value) => setAgentId(value)}
             options={[
-              { value: "", label: tr("앱 기본값 따르기") },
+              {
+                value: "",
+                label: appAgent
+                  ? tt`/ask 기본값 따름 · ${appAgent.display_name}`
+                  : tr("/ask 기본값 따름", "Follow the /ask default"),
+              },
               ...(agents.data ?? []).map((a) => ({
                 value: a.id,
                 label: a.display_name,

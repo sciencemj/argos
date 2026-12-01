@@ -2886,6 +2886,13 @@ export interface components {
             resolved_model: string | null;
             /** Problem */
             problem: string | null;
+            /** Provider Kind */
+            provider_kind?: string | null;
+            /**
+             * Effort Supported
+             * @default false
+             */
+            effort_supported: boolean;
         };
         /** ClassifierSettingsIn */
         ClassifierSettingsIn: {
@@ -2947,6 +2954,12 @@ export interface components {
             job_roots: string[];
             /** Job Concurrency */
             job_concurrency: number;
+            /**
+             * Permission Mode
+             * @default auto_edit
+             * @enum {string}
+             */
+            permission_mode: "auto_edit" | "ask";
         };
         /** ConflictChoice */
         ConflictChoice: {

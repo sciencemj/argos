@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ICloudSection } from "./SettingsPage";
+import { CalendarSection, ICloudSection } from "./SettingsPage";
 
 const { mocks, idle } = vi.hoisted(() => ({
   mocks: {
@@ -42,6 +42,8 @@ vi.mock("../api", async (importOriginal) => ({
   useChannels: () => ({ data: { channels: [] } }),
   useCalendarConflicts: () => ({ data: [] }),
   useResolveConflict: idle,
+  useCalendarFeed: () => ({ data: { url: "https://x/feed.ics", path: "" } }),
+  useRotateCalendarFeed: idle,
 }));
 
 afterEach(cleanup);
@@ -83,4 +85,14 @@ test("an unmapped calendar is auto-sorted, not sent to one place", () => {
   expect(hint).toHaveTextContent("자동 분류로 되돌리면");
   expect(hint).toHaveTextContent("모두 내 공간으로 옮겨요");
   expect(screen.getByText("자동 분류 (기본)")).toBeInTheDocument();
+});
+
+test("iCloud sync and the read-only subscription share one 캘린더 card", () => {
+  render(<CalendarSection />);
+  const card = screen.getByRole("region", { name: "캘린더" });
+  expect(card.textContent).toContain("iCloud 동기화");
+  const alternative = screen.getByText("대안: 읽기 전용 구독 주소");
+  expect(alternative.closest("details")?.open).toBe(false); // disclosed on demand
+  expect(card.contains(alternative)).toBe(true);
+  expect(screen.getAllByRole("region")).toHaveLength(1);
 });

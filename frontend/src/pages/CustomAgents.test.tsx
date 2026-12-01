@@ -236,6 +236,33 @@ test("unchanged handle is not sent when editing", () => {
   );
 });
 
+test("the bot form leaves /ask channels to channel settings", () => {
+  mocks.agents = [
+    {
+      id: "a1",
+      name: "gemma",
+      display_name: "Gemma",
+      avatar: null,
+      backend: "claude_code",
+      model: null,
+      is_builtin: false,
+      system_prompt: null,
+      tools: [],
+      channel_ids: ["c1", "c2"],
+      available: true,
+      problem: null,
+      provider_id: null,
+      send_images: false,
+    },
+  ];
+  render(<AgentsSection />);
+  fireEvent.click(screen.getByRole("button", { name: "수정" }));
+  expect(screen.queryByText(/\/ask를 맡을 채널/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  const [body] = mocks.save.mutate.mock.calls[0];
+  expect(body).not.toHaveProperty("channel_ids"); // the channels' own picks stay
+});
+
 const BUILTIN = {
   id: "b1",
   name: "claude",
@@ -276,10 +303,10 @@ test("one list: built-in with model, usage and default; custom with actions", ()
     name: "claude",
     model: "gemma4:e4b",
   });
-  expect(screen.getByText("기본")).toBeTruthy();
-  // Custom: make it the default right from its row
+  expect(screen.getByText("/ask 기본값")).toBeTruthy();
+  // Custom: make it the /ask default right from its row
   fireEvent.click(
-    screen.getByRole("button", { name: "@gemma을(를) 기본 에이전트로" }),
+    screen.getByRole("button", { name: "@gemma을(를) /ask 기본값으로" }),
   );
   expect(mocks.saveDefault).toHaveBeenCalledWith("gemma");
   expect(screen.getByText(/GPU · gemma4:e4b/)).toBeTruthy();
