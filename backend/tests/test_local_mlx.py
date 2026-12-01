@@ -168,7 +168,7 @@ async def test_idle_model_is_unloaded(settings: Settings, mac: None) -> None:
     await runtime.generate(KEY, MESSAGES, max_tokens=5)
     assert runtime.loaded == KEY
     for _ in range(100):
-        if not loaded(runtime):
+        if not loaded(runtime) and backend.unloads:
             break
         await asyncio.sleep(0.01)
     assert not loaded(runtime) and backend.unloads == [("handle", KEY)]
