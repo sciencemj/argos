@@ -43,7 +43,7 @@ from icalendar.error import IncompleteComponent, InvalidCalendar
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import ics, providers, services
+from argos import ics, local_mlx, providers, services
 from argos.classifier import Classifier, ClassifyContext
 from argos.config import Settings
 from argos.models import (
@@ -1310,7 +1310,10 @@ async def notes_stay_local(settings: Settings) -> bool:
     go only to an Ollama classifier whose models run on this Mac. Hermes forwards to its
     own model; a provider on the network or in the cloud (or marked so) is not this Mac;
     and a local Ollama still sends a cloud model (`*:cloud`, `*-cloud`, or a copy under
-    another name: Ollama's `remote_host`) to ollama.com. Any doubt: no notes."""
+    another name: Ollama's `remote_host`) to ollama.com. Any doubt: no notes. An in-app
+    MLX model (local_mlx.py) runs inside Argos itself, so it always stays on this Mac."""
+    if settings.classifier_provider == "mlx":
+        return settings.classifier_model in local_mlx.MLX_MODELS
     if settings.classifier_provider != "ollama":
         return False
     try:

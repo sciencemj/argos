@@ -33,6 +33,7 @@ import { btn, card, ErrorText, field, label, SelectMenu } from "../ui";
 import { ChatModelSection } from "./ChatModelSettings";
 import { AgentsSection } from "./CustomAgents";
 import { LmsSection } from "./LmsSettings";
+import { MlxModels } from "./MlxModels";
 import {
   AppUpdateSection,
   NotifySection,
@@ -381,8 +382,16 @@ export function ClassifierSection() {
   const save = useSaveClassifier();
   const [choice, setChoice] = useState<string | null>(null);
   const [titleChoice, setTitleChoice] = useState<string | null>(null);
+  // Where the model runs: an Ollama server, or inside Argos with MLX (local_mlx.py).
+  const activeEngine: Engine =
+    current.data?.provider === "mlx" ? "mlx" : "ollama";
+  const [engineChoice, setEngineChoice] = useState<Engine | null>(null);
+  const engine = engineChoice ?? activeEngine;
 
-  const active = current.data?.enabled ? (current.data.model ?? OFF) : OFF;
+  const active =
+    current.data?.enabled && current.data.provider !== "mlx"
+      ? (current.data.model ?? OFF)
+      : OFF;
   const selected = choice ?? active;
   const list = models.data?.models ?? [];
   const selectedModel = list.find((m) => m.name === selected);
@@ -395,6 +404,7 @@ export function ClassifierSection() {
   const activeMode: TitleMode = current.data?.title_mode ?? "parallel";
   const selectedMode = modeChoice ?? activeMode;
   const changed =
+    engine !== activeEngine ||
     selectedProvider !== activeProvider ||
     selected !== active ||
     selectedTitle !== activeTitle ||
@@ -473,12 +483,38 @@ export function ClassifierSection() {
         )}
       </p>
 
+      {current.data && current.data.provider !== "hermes" && (
+        <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
+          <legend className="sr-only">
+            {tr("모델을 돌리는 곳", "Where the model runs")}
+          </legend>
+          {ENGINES.map((e) => (
+            <label
+              key={e.value}
+              className={`flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] ${engine === e.value ? "border-line bg-inset text-ink" : "border-line-soft bg-card text-text-2"}`}
+            >
+              <input
+                type="radio"
+                name="classifier-engine"
+                value={e.value}
+                checked={engine === e.value}
+                onChange={() => setEngineChoice(e.value)}
+                className="accent-[var(--ink)]"
+              />
+              {e.label()}
+            </label>
+          ))}
+        </fieldset>
+      )}
+
       {current.data?.provider === "hermes" ? (
         <p className="m-0 text-[13px] text-text-3">
           {tr(
             "Hermes를 쓰는 동안에는 .env의 ARGOS_CLASSIFIER_MODEL로 모델을 정해요.",
           )}
         </p>
+      ) : engine === "mlx" ? (
+        <MlxModels />
       ) : (
         <div className="flex flex-col gap-2">
           {ollamaProviders.length > 1 && (
@@ -548,7 +584,7 @@ export function ClassifierSection() {
         </div>
       )}
 
-      {selectedModel?.decision && (
+      {engine === "ollama" && selectedModel?.decision && (
         <div className="flex flex-col gap-2 rounded-2xl border border-line-soft px-4 py-3.5">
           <label
             htmlFor="classifier-title-model"
@@ -620,10 +656,11 @@ export function ClassifierSection() {
         </div>
       )}
 
-      {(titleModel?.remote &&
+      {engine === "ollama" &&
+      ((titleModel?.remote &&
         selectedTitle !== activeTitle &&
         selectedModel?.decision) ||
-      (selectedModel?.remote && selected !== active) ? (
+        (selectedModel?.remote && selected !== active)) ? (
         <p
           role="alert"
           className="m-0 rounded-xl bg-danger-bg px-3.5 py-2.5 text-[12.5px] text-danger"
@@ -633,46 +670,64 @@ export function ClassifierSection() {
           )}
         </p>
       ) : null}
-      <ErrorText error={save.error} />
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          className={btn.cta}
-          disabled={
-            save.isPending || !changed || current.data?.provider === "hermes"
-          }
-          onClick={() =>
-            save.mutate(
-              {
-                model: selected || null,
-                title_model: selectedModel?.decision
-                  ? selectedTitle
-                  : undefined,
-                title_mode: selectedModel?.decision ? selectedMode : undefined,
-                provider_id: selectedProvider || undefined,
-              },
-              {
-                onSuccess: () => {
-                  setProviderChoice(null);
-                  setChoice(null);
-                  setTitleChoice(null);
-                  setModeChoice(null);
+      {engine === "ollama" && <ErrorText error={save.error} />}
+      {engine === "ollama" && (
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className={btn.cta}
+            disabled={
+              save.isPending || !changed || current.data?.provider === "hermes"
+            }
+            onClick={() =>
+              save.mutate(
+                {
+                  provider:
+                    current.data?.provider === "hermes" ? undefined : "ollama",
+                  model: selected || null,
+                  title_model: selectedModel?.decision
+                    ? selectedTitle
+                    : undefined,
+                  title_mode: selectedModel?.decision
+                    ? selectedMode
+                    : undefined,
+                  provider_id: selectedProvider || undefined,
                 },
-              },
-            )
-          }
-        >
-          {tr("저장")}
-        </button>
-        {save.isSuccess && !changed && (
-          <span className="text-[12.5px] text-text-3">
-            {tr("저장했어요. 다음 메시지부터 적용돼요.")}
-          </span>
-        )}
-      </div>
+                {
+                  onSuccess: () => {
+                    setEngineChoice(null);
+                    setProviderChoice(null);
+                    setChoice(null);
+                    setTitleChoice(null);
+                    setModeChoice(null);
+                  },
+                },
+              )
+            }
+          >
+            {tr("저장")}
+          </button>
+          {save.isSuccess && !changed && (
+            <span className="text-[12.5px] text-text-3">
+              {tr("저장했어요. 다음 메시지부터 적용돼요.")}
+            </span>
+          )}
+        </div>
+      )}
     </section>
   );
 }
+
+type Engine = "ollama" | "mlx";
+
+const ENGINES: { value: Engine; label: () => string }[] = [
+  { value: "ollama", label: () => tr("Ollama", "Ollama") },
+  {
+    value: "mlx",
+    label: () =>
+      tr("In-app MLX (로컬 직접 구동)", "In-app MLX (runs on this Mac)"),
+  },
+];
 
 const RUNS_AT = {
   device: tr("이 컴퓨터에서만 실행돼요"),

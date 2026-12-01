@@ -46,7 +46,8 @@ class Settings(BaseSettings):
     wip_limit: int = 3
 
     # Inbox classifier (PLAN §9: model is the user's choice; empty = classification off).
-    classifier_provider: Literal["ollama", "hermes"] = "ollama"
+    # mlx: a catalog model run inside Argos (local_mlx.py, Apple Silicon only).
+    classifier_provider: Literal["ollama", "hermes", "mlx"] = "ollama"
     classifier_model: str = ""
     # A chat model that writes task/event titles when classifier_model is a decision
     # model (those only pick answers). Empty = the title is the text minus its dates.
@@ -70,6 +71,12 @@ class Settings(BaseSettings):
     # Suggestions at or above this confidence are applied without asking, but only for
     # the types listed in classifier_auto_apply (empty by default: always ask).
     classifier_threshold: float = 0.85
+    # In-app MLX models (classifier_provider "mlx"): where downloads go, how long an
+    # unused model stays in memory, MLX's buffer cache cap, and the Hugging Face host.
+    mlx_models_dir: Path = Path("models")
+    mlx_idle_unload: float = 60.0
+    mlx_cache_limit_mb: int = 256
+    mlx_hf_endpoint: str = "https://huggingface.co"
     classifier_auto_apply: list[Literal["task", "event"]] = []
 
     # Agents (PLAN Phase 5). The default agent is changed in the app (app_setting).
@@ -176,6 +183,7 @@ class Settings(BaseSettings):
             "argos_workspace",
             "vault_backup_dir",
             "backup_dir",
+            "mlx_models_dir",
         ):
             path: Path = getattr(self, name)
             if not path.is_absolute():

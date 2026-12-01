@@ -22,6 +22,7 @@ import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TodayPage } from "./pages/TodayPage";
 import { WelcomePage } from "./pages/Welcome";
+import { installZoom } from "./zoom";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -69,6 +70,7 @@ if (inDesktopApp()) document.documentElement.dataset.desktop = "";
 if (router.state.location.pathname !== "/quick")
   onMainNavigate((path) => void router.navigate(path));
 syncCurrentLanguage();
+installZoom();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root element missing");

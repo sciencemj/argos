@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { Composer, FEED_COLUMN, ThreadReplies } from "../feed";
 import { tr, tt } from "../i18n";
+import { LmsDigestBanner } from "../lmsDigest";
 import { btn } from "../ui";
 import { FeedTab, useChannel } from "./ChannelPage";
 
@@ -75,6 +76,11 @@ function NewChat({ channel }: { channel: Channel }) {
         aria-label={tr("새 대화", "New conversation")}
         className="flex min-h-0 grow flex-col overflow-y-auto"
       >
+        {channel.kind === "course" && (
+          <div className={`${FEED_COLUMN} px-8 pt-6 max-md:px-4`}>
+            <LmsDigestBanner channelId={channel.id} />
+          </div>
+        )}
         <div
           className={`${FEED_COLUMN} flex grow flex-col items-center justify-center gap-6 px-8 py-10 max-md:px-4`}
         >

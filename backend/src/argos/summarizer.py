@@ -5,7 +5,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable, Iterable
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +14,9 @@ from argos import services
 from argos.classifier import classifier_endpoint
 from argos.config import Settings
 from argos.models import LmsNotice
+
+if TYPE_CHECKING:
+    from argos.local_mlx import MlxRuntime
 
 log = logging.getLogger(__name__)
 
@@ -85,9 +88,10 @@ class OpenAISummarizer:
 
 def classifier_chat(settings: Settings) -> tuple[AsyncOpenAI, str, str | None] | None:
     """Client, model and reasoning effort of the classifier's chat model: the title
-    writer when the classifier is a decision-only model. None when none is set up."""
+    writer when the classifier is a decision-only model. None when none is set up, or
+    when the classifier is an in-app MLX model (no OpenAI endpoint: build_text_model)."""
     model = settings.classifier_title_model or settings.classifier_model
-    if not model:
+    if not model or settings.classifier_provider == "mlx":
         return None
     base_url, api_key = classifier_endpoint(settings)
     client = AsyncOpenAI(
@@ -99,7 +103,89 @@ def classifier_chat(settings: Settings) -> tuple[AsyncOpenAI, str, str | None] |
     return client, model, effort
 
 
-def build_summarizer(settings: Settings) -> Summarizer | None:
+class TextModel(Protocol):
+    """One system + user prompt in, text out: what the course digest needs."""
+
+    async def complete(self, system: str, user: str, *, max_tokens: int) -> str: ...
+
+
+class OpenAIText:
+    def __init__(self, client: AsyncOpenAI, model: str, effort: str | None) -> None:
+        self._client = client
+        self.model = model
+        self._extra: dict[str, str] = {"reasoning_effort": effort} if effort else {}
+
+    async def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+        try:
+            response = await self._client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                temperature=0,
+                max_tokens=max_tokens,
+                extra_body=self._extra,
+            )
+        except Exception as exc:
+            raise SummaryError(f"request failed: {type(exc).__name__}") from exc
+        return response.choices[0].message.content or ""
+
+
+class MlxText:
+    """A catalog model run inside Argos (local_mlx.py)."""
+
+    def __init__(self, runtime: "MlxRuntime", key: str) -> None:
+        self._runtime = runtime
+        self.model = key
+
+    async def complete(self, system: str, user: str, *, max_tokens: int) -> str:
+        from argos.local_mlx import MlxError
+
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        try:
+            return await self._runtime.generate(self.model, messages, max_tokens=max_tokens)
+        except MlxError as exc:
+            raise SummaryError(f"request failed: {exc}") from exc
+
+
+SUMMARY_MAX_TOKENS = 300
+
+
+class TextSummarizer:
+    """LMS notice summaries from any TextModel (the MLX one)."""
+
+    def __init__(self, text: TextModel) -> None:
+        self.text = text
+
+    async def summarize(self, title: str, text: str, language: str) -> str:
+        content = await self.text.complete(
+            PROMPT.get(language, PROMPT["ko"]),
+            f"{title}\n\n{text[:MAX_SOURCE_CHARS]}",
+            max_tokens=SUMMARY_MAX_TOKENS,
+        )
+        return parse_bullets(content)
+
+
+def build_text_model(settings: Settings, mlx: "MlxRuntime | None" = None) -> TextModel | None:
+    """The classifier's chat model as a TextModel, or None when none is set up."""
+    if settings.classifier_provider == "mlx":
+        from argos import local_mlx
+
+        model = settings.classifier_model
+        if mlx is None or not model or not local_mlx.usable(settings, model):
+            return None
+        return MlxText(mlx, model)
+    chat = classifier_chat(settings)
+    if chat is None:
+        return None
+    return OpenAIText(*chat)
+
+
+def build_summarizer(settings: Settings, mlx: "MlxRuntime | None" = None) -> Summarizer | None:
+    if settings.classifier_provider == "mlx":
+        text = build_text_model(settings, mlx)
+        return TextSummarizer(text) if text is not None else None
     chat = classifier_chat(settings)
     if chat is None:
         return None

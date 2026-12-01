@@ -37,6 +37,8 @@ export type InboxAccept = Schemas["InboxAccept"];
 export type PromoteFields = Schemas["MessageConvert"];
 export type Attachment = Schemas["AttachmentOut"];
 export type LmsNotice = Schemas["LmsNoticeOut"];
+export type MlxModel = Schemas["MlxModelOut"];
+export type LmsDigest = Schemas["LmsDigestOut"];
 export type ChannelThread = Schemas["ChannelSessionOut"];
 export type ChannelFile = Schemas["ChannelFileOut"];
 export type KnowledgeDoc = Schemas["KnowledgeDocOut"];
@@ -176,7 +178,11 @@ export function invalidateFor(
     agent: [["agents"], ["channels"], ["settings", "notify"]],
     debate: [["debates"], ...feeds],
     // the card behind an LMS message (its summary arrives later); materials list them
-    lms_notice: [...feeds, ["materials"]],
+    lms_notice: [...feeds, ["materials"], ["lms-digest"]],
+    // a course digest written in the background (lms_digest.py)
+    lms_digest: [["lms-digest"]],
+    // an in-app MLX model downloading, ready or deleted (local_mlx.py)
+    mlx_model: [["settings", "mlx"]],
     notification: [["notifications"]],
     area: [["channels"]],
     // Agents and the classifier name their provider; model lists follow its address.
@@ -692,6 +698,7 @@ export function useSaveClassifier() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: {
+      provider?: "ollama" | "hermes" | "mlx";
       model: string | null;
       title_model?: string;
       title_mode?: "parallel" | "sequential";
@@ -703,6 +710,54 @@ export function useSaveClassifier() {
     },
   });
 }
+
+// In-app MLX models (local_mlx.py): the catalog, downloads and deletions.
+export const useMlxModels = () =>
+  useQuery({
+    queryKey: ["settings", "mlx"],
+    queryFn: () => call(client.GET("/api/v1/settings/mlx")),
+  });
+
+export function useMlxAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      key,
+      action,
+    }: {
+      key: string;
+      action: "download" | "cancel" | "delete";
+    }) => {
+      const params = { path: { key } };
+      if (action === "download")
+        return call(
+          client.POST("/api/v1/settings/mlx/{key}/download", { params }),
+        );
+      if (action === "cancel")
+        return call(
+          client.DELETE("/api/v1/settings/mlx/{key}/download", { params }),
+        );
+      return call(client.DELETE("/api/v1/settings/mlx/{key}", { params }));
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      void qc.invalidateQueries({ queryKey: ["config"] });
+    },
+  });
+}
+
+/** A course's recent LMS notices and their digest (instant; the digest is written in
+ * the background and arrives as an lms_digest change). */
+export const useLmsDigest = (channelId: string) =>
+  useQuery({
+    queryKey: ["lms-digest", channelId],
+    queryFn: () =>
+      call(
+        client.GET("/api/v1/channels/{channel_id}/lms-digest", {
+          params: { path: { channel_id: channelId } },
+        }),
+      ),
+  });
 
 // --- routines -------------------------------------------------------------------
 

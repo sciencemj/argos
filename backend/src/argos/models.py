@@ -246,6 +246,22 @@ class LmsNotice(Record):
     summary_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class LmsDigest(Record):
+    """A course channel's summary of its recent LMS notices and new assignments, kept so
+    opening the channel shows it at once (lms_digest.py). `source_key` names the items
+    it was written from; a different key means it is out of date."""
+
+    __tablename__ = "lms_digest"
+
+    channel_id: Mapped[str] = mapped_column(
+        ForeignKey("channel.id", ondelete="CASCADE"), unique=True
+    )
+    source_key: Mapped[str] = mapped_column(String(64))
+    digest: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(12))  # ready | failed | unavailable
+    item_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
 class Attachment(Record):
     """A file attached to a chat message (PLAN Phase 13). Stored at
     data_dir/attachments/<id>; `message_id` stays empty between upload and send."""

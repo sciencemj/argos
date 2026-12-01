@@ -16,6 +16,7 @@ dependencies = [
     "icalendar>=7.3.0",
     "keyring>=25.7.0",
     "mcp>=2.2.0",
+    "mlx-lm>=0.32.2 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
     "openai>=3.19.2",
     "pillow>=12.3.0",
     "pillow-heif>=1.8.0",
@@ -31,6 +32,11 @@ dependencies = [
 
 [project.scripts]
 argos = "argos:main"
+
+[project.optional-dependencies]
+lfm3 = [
+    "mlx-vlm>=0.8.1 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.10,<0.13.0"]

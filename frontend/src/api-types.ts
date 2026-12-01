@@ -1655,6 +1655,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/mlx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Mlx */
+        get: operations["get_mlx_api_v1_settings_mlx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/mlx/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Mlx Download
+         * @description Starts (or keeps) the model's download; progress arrives as `mlx_model` events.
+         */
+        post: operations["start_mlx_download_api_v1_settings_mlx__key__download_post"];
+        /** Cancel Mlx Download */
+        delete: operations["cancel_mlx_download_api_v1_settings_mlx__key__download_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/mlx/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Mlx Model
+         * @description Deletes the model's files (unloading it first). The classifier using it is
+         *     turned off, so nothing asks for a model that is gone.
+         */
+        delete: operations["delete_mlx_model_api_v1_settings_mlx__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channel_id}/lms-digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Lms Digest
+         * @description Instant: the recent items and the stored digest. An out-of-date digest is
+         *     rewritten in the background and announced as an `lms_digest` change.
+         */
+        get: operations["get_lms_digest_api_v1_channels__channel_id__lms_digest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/providers": {
         parameters: {
             query?: never;
@@ -2802,6 +2882,8 @@ export interface components {
         };
         /** ClassifierSettingsIn */
         ClassifierSettingsIn: {
+            /** Provider */
+            provider?: ("ollama" | "hermes" | "mlx") | null;
             /** Model */
             model?: string | null;
             /** Title Model */
@@ -2817,7 +2899,7 @@ export interface components {
              * Provider
              * @enum {string}
              */
-            provider: "ollama" | "hermes";
+            provider: "ollama" | "hermes" | "mlx";
             /** Model */
             model: string;
             /**
@@ -3261,6 +3343,59 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** LmsDigestItemOut */
+        LmsDigestItemOut: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /**
+             * Date
+             * Format: date-time
+             */
+            date: string;
+            /** Due At */
+            due_at?: string | null;
+            /** Summary */
+            summary?: string | null;
+        };
+        /** LmsDigestOut */
+        LmsDigestOut: {
+            /** Channel Id */
+            channel_id: string;
+            /** Items */
+            items: components["schemas"]["LmsDigestItemOut"][];
+            /**
+             * Days
+             * @default 7
+             */
+            days: number;
+            /**
+             * Recent Count
+             * @default 0
+             */
+            recent_count: number;
+            /** Digest */
+            digest?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "pending" | "unavailable" | "off" | "failed" | "empty";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Generated At */
+            generated_at?: string | null;
+        };
         /** LmsExtensionCheck */
         LmsExtensionCheck: {
             /** Revision */
@@ -3607,6 +3742,47 @@ export interface components {
         MessageUpdate: {
             /** Pinned */
             pinned?: boolean | null;
+        };
+        /** MlxModelOut */
+        MlxModelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Repo */
+            repo: string;
+            /** License */
+            license: string;
+            /** Size */
+            size: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "downloading" | "ready" | "failed";
+            /** Done */
+            done: number;
+            /** Error */
+            error?: string | null;
+            /** Supported */
+            supported: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Active */
+            active: boolean;
+            /** Loaded */
+            loaded: boolean;
+        };
+        /** MlxOut */
+        MlxOut: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Idle Unload */
+            idle_unload: number;
+            /** Models */
+            models: components["schemas"]["MlxModelOut"][];
         };
         /** ModelOut */
         ModelOut: {
@@ -7588,6 +7764,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OllamaModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mlx_api_v1_settings_mlx_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxOut"];
+                };
+            };
+        };
+    };
+    start_mlx_download_api_v1_settings_mlx__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_mlx_download_api_v1_settings_mlx__key__download_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mlx_model_api_v1_settings_mlx__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_lms_digest_api_v1_channels__channel_id__lms_digest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LmsDigestOut"];
                 };
             };
             /** @description Validation Error */

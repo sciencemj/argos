@@ -13,7 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -22,6 +22,9 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from argos import commands, providers
 from argos.config import Settings
+
+if TYPE_CHECKING:
+    from argos.local_mlx import MlxRuntime
 
 log = logging.getLogger(__name__)
 
@@ -310,6 +313,81 @@ class OpenAICompatClassifier:
             return Suggestion.model_validate(_parse_json(content)).localize(context.tz)
         except (ValueError, ValidationError) as exc:
             raise ClassifierError(f"unusable classifier output: {exc}") from exc
+
+
+# --- in-app MLX models (local_mlx.py) -----------------------------------------------------
+
+MLX_JSON_RULE = (
+    "\n\nReply with one JSON object and nothing else, with exactly these keys: type, title, "
+    "due_at, starts_at, ends_at, all_day_date, channel_hint, tags, summary, confidence."
+)
+MLX_MAX_TOKENS = 320
+
+
+class MlxClassifier:
+    """A small catalog model run inside Argos. It has no structured output, so the
+    prompt asks for the JSON object and one more try asks again when the first answer
+    is not usable; missing optional keys are filled conservatively."""
+
+    def __init__(self, runtime: "MlxRuntime", key: str, *, cache_size: int = 256) -> None:
+        self._runtime = runtime
+        self.key = key
+        self._cache: OrderedDict[tuple[str, str | None, str, str], Suggestion] = OrderedDict()
+        self._cache_size = cache_size
+
+    async def classify(self, text: str, context: ClassifyContext) -> Suggestion:
+        key = (
+            text,
+            context.channel_name,
+            f"{context.now.astimezone(context.tz):%Y-%m-%d}",
+            context.language,
+        )
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        suggestion = await self._ask(text, context)
+        self._cache[key] = suggestion
+        if len(self._cache) > self._cache_size:
+            self._cache.popitem(last=False)
+        return suggestion
+
+    async def _ask(self, text: str, context: ClassifyContext) -> Suggestion:
+        from argos.local_mlx import MlxError
+
+        messages = build_prompt(text, context)
+        messages[0] = {**messages[0], "content": messages[0]["content"] + MLX_JSON_RULE}
+        problem = "no answer"
+        for _ in range(2):
+            try:
+                content = await self._runtime.generate(
+                    self.key, messages, max_tokens=MLX_MAX_TOKENS
+                )
+            except MlxError as exc:
+                raise ClassifierError(f"classifier request failed: {exc}") from exc
+            try:
+                return mlx_suggestion(content, text).localize(context.tz)
+            except (ValueError, ValidationError) as exc:
+                problem = str(exc)
+                messages = [
+                    *messages,
+                    {"role": "assistant", "content": content},
+                    {"role": "user", "content": "That was not usable. " + MLX_JSON_RULE.strip()},
+                ]
+        raise ClassifierError(f"unusable classifier output: {problem}")
+
+
+def mlx_suggestion(content: str, text: str) -> Suggestion:
+    """A small model's JSON as a Suggestion: absent optional keys become empty, an absent
+    title the input's first line, an absent confidence a low one (never auto-applied)."""
+    data = _parse_json(content)
+    for name in ("due_at", "starts_at", "ends_at", "all_day_date", "channel_hint"):
+        data.setdefault(name, None)
+    data.setdefault("tags", [])
+    data.setdefault("summary", "")
+    data.setdefault("confidence", 0.5)
+    if not data.get("title"):
+        data["title"] = (text.strip().splitlines() or ["-"])[0][:200]
+    return Suggestion.model_validate(data)
 
 
 # --- decision models (Ollama /v1/systemone) ---------------------------------------------
@@ -625,10 +703,17 @@ def classifier_endpoint(settings: Settings) -> tuple[str, str]:
     )
 
 
-def build_classifier(settings: Settings) -> Classifier | None:
-    """None when no model is configured: text still lands in the inbox, unclassified."""
+def build_classifier(settings: Settings, mlx: "MlxRuntime | None" = None) -> Classifier | None:
+    """None when no model is configured: text still lands in the inbox, unclassified.
+    An MLX model also needs the app's runtime and its files on this Mac."""
     if not settings.classifier_model:
         return None
+    if settings.classifier_provider == "mlx":
+        from argos import local_mlx
+
+        if mlx is None or not local_mlx.usable(settings, settings.classifier_model):
+            return None
+        return MlxClassifier(mlx, settings.classifier_model)
     base_url, api_key = classifier_endpoint(settings)
     client = AsyncOpenAI(
         base_url=base_url, api_key=api_key, timeout=settings.classifier_timeout, max_retries=1
@@ -659,6 +744,7 @@ def build_classifier(settings: Settings) -> Classifier | None:
 # Keys in the app_setting table that override the matching Settings fields.
 OVERRIDABLE = (
     "language",
+    "classifier_provider",
     "classifier_model",
     "classifier_title_model",
     "classifier_title_mode",

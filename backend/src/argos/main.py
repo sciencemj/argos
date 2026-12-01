@@ -13,7 +13,9 @@ from argos import (
     caldav_sync,
     lms,
     lms_canvas,
+    lms_digest,
     lms_extension,
+    local_mlx,
     notify,
     onboarding,
     ops,
@@ -36,7 +38,7 @@ from argos.mcp_server import build_mcp
 from argos.plugins import load_plugins
 from argos.private import router as private_router
 from argos.runner import Runner
-from argos.summarizer import LmsSummaries, build_summarizer
+from argos.summarizer import LmsSummaries, build_summarizer, build_text_model
 
 
 def create_app(
@@ -58,8 +60,12 @@ def create_app(
             overrides = await services.get_settings_overrides(session)
         app.state.base_settings = providers.with_providers(config, loaded)
         app.state.settings = apply_overrides(app.state.base_settings, overrides)
-        app.state.classifier = build_classifier(app.state.settings)
-        app.state.summarizer = build_summarizer(app.state.settings)
+        # In-app MLX models (local_mlx.py): one runtime and its downloads, used only when
+        # the classifier is set to "mlx"; nothing loads until the first request.
+        app.state.mlx = local_mlx.MlxRuntime(lambda: app.state.settings)
+        app.state.mlx_downloads = local_mlx.MlxDownloads(lambda: app.state.settings, app.state.mlx)
+        app.state.classifier = build_classifier(app.state.settings, app.state.mlx)
+        app.state.summarizer = build_summarizer(app.state.settings, app.state.mlx)
         app.state.runner = Runner(app.state.sessionmaker, app.state.settings)
         app.state.runner.classifier = lambda: app.state.classifier
         # Native harness tools (v0.2): Argos tools, workspace files/shell, then plugins.
@@ -90,6 +96,12 @@ def create_app(
             app.state.sessionmaker, lambda: app.state.summarizer, lambda: app.state.settings
         )
         await app.state.lms_summaries.start()
+        app.state.lms_digests = lms_digest.LmsDigests(
+            app.state.sessionmaker,
+            lambda: build_text_model(app.state.settings, app.state.mlx),
+            lambda: app.state.settings,
+            lambda: datetime.now(UTC),
+        )
         app.state.lms_sync = lms_canvas.LmsSync(
             app.state.sessionmaker,
             lambda: app.state.settings,
@@ -121,6 +133,9 @@ def create_app(
                 app.state.vault_sync.nudge()
             if _type == "agent.done":  # a run used up some of the plan: look again soon
                 app.state.usage.refresh_soon()
+            # A new or corrected LMS notice or assignment: the course digest may be out
+            # of date.
+            app.state.lms_digests.on_change(_type, data)
 
         if config.desktop_app is not None:
             # After an update: refresh the skill copies and MCP addresses Argos installed.
@@ -153,10 +168,13 @@ def create_app(
         await app.state.notifier.stop()
         await app.state.lms_sync.stop()
         await app.state.lms_summaries.stop()
+        await app.state.lms_digests.stop()
+        await app.state.mlx_downloads.stop()
         await app.state.backups.stop()
         await app.state.calendar_sync.stop()
         await app.state.runner.shutdown()
         await argos_tools.stop()  # background inbox classification from tool calls
+        await app.state.mlx.stop()  # after everything that may still ask the model
         await engine.dispose()
 
     app = FastAPI(title="Argos", lifespan=lifespan)

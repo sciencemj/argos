@@ -35,6 +35,15 @@
         } catch {
           // No storage: the light default from CSS stays.
         }
+        try {
+          // The saved interface zoom (see src/zoom.ts): native in the desktop app.
+          const zoom = Math.min(1.5, Math.max(0.75, Number(localStorage.getItem("argos.zoom")) || 1));
+          const webview = window.__TAURI__?.webview?.getCurrentWebview?.();
+          if (webview) webview.setZoom(zoom).catch(() => {});
+          else if (zoom !== 1) document.documentElement.style.zoom = String(zoom);
+        } catch {
+          // 100%
+        }
       })();
     </script>
   </head>

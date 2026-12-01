@@ -1398,9 +1398,10 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
     only on the classifier's own connection: another server would not have it (and a
     local model name must not be sent to an outside provider)."""
     harness = agent.backend == AgentBackend.NATIVE
+    # Hermes and in-app MLX classifiers have no model connection to share.
     classifier_conn = (
         None
-        if settings.classifier_provider == "hermes"
+        if settings.classifier_provider in ("hermes", "mlx")
         else providers.classifier_provider(settings)
     )
     # The built-in local agent and, until another is picked, the default assistant run
@@ -1414,7 +1415,11 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
             classifier_conn is not None and provider.id == classifier_conn.id
         )
     # The title model is a chat model; the classifier may be a decision model.
-    borrowed = settings.classifier_title_model or settings.classifier_model
+    borrowed = (
+        ""  # an MLX catalog key is no model name any connection knows
+        if settings.classifier_provider == "mlx"
+        else settings.classifier_title_model or settings.classifier_model
+    )
     model = agent.model or (borrowed if shares else None)
     if model:
         return provider, model

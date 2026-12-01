@@ -76,6 +76,10 @@ vi.mock("../api", async (importOriginal) => ({
   }),
 }));
 
+vi.mock("./MlxModels", () => ({
+  MlxModels: () => <p>MLX 모델 목록</p>,
+}));
+
 afterEach(cleanup);
 beforeEach(() => {
   localStorage.setItem("argos-language", "ko");
@@ -107,10 +111,32 @@ test("saves provider with model", () => {
   );
 });
 
+test("saving an ollama model also sets the ollama engine", () => {
+  render(<ClassifierSection />);
+  selectValue(screen.getByLabelText("모델 연결"), "gpu");
+  fireEvent.click(screen.getByRole("radio", { name: /gemma4:e4b/ }));
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(mocks.save.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ provider: "ollama" }),
+    expect.anything(),
+  );
+});
+
+test("the in-app MLX engine swaps the ollama picker for the MLX models", () => {
+  render(<ClassifierSection />);
+  fireEvent.click(screen.getByRole("radio", { name: /In-app MLX/ }));
+  expect(screen.getByText("MLX 모델 목록")).toBeTruthy();
+  expect(screen.queryByLabelText("모델 연결")).toBeNull();
+  expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Ollama" }));
+  expect(screen.getByLabelText("모델 연결")).toBeTruthy();
+});
+
 test("hermes hides provider select", () => {
   mocks.provider = "hermes";
   render(<ClassifierSection />);
   expect(screen.queryByLabelText("모델 연결")).toBeNull();
+  expect(screen.queryByRole("radio", { name: /In-app MLX/ })).toBeNull();
 });
 
 test("one-line pick saves the model on the classifier's connection", () => {

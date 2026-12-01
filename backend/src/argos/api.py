@@ -51,6 +51,8 @@ from argos import (
     ics,
     knowledge,
     lms_canvas,
+    lms_digest,
+    local_mlx,
     mcp_server,
     notify,
     onboarding,
@@ -211,7 +213,7 @@ class RoutineCheckIn(BaseModel):
 
 
 class ClassifierSettingsOut(BaseModel):
-    provider: Literal["ollama", "hermes"]
+    provider: Literal["ollama", "hermes", "mlx"]
     model: str
     # "app": picked in the settings screen, "env": from .env, "none": classification off
     source: Literal["app", "env", "none"]
@@ -222,6 +224,9 @@ class ClassifierSettingsOut(BaseModel):
 
 
 class ClassifierSettingsIn(BaseModel):
+    # null keeps the current one; "mlx": a downloaded in-app model (local_mlx.py), and
+    # "hermes" only when .env configures the Hermes gateway
+    provider: Literal["ollama", "hermes", "mlx"] | None = None
     model: str | None = Field(default=None, max_length=200)  # null or "" turns it off
     # null keeps the saved one, "" makes titles from the text itself
     title_model: str | None = Field(default=None, max_length=200)
@@ -3042,8 +3047,14 @@ async def put_classifier_settings(
     model = (body.model or "").strip()
     title = body.title_model.strip() if body.title_model is not None else None
     base: Settings = request.app.state.base_settings
+    provider = body.provider or request.app.state.settings.classifier_provider
+    if provider == "hermes" and base.classifier_provider != "hermes":
+        raise services.InvalidError("Hermes 분류는 .env(ARGOS_CLASSIFIER_PROVIDER)에서 설정해요")
+    if provider == "mlx":
+        _check_mlx_model(request, model)
+        title = ""  # the one in-app model writes its own titles
     target = _classifier_on(request.app.state.settings, body.provider_id)
-    if (model or title) and base.classifier_provider == "ollama":
+    if (model or title) and provider == "ollama":
         try:
             installed = {
                 m.name: m for m in await classifier.list_ollama_models(target, decision=True)
@@ -3055,6 +3066,8 @@ async def put_classifier_settings(
                 raise services.InvalidError(f"Ollama에 설치되지 않은 모델이에요: {name}")
         if title and installed[title].decision:
             raise services.InvalidError("제목 모델은 글을 쓸 수 있는 모델이어야 해요")
+    if body.provider is not None:
+        await services.set_setting(session, "classifier_provider", body.provider, USER)
     await services.set_setting(session, "classifier_model", model, USER)
     if title is not None:
         await services.set_setting(session, "classifier_title_model", title, USER)
@@ -3065,9 +3078,27 @@ async def put_classifier_settings(
     overrides = await services.get_settings_overrides(session)
     request.app.state.settings = classifier.apply_overrides(base, overrides)
     request.app.state.runner.settings = request.app.state.settings  # the built-in local agent
-    request.app.state.classifier = classifier.build_classifier(request.app.state.settings)
-    request.app.state.summarizer = summarizer.build_summarizer(request.app.state.settings)
+    _rebuild_models(request.app.state)
     return await _classifier_settings(request, session)
+
+
+def _rebuild_models(state: Any) -> None:
+    """The classifier and summarizer for the current settings (and MLX runtime)."""
+    state.classifier = classifier.build_classifier(state.settings, state.mlx)
+    state.summarizer = summarizer.build_summarizer(state.settings, state.mlx)
+
+
+def _check_mlx_model(request: Request, key: str) -> None:
+    if not key:
+        return  # turning classification off
+    model = local_mlx.MLX_MODELS.get(key)
+    if model is None:
+        raise services.InvalidError(f"모르는 MLX 모델이에요: {key}")
+    config: Settings = request.app.state.settings
+    if (why := local_mlx.unsupported_reason(model, config.language)) is not None:
+        raise services.InvalidError(why)
+    if not local_mlx.is_downloaded(config, key):
+        raise services.InvalidError(f"{model.label}을 먼저 내려받아 주세요")
 
 
 @router.get("/settings/classifier/models")
@@ -3075,7 +3106,7 @@ async def list_classifier_models(
     request: Request, provider_id: str | None = None
 ) -> OllamaModelsOut:
     base: Settings = request.app.state.base_settings
-    if base.classifier_provider != "ollama":
+    if base.classifier_provider == "hermes":
         return OllamaModelsOut(
             reachable=False, error="모델 목록은 ollama provider에서만 볼 수 있어요"
         )
@@ -3097,6 +3128,190 @@ async def list_classifier_models(
             )
             for m in models
         ],
+    )
+
+
+# --- in-app MLX models (local_mlx.py) --------------------------------------------------------
+
+
+class MlxModelOut(BaseModel):
+    key: str
+    label: str
+    repo: str
+    license: str
+    size: int  # bytes to download
+    state: Literal["absent", "downloading", "ready", "failed"]
+    done: int  # bytes downloaded so far
+    error: str | None = None
+    supported: bool  # loadable in this build on this Mac
+    reason: str | None = None  # why not, when not
+    active: bool  # the classifier's model right now
+    loaded: bool  # in memory right now
+
+
+class MlxOut(BaseModel):
+    available: bool  # MLX runs here (Apple Silicon + mlx-lm)
+    reason: str | None = None
+    idle_unload: float  # seconds an unused model stays in memory
+    models: list[MlxModelOut]
+
+
+def _mlx_model_out(request: Request, key: str) -> MlxModelOut:
+    state = request.app.state
+    config: Settings = state.settings
+    model = local_mlx.MLX_MODELS[key]
+    download: local_mlx.DownloadState = state.mlx_downloads.status(key)
+    reason = local_mlx.unsupported_reason(model, config.language)
+    return MlxModelOut(
+        key=key,
+        label=model.label,
+        repo=model.repo,
+        license=model.license,
+        size=model.size,
+        state=download.state,
+        done=download.done,
+        error=download.error,
+        supported=reason is None,
+        reason=reason,
+        active=config.classifier_provider == "mlx" and config.classifier_model == key,
+        loaded=state.mlx.loaded == key,
+    )
+
+
+def _mlx_key(key: str) -> str:
+    if key not in local_mlx.MLX_MODELS:
+        raise services.NotFoundError("mlx_model", key)
+    return key
+
+
+@router.get("/settings/mlx")
+async def get_mlx(request: Request) -> MlxOut:
+    config: Settings = request.app.state.settings
+    ready = local_mlx.available()
+    return MlxOut(
+        available=ready,
+        reason=None
+        if ready
+        else local_mlx.unsupported_reason(local_mlx.MLX_MODELS["qwen3.5-2b"], config.language),
+        idle_unload=config.mlx_idle_unload,
+        models=[_mlx_model_out(request, key) for key in local_mlx.MLX_MODELS],
+    )
+
+
+@router.post("/settings/mlx/{key}/download", status_code=status.HTTP_202_ACCEPTED)
+async def start_mlx_download(request: Request, key: str) -> MlxModelOut:
+    """Starts (or keeps) the model's download; progress arrives as `mlx_model` events."""
+    try:
+        request.app.state.mlx_downloads.start(_mlx_key(key))
+    except local_mlx.MlxError as exc:
+        raise services.InvalidError(str(exc)) from exc
+    return _mlx_model_out(request, key)
+
+
+@router.delete("/settings/mlx/{key}/download")
+async def cancel_mlx_download(request: Request, key: str) -> MlxModelOut:
+    await request.app.state.mlx_downloads.cancel(_mlx_key(key))
+    return _mlx_model_out(request, key)
+
+
+@router.delete("/settings/mlx/{key}")
+async def delete_mlx_model(request: Request, session: Session, key: str) -> MlxModelOut:
+    """Deletes the model's files (unloading it first). The classifier using it is
+    turned off, so nothing asks for a model that is gone."""
+    _mlx_key(key)
+    config: Settings = request.app.state.settings
+    if config.classifier_provider == "mlx" and config.classifier_model == key:
+        await services.set_setting(session, "classifier_model", "", USER)
+        overrides = await services.get_settings_overrides(session)
+        request.app.state.settings = classifier.apply_overrides(
+            request.app.state.base_settings, overrides
+        )
+        request.app.state.runner.settings = request.app.state.settings
+    await request.app.state.mlx_downloads.delete(key)
+    _rebuild_models(request.app.state)
+    return _mlx_model_out(request, key)
+
+
+# --- course LMS digest (lms_digest.py) ------------------------------------------------------
+
+
+class LmsDigestItemOut(BaseModel):
+    id: str
+    kind: str
+    label: str  # the kind in the app's language
+    title: str
+    url: str
+    date: datetime
+    due_at: datetime | None = None
+    summary: str | None = None
+
+
+class LmsDigestOut(BaseModel):
+    channel_id: str
+    # the last `days` days' notices, materials and assignments, newest first, topped up
+    # with older ones to at least 10 (lms_digest.MIN_ITEMS)
+    items: list[LmsDigestItemOut]
+    days: int = lms_digest.DAYS
+    recent_count: int = 0  # how many of `items` are from the last `days` days
+    digest: str | None = None  # "- " bullets; None until written (or without a model)
+    # ready: digest written; pending: being written; unavailable: no model set up;
+    # off: AI notice summaries turned off (the list only); failed: the model failed
+    # (tried again later); empty: nothing recent
+    state: Literal["ready", "pending", "unavailable", "off", "failed", "empty"]
+    stale: bool = False  # the digest shown was written from older items
+    generated_at: datetime | None = None
+
+
+@router.get("/channels/{channel_id}/lms-digest")
+async def get_lms_digest(
+    request: Request, session: Session, config: Config, channel_id: str
+) -> LmsDigestOut:
+    """Instant: the recent items and the stored digest. An out-of-date digest is
+    rewritten in the background and announced as an `lms_digest` change."""
+    await services.get_channel(session, channel_id)
+    now = datetime.now(UTC)
+    items = await lms_digest.recent_items(session, channel_id, now)
+    out_items = [
+        LmsDigestItemOut(
+            id=i.id,
+            kind=i.kind,
+            label=i.label(config.language),
+            title=i.title,
+            url=i.url,
+            date=i.date,
+            due_at=i.due_at,
+            summary=i.summary,
+        )
+        for i in items
+    ]
+    if not items:
+        return LmsDigestOut(channel_id=channel_id, items=[], state="empty")
+    recent = sum(lms_digest.is_recent(i, now) for i in items)
+    digests: lms_digest.LmsDigests = request.app.state.lms_digests
+    if not await digests.enabled(session):  # no digest shown or written
+        return LmsDigestOut(
+            channel_id=channel_id, items=out_items, recent_count=recent, state="off"
+        )
+    row = await services.get_lms_digest(session, channel_id)
+    key = lms_digest.source_key(items)
+    refresh = lms_digest.needs_digest(row, key, now, digests.model_ready())
+    if refresh:
+        digests.request(channel_id)
+    state: Literal["ready", "pending", "unavailable", "off", "failed", "empty"]
+    if refresh:
+        state = "pending"
+    elif row is not None and row.state in ("ready", "unavailable", "failed"):
+        state = cast(Any, row.state)
+    else:
+        state = "pending"
+    return LmsDigestOut(
+        channel_id=channel_id,
+        items=out_items,
+        recent_count=recent,
+        digest=row.digest if row is not None else None,
+        state=state,
+        stale=row is not None and row.source_key != key,
+        generated_at=row.updated_at if row is not None and row.digest else None,
     )
 
 
@@ -3153,8 +3368,7 @@ async def _reload_providers(request: Request, session: AsyncSession) -> None:
     overrides = await services.get_settings_overrides(session)
     state.settings = classifier.apply_overrides(state.base_settings, overrides)
     state.runner.settings = state.settings
-    state.classifier = classifier.build_classifier(state.settings)
-    state.summarizer = summarizer.build_summarizer(state.settings)
+    _rebuild_models(state)
     state.__dict__.pop("model_cache", None)
 
 

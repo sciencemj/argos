@@ -367,7 +367,7 @@ async def idea_groups(
 
 def _ollama_embed(settings: Settings) -> Callable[[list[str]], Any]:
     async def embed(texts: list[str]) -> list[list[float]]:
-        if settings.classifier_provider == "ollama":
+        if settings.classifier_provider != "hermes":  # Ollama (also beside an MLX classifier)
             p = providers.classifier_provider(settings)
             base, key = p.base_url, p.api_key or "ollama"
         else:  # a Hermes classifier: as before Phase 20, its .env address

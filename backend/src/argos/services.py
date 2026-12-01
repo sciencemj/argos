@@ -49,6 +49,7 @@ from argos.models import (
     EventChannel,
     InboxItem,
     InboxStatus,
+    LmsDigest,
     LmsNotice,
     Memory,
     Message,
@@ -347,6 +348,30 @@ async def _settle_summary(
     fields = snapshot(notice)  # values, not the SQL expressions in `changes`
     _log(session, notice, "updated", "system:lms", after={k: fields[k] for k in changes})
     return notice
+
+
+async def get_lms_digest(session: AsyncSession, channel_id: str) -> LmsDigest | None:
+    return await session.scalar(select(LmsDigest).where(LmsDigest.channel_id == channel_id))
+
+
+async def save_lms_digest(
+    session: AsyncSession,
+    channel_id: str,
+    *,
+    source_key: str,
+    digest: str | None,
+    state: str,
+    item_count: int,
+) -> LmsDigest | None:
+    """The course digest written in the background (lms_digest.py); None when the
+    channel was deleted meanwhile."""
+    if await session.get(Channel, channel_id) is None:
+        return None
+    fields = {"source_key": source_key, "digest": digest, "state": state, "item_count": item_count}
+    row = await get_lms_digest(session, channel_id)
+    if row is None:
+        return await _create(session, LmsDigest(channel_id=channel_id, **fields), "system:lms")
+    return await _update(session, row, fields, "system:lms")
 
 
 async def save_summary(session: AsyncSession, notice_id: str, text: str, summary: str) -> bool:
