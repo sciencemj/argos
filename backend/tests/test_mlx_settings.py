@@ -51,7 +51,7 @@ def test_off_a_mac_the_catalog_says_why(app: TestClient, monkeypatch: pytest.Mon
     monkeypatch.setattr(local_mlx, "platform_ready", lambda: False)
     body = app.get(f"{API}/mlx").json()
     assert body["available"] is False and "Apple Silicon" in body["reason"]
-    assert {m["key"] for m in body["models"]} == {"lfm3-1.7b", "qwen3.5-2b"}
+    assert {m["key"] for m in body["models"]} == {"lfm3-1.7b", "qwen3.5-2b", "tev1-0.8b", "tev1-4b"}
     assert all(not m["supported"] for m in body["models"])
     refused = app.post(f"{API}/mlx/{KEY}/download")
     assert refused.status_code == 422

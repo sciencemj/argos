@@ -1,4 +1,5 @@
-//! Argos desktop app (PLAN Phase 12). Starts the Argos server (a PyInstaller sidecar),
+//! Argos desktop app (PLAN Phase 12). Starts the Argos server (a PyInstaller folder in
+//! Contents/Resources),
 //! shows it in a window once it answers, and stays in the menu bar when the window is
 //! closed so other devices, sync, jobs and notices keep working.
 
@@ -51,24 +52,41 @@ fn data_dir() -> PathBuf {
     home.join("Library/Application Support/Argos")
 }
 
-/// Where the one-file server unpacks itself. Not the system temp folder: macOS deletes
-/// files there that were not touched for three days, so a server left running for days
-/// lost modules it had not imported yet (`No module named 'jiter.jiter'`). Leftovers from
-/// earlier runs that did not exit cleanly are removed before a new server starts.
-fn runtime_dir() -> PathBuf {
+/// Where the one-file server of Argos 0.2.3 and earlier unpacked itself (`_MEI…`
+/// folders, ~200 MB each when a run did not exit cleanly). The server is a folder in the
+/// app now and unpacks nothing, so whatever is left there goes.
+fn remove_old_runtime() {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let dir = home.join("Library/Caches/Argos/runtime");
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with("_MEI") {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
+    let _ = std::fs::remove_dir_all(home.join("Library/Caches/Argos/runtime"));
+}
+
+/// The server program: `argos-server/argos-server` among the app's resources
+/// (tauri.conf.json bundle.macOS.files). A debug build run from the checkout (`tauri dev`)
+/// uses the folder `make app` built.
+fn server_program(app: &AppHandle) -> Result<PathBuf, String> {
+    let bundled = app
+        .path()
+        .resource_dir()
+        .map(|dir| dir.join("argos-server/argos-server"));
+    if let Ok(program) = &bundled {
+        if program.is_file() {
+            return Ok(program.clone());
         }
     }
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+    #[cfg(debug_assertions)]
+    {
+        let built = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../build/dist/argos-server/argos-server");
+        if built.is_file() {
+            return Ok(built);
+        }
+    }
+    Err(match bundled {
+        Ok(program) => format!("서버 파일을 찾지 못했어요: {}", program.display()),
+        Err(e) => format!("서버 파일을 찾지 못했어요: {e}"),
+    })
 }
 
 /// Is an Argos server answering on the port? (a plain HTTP/1.0 GET, no client library)
@@ -123,19 +141,14 @@ fn start_server(app: &AppHandle) -> Result<(), String> {
             "포트 {PORT}을 다른 프로그램이 쓰고 있어요. 그 프로그램을 끄고 Argos를 다시 열어 주세요."
         ));
     }
+    let program = server_program(app)?;
+    remove_old_runtime();
     let mut command = app
         .shell()
-        .sidecar("argos-server")
-        .map_err(|e| format!("서버 파일을 찾지 못했어요: {e}"))?
+        .command(program)
         .env("ARGOS_DATA_DIR", data_dir())
         .env("ARGOS_PORT", PORT.to_string())
-        .env("ARGOS_PARENT_PID", std::process::id().to_string())
-        // TMPDIR picks the unpack folder; the server puts the user's own back for its tools.
-        .env("TMPDIR", runtime_dir())
-        .env(
-            "ARGOS_SYSTEM_TMPDIR",
-            std::env::var_os("TMPDIR").unwrap_or_else(|| std::env::temp_dir().into_os_string()),
-        );
+        .env("ARGOS_PARENT_PID", std::process::id().to_string());
     if let Some(bundle) = the_app_bundle() {
         command = command.env("ARGOS_DESKTOP_APP", bundle);
     }
@@ -180,20 +193,53 @@ fn exit_message(reason: Option<&str>, code: Option<i32>, log: &std::path::Path) 
     }
 }
 
-/// Asks the server to stop (SIGTERM lets uvicorn finish writes and close the database),
-/// then forces it after a few seconds.
+/// How long the server gets to shut down before it is killed. Uvicorn closes the port
+/// first; the app's shutdown (jobs, syncs, the MLX model, the database) runs after that.
+const STOP_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Is the process still there? (`kill -0`; the shell plugin reaps its child when it
+/// exits, so a finished server does not linger as a zombie.)
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|done| done.success())
+}
+
+/// Polls `alive` until it says no (true) or `timeout` passes (false).
+fn wait_until_gone(mut alive: impl FnMut() -> bool, timeout: Duration, every: Duration) -> bool {
+    let started = Instant::now();
+    loop {
+        if !alive() {
+            return true;
+        }
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(every);
+    }
+}
+
+/// Asks the server to stop (SIGTERM lets uvicorn finish writes and close the database)
+/// and waits for the process to exit; only a server still running after STOP_TIMEOUT is
+/// killed.
 pub(crate) fn stop_server(app: &AppHandle) {
     let Some(child) = app.state::<Server>().0.lock().unwrap().take() else {
         return;
     };
+    let pid = child.pid();
     let _ = std::process::Command::new("/bin/kill")
-        .args(["-TERM", &child.pid().to_string()])
+        .args(["-TERM", &pid.to_string()])
         .status();
-    let started = Instant::now();
-    while port_taken() && started.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(100));
+    let exited = wait_until_gone(
+        || process_alive(pid),
+        STOP_TIMEOUT,
+        Duration::from_millis(100),
+    );
+    if !exited {
+        let _ = child.kill();
     }
-    let _ = child.kill();
 }
 
 /// Waits for the server, then points both windows at it.
@@ -602,6 +648,43 @@ mod tests {
             Some("이 데이터는 더 새 버전의 Argos에서 만들어졌어요.")
         );
         assert_eq!(startup_error("Traceback (most recent call last):"), None);
+    }
+
+    #[test]
+    fn stopping_waits_for_the_process_not_the_port() {
+        // A server that closed its port but is still shutting down is waited for.
+        let mut checks = 0;
+        let gone = wait_until_gone(
+            || {
+                checks += 1;
+                checks < 4
+            },
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+        );
+        assert!(gone);
+        assert_eq!(checks, 4);
+        // One that never exits is given up on (then killed) after the timeout.
+        let started = Instant::now();
+        assert!(!wait_until_gone(
+            || true,
+            Duration::from_millis(30),
+            Duration::from_millis(5)
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(30));
+    }
+
+    #[test]
+    fn a_process_is_alive_until_it_exits() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(process_alive(pid));
+        child.kill().unwrap();
+        child.wait().unwrap(); // reaped, as the shell plugin does
+        assert!(!process_alive(pid));
     }
 
     #[test]

@@ -182,7 +182,8 @@ export function invalidateFor(
     // a course digest written in the background (lms_digest.py)
     lms_digest: [["lms-digest"]],
     // an in-app MLX model downloading, ready or deleted (local_mlx.py)
-    mlx_model: [["settings", "mlx"]],
+    // A download, delete or (un)load: the catalog, and the "이 Mac (MLX)" chat models.
+    mlx_model: [["settings", "mlx"], ["settings", "chat"], ["chat-models"]],
     notification: [["notifications"]],
     area: [["channels"]],
     // Agents and the classifier name their provider; model lists follow its address.

@@ -1784,11 +1784,14 @@ async def _chat_settings_out(session: AsyncSession, config: Settings) -> ChatSet
     effort = chat["effort"] if chat["effort"] in services.CHAT_EFFORTS else None
     try:
         provider, model = agents.local_target(agent, config)
+        name = provider.name
+        if provider.kind == "mlx" and config.language == "en":
+            name = "This Mac (MLX)"
         return ChatSettingsOut(
             provider_id=chat["provider_id"],
             model=chat["model"],
             effort=cast(Any, effort),
-            provider_name=provider.name,
+            provider_name=name,
             resolved_model=model,
             problem=None,
         )
@@ -1817,7 +1820,9 @@ async def save_chat_settings(
     changes = body.model_dump(exclude_unset=True)
     if "provider_id" in changes and "model" not in changes:
         changes["model"] = None  # another connection lists other models
-    await services.save_chat_settings(session, changes, USER)
+    # No connection chosen: the model is checked where chat would run it (agents.py).
+    inherited = agents.inherited_connection(config).id
+    await services.save_chat_settings(session, changes, USER, inherited)
     return await _chat_settings_out(session, config)
 
 
@@ -1826,6 +1831,24 @@ class ChatModelOut(BaseModel):
     provider_name: str
     model: str
     remote: bool  # an Ollama cloud model (the text leaves this computer)
+    label: str | None = None  # shown instead of `model` (in-app MLX catalog names)
+    in_app: bool = False  # an in-app MLX model: runs inside Argos on this Mac
+
+
+def mlx_chat_models(config: Settings) -> list[ChatModelOut]:
+    """Downloaded in-app MLX models that chat, as the "이 Mac (MLX)" connection."""
+    name = "This Mac (MLX)" if config.language == "en" else providers.MLX_PROVIDER.name
+    return [
+        ChatModelOut(
+            provider_id=providers.MLX_PROVIDER_ID,
+            provider_name=name,
+            model=m.key,
+            remote=False,
+            label=m.label,
+            in_app=True,
+        )
+        for m in local_mlx.chat_models(config)
+    ]
 
 
 class ChatModelsOut(BaseModel):
@@ -1841,8 +1864,10 @@ async def chat_models(request: Request, config: Config) -> ChatModelsOut:
         "model_cache", {}
     )
     now = time_module.monotonic()
+    # In-app MLX models are read fresh: a download or delete shows at once.
+    in_app = mlx_chat_models(config)
     if (hit := cache.get("chat")) is not None and now - hit[0] < MODEL_CACHE_SECONDS:
-        return hit[1]
+        return hit[1].model_copy(update={"models": [*in_app, *hit[1].models]})
     models: list[ChatModelOut] = []
     errors: list[str] = []
     for p in config.model_providers:
@@ -1860,7 +1885,7 @@ async def chat_models(request: Request, config: Config) -> ChatModelsOut:
         ]
     out = ChatModelsOut(models=models, errors=errors)
     cache["chat"] = (now, out)
-    return out
+    return out.model_copy(update={"models": [*in_app, *models]})
 
 
 @router.get("/settings/agents")
@@ -3147,6 +3172,7 @@ class MlxModelOut(BaseModel):
     reason: str | None = None  # why not, when not
     active: bool  # the classifier's model right now
     loaded: bool  # in memory right now
+    chat: bool  # also a chat model ("이 Mac (MLX)"); False: a decision model, classifies only
 
 
 class MlxOut(BaseModel):
@@ -3175,6 +3201,7 @@ def _mlx_model_out(request: Request, key: str) -> MlxModelOut:
         reason=reason,
         active=config.classifier_provider == "mlx" and config.classifier_model == key,
         loaded=state.mlx.loaded == key,
+        chat=model.chat,
     )
 
 

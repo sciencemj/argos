@@ -29,12 +29,22 @@ vi.mock("../api", () => ({
           provider_name: "Home",
           model: "qwen3.5:9b",
           remote: false,
+          in_app: false,
         },
         {
           provider_id: "gpu",
           provider_name: "GPU",
           model: "llama3",
           remote: false,
+          in_app: false,
+        },
+        {
+          provider_id: "mlx",
+          provider_name: "이 Mac (MLX)",
+          model: "qwen3.5-2b",
+          remote: false,
+          label: "Qwen3.5-2B",
+          in_app: true,
         },
       ],
       errors: [],
@@ -63,4 +73,10 @@ test("models are those of the chosen connection", () => {
   render(<ChatModelSection />);
   selectValue(screen.getByLabelText("모델"), "qwen3.5:9b");
   expect(() => selectValue(screen.getByLabelText("모델"), "llama3")).toThrow();
+});
+
+test("downloaded in-app MLX models are a connection of their own", () => {
+  render(<ChatModelSection />);
+  selectValue(screen.getByLabelText("모델 연결"), "mlx");
+  expect(mocks.save).toHaveBeenCalledWith({ provider_id: "mlx", model: null });
 });

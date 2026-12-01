@@ -2845,6 +2845,13 @@ export interface components {
             model: string;
             /** Remote */
             remote: boolean;
+            /** Label */
+            label?: string | null;
+            /**
+             * In App
+             * @default false
+             */
+            in_app: boolean;
         };
         /** ChatModelsOut */
         ChatModelsOut: {
@@ -3772,6 +3779,8 @@ export interface components {
             active: boolean;
             /** Loaded */
             loaded: boolean;
+            /** Chat */
+            chat: boolean;
         };
         /** MlxOut */
         MlxOut: {

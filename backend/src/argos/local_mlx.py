@@ -5,6 +5,10 @@ notice summaries and course digests without Ollama or any server.
 starts (and the tests run) on Linux and on Macs without them, where `available()` is
 False and the settings screen says so.
 
+Catalog models either chat (inbox classifier with JSON, LMS summaries, chat and private
+chat as the "이 Mac (MLX)" connection) or are decision models (Tev1): those only pick
+one labelled option for the inbox classifier, scored in one forward pass.
+
 - `MlxRuntime`: one model in memory at a time, one generation at a time (a lock), loaded
   on the first request and unloaded after `mlx_idle_unload` seconds without use, so the
   RAM and GPU memory go back to the rest of the Mac.
@@ -16,13 +20,16 @@ False and the settings screen says so.
 """
 
 import asyncio
+import functools
 import gc
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import logging
 import os
 import platform
+import re
 import shutil
 import sys
 import threading
@@ -52,6 +59,12 @@ class MlxModel:
     size: int  # bytes of the files downloaded (for the disk check and progress)
     engine: Engine  # which MLX library loads it
     license: str
+    # A decision model (Tev1): picks one labelled option, cannot chat or write.
+    decision: bool = False
+
+    @property
+    def chat(self) -> bool:
+        return not self.decision
 
 
 # Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API, 2026-12-01).
@@ -78,6 +91,29 @@ MLX_MODELS: dict[str, MlxModel] = {
             # mlx-lm >= 0.32 has `qwen3_5` and drops the vision tower when loading.
             engine="mlx_lm",
             license="Apache-2.0",
+        ),
+        # Together AI's Tev1 decision models (fine-tuned Qwen3.5) as plain 8-bit
+        # `mlx_lm.convert` copies (conversion_metadata.json in each repo); Together has
+        # published no MLX weights. 8-bit like Ollama's tev1 (Q8_0).
+        MlxModel(
+            key="tev1-0.8b",
+            label="Tev1-0.8B",
+            repo="SirSahOl/Tev1-0.8B-experimental-chat-mlx-8bit",
+            revision="93f8a6f58c82fc7ee044ce8207f23adb6ff83c89",
+            size=820_036_687,
+            engine="mlx_lm",
+            license="Experimental (base Qwen3.5: Apache-2.0)",
+            decision=True,
+        ),
+        MlxModel(
+            key="tev1-4b",
+            label="Tev1-4B",
+            repo="SirSahOl/Tev1-4B-experimental-chat-mlx-8bit",
+            revision="79ff1476394114d756ad5aaa61cfe2de7c371525",
+            size=4_489_716_896,
+            engine="mlx_lm",
+            license="Experimental (base Qwen3.5: Apache-2.0)",
+            decision=True,
         ),
     )
 }
@@ -106,8 +142,46 @@ def _installed(module: str) -> bool:
         return False
 
 
+# MLX's compiled parts (mlx.core, libmlx, mlx.metallib) are built for one macOS release
+# and later (their wheels' `macosx_<major>_<minor>` tag): on an older macOS they fail
+# to load or crash on first use, so the version is checked before anything is imported.
+MLX_DISTRIBUTIONS = ("mlx", "mlx-metal")
+
+
+@functools.cache
+def mlx_minimum_macos() -> tuple[int, int] | None:
+    """The oldest macOS the installed MLX wheels were built for (from their WHEEL tags,
+    which the desktop build copies along), or None when MLX is not installed."""
+    needed: list[tuple[int, int]] = []
+    for name in MLX_DISTRIBUTIONS:
+        try:
+            wheel = importlib.metadata.distribution(name).read_text("WHEEL") or ""
+        except (importlib.metadata.PackageNotFoundError, OSError):
+            continue
+        tags = [(int(a), int(b)) for a, b in re.findall(r"macosx_(\d+)_(\d+)_", wheel)]
+        if tags:
+            needed.append(min(tags))
+    return max(needed) if needed else None
+
+
+def macos_version() -> tuple[int, int] | None:
+    release = platform.mac_ver()[0]
+    parts = [int(p) for p in release.split(".")[:2] if p.isdigit()]
+    if not parts:
+        return None
+    return (parts[0], parts[1] if len(parts) > 1 else 0)
+
+
+def macos_too_old() -> tuple[int, int] | None:
+    """The macOS release MLX needs when this Mac runs an older one, else None."""
+    needed, running = mlx_minimum_macos(), macos_version()
+    if needed is None or running is None:
+        return None
+    return needed if running < needed else None
+
+
 def engine_ready(engine: Engine) -> bool:
-    return platform_ready() and _installed(engine)
+    return platform_ready() and macos_too_old() is None and _installed(engine)
 
 
 def available() -> bool:
@@ -122,6 +196,13 @@ def unsupported_reason(model: MlxModel, language: str = "ko") -> str | None:
             "MLX runs only on Apple Silicon Macs."
             if language == "en"
             else "MLX는 Apple Silicon Mac에서만 돌아요."
+        )
+    if (needed := macos_too_old()) is not None:
+        version = f"{needed[0]}.{needed[1]}"
+        return (
+            f"MLX in this build needs macOS {version} or later."
+            if language == "en"
+            else f"이 빌드의 MLX는 macOS {version} 이상에서만 돌아요."
         )
     if not engine_ready(model.engine):
         if model.engine == "mlx_vlm":
@@ -170,10 +251,35 @@ def usable(settings: Settings, key: str) -> bool:
     return is_downloaded(settings, key) and unsupported_reason(MLX_MODELS[key]) is None
 
 
+def chats(key: str) -> bool:
+    """A catalog model that writes text (not a decision model)."""
+    model = MLX_MODELS.get(key)
+    return model is not None and model.chat
+
+
+def chat_models(settings: Settings) -> list[MlxModel]:
+    """Downloaded models that can chat in this build: the "이 Mac (MLX)" connection."""
+    return [m for m in MLX_MODELS.values() if m.chat and usable(settings, m.key)]
+
+
+_runtime: "MlxRuntime | None" = None
+
+
+def set_runtime(runtime: "MlxRuntime | None") -> None:
+    """The app's runtime, for builders that only see Settings (agents.build_adapter)."""
+    global _runtime
+    _runtime = runtime
+
+
+def runtime() -> "MlxRuntime | None":
+    return _runtime
+
+
 # --- running a model ---------------------------------------------------------------------
 
 
-Messages = list[dict[str, str]]
+Messages = list[dict[str, Any]]
+OnText = Callable[[str], None]
 
 
 class Backend(Protocol):
@@ -181,14 +287,49 @@ class Backend(Protocol):
 
     def load(self, path: Path, engine: Engine) -> Any: ...
     def generate(
-        self, handle: Any, messages: Messages, max_tokens: int, stop: threading.Event
+        self,
+        handle: Any,
+        messages: Messages,
+        max_tokens: int,
+        stop: threading.Event,
+        on_text: OnText | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        sample: bool = False,
     ) -> str: ...
+    def choose(self, handle: Any, messages: Messages, labels: list[str]) -> dict[str, float]: ...
     def unload(self, handle: Any) -> None: ...
 
 
 def _module(name: str) -> Any:
     """Imported on first use only (see the module docstring)."""
     return importlib.import_module(name)
+
+
+def template_options(tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Chat-template arguments both engines pass on to the model's template: the tool
+    schemas (the template writes the tool prompt), and thinking off so thinking models
+    (Qwen3.5) answer at once (templates without the switch ignore it)."""
+    return {"tools": tools or None, "enable_thinking": False}
+
+
+def chat_prompt(
+    library: Any,
+    engine: Engine,
+    model: Any,
+    tokenizer: Any,
+    messages: Messages,
+    tools: list[dict[str, Any]] | None,
+) -> str:
+    """The prompt text from the model's chat template, the same way for mlx-lm and
+    mlx-vlm (whose `apply_chat_template` hands extra arguments to the template)."""
+    options = template_options(tools)
+    if engine == "mlx_vlm":
+        return library.apply_chat_template(
+            tokenizer, model.config, messages, add_generation_prompt=True, num_images=0, **options
+        )
+    return tokenizer.apply_chat_template(
+        messages, add_generation_prompt=True, tokenize=False, **options
+    )
 
 
 class MlxBackend:
@@ -198,33 +339,71 @@ class MlxBackend:
         self._cache_limit = cache_limit_mb * 1024 * 1024
 
     def load(self, path: Path, engine: Engine) -> Any:
-        mx = _module("mlx.core")
+        try:
+            mx = _module("mlx.core")
+        except (ImportError, OSError) as exc:  # a library this macOS cannot load
+            log.warning("mlx.core did not load: %s", exc)
+            raise MlxError("MLX could not start on this Mac") from exc
         # Freed buffers beyond this go back to the system instead of MLX's cache.
         mx.set_cache_limit(self._cache_limit)
         model, tokenizer = _module(engine).load(str(path))
         return (engine, model, tokenizer)
 
     def generate(
-        self, handle: Any, messages: Messages, max_tokens: int, stop: threading.Event
+        self,
+        handle: Any,
+        messages: Messages,
+        max_tokens: int,
+        stop: threading.Event,
+        on_text: OnText | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        sample: bool = False,
     ) -> str:
         engine, model, tokenizer = handle
         library = _module(engine)
-        if engine == "mlx_vlm":
-            prompt = library.apply_chat_template(
-                tokenizer, model.config, messages, add_generation_prompt=True, num_images=0
-            )
-        else:
-            # Thinking models (Qwen3.5) answer at once instead of reasoning first;
-            # templates without the switch ignore it.
-            prompt = tokenizer.apply_chat_template(
-                messages, add_generation_prompt=True, tokenize=False, enable_thinking=False
+        prompt = chat_prompt(library, engine, model, tokenizer, messages, tools)
+        options: dict[str, Any] = {}
+        if sample and engine == "mlx_lm":
+            # Chat: Qwen3.5's suggested non-thinking sampling; greedy decoding of a small
+            # model repeats itself. Classification and summaries stay greedy (stable).
+            utils = _module("mlx_lm.sample_utils")
+            options["sampler"] = utils.make_sampler(temp=0.7, top_p=0.8, top_k=20)
+            options["logits_processors"] = utils.make_logits_processors(
+                repetition_penalty=1.05, presence_penalty=1.5
             )
         parts: list[str] = []
-        for response in library.stream_generate(model, tokenizer, prompt, max_tokens=max_tokens):
-            parts.append(str(response.text))
+        for response in library.stream_generate(
+            model, tokenizer, prompt, max_tokens=max_tokens, **options
+        ):
+            text = str(response.text)
+            parts.append(text)
+            if on_text is not None and text:
+                on_text(text)
             if stop.is_set():  # cancelled or shutting down: stop at the next token
                 break
         return "".join(parts)
+
+    def choose(self, handle: Any, messages: Messages, labels: list[str]) -> dict[str, float]:
+        """A decision model's pick, like Ollama's /v1/systemone: one forward pass, and the
+        probability of each option's label as the first answer token (renormalized over
+        the labels, so nothing else can be chosen)."""
+        engine, model, tokenizer = handle
+        if engine != "mlx_lm":
+            raise MlxError("decision models run on mlx-lm")
+        mx = _module("mlx.core")
+        ids = tokenizer.apply_chat_template(
+            messages, add_generation_prompt=True, tokenize=True, enable_thinking=False
+        )
+        label_ids: list[int] = []
+        for label in labels:
+            encoded = tokenizer.encode(label, add_special_tokens=False)
+            if len(encoded) != 1:
+                raise MlxError(f"option label {label!r} is not one token")
+            label_ids.append(int(encoded[0]))
+        logits = model(mx.array([ids]))[0, -1, :]
+        picked = mx.softmax(logits[mx.array(label_ids)].astype(mx.float32), axis=-1)
+        values = [float(v) for v in picked.tolist()]
+        return dict(zip(labels, values, strict=True))
 
     def unload(self, handle: Any) -> None:
         del handle
@@ -253,7 +432,8 @@ class MlxRuntime:
     def loaded(self) -> str | None:
         return self._key
 
-    async def generate(self, key: str, messages: Messages, *, max_tokens: int) -> str:
+    def _model(self, key: str, *, chat: bool | None = None) -> MlxModel:
+        """Checks before waiting for the lock: known, runnable, the right kind."""
         if self._stopped:
             raise MlxError("MLX is shutting down")
         settings = self._settings()
@@ -262,35 +442,102 @@ class MlxRuntime:
             raise MlxError(f"unknown model: {key}")
         if (why := unsupported_reason(model, settings.language)) is not None:
             raise MlxError(why)
-        async with self._lock:
-            if self._stopped:
-                raise MlxError("MLX is shutting down")
-            # Checked inside the lock: file changes (`files`) hold it too.
-            if not is_downloaded(settings, key):
-                raise MlxError(f"{model.label} is not downloaded")
-            if self._key != key:
+        if chat is True and not model.chat:
+            raise MlxError(f"{model.label} only classifies (a decision model)")
+        if chat is False and not model.decision:
+            raise MlxError(f"{model.label} is not a decision model")
+        return model
+
+    async def _load(self, model: MlxModel) -> Any:
+        """The model's handle, loaded if needed (inside the lock)."""
+        if self._stopped:
+            raise MlxError("MLX is shutting down")
+        settings = self._settings()
+        # Checked inside the lock: file changes (`files`) hold it too.
+        if not is_downloaded(settings, model.key):
+            raise MlxError(f"{model.label} is not downloaded")
+        if self._key != model.key:
+            await self._release()
+            self._handle = await self._finish(
+                asyncio.to_thread(self.backend.load, model_dir(settings, model.key), model.engine)
+            )
+            self._key = model.key
+            await _announce_loaded(model.key, True)
+            if self._stopped:  # shutdown began while it loaded: never start generating
                 await self._release()
-                self._handle = await self._finish(
-                    asyncio.to_thread(self.backend.load, model_dir(settings, key), model.engine)
-                )
-                self._key = key
-                await _announce_loaded(key, True)
-                if self._stopped:  # shutdown began while it loaded: never start generating
-                    await self._release()
-                    raise MlxError("MLX is shutting down")
+                raise MlxError("MLX is shutting down")
+        return self._handle
+
+    def _used(self) -> None:
+        self._last_used = time.monotonic()
+        self._schedule_unload()
+
+    async def generate(self, key: str, messages: Messages, *, max_tokens: int) -> str:
+        model = self._model(key, chat=True)  # decision models only answer `choose`
+        async with self._lock:
+            handle = await self._load(model)
             stop = threading.Event()
             self._stop = stop
             try:
                 text: str = await self._finish(
-                    asyncio.to_thread(
-                        self.backend.generate, self._handle, messages, max_tokens, stop
-                    ),
+                    asyncio.to_thread(self.backend.generate, handle, messages, max_tokens, stop),
                     stop,
                 )
             finally:
-                self._last_used = time.monotonic()
-                self._schedule_unload()
+                self._used()
         return text
+
+    async def stream(
+        self,
+        key: str,
+        messages: Messages,
+        *,
+        max_tokens: int,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> AsyncGenerator[str]:
+        """The answer as it is written (chat). Leaving early (the run was cancelled, the
+        reader went away) stops the generation, and the lock is held until the thread
+        has let go of the model."""
+        model = self._model(key, chat=True)
+        async with self._lock:
+            handle = await self._load(model)
+            stop = threading.Event()
+            self._stop = stop
+            loop = asyncio.get_running_loop()
+            pieces: asyncio.Queue[str | None] = asyncio.Queue()
+
+            def on_text(text: str) -> None:
+                loop.call_soon_threadsafe(pieces.put_nowait, text)
+
+            work = asyncio.ensure_future(
+                asyncio.to_thread(
+                    self.backend.generate, handle, messages, max_tokens, stop, on_text, tools, True
+                )
+            )
+            # Runs on the loop after every piece the thread queued before it returned.
+            work.add_done_callback(lambda _: loop.call_soon(pieces.put_nowait, None))
+            try:
+                while (piece := await pieces.get()) is not None:
+                    yield piece
+                await work  # its error, if it failed
+            finally:
+                if not work.done():
+                    stop.set()
+                    await _settle(work)
+                self._used()
+
+    async def choose(self, key: str, messages: Messages, labels: list[str]) -> dict[str, float]:
+        """A decision model's probability for each option label."""
+        model = self._model(key, chat=False)
+        async with self._lock:
+            handle = await self._load(model)
+            try:
+                scores: dict[str, float] = await self._finish(
+                    asyncio.to_thread(self.backend.choose, handle, messages, labels)
+                )
+            finally:
+                self._used()
+        return scores
 
     async def _finish(self, work: Awaitable[Any], stop: threading.Event | None = None) -> Any:
         """Awaits thread work; if the caller is cancelled (a timeout), the generation is

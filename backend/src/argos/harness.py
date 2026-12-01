@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from argos.config import Settings
+    from argos.local_mlx import MlxRuntime
 
 # --- tools --------------------------------------------------------------------------
 
@@ -617,6 +618,183 @@ class OpenAIChatLLM:
                 continue
             raw = function.arguments or ""
             calls.append(PendingCall(id=tc.id or _call_id(), name=function.name, raw=raw))
+        yield LLMDone(text, calls)
+
+
+# --- in-app MLX ------------------------------------------------------------------------
+
+MLX_CHAT_MAX_TOKENS = 2048
+TOOL_CALL_OPEN = "<tool_call>"
+# Only complete calls count: a block cut off (max tokens, a stop) runs nothing.
+_TOOL_BLOCK = re.compile(r"<tool_call>(.*?)</tool_call>", re.S)
+_FUNCTION = re.compile(r"^\s*<function=([^>\s]+)>(.*?)</function>\s*$", re.S)
+_PARAMETER = re.compile(r"\s*<parameter=([^>\s]+)>\n?(.*?)\n?</parameter>", re.S)
+
+
+def mlx_messages(system: str, history: list[HMsg]) -> list[dict[str, Any]]:
+    """Chat-template messages for a local MLX model: text only (it does not see images),
+    tool calls with their arguments as objects (the template writes them out)."""
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
+    for m in history:
+        if m.role == "tool":
+            messages.append({"role": "tool", "content": m.text, "name": m.name})
+        elif m.role == "assistant":
+            entry: dict[str, Any] = {"role": "assistant", "content": m.text}
+            if m.calls:
+                entry["tool_calls"] = [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": c.name,
+                            "arguments": c.args if c.args is not None else repair_json(c.raw),
+                        },
+                    }
+                    for c in m.calls
+                ]
+            messages.append(entry)
+        else:
+            messages.append({"role": "user", "content": m.text})
+    return messages
+
+
+class _BadArgument(ValueError):
+    """A parameter the tool wants as JSON (a number, list, object…) that is not."""
+
+
+def _parameters(body: str) -> list[tuple[str, str]] | None:
+    """A function block's parameters, or None when the block is anything but complete
+    `<parameter=name>value</parameter>` tags (one left open, a second opened inside a
+    value, a name given twice, stray text): such a call is not run at all."""
+    found: list[tuple[str, str]] = []
+    at = 0
+    while (tag := _PARAMETER.match(body, at)) is not None:
+        name, value = tag.group(1), tag.group(2)
+        if "<parameter=" in value or name in dict(found):
+            return None
+        found.append((name, value))
+        at = tag.end()
+    return found if not body[at:].strip() else None
+
+
+def _parameter(value: str, schema: dict[str, Any] | None) -> Any:
+    """A parameter as written between the tags: kept as text when the tool wants a
+    string; JSON when it wants anything else (a call whose value does not parse is not
+    run); an untyped one is read as JSON when it parses."""
+    kind = schema.get("type") if schema is not None else None
+    if kind == "string":
+        return value
+    try:
+        return json.loads(value)
+    except ValueError:
+        if kind is None:
+            return value
+        raise _BadArgument(value) from None
+
+
+def parse_tool_calls(text: str, tools: list[ToolDef]) -> tuple[str, list[PendingCall]]:
+    """Qwen3.5's tool calls (`<tool_call><function=name><parameter=p>v</parameter>…`) or the
+    older JSON form inside <tool_call>, split from the answer text before them."""
+    start = text.find(TOOL_CALL_OPEN)
+    if start < 0:
+        return text, []
+    by_name = {t.name: t for t in tools}
+    calls: list[PendingCall] = []
+    for block in _TOOL_BLOCK.findall(text[start:]):
+        function = _FUNCTION.search(block)
+        if function is not None:
+            name = function.group(1)
+            tool = by_name.get(name)
+            properties: dict[str, Any] = tool.parameters.get("properties", {}) if tool else {}
+            if (found := _parameters(function.group(2))) is None:
+                continue
+            try:
+                args = {key: _parameter(value, properties.get(key)) for key, value in found}
+            except _BadArgument:
+                continue
+        elif "<function=" in block:  # a function block that never closed
+            continue
+        else:
+            data = _loads_object(block.strip())
+            if data is None or not isinstance(data.get("name"), str):
+                continue
+            name = str(data["name"])
+            raw_args: Any = data.get("arguments", {})
+            if isinstance(raw_args, str):  # arguments as a JSON string
+                raw_args = _loads_object(raw_args)
+            if not isinstance(raw_args, dict):
+                continue
+            args = cast(dict[str, Any], raw_args)
+        calls.append(
+            PendingCall(id=_call_id(), name=name, raw=json.dumps(args, ensure_ascii=False))
+        )
+    return text[:start].rstrip(), calls
+
+
+class _HoldToolCalls:
+    """Streams the text but holds back a tool call being written (and anything that
+    may be its start), so the reader sees only the answer."""
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._calling = False
+
+    def feed(self, piece: str) -> str:
+        if self._calling:
+            return ""
+        text = self._held + piece
+        if (at := text.find(TOOL_CALL_OPEN)) >= 0:
+            self._calling = True
+            self._held = ""
+            return text[:at]
+        keep = next(
+            (
+                n
+                for n in range(min(len(text), len(TOOL_CALL_OPEN) - 1), 0, -1)
+                if TOOL_CALL_OPEN.startswith(text[-n:])
+            ),
+            0,
+        )
+        self._held = text[len(text) - keep :] if keep else ""
+        return text[: len(text) - keep]
+
+    def flush(self) -> str:
+        held, self._held = ("" if self._calling else self._held), ""
+        return held
+
+
+class MlxChatLLM:
+    """A downloaded in-app MLX model (local_mlx.py) through the shared runtime: one
+    request at a time, loaded on first use and unloaded when idle."""
+
+    pdf_native = False
+
+    def __init__(
+        self, runtime: "MlxRuntime", key: str, *, max_tokens: int = MLX_CHAT_MAX_TOKENS
+    ) -> None:
+        self._runtime = runtime
+        self._key = key
+        self._max_tokens = max_tokens
+
+    async def turn(
+        self, system: str, history: list[HMsg], tools: list[ToolDef]
+    ) -> AsyncIterator[Token | LLMDone]:
+        from argos.local_mlx import MlxError
+
+        specs = [t.openai_spec() for t in tools] if tools else None
+        parts: list[str] = []
+        held = _HoldToolCalls()
+        try:
+            async for piece in self._runtime.stream(
+                self._key, mlx_messages(system, history), max_tokens=self._max_tokens, tools=specs
+            ):
+                parts.append(piece)
+                if shown := held.feed(piece):
+                    yield Token(shown)
+        except MlxError as exc:
+            raise AgentUnavailable(str(exc)) from exc
+        if rest := held.flush():
+            yield Token(rest)
+        text, calls = parse_tool_calls("".join(parts), tools)
         yield LLMDone(text, calls)
 
 

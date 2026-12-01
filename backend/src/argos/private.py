@@ -22,7 +22,7 @@ from openai import APIConnectionError
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import agents, attachments, providers, services
+from argos import agents, attachments, local_mlx, providers, services
 from argos.api import Session
 from argos.config import Settings
 from argos.models import Agent
@@ -34,6 +34,7 @@ router = APIRouter(prefix="/api/v1")
 REFUSED = "비공개 대화는 로컬 모델에서만 쓸 수 있어요"
 BAD_BODY = "요청 형식이 맞지 않아요"
 NO_ANSWER = "답을 받지 못했어요"
+NDJSON = "application/x-ndjson"
 
 
 class PrivatePart(BaseModel):
@@ -194,13 +195,18 @@ async def private_chat(request: Request, session: Session, name: str) -> Any:
     if body is None:
         return _error(422, "validation_error", BAD_BODY)
     has_images = any(part.kind == "image" for t in body.turns for part in t.parts)
-    if not has_images:
+    if not has_images or p.kind == "mlx":  # the in-app MLX models read text only
         vision = False
     elif p.kind == "ollama":
         vision = await providers.vision(p, model)
     else:
         vision = agent.send_images
     messages = _messages(settings, agent, body.turns, vision)
+    if p.kind == "mlx":
+        runtime = local_mlx.runtime()
+        if runtime is None:
+            return _error(422, "unavailable", REFUSED)
+        return StreamingResponse(_mlx_answer(runtime, model, messages), media_type=NDJSON)
     client = providers.private_client(p, timeout=settings.agent_timeout)
     extra = {"reasoning_effort": "none"} if p.kind == "ollama" else None
 
@@ -224,4 +230,21 @@ async def private_chat(request: Request, session: Session, name: str) -> Any:
                 await stream.close()
             await client.close()
 
-    return StreamingResponse(answer(), media_type="application/x-ndjson")
+    return StreamingResponse(answer(), media_type=NDJSON)
+
+
+async def _mlx_answer(
+    runtime: local_mlx.MlxRuntime, key: str, messages: list[dict[str, Any]]
+) -> AsyncIterator[bytes]:
+    """An in-app MLX model on this Mac: nothing leaves it, nothing is kept."""
+    from argos.harness import MLX_CHAT_MAX_TOKENS
+
+    try:
+        async for piece in runtime.stream(key, messages, max_tokens=MLX_CHAT_MAX_TOKENS):
+            yield _line({"token": piece})
+        yield _line({"done": True})
+    except local_mlx.MlxError as exc:  # short reasons, never the conversation
+        yield _line({"error": str(exc)})
+    except Exception as exc:
+        log.warning("private chat failed: %s", type(exc).__name__)
+        yield _line({"error": NO_ANSWER})

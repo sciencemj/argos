@@ -47,7 +47,7 @@ from claude_agent_sdk import (
 )
 from openai import APIConnectionError, AsyncOpenAI
 
-from argos import providers
+from argos import local_mlx, providers
 from argos.attachments import AttachmentRef, ImagePart, PdfPart, TextPart, data_url, parts_for
 from argos.config import Settings
 from argos.models import Agent, AgentBackend
@@ -1398,16 +1398,12 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
     only on the classifier's own connection: another server would not have it (and a
     local model name must not be sent to an outside provider)."""
     harness = agent.backend == AgentBackend.NATIVE
-    # Hermes and in-app MLX classifiers have no model connection to share.
-    classifier_conn = (
-        None
-        if settings.classifier_provider in ("hermes", "mlx")
-        else providers.classifier_provider(settings)
-    )
+    mlx_classifier = settings.classifier_provider == "mlx"
+    classifier_conn = classifier_connection(settings)
     # The built-in local agent and, until another is picked, the default assistant run
     # where the classifier does (a Hermes classifier has none: the default connection).
     if agent.is_builtin and (not harness or agent.provider_id is None):
-        provider = classifier_conn or providers.resolve(settings, None)
+        provider = inherited_connection(settings)
         shares = True
     else:
         provider = providers.resolve(settings, agent.provider_id)
@@ -1415,12 +1411,13 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
             classifier_conn is not None and provider.id == classifier_conn.id
         )
     # The title model is a chat model; the classifier may be a decision model.
-    borrowed = (
-        ""  # an MLX catalog key is no model name any connection knows
-        if settings.classifier_provider == "mlx"
-        else settings.classifier_title_model or settings.classifier_model
-    )
+    if mlx_classifier:  # the catalog key, which only the MLX connection knows
+        borrowed = settings.classifier_model if classifier_conn is not None else ""
+    else:
+        borrowed = settings.classifier_title_model or settings.classifier_model
     model = agent.model or (borrowed if shares else None)
+    if model and provider.kind == "mlx":
+        return provider, _mlx_chat_model(settings, model)
     if model:
         return provider, model
     if not shares:
@@ -1434,6 +1431,45 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
             "기본 채팅 모델이 정해지지 않았어요 (설정 → 기본 채팅 모델에서 골라 주세요)"
         )
     raise AgentUnavailable("로컬 모델이 정해지지 않았어요 (설정 → 인박스 분류)")
+
+
+def classifier_connection(settings: Settings) -> providers.ProviderConfig | None:
+    """The model connection the inbox classifier shares with chat, if any. A Hermes
+    classifier has none; an in-app MLX one shares "이 Mac (MLX)" only while its model can
+    chat (not a decision model such as Tev1, not with MLX classification off)."""
+    if settings.classifier_provider == "mlx":
+        return providers.MLX_PROVIDER if local_mlx.chats(settings.classifier_model) else None
+    if settings.classifier_provider == "hermes":
+        return None
+    return providers.classifier_provider(settings)
+
+
+def inherited_connection(settings: Settings) -> providers.ProviderConfig:
+    """Where the built-in agents (default chat with no connection chosen, the local
+    agent) run: the classifier's connection, else the default one. Saving the chat
+    settings checks a model against this same connection."""
+    return classifier_connection(settings) or providers.resolve(settings, None)
+
+
+def _mlx_chat_model(settings: Settings, key: str) -> str:
+    """A catalog model the MLX connection can chat with right now, or why not."""
+    model = local_mlx.MLX_MODELS.get(key)
+    if model is None:
+        raise AgentUnavailable(f"이 Mac (MLX)에 없는 모델이에요: {key}")
+    if not model.chat:
+        raise AgentUnavailable(f"{model.label}은 분류 전용이라 대화할 수 없어요")
+    if (why := local_mlx.unsupported_reason(model, settings.language)) is not None:
+        raise AgentUnavailable(why)
+    if not local_mlx.is_downloaded(settings, key):
+        raise AgentUnavailable(f"{model.label}을 먼저 내려받아 주세요 (설정 → 인박스 분류)")
+    return key
+
+
+def _mlx_runtime() -> "local_mlx.MlxRuntime":
+    runtime = local_mlx.runtime()
+    if runtime is None:
+        raise AgentUnavailable("이 Mac (MLX)을 쓸 수 없어요")
+    return runtime
 
 
 cloud_model_name = providers.cloud_model_name
@@ -1464,6 +1500,7 @@ def _native_adapter(
         GeminiLLM,
         HarnessLLM,
         HarnessRun,
+        MlxChatLLM,
         NativeHarnessAdapter,
         OpenAIChatLLM,
         ToolRegistry,
@@ -1475,7 +1512,14 @@ def _native_adapter(
     unreachable = providers.unreachable_text(p)
     vision: Callable[[], Awaitable[bool]] | None = None
     llm: HarnessLLM
-    if p.kind == "anthropic":
+    if p.kind == "mlx":
+        llm = MlxChatLLM(_mlx_runtime(), model)
+
+        async def text_only() -> bool:  # the MLX chat models read text, not images
+            return False
+
+        vision = text_only
+    elif p.kind == "anthropic":
         if not p.api_key:
             raise AgentUnavailable(f"{p.name}에 API 키가 없어요 (설정 → 모델 연결)")
         client = providers.anthropic_client(p, timeout=settings.agent_timeout, max_retries=0)
@@ -1597,7 +1641,8 @@ def build_adapter(
             return HermesResponsesAdapter(client, agent.model or settings.hermes_model, agent.name)
         case AgentBackend.OLLAMA:
             p, model = local_target(agent, settings)
-            if p.kind in ("anthropic", "google"):  # their own APIs, through the harness loop
+            # Their own APIs (and the in-app MLX models), through the harness loop.
+            if p.kind in ("anthropic", "google", "mlx"):
                 return _native_adapter(agent, settings, None, not tools, harness)
             extra: dict[str, Any] | None = None
             sees: Callable[[], Awaitable[bool]] | None = None  # None: the server decides

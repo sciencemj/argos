@@ -173,7 +173,8 @@ def build_text_model(settings: Settings, mlx: "MlxRuntime | None" = None) -> Tex
         from argos import local_mlx
 
         model = settings.classifier_model
-        if mlx is None or not model or not local_mlx.usable(settings, model):
+        # A decision model (Tev1) only picks options: it cannot write a summary.
+        if mlx is None or not local_mlx.chats(model) or not local_mlx.usable(settings, model):
             return None
         return MlxText(mlx, model)
     chat = classifier_chat(settings)

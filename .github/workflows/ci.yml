@@ -111,9 +111,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-      - name: Placeholder server binary (built only for releases)
-        run: |
-          mkdir -p binaries
-          touch "binaries/argos-server-$(rustc -vV | sed -n 's/^host: //p')"
       - run: cargo fmt --check
       - run: cargo clippy --locked -- -D warnings

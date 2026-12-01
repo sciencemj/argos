@@ -20,14 +20,30 @@ const MODELS = [
     provider_name: "Home",
     model: "qwen3.5:9b",
     remote: false,
+    in_app: false,
   },
   {
     provider_id: "home",
     provider_name: "Home",
     model: "gemma4:e4b",
     remote: false,
+    in_app: false,
   },
-  { provider_id: "gpu", provider_name: "GPU", model: "llama3", remote: false },
+  {
+    provider_id: "gpu",
+    provider_name: "GPU",
+    model: "llama3",
+    remote: false,
+    in_app: false,
+  },
+  {
+    provider_id: "mlx",
+    provider_name: "이 Mac (MLX)",
+    model: "qwen3.5-2b",
+    remote: false,
+    label: "Qwen3.5-2B",
+    in_app: true,
+  },
 ];
 vi.mock("./api", () => ({
   useChatSettings: () => ({ data: mocks.chat }),
@@ -52,7 +68,7 @@ test("shows the current model and effort, searchable across connections", () => 
   expect(button.textContent).toContain("qwen3.5:9b");
   expect(button.textContent).toContain("중간");
   fireEvent.click(button);
-  expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(screen.getAllByRole("option")).toHaveLength(4);
   fireEvent.change(screen.getByLabelText("모델 검색"), {
     target: { value: "gpu" },
   });
@@ -86,7 +102,10 @@ test("filterModels matches model or connection name", () => {
   expect(filterModels(MODELS, "GEMMA").map((m) => m.model)).toEqual([
     "gemma4:e4b",
   ]);
-  expect(filterModels(MODELS, " ")).toHaveLength(3);
+  expect(filterModels(MODELS, " ")).toHaveLength(4);
+  expect(filterModels(MODELS, "qwen3.5-2").map((m) => m.model)).toEqual([
+    "qwen3.5-2b",
+  ]); // by its label too
 });
 
 test("default chat is labelled as such, never as an agent called argos", () => {
@@ -107,6 +126,8 @@ test("arrow keys move the highlight, Enter picks it", () => {
   expect(active()?.dataset.active).toBe("true");
   fireEvent.keyDown(search, { key: "ArrowUp" });
   fireEvent.keyDown(search, { key: "ArrowUp" }); // wraps to the last
+  expect(active()?.textContent).toContain("Qwen3.5-2B");
+  fireEvent.keyDown(search, { key: "ArrowUp" });
   expect(active()?.textContent).toContain("llama3");
   fireEvent.keyDown(search, { key: "Enter" });
   expect(mocks.save).toHaveBeenCalledWith({
@@ -125,4 +146,18 @@ test("typing restarts the highlight at the first match; Escape closes", () => {
   expect(document.getElementById(id)?.textContent).toContain("qwen3.5:9b");
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("in-app MLX models show their name and an MLX badge, and can be picked", () => {
+  render(<ModelPicker />);
+  fireEvent.click(screen.getByRole("button", { name: "채팅 모델" }));
+  const option = screen.getByRole("option", { name: /Qwen3.5-2B/ });
+  expect(option.textContent).toContain("이 Mac (MLX)");
+  expect(option.textContent).toContain("MLX");
+  expect(option.textContent).not.toContain("qwen3.5-2b");
+  fireEvent.click(option);
+  expect(mocks.save).toHaveBeenCalledWith({
+    provider_id: "mlx",
+    model: "qwen3.5-2b",
+  });
 });

@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from argos.config import Settings
 
 type ProviderKind = Literal["ollama", "openai", "anthropic", "google"]
+# "mlx": the in-app MLX models (local_mlx.py), a connection nobody creates or edits.
+type RuntimeKind = ProviderKind | Literal["mlx"]
 type Locality = Literal["device", "network", "cloud"]
 
 LOCALITY_ORDER: tuple[Locality, ...] = ("device", "network", "cloud")
@@ -67,7 +69,7 @@ class ProviderUnreachable(ProviderError):
 class ProviderConfig:
     id: str
     name: str
-    kind: ProviderKind
+    kind: RuntimeKind
     base_url: str  # up to and including /v1; Anthropic, Google: the root (SDKs add the version)
     api_key: str | None = field(repr=False)
     locality: Locality
@@ -337,9 +339,17 @@ class Keychain:
 
 # --- the snapshot runtime code reads ----------------------------------------------------
 
+# Downloaded in-app MLX models (Settings → 인박스 분류) as one more chat connection: it
+# runs inside Argos, so its text never leaves this Mac (private chat may use it). Not a
+# `model_provider` row: it cannot be renamed, edited or deleted, and has no address.
+MLX_PROVIDER_ID = "mlx"
+MLX_PROVIDER = ProviderConfig(MLX_PROVIDER_ID, "이 Mac (MLX)", "mlx", "", None, "device", False)
+
 
 def resolve(settings: "Settings", provider_id: str | None) -> ProviderConfig:
     """The chosen provider; a missing or deleted choice falls back to the default."""
+    if provider_id == MLX_PROVIDER_ID:
+        return MLX_PROVIDER
     for p in settings.model_providers:
         if p.id == provider_id:
             return p

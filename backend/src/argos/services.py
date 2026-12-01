@@ -21,7 +21,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from argos import attachments, providers
+from argos import attachments, local_mlx, providers
 from argos.approval_waits import approval_waits
 from argos.course_names import clean_course_name
 from argos.hub import hub
@@ -2817,14 +2817,34 @@ async def chat_settings(session: AsyncSession) -> dict[str, str | None]:
 
 
 async def save_chat_settings(
-    session: AsyncSession, changes: dict[str, str | None], actor: str
+    session: AsyncSession,
+    changes: dict[str, str | None],
+    actor: str,
+    inherited_provider: str | None = None,
 ) -> dict[str, str | None]:
+    """`inherited_provider`: the connection chat uses while none is set (the inbox
+    classifier's; "mlx" when that is an in-app model), checked like a chosen one."""
     if (provider := changes.get("provider_id")) is not None:
-        await _get(session, ModelProvider, provider)
+        if provider != providers.MLX_PROVIDER_ID:  # "이 Mac (MLX)" has no row
+            await _get(session, ModelProvider, provider)
     if (effort := changes.get("effort")) is not None and effort not in CHAT_EFFORTS:
         raise InvalidError(f"추론 수준은 {', '.join(CHAT_EFFORTS)} 중 하나예요")
     if (model := changes.get("model")) is not None and len(model) > 200:
         raise InvalidError("모델 이름이 너무 길어요")
+    # The connection and model chat will use after this change (stored values where the
+    # change leaves them), so a model-only change is checked against the connection too.
+    provider = (
+        changes.get("provider_id")
+        if "provider_id" in changes
+        else await get_setting(session, CHAT_PROVIDER)
+    ) or inherited_provider
+    model = changes.get("model") if "model" in changes else await get_setting(session, CHAT_MODEL)
+    touched = "provider_id" in changes or "model" in changes  # not an effort-only change
+    if touched and provider == providers.MLX_PROVIDER_ID and model is not None:
+        if model not in local_mlx.MLX_MODELS:
+            raise InvalidError("이 Mac (MLX)에 없는 모델이에요")
+        if not local_mlx.chats(model):  # Tev1: a decision model, classification only
+            raise InvalidError("분류 전용 모델이라 채팅에 쓸 수 없어요")
     keys = {"provider_id": CHAT_PROVIDER, "model": CHAT_MODEL, "effort": CHAT_EFFORT}
     for field, key in keys.items():
         if field in changes:

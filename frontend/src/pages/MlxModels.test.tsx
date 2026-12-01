@@ -22,6 +22,7 @@ const qwen: MlxModel = {
   reason: null,
   active: false,
   loaded: false,
+  chat: true,
 };
 const lfm: MlxModel = {
   ...qwen,
@@ -219,4 +220,12 @@ test("the in-memory badge follows the runtime", () => {
   };
   rerender(<MlxModels />); // after the unload event refetched the catalog
   expect(screen.queryByText("메모리에 올라감")).toBeNull();
+});
+
+test("decision models are marked classification only", () => {
+  mocks.catalog.models = [
+    { ...qwen, key: "tev1-0.8b", label: "Tev1-0.8B", chat: false },
+  ];
+  render(<MlxModels />);
+  expect(screen.getByText("분류 전용")).toBeTruthy();
 });

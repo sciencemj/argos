@@ -15,6 +15,8 @@ const EFFORTS: { value: ChatEffort | ""; label: string }[] = [
   { value: "high", label: tr("높음", "High") },
 ];
 
+const MLX = "mlx"; // providers.MLX_PROVIDER_ID
+
 /** Settings → 기본 채팅 모델 (v0.2): what a chat message with no @mention runs on.
  * Not an agent: agents are only called with @, each on its own model. */
 export function ChatModelSection() {
@@ -31,6 +33,8 @@ export function ChatModelSection() {
       : m.provider_name === data?.provider_name,
   );
   const current = data?.model ?? "";
+  // Downloaded in-app MLX models (Settings → 인박스 분류) are one more connection.
+  const inApp = (models.data?.models ?? []).some((m) => m.in_app);
   return (
     <section
       aria-label={tr("기본 채팅 모델", "Default chat model")}
@@ -64,6 +68,9 @@ export function ChatModelSection() {
               value: p.id,
               label: p.name,
             })),
+            ...(inApp || connection === MLX
+              ? [{ value: MLX, label: tr("이 Mac (MLX)", "This Mac (MLX)") }]
+              : []),
           ]}
         />
       </label>
@@ -86,7 +93,10 @@ export function ChatModelSection() {
                     ),
                   },
                 ]),
-            ...listed.map((m) => ({ value: m.model, label: m.model })),
+            ...listed.map((m) => ({
+              value: m.model,
+              label: m.label ?? m.model,
+            })),
             ...(current && !listed.some((m) => m.model === current)
               ? [{ value: current, label: current }]
               : []),

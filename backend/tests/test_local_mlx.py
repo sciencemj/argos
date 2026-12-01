@@ -73,23 +73,52 @@ class FakeBackend:
         self.running = 0
         self.overlap = False
         self.stopped: list[bool] = []
+        self.tools: list[Any] = []
+        self.samples: list[bool] = []  # chat samples; classification is greedy
+        self.piece = 4  # characters per streamed piece
+        self.piece_delay = 0.0
+        self.scores: list[dict[str, float]] = []  # choose(): one per call
+        self.choices: list[Any] = []
 
     def load(self, path: Path, engine: str) -> Any:
         self.loads.append((path.name, engine))
         return ("handle", path.name)
 
-    def generate(self, handle: Any, messages: Any, max_tokens: int, stop: threading.Event) -> str:
+    def generate(
+        self,
+        handle: Any,
+        messages: Any,
+        max_tokens: int,
+        stop: threading.Event,
+        on_text: Any = None,
+        tools: Any = None,
+        sample: bool = False,
+    ) -> str:
+        self.samples.append(sample)
         self.running += 1
         self.overlap |= self.running > 1
         try:
             self.prompts.append((handle, messages, max_tokens))
+            self.tools.append(tools)
             end = time.monotonic() + self.delay
             while time.monotonic() < end and not stop.is_set():
                 time.sleep(0.005)
+            reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+            if on_text is not None:  # streamed in a few pieces
+                for start in range(0, len(reply), self.piece):
+                    if stop.is_set():
+                        break
+                    on_text(reply[start : start + self.piece])
+                    time.sleep(self.piece_delay)
             self.stopped.append(stop.is_set())
-            return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+            return reply
         finally:
             self.running -= 1
+
+    def choose(self, handle: Any, messages: Any, labels: list[str]) -> dict[str, float]:
+        self.choices.append((handle, messages, labels))
+        scores = self.scores.pop(0) if self.scores else {}
+        return {label: scores.get(label, 0.0) for label in labels}
 
     def unload(self, handle: Any) -> None:
         self.unloads.append(handle)
@@ -107,7 +136,8 @@ def loaded(runtime: MlxRuntime) -> bool:
 
 
 def test_catalog_pins_both_models() -> None:
-    assert set(MLX_MODELS) == {"lfm3-1.7b", "qwen3.5-2b"}
+    assert set(MLX_MODELS) == {"lfm3-1.7b", "qwen3.5-2b", "tev1-0.8b", "tev1-4b"}
+    assert [k for k, m in MLX_MODELS.items() if m.decision] == ["tev1-0.8b", "tev1-4b"]
     assert MLX_MODELS["lfm3-1.7b"].repo == "LiquidAI/LFM3-1.7B-MLX-4bit"
     assert MLX_MODELS["qwen3.5-2b"].repo == "mlx-community/Qwen3.5-2B-4bit"
     assert all(len(m.revision) == 40 for m in MLX_MODELS.values())  # commits, not "main"
@@ -494,9 +524,16 @@ async def test_delete_waits_for_a_running_generation_and_unloads(
 
     class Watching(FakeBackend):
         def generate(
-            self, handle: Any, messages: Any, max_tokens: int, stop: threading.Event
+            self,
+            handle: Any,
+            messages: Any,
+            max_tokens: int,
+            stop: threading.Event,
+            on_text: Any = None,
+            tools: Any = None,
+            sample: bool = False,
         ) -> str:
-            reply = super().generate(handle, messages, max_tokens, stop)
+            reply = super().generate(handle, messages, max_tokens, stop, on_text, tools, sample)
             seen.append(path.exists())  # the files were still there while it ran
             return reply
 
@@ -697,3 +734,105 @@ async def test_a_retry_during_cancel_cleanup_waits_for_it(
     assert state.state == "ready" and state.error is None, state
     assert local_mlx.is_downloaded(config, KEY)
     assert not partial.exists() and not (config.mlx_models_dir / f".staging-{KEY}").exists()
+
+
+# --- review fixes: the macOS MLX was built for, one tool prompt for both engines -------------
+
+
+class FakeDistribution:
+    def __init__(self, wheel: str) -> None:
+        self.wheel = wheel
+
+    def read_text(self, name: str) -> str | None:
+        return self.wheel if name == "WHEEL" else None
+
+
+@pytest.fixture
+def mlx_wheels(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, str]]:
+    """MLX wheels as installed (their WHEEL files), by distribution name."""
+    wheels: dict[str, str] = {}
+
+    def distribution(name: str) -> FakeDistribution:
+        if name not in wheels:
+            raise local_mlx.importlib.metadata.PackageNotFoundError(name)
+        return FakeDistribution(wheels[name])
+
+    monkeypatch.setattr(local_mlx.importlib.metadata, "distribution", distribution)
+    local_mlx.mlx_minimum_macos.cache_clear()
+    yield wheels
+    local_mlx.mlx_minimum_macos.cache_clear()
+
+
+def test_mlx_minimum_macos_comes_from_the_wheel_tags(mlx_wheels: dict[str, str]) -> None:
+    assert local_mlx.mlx_minimum_macos() is None  # not installed
+    local_mlx.mlx_minimum_macos.cache_clear()
+    mlx_wheels["mlx"] = "Wheel-Version: 1.0\nTag: cp313-cp313-macosx_14_0_arm64\n"
+    # The oldest of one wheel's tags; the newest across the wheels.
+    mlx_wheels["mlx-metal"] = "Tag: py3-none-macosx_15_0_arm64\nTag: py3-none-macosx_26_0_arm64\n"
+    assert local_mlx.mlx_minimum_macos() == (15, 0)
+
+
+def test_an_older_macos_reports_mlx_unavailable(
+    monkeypatch: pytest.MonkeyPatch, mlx_wheels: dict[str, str]
+) -> None:
+    monkeypatch.setattr(local_mlx, "platform_ready", lambda: True)
+    monkeypatch.setattr(local_mlx, "_installed", everything)
+    mlx_wheels["mlx"] = "Tag: cp313-cp313-macosx_27_0_arm64\n"
+    qwen = MLX_MODELS["qwen3.5-2b"]
+    monkeypatch.setattr(local_mlx.platform, "mac_ver", lambda: ("26.4.1", ("", "", ""), "arm64"))
+    assert local_mlx.macos_too_old() == (27, 0)
+    assert not local_mlx.available()
+    assert local_mlx.unsupported_reason(qwen) == "이 빌드의 MLX는 macOS 27.0 이상에서만 돌아요."
+    assert "macOS 27.0 or later" in (local_mlx.unsupported_reason(qwen, "en") or "")
+    monkeypatch.setattr(local_mlx.platform, "mac_ver", lambda: ("27.2", ("", "", ""), "arm64"))
+    assert local_mlx.macos_too_old() is None
+    assert local_mlx.available() and local_mlx.unsupported_reason(qwen) is None
+    monkeypatch.setattr(local_mlx.platform, "mac_ver", lambda: ("", ("", "", ""), ""))
+    assert local_mlx.macos_too_old() is None  # not a Mac: platform_ready decides
+
+
+async def test_the_runtime_refuses_mlx_on_an_older_macos(
+    settings: Settings, mac: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloaded(settings, KEY)
+    backend = FakeBackend()
+    runtime = MlxRuntime(lambda: settings, backend)
+    monkeypatch.setattr(local_mlx, "macos_too_old", lambda: (27, 0))
+    with pytest.raises(MlxError, match=r"macOS 27\.0"):
+        await runtime.generate(KEY, MESSAGES, max_tokens=5)
+    assert backend.loads == []  # nothing was loaded
+    await runtime.stop()
+
+
+def test_mlx_that_cannot_load_is_an_mlx_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(name: str) -> Any:
+        raise ImportError("Symbol not found: _MTLResidencySetDescriptor")
+
+    monkeypatch.setattr(local_mlx, "_module", broken)
+    with pytest.raises(MlxError, match="could not start"):
+        local_mlx.MlxBackend().load(Path("model"), "mlx_lm")
+
+
+class FakeTemplates:
+    """mlx-lm's tokenizer and mlx-vlm's module: both record the template arguments."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def apply_chat_template(self, *args: Any, **kwargs: Any) -> str:
+        self.calls.append(("vlm" if len(args) == 3 else "lm", kwargs))
+        return "prompt"
+
+
+def test_both_engines_get_the_tool_schemas() -> None:
+    tools = [{"type": "function", "function": {"name": "list_tasks"}}]
+    lm, vlm = FakeTemplates(), FakeTemplates()
+    model = type("Model", (), {"config": {}})()
+    assert local_mlx.chat_prompt(None, "mlx_lm", model, lm, MESSAGES, tools) == "prompt"
+    assert local_mlx.chat_prompt(vlm, "mlx_vlm", model, None, MESSAGES, tools) == "prompt"
+    (_, lm_args), (_, vlm_args) = lm.calls[0], vlm.calls[0]
+    assert lm_args["tools"] == vlm_args["tools"] == tools
+    assert lm_args["enable_thinking"] is vlm_args["enable_thinking"] is False
+    assert vlm_args["num_images"] == 0
+    local_mlx.chat_prompt(vlm, "mlx_vlm", model, None, MESSAGES, None)
+    assert vlm.calls[1][1]["tools"] is None  # no tools: the template writes none

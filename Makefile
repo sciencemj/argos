@@ -32,17 +32,14 @@ api-types:
 	cd backend && uv run python -c "import json; from argos.main import app; print(json.dumps(app.openapi()))" > ../frontend/openapi.json
 	cd frontend && bunx openapi-typescript openapi.json -o src/api-types.ts && rm openapi.json
 
-# The desktop app (PLAN Phase 12): frontend build + PyInstaller server sidecar + Tauri
-# shell. Output: desktop/build/Argos.app and desktop/build/Argos.dmg (drag to Applications).
+# The desktop app (PLAN Phase 12): frontend build + PyInstaller server folder (onedir,
+# copied into Contents/Resources by tauri.conf.json) + Tauri shell. Output: desktop/build/Argos.app and desktop/build/Argos.dmg (drag to Applications).
 # The dmg is made with hdiutil: Tauri's styled dmg drives Finder over AppleScript, which
 # needs an automation permission a terminal often lacks.
-TRIPLE := $(shell rustc -vV | sed -n 's/^host: //p')
 app:
 	cd frontend && bun run build
 	cd backend && uv run --group desktop pyinstaller --noconfirm --clean \
 		--distpath ../desktop/build/dist --workpath ../desktop/build/work ../desktop/argos-server.spec
-	mkdir -p desktop/src-tauri/binaries
-	cp desktop/build/dist/argos-server desktop/src-tauri/binaries/argos-server-$(TRIPLE)
 	# Update artifacts need the updater key: CI gets it from secrets; locally it is read from
 	# ~/.tauri/argos-updater.key (password in the Keychain). Without it: no update files.
 	cd desktop && bun install && \

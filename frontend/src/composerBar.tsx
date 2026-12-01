@@ -192,6 +192,7 @@ export function filterModels(list: ChatModel[], query: string): ChatModel[] {
   return list.filter(
     (m) =>
       m.model.toLowerCase().includes(key) ||
+      (m.label ?? "").toLowerCase().includes(key) ||
       m.provider_name.toLowerCase().includes(key),
   );
 }
@@ -336,13 +337,24 @@ export function ModelPicker() {
               >
                 <span className="flex min-w-0 grow flex-col">
                   <span className="truncate text-[13.5px] text-ink">
-                    {m.model}
+                    {m.label ?? m.model}
                   </span>
                   <span className="truncate text-[11.5px] text-meta">
                     {m.provider_name}
                     {m.remote ? ` · ${tr("클라우드")}` : ""}
                   </span>
                 </span>
+                {m.in_app && (
+                  <span
+                    title={tr(
+                      "Argos 안에서 돌아요. 대화가 이 Mac 밖으로 나가지 않아요",
+                      "Runs inside Argos: the chat never leaves this Mac",
+                    )}
+                    className="shrink-0 rounded-full bg-inset px-2 py-px text-[11px] font-medium text-text-2"
+                  >
+                    MLX
+                  </span>
+                )}
                 {isCurrent(m) && (
                   <span className="shrink-0 text-ink">
                     <CheckIcon size={15} />

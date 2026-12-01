@@ -196,6 +196,17 @@ function ModelRow({
             {tr("사용 중", "In use")}
           </span>
         )}
+        {!m.chat && (
+          <span
+            title={tr(
+              "결정 모델이라 인박스 분류만 해요. 채팅·요약에는 쓰지 않아요",
+              "A decision model: it sorts the inbox only, no chat or summaries",
+            )}
+            className="rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] whitespace-nowrap text-text-2"
+          >
+            {tr("분류 전용", "Classification only")}
+          </span>
+        )}
         {m.loaded && (
           <span className="rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] whitespace-nowrap text-text-2">
             {tr("메모리에 올라감", "In memory")}

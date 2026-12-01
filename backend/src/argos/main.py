@@ -63,6 +63,7 @@ def create_app(
         # In-app MLX models (local_mlx.py): one runtime and its downloads, used only when
         # the classifier is set to "mlx"; nothing loads until the first request.
         app.state.mlx = local_mlx.MlxRuntime(lambda: app.state.settings)
+        local_mlx.set_runtime(app.state.mlx)  # for chat on "이 Mac (MLX)"
         app.state.mlx_downloads = local_mlx.MlxDownloads(lambda: app.state.settings, app.state.mlx)
         app.state.classifier = build_classifier(app.state.settings, app.state.mlx)
         app.state.summarizer = build_summarizer(app.state.settings, app.state.mlx)
@@ -175,6 +176,8 @@ def create_app(
         await app.state.runner.shutdown()
         await argos_tools.stop()  # background inbox classification from tool calls
         await app.state.mlx.stop()  # after everything that may still ask the model
+        if local_mlx.runtime() is app.state.mlx:
+            local_mlx.set_runtime(None)
         await engine.dispose()
 
     app = FastAPI(title="Argos", lifespan=lifespan)
