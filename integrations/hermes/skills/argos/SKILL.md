@@ -1,7 +1,7 @@
 ---
 name: argos
 description: Record and look up schedules/tasks in the Argos app
-version: 1.1.0
+version: 1.2.0
 author: argos
 platforms: [macos]
 metadata:
@@ -62,3 +62,8 @@ facts about the user, not for their schedule.
 4. **Confirm briefly** after recording: title, date/time and channel in one line.
 5. If Argos is unreachable, say so and offer to capture it later; do not silently fall
    back to memory.
+6. **No duplicate events**: events from the user's own calendars (iCloud) are already
+   in Argos. Check `get_schedule` for that day before `create_event`. If `create_event`
+   refuses because the same event exists, nothing was created: tell the user it is
+   already there (move it with `update_event`'s channel if needed). Pass `force=true`
+   only when the user really wants a second, separate event.

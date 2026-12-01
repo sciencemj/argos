@@ -3,7 +3,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ICloudSection } from "./SettingsPage";
 
 const { mocks, idle } = vi.hoisted(() => ({
-  mocks: { options: { mutate: vi.fn(), isPending: false, error: null } },
+  mocks: {
+    options: { mutate: vi.fn(), isPending: false, error: null },
+    calendars: [] as {
+      url: string;
+      name: string;
+      writable: boolean;
+      channel_id: string | null;
+    }[],
+  },
   idle: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
 vi.mock("../api", async (importOriginal) => ({
@@ -16,7 +24,7 @@ vi.mock("../api", async (importOriginal) => ({
       push_tasks: true,
       split_areas: true,
       poll_minutes: 10,
-      calendars: [],
+      calendars: mocks.calendars,
       conflicts: 0,
       status: {
         running: false,
@@ -40,6 +48,7 @@ afterEach(cleanup);
 beforeEach(() => {
   localStorage.setItem("argos-language", "ko");
   mocks.options.mutate.mockReset();
+  mocks.calendars = [];
 });
 
 test("turning off deadlines keeps the area split", () => {
@@ -60,5 +69,18 @@ test("the split toggle names the area calendars", () => {
 test("the English hint names the title the calendar shows", () => {
   localStorage.setItem("argos-language", "en");
   render(<ICloudSection />);
-  expect(screen.getByText(/“Due · title”/)).toBeInTheDocument();
+  expect(screen.getByText(/the task’s own title/)).toBeInTheDocument();
+  expect(screen.queryByText(/Due ·/)).toBeNull();
+});
+
+test("an unmapped calendar is auto-sorted, not sent to one place", () => {
+  mocks.calendars = [
+    { url: "/cal/home/", name: "개인", writable: false, channel_id: null },
+  ];
+  render(<ICloudSection />);
+  const hint = screen.getByText(/새로 들어오는 일정마다 분류 모델이/);
+  // Honest about the server move (set_calendar_channel): back to Auto-sort means My Space.
+  expect(hint).toHaveTextContent("자동 분류로 되돌리면");
+  expect(hint).toHaveTextContent("모두 내 공간으로 옮겨요");
+  expect(screen.getByText("자동 분류 (기본)")).toBeInTheDocument();
 });

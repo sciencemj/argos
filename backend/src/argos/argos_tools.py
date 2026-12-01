@@ -478,20 +478,24 @@ async def create_event(
     force: bool = False,
 ) -> dict[str, Any]:
     """Add an event. start/end as ISO datetimes (end defaults to +1h), or as dates
-    YYYY-MM-DD for an all-day event (end = last day, inclusive). Refused when an event
-    with the same title and times already exists (any channel or calendar); move that
-    one with update_event instead, or pass force=true for a real second event."""
+    YYYY-MM-DD for an all-day event (end = last day, inclusive). Check get_schedule
+    first: events from the user's calendars are already there. Refused when an
+    overlapping event with the same or a containing title exists (any channel or
+    calendar); the error names it. Move that one with update_event instead, or pass
+    force=true only for a real second event."""
     tz = _tz(ctx)
     times = _event_times(start, end, tz)
     async with _session(ctx) as s:
         target = await _channel(s, channel)
-        if not force and (same := await services.same_event(s, title, **times)) is not None:
+        if not force and (same := await services.same_event(s, title, tz=tz, **times)):
             where = (await services.event_sources(s, [same.id])).get(same.id)
             origin = f"'{where.container_name}' 캘린더" if where else "Argos"
             home = (await _channel_names(s)).get(same.channel_id)
+            existing = _event(same, {}, tz)
+            when = existing.get("start_date") or existing.get("starts_at")
             raise services.ConflictError(
-                f"같은 일정이 이미 있어요: {same.id} ({origin}, #{home}). "
-                "채널만 바꾸려면 update_event의 channel을 쓰고, "
+                f"같은 일정이 이미 있어요: {same.id} '{same.title}' {when} ({origin}, #{home}). "
+                "새로 만들지 않았어요. 채널만 바꾸려면 update_event의 channel을 쓰고, "
                 "정말 따로 만들려면 force=true로 다시 호출하세요."
             )
         event = await services.create_event(

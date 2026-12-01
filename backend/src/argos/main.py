@@ -74,7 +74,10 @@ def create_app(
             await services.abandon_run_approvals(session)
             await services.sweep_attachments(session, config.attachments_dir, datetime.now(UTC))
         app.state.calendar_sync = caldav_sync.CalendarSync(
-            app.state.sessionmaker, lambda: app.state.settings, caldav_sync.Keychain()
+            app.state.sessionmaker,
+            lambda: app.state.settings,
+            caldav_sync.Keychain(),
+            classifier=lambda: app.state.classifier,
         )
         if config.caldav_poll_minutes > 0:
             app.state.calendar_sync.start()

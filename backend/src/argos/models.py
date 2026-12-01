@@ -160,6 +160,9 @@ class Event(Record):
     end_date: Mapped[date | None] = mapped_column(Date)
     location: Mapped[str | None] = mapped_column(String(500))
     rrule: Mapped[str | None] = mapped_column(String(500))
+    # Occurrences of a series the calendar cancelled (EXDATE) or moved (RECURRENCE-ID):
+    # ISO dates for all-day series, UTC ISO times for timed ones.
+    exdates: Mapped[list[str] | None] = mapped_column(JSON)
     calendar_id: Mapped[str | None] = mapped_column(String(200))
 
     @property

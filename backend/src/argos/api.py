@@ -1936,7 +1936,6 @@ async def calendar_feed(
         datetime.now(UTC),
         config.timezone,
         deadlines=not synced,
-        language=config.language,
     )
     return Response(
         body,

@@ -291,6 +291,12 @@ async def vision(p: ProviderConfig, model: str) -> bool:
     return _VISION[key]
 
 
+def cloud_model_name(model: str) -> bool:
+    """Ollama's cloud models by name: `name:cloud` or a tag ending in `-cloud`."""
+    _, _, tag = model.rpartition(":")
+    return ":" in model and (tag == "cloud" or tag.endswith("-cloud"))
+
+
 async def remote_host(p: ProviderConfig, model: str) -> str | None:
     """Where an Ollama model really runs: its remote_host (ollama.com for cloud models,
     whatever the local name), or None. Not cached; any failure raises ProviderError so

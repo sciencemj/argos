@@ -541,7 +541,6 @@ export const en: Record<string, string> = {
   "지금 동기화": "Sync now",
   "캘린더 → 채널": "Calendar → Channel",
   "읽기 전용": "Read-only",
-  "내 공간 (기본)": "My Space (Default)",
   "연결 끊기": "Disconnect",
   건: "item",
   '앱과 "': 'App and ""',

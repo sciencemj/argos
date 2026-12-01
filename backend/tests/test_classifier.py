@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime
 from typing import Any
@@ -367,3 +368,37 @@ async def test_sequential_mode_leaves_the_title_for_later() -> None:
     got = await classifier.classify("운영체제 과제3 다음주 수요일까지 제출", CONTEXT)
     assert got.title == "운영체제 과제3 제출"
     assert classifier.later_titles is not None
+
+
+async def test_a_timeout_ends_the_parallel_title_request() -> None:
+    """The caller's timeout (a calendar sync's) cancels the decision request; the title
+    request running beside it is cancelled and awaited too, never left behind."""
+    started = asyncio.Event()
+    ended: list[str] = []
+
+    async def slow_systemone(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        raise AssertionError("not reached")
+
+    class SlowTitles(TitleWriter):
+        async def title(self, text: str, language: str) -> str | None:
+            started.set()
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                ended.append("cancelled")
+                raise
+            return None
+
+    openai = AsyncOpenAI(base_url="http://llm.test/v1", api_key="k", max_retries=0)
+    classifier = DecisionClassifier(
+        httpx.AsyncClient(transport=httpx.MockTransport(slow_systemone)),
+        "http://ollama.test",
+        "tev1",
+        SlowTitles(openai, "gemma"),
+    )
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await classifier.classify("운영체제 과제3 다음주 수요일까지 제출", CONTEXT)
+    assert started.is_set() and ended == ["cancelled"]
+    assert asyncio.all_tasks() == {asyncio.current_task()}  # nothing left running

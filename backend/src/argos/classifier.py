@@ -497,26 +497,26 @@ class DecisionClassifier:
             else None
         )
         try:
-            response = await self._http.post(f"{self._root}/v1/systemone", json=body)
-            response.raise_for_status()
-            answers: dict[str, Any] = response.json()["answers"]
-            suggestion = read_decision(answers, text, context)
-        except (KeyError, TypeError, ValueError, ValidationError) as exc:
-            if writing:
-                writing.cancel()
-            raise ClassifierError(f"unusable decision output: {exc}") from exc
-        except Exception as exc:
-            if writing:
-                writing.cancel()
-            raise ClassifierError(f"classifier request failed: {type(exc).__name__}") from exc
-        if writing is None:
+            try:
+                response = await self._http.post(f"{self._root}/v1/systemone", json=body)
+                response.raise_for_status()
+                answers: dict[str, Any] = response.json()["answers"]
+                suggestion = read_decision(answers, text, context)
+            except (KeyError, TypeError, ValueError, ValidationError) as exc:
+                raise ClassifierError(f"unusable decision output: {exc}") from exc
+            except Exception as exc:
+                raise ClassifierError(f"classifier request failed: {type(exc).__name__}") from exc
+            if writing is None or suggestion.type not in ("task", "event"):
+                return suggestion
+            if title := await writing:
+                suggestion = suggestion.model_copy(update={"title": title})
             return suggestion
-        if suggestion.type not in ("task", "event"):
-            writing.cancel()
-            return suggestion
-        if title := await writing:
-            suggestion = suggestion.model_copy(update={"title": title})
-        return suggestion
+        finally:
+            # Whatever ends this call (an error, an unused title, or the caller's timeout
+            # or cancellation), the title request ends with it: no task outlives it.
+            if writing is not None:
+                writing.cancel()
+                await asyncio.gather(writing, return_exceptions=True)
 
 
 class OllamaClassifier:

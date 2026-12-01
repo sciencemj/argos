@@ -43,9 +43,19 @@ from icalendar.error import IncompleteComponent, InvalidCalendar
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import ics, services
+from argos import ics, providers, services
+from argos.classifier import Classifier, ClassifyContext
 from argos.config import Settings
-from argos.models import Area, Channel, Event, SourceLink, Task, TaskStatus
+from argos.models import (
+    Area,
+    Channel,
+    ChannelKind,
+    Event,
+    SourceLink,
+    Task,
+    TaskStatus,
+    utcnow,
+)
 
 log = logging.getLogger(__name__)
 
@@ -264,13 +274,16 @@ class Fields:
     end_date: date | None = None
     location: str | None = None
     rrule: str | None = None
+    exdates: list[str] | None = None  # cancelled or moved occurrences of a series
 
     def digest(self) -> str:
-        data = {k: v.isoformat() if isinstance(v, date) else v for k, v in asdict(self).items()}
-        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(self.to_json(), sort_keys=True).encode()).hexdigest()
 
     def to_json(self) -> dict[str, Any]:
-        return {k: v.isoformat() if isinstance(v, date) else v for k, v in asdict(self).items()}
+        data = {k: v.isoformat() if isinstance(v, date) else v for k, v in asdict(self).items()}
+        if not data["exdates"]:
+            del data["exdates"]  # hashes of events without any stay as they were
+        return data
 
     @staticmethod
     def from_json(data: dict[str, Any]) -> "Fields":
@@ -288,6 +301,7 @@ class Fields:
             end_date=day("end_date"),
             location=data.get("location"),
             rrule=data.get("rrule"),
+            exdates=data.get("exdates"),
         )
 
     @staticmethod
@@ -300,6 +314,7 @@ class Fields:
             end_date=event.end_date,
             location=event.location,
             rrule=event.rrule,
+            exdates=event.exdates or None,
         )
 
 
@@ -321,6 +336,9 @@ def parse(ics: bytes, tz: ZoneInfo) -> tuple[str, Fields] | None:
         cal = Calendar.from_ical(ics)
     except ValueError:
         return None
+    # Changed occurrences are not read, but their original slots are no longer the
+    # series' (nor are cancelled ones): no phantom occurrence there.
+    moved = [_dt(item.get("RECURRENCE-ID")) for item in cal.events if "RECURRENCE-ID" in item]
     for item in cal.events:
         if "RECURRENCE-ID" in item:
             continue
@@ -345,7 +363,24 @@ def parse(ics: bytes, tz: ZoneInfo) -> tuple[str, Fields] | None:
             fields.end_date = (
                 end if isinstance(end, date) and end > start else start + timedelta(days=1)
             )
+        if fields.rrule:
+            skipped = {_occurrence_key(v, tz) for v in [*_exdates(item), *moved] if v}
+            fields.exdates = sorted(skipped) or None
         return str(item.get("UID", "")), fields
+    return None
+
+
+def description(ics: bytes) -> str | None:
+    """DESCRIPTION of the resource's main VEVENT: not synced, only read to pick the
+    channel of an event seen for the first time."""
+    try:
+        cal = Calendar.from_ical(ics)
+    except ValueError:
+        return None
+    for item in cal.events:
+        if "RECURRENCE-ID" not in item:
+            text = str(item.get("DESCRIPTION", "")).strip()
+            return text or None
     return None
 
 
@@ -368,25 +403,52 @@ def render(uid: str, fields: Fields, now: datetime) -> bytes:
         item.add("location", fields.location)
     if fields.rrule:
         item.add("rrule", vRecur.from_ical(fields.rrule))
+        for value in fields.exdates or ():
+            item.add("exdate", _from_key(value))
     cal.add_component(item)
     return cal.to_ical()
+
+
+def _dt(prop: Any) -> date | datetime | None:
+    """The date or time an iCalendar date property holds (a period or garbage: None)."""
+    value = getattr(prop, "dt", None)
+    return value if isinstance(value, date) else None
+
+
+def _exdates(item: VEvent) -> list[date | datetime | None]:
+    """EXDATE values of a VEVENT (one property or several, each with one or more)."""
+    raw: Any = item.get("EXDATE")
+    if raw is None:
+        return []
+    return [_dt(d) for prop in (raw if isinstance(raw, list) else [raw]) for d in prop.dts]
+
+
+def _occurrence_key(value: date | datetime, tz: ZoneInfo) -> str:
+    """How `Event.exdates` names an occurrence: a date, or a UTC time."""
+    if isinstance(value, datetime):
+        return _moment(value, tz).isoformat()
+    return value.isoformat()
+
+
+def _from_key(value: str) -> date | datetime:
+    return datetime.fromisoformat(value) if "T" in value else date.fromisoformat(value)
 
 
 DEADLINE_UID = re.compile(r"task-(.+)@argos")
 
 
-def render_deadline(task: Task, channel: str | None, now: datetime, language: str = "ko") -> bytes:
+def render_deadline(task: Task, channel: str | None, now: datetime) -> bytes:
     cal = Calendar()
     cal.add("prodid", "-//Argos//Argos//KO")
     cal.add("version", "2.0")
-    cal.add_component(ics.deadline_event(task, channel, now, language))
+    cal.add_component(ics.deadline_event(task, channel, now))
     return cal.to_ical()
 
 
-def deadline_digest(task: Task, channel: str | None, language: str = "ko") -> str:
+def deadline_digest(task: Task, channel: str | None) -> str:
     """What a pushed deadline shows; a change means the resource must be rewritten."""
     data = {
-        "title": ics.deadline_title(task, language),
+        "title": task.title,
         "due_at": task.due_at.isoformat() if task.due_at else None,
         "description": task.description,
         "channel": channel,
@@ -520,7 +582,7 @@ async def sync(
     server: CalendarServer,
     *,
     write_calendar: str,
-    channel_for: Callable[[str], Awaitable[str]],
+    channel_for: Callable[[str, Fields, str | None], Awaitable[str]],
     now: datetime,
     tz: ZoneInfo,
     language: str = "ko",
@@ -580,9 +642,11 @@ async def sync(
                 # the calendar's default: moving it in Argos never wrote the calendar.
                 channel_id = await services.remembered_event_channel(
                     session, SOURCE, uid
-                ) or await channel_for(cal.url)
+                ) or await channel_for(cal.url, remote, description(item.ics))
                 await services.remember_event_channel(session, SOURCE, uid, channel_id)
-                event = await services.create_event(
+                # Event, link and channel overlay in one commit: a sync stopped halfway
+                # never leaves an unlinked event that the next sync would import again.
+                await services.create_event(
                     session,
                     channel_id=channel_id,
                     title=remote.title,
@@ -592,13 +656,10 @@ async def sync(
                     end_date=remote.end_date,
                     location=remote.location,
                     rrule=remote.rrule,
+                    exdates=remote.exdates,
                     calendar_id=cal.url,
                     actor=ACTOR,
-                )
-                session.add(
-                    SourceLink(
-                        object_type="event",
-                        object_id=event.id,
+                    link=SourceLink(
                         source=SOURCE,
                         external_id=item.href,
                         container=cal.url,
@@ -607,11 +668,9 @@ async def sync(
                         etag=item.etag,
                         content_hash=remote.digest(),
                         read_only=not writable,
-                        local_updated_at=event.updated_at,
                         last_synced_at=now,
-                    )
+                    ),
                 )
-                await session.commit()
                 result.created += 1
                 continue
 
@@ -632,14 +691,21 @@ async def sync(
                 and link.local_updated_at is not None
                 and event.updated_at > link.local_updated_at
             )
+            if not remote_changed and remote.rrule and remote.exdates != (event.exdates or None):
+                # A series linked before Argos kept its cancelled and moved occurrences:
+                # its ETag has not changed, so the calendar version is read from what
+                # was just listed. Not an Argos-side change, so nothing is pushed for it.
+                link.content_hash = remote.digest()
+                event = await _apply(
+                    session, event, {"exdates": remote.exdates}, link, synced=not local_changed
+                )
             if remote_changed and local_changed:
                 # Keep the old ETag: the calendar's change stays pending until resolved.
                 link.conflict = {"etag": item.etag, "fields": remote.to_json()}
                 result.conflicts += 1
             elif remote_changed:
-                event = await _apply(session, event, remote)
                 link.etag, link.content_hash = item.etag, remote.digest()
-                link.local_updated_at = event.updated_at
+                event = await _apply(session, event, asdict(remote), link)
                 result.updated += 1
             elif local_changed:
                 ours = Fields.of(event)
@@ -664,7 +730,6 @@ async def sync(
         deadlines,
         orphans,
         enabled=opts.push_tasks,
-        language=language,
         now=now,
         start=start,
         end=end,
@@ -674,11 +739,28 @@ async def sync(
     return result
 
 
-async def _apply(session: AsyncSession, event: Event, remote: Fields) -> Event:
-    changes = {k: v for k, v in asdict(remote).items() if getattr(event, k) != v}
+async def _apply(
+    session: AsyncSession,
+    event: Event,
+    fields: dict[str, Any],
+    link: SourceLink,
+    *,
+    synced: bool = True,
+) -> Event:
+    """Takes the calendar's version of `fields`. The caller sets the link's new state
+    first and it is written in the event's commit: a sync stopped between two commits
+    would leave the event newer than its link, which the next sync reads as an Argos-side
+    change and writes back (a series without its moved occurrences). `synced=False`
+    keeps a pending Argos-side change pending."""
+    changes = {k: v for k, v in fields.items() if getattr(event, k) != v}
     if not changes:
+        if synced:
+            link.local_updated_at = event.updated_at
         return event
-    return await services.update_event(session, event.id, changes, ACTOR)
+    stamp = utcnow()  # set here, so the link can hold the same time in the same commit
+    if synced:
+        link.local_updated_at = stamp
+    return await services.update_event(session, event.id, changes | {"updated_at": stamp}, ACTOR)
 
 
 async def _settle_unseen(
@@ -766,7 +848,6 @@ async def _push_tasks(
     orphans: list[tuple[str, str | None]],
     *,
     enabled: bool,
-    language: str,
     now: datetime,
     start: datetime,
     end: datetime,
@@ -825,7 +906,6 @@ async def _push_tasks(
                 deadlines,
                 names,
                 now,
-                language,
             )
         except AuthError:
             raise
@@ -846,14 +926,13 @@ async def _push_task(
     deadlines: dict[str, str | None],
     names: dict[str, str],
     now: datetime,
-    language: str,
 ) -> bool:
     """Writes one deadline if the calendar does not show it as it is; True if it did."""
     cal = await targets.for_channel(task.channel_id)
     channel = names.get(task.channel_id)
-    digest = deadline_digest(task, channel, language)
+    digest = deadline_digest(task, channel)
     uid = f"task-{task.id}@argos"
-    body = render_deadline(task, channel, now, language)
+    body = render_deadline(task, channel, now)
     if link is None:
         href, etag = await server.put(cal.url, uid, body, None, None)
         session.add(
@@ -916,9 +995,11 @@ async def resolve(
     remote = Fields.from_json(link.conflict["fields"])
     remote_etag = link.conflict.get("etag")
     if keep == "calendar":
-        event = await _apply(session, event, remote)
         link.content_hash = remote.digest()
         link.etag = remote_etag
+        link.conflict = None
+        link.last_synced_at = now
+        event = await _apply(session, event, asdict(remote), link)
     else:
         ours = Fields.of(event)
         link.external_id, link.etag = await server.put(
@@ -978,11 +1059,13 @@ class CalendarSync:
         settings: Callable[[], Settings],
         keychain: Keychain,
         server_factory: ServerFactory = icloud_server,
+        classifier: Callable[[], Classifier | None] = lambda: None,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._settings = settings
         self.keychain = keychain
         self.server_factory = server_factory
+        self.classifier = classifier  # read per run: the model can change in 설정
         self.status = SyncStatus()
         self._lock = asyncio.Lock()
         self._loop: asyncio.Task[None] | None = None
@@ -1035,13 +1118,15 @@ class CalendarSync:
                         return self.status
                     config = self._settings()
                     server = self.server_factory(config, *creds)
+                    now = datetime.now(UTC)
+                    channels = ImportChannels(session, config, self.classifier(), now)
                     try:
                         result = await sync(
                             session,
                             server,
                             write_calendar=config.caldav_write_calendar,
-                            channel_for=lambda url: channel_for(session, url),
-                            now=datetime.now(UTC),
+                            channel_for=channels,
+                            now=now,
                             tz=config.zoneinfo,
                             language=config.language,
                         )
@@ -1104,12 +1189,154 @@ ICLOUD_CALENDARS = "icloud_calendars"
 CALENDAR_CHANNELS = "calendar_channels"
 
 
-async def channel_for(session: AsyncSession, calendar_url: str) -> str:
-    """Channel for events of a calendar: the user's pick, else #일상."""
+async def mapped_channel(session: AsyncSession, calendar_url: str) -> str | None:
+    """The channel the user picked for a calendar's events, if it still exists."""
     mapping: dict[str, str] = await services.get_setting(session, CALENDAR_CHANNELS) or {}
     if (chosen := mapping.get(calendar_url)) and await services.channel_exists(session, chosen):
         return chosen
+    return None
+
+
+async def _personal(session: AsyncSession) -> str:
     personal = await services.get_personal_channel(session)
     if personal is None:
         raise CalDAVError("일정을 넣을 #일상 채널이 없어요")
     return personal.id
+
+
+async def channel_for(session: AsyncSession, calendar_url: str) -> str:
+    """Channel for events of a calendar: the user's pick, else #일상."""
+    return await mapped_channel(session, calendar_url) or await _personal(session)
+
+
+CLASSIFY_DESCRIPTION = 500  # characters of an event's notes sent to the classifier
+MAX_CLASSIFY_FAILURES = 3  # per sync run, then the rest go to #일상 unasked
+
+
+class ImportChannels:
+    """Channel for a calendar event seen for the first time: the one the user picked for
+    its calendar, else the inbox classifier's pick from the event's text, else #일상.
+
+    Only called on import; later syncs never move an event (a move in Argos is kept).
+    The classifier is best effort: no model, a low-confidence or unknown pick, or a past
+    event (a first sync reads 90 days back) goes to #일상 without asking it, and after
+    a timeout or a few failures it is not asked again in this run, so a model that is
+    down costs little and never fails the sync."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        settings: Settings,
+        classifier: Classifier | None,
+        now: datetime,
+    ) -> None:
+        self._session = session
+        self._settings = settings
+        self._classifier = classifier
+        self._now = now
+        self._context: ClassifyContext | None = None
+        self._ids: dict[str, str] = {}  # channel name → id
+        self._failures = 0
+        self._notes: bool | None = None  # asked once, the first time an event has notes
+
+    async def __call__(self, calendar_url: str, fields: Fields, notes: str | None) -> str:
+        if (chosen := await mapped_channel(self._session, calendar_url)) is not None:
+            return chosen
+        if (picked := await self._classify(fields, notes)) is not None:
+            return picked
+        return await _personal(self._session)
+
+    def _ended(self, fields: Fields) -> bool:
+        if fields.rrule:
+            return False  # a series may still have occurrences ahead
+        if fields.end_date is not None:
+            return fields.end_date <= self._now.astimezone(self._settings.zoneinfo).date()
+        last = fields.ends_at or fields.starts_at
+        return last is not None and last < self._now
+
+    async def _classify(self, fields: Fields, notes: str | None) -> str | None:
+        if self._classifier is None or self._ended(fields):
+            return None
+        context = await self._classify_context()
+        if notes and self._notes is None:
+            self._notes = await notes_stay_local(self._settings)
+        text = event_text(fields, notes if self._notes else None, context.tz)
+        try:
+            # In this task, not a new one: a timeout cancels the request and waits for
+            # it to end, so nothing keeps running after the sync.
+            async with asyncio.timeout(self._settings.classifier_timeout):
+                suggestion = await self._classifier.classify(text, context)
+        except Exception as exc:  # never fails the sync; #일상 instead
+            log.warning("calendar event not classified (%s); using #일상", type(exc).__name__)
+            self._failures += 1
+            if isinstance(exc, TimeoutError) or self._failures >= MAX_CLASSIFY_FAILURES:
+                self._classifier = None  # down or too slow: not asked again this run
+            return None
+        if suggestion.confidence < self._settings.classifier_threshold:
+            return None
+        picked = self._ids.get(suggestion.channel_hint or "")
+        # Deleted while the model was thinking: #일상 rather than a failed sync.
+        if picked is None or not await services.channel_exists(self._session, picked):
+            return None
+        return picked
+
+    async def _classify_context(self) -> ClassifyContext:
+        if self._context is None:
+            rows = (
+                await self._session.execute(
+                    select(Channel.id, Channel.name, Channel.kind)
+                    .where(Channel.kind.not_in([ChannelKind.SYSTEM, ChannelKind.DM]))
+                    .order_by(Channel.name)
+                )
+            ).all()
+            for channel_id, name, _ in rows:
+                self._ids.setdefault(name, channel_id)
+            personal = await services.get_personal_channel(self._session)
+            self._context = ClassifyContext(
+                now=self._now,
+                tz=self._settings.zoneinfo,
+                channel_name=None,
+                channel_kind=None,
+                channel_names=[name for _, name, _ in rows],
+                personal_channel=personal.name if personal else None,
+                channel_kinds={name: str(kind) for _, name, kind in rows},
+                language=self._settings.language,
+            )
+        return self._context
+
+
+async def notes_stay_local(settings: Settings) -> bool:
+    """An event's notes (DESCRIPTION) are private, unlike its title, time and place: they
+    go only to an Ollama classifier whose models run on this Mac. Hermes forwards to its
+    own model; a provider on the network or in the cloud (or marked so) is not this Mac;
+    and a local Ollama still sends a cloud model (`*:cloud`, `*-cloud`, or a copy under
+    another name: Ollama's `remote_host`) to ollama.com. Any doubt: no notes."""
+    if settings.classifier_provider != "ollama":
+        return False
+    try:
+        p = providers.classifier_provider(settings)
+        if p.locality != "device":
+            return False
+        for model in {settings.classifier_model, settings.classifier_title_model} - {""}:
+            if providers.cloud_model_name(model) or await providers.remote_host(p, model):
+                return False
+    except Exception:
+        return False
+    return True
+
+
+def event_text(fields: Fields, notes: str | None, tz: ZoneInfo) -> str:
+    """A calendar event as the line a user would type into the inbox."""
+    if fields.start_date is not None:
+        when = f"{fields.start_date:%Y-%m-%d}"
+    elif fields.starts_at is not None:
+        when = f"{fields.starts_at.astimezone(tz):%Y-%m-%d %H:%M}"
+    else:
+        when = ""
+    parts = [fields.title, when]
+    if fields.location:
+        parts.append(fields.location)
+    text = " · ".join(p for p in parts if p)
+    if notes:
+        text += "\n" + notes[:CLASSIFY_DESCRIPTION]
+    return text

@@ -54,3 +54,8 @@ sees them in the app and on their calendar.
 4. **Confirm briefly** after recording: title, date/time and channel in one line.
 5. If Argos is unreachable, say so and offer to capture it later; do not silently keep it
    somewhere else.
+6. **No duplicate events**: events from the user's own calendars (iCloud) are already
+   in Argos. Check `get_schedule` for that day before `create_event`. If `create_event`
+   refuses because the same event exists, nothing was created: tell the user it is
+   already there (move it with `update_event`'s channel if needed). Pass `force=true`
+   only when the user really wants a second, separate event.

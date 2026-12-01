@@ -75,7 +75,7 @@ export function CalendarTab() {
       .filter((t) => t.due_at && t.status !== "done")
       .map<EventInput>((t) => ({
         id: `task:${t.id}`,
-        title: tt`마감 · ${t.title}`,
+        title: t.title, // tinted as a deadline (argos-deadline); no prefix to crowd it
         start: t.due_at ?? undefined,
         classNames: ["argos-deadline"],
         editable: false,

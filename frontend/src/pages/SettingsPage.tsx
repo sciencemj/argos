@@ -977,8 +977,8 @@ export function ICloudSection() {
                     "Put kanban deadlines in the calendar",
                   ),
                   t(
-                    '마감 30분 전부터 "마감 · 제목"으로 보이고, 완료하면 사라져요. 캘린더에서 고쳐도 칸반 내용으로 돌아와요.',
-                    "Shown as “Due · title” for the half hour before; gone once done. Edits in Calendar are replaced by the kanban.",
+                    "마감 30분 전부터 할 일 제목 그대로 보이고, 완료하면 사라져요. 캘린더에서 고쳐도 칸반 내용으로 돌아와요.",
+                    "Shown under the task’s own title for the half hour before; gone once done. Edits in Calendar are replaced by the kanban.",
                   ),
                 ],
                 [
@@ -1023,6 +1023,12 @@ export function ICloudSection() {
           {data.calendars.length > 0 && (
             <div className="flex flex-col gap-2">
               <span className={label}>{tr("캘린더 → 채널")}</span>
+              <span className="text-xs text-meta">
+                {t(
+                  "채널을 고르면 그 캘린더의 일정을 모두 그 채널로 옮겨요. 자동 분류(기본)에서는 새로 들어오는 일정마다 분류 모델이 맞는 채널을 고르고, 모델이 없거나 확실하지 않으면 내 공간에 넣어요. 채널을 골랐다가 자동 분류로 되돌리면 그 캘린더에서 이미 들어온 일정은 모두 내 공간으로 옮겨요(다시 분류하지 않음). 그 밖에는 동기화가 들어온 일정을 옮기지 않아요.",
+                  "Picking a channel moves all of that calendar's events there. With Auto-sort (the default), the classifier model picks the matching channel for each new event, or it goes to My Space when there is no model or it is unsure. Switching a calendar back to Auto-sort moves its events already in Argos to My Space (they are not sorted again). Otherwise syncing never moves events already in Argos.",
+                )}
+              </span>
               {data.calendars.map((c) => (
                 <div
                   key={c.url}
@@ -1046,7 +1052,10 @@ export function ICloudSection() {
                       })
                     }
                     options={[
-                      { value: "", label: tr("내 공간 (기본)") },
+                      {
+                        value: "",
+                        label: t("자동 분류 (기본)", "Auto-sort (default)"),
+                      },
                       ...choices
                         .filter((ch) => ch.kind !== "personal")
                         .map((ch) => ({

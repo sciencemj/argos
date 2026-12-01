@@ -1616,8 +1616,12 @@ async def create_event(
     end_date: date | None = None,
     location: str | None = None,
     rrule: str | None = None,
+    exdates: list[str] | None = None,
     calendar_id: str | None = None,
+    link: SourceLink | None = None,
 ) -> Event:
+    """`link`: the calendar resource an imported event comes from, written in the same
+    commit, so an interrupted sync never leaves an unlinked copy to import again."""
     channel_id = await _personal_destination(session, channel_id)
     times = _check_event_times(starts_at, ends_at, start_date, end_date)
     event = Event(
@@ -1625,9 +1629,16 @@ async def create_event(
         title=title,
         location=location,
         rrule=rrule,
+        exdates=exdates or None,
         calendar_id=calendar_id,
         **times,
     )
+    if link is not None:
+        session.add(event)
+        await session.flush()
+        link.object_type, link.object_id = "event", event.id
+        link.local_updated_at = event.updated_at
+        session.add(link)
     return await _create(session, event, actor)
 
 
@@ -1752,33 +1763,82 @@ async def external_event_block(
     return None
 
 
+_WORD = re.compile(r"\w+")
+
+
+def _title_words(title: str) -> list[str]:
+    """Words of a title, case-folded; spaces and punctuation only separate them."""
+    return [w for w in _WORD.findall(title.casefold()) if w != "_"]
+
+
 def _same_title(a: str, b: str) -> bool:
-    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+    """The same title up to spacing, case and punctuation ("BA 데이터  전처리 (b)" /
+    "ba 데이터 전처리 b"), or one made of whole words of the other ("중간고사" /
+    "알고리즘 중간 고사"): a calendar event an agent writes down again is rarely worded
+    exactly the same. Never a piece of a word: "AI" is not in "Haircut"."""
+    x, y = _title_words(a), _title_words(b)
+    if not x or not y:
+        return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+    jx, jy = "".join(x), "".join(y)
+    if jx == jy:
+        return True
+    short, words = (jx, y) if len(jx) < len(jy) else (jy, x)
+    if len(short) < 2 or len(jx) == len(jy):
+        return False
+    # A run of whole words of the longer title spells the shorter one.
+    return any(
+        "".join(words[i:j]) == short
+        for i in range(len(words))
+        for j in range(i + 1, len(words) + 1)
+    )
 
 
 async def same_event(
     session: AsyncSession,
     title: str,
     *,
+    tz: ZoneInfo,
     starts_at: datetime | None = None,
     ends_at: datetime | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> Event | None:
-    """An existing event in any channel and source with the same title and the same
-    date(s) or times (as stored, after the usual normalising): a create_event that
-    would only duplicate it."""
+    """An existing event in any channel and source (Argos's own or read from a
+    calendar, a series' occurrence included) that overlaps the given time or dates,
+    is of the same kind (timed or all-day) and has the same or a containing title: a
+    create_event that would only duplicate it. The end may differ: an agent that
+    leaves it out gets an hour, the calendar may say otherwise."""
     times = _check_event_times(starts_at, ends_at, start_date, end_date)
     if times["start_date"] is not None:
-        query = select(Event).where(Event.start_date == times["start_date"])
-    else:
-        query = select(Event).where(Event.starts_at == times["starts_at"])
-    for event in (await session.scalars(query)).all():
-        if all(getattr(event, k) == v for k, v in times.items()) and _same_title(
-            event.title, title
+        first: date = times["start_date"]
+        last: date = times["end_date"]
+        start = datetime.combine(first, time(), tz)
+        end = datetime.combine(last, time(), tz)
+        for event in await list_events(session, start=start, end=end, tz=tz):
+            if event.start_date is not None and _same_title(event.title, title):
+                return event
+        return None
+    start = times["starts_at"]
+    end = times["ends_at"] or start
+    # A little wider than the event, so an instant at either edge is listed too.
+    margin = timedelta(minutes=1)
+    for event in await list_events(session, start=start - margin, end=end + margin, tz=tz):
+        if (
+            event.starts_at is not None
+            and _overlaps(start, end, event.starts_at, event.ends_at or event.starts_at)
+            and _same_title(event.title, title)
         ):
             return event
     return None
+
+
+def _overlaps(a0: datetime, a1: datetime, b0: datetime, b1: datetime) -> bool:
+    """Two timed events share time. An instant (start = end) counts anywhere inside
+    the other, its edges included, so two identical instants match; events with
+    length must truly overlap, so back-to-back ones do not."""
+    if a0 == a1 or b0 == b1:
+        return a0 <= b1 and b0 <= a1
+    return a0 < b1 and b0 < a1
 
 
 async def event_sources(session: AsyncSession, event_ids: Sequence[str]) -> dict[str, SourceLink]:
@@ -1804,7 +1864,12 @@ async def list_events(
     last_day = (end - timedelta(microseconds=1)).astimezone(tz).date()
     timed = (
         Event.starts_at < end,
-        or_(Event.ends_at > start, Event.ends_at.is_(None) & (Event.starts_at >= start)),
+        or_(
+            Event.ends_at > start,
+            # An instant (no end, or end = start) at the window's start is inside it.
+            (Event.ends_at.is_(None) | (Event.ends_at == Event.starts_at))
+            & (Event.starts_at >= start),
+        ),
     )
     all_day = (Event.start_date <= last_day, Event.end_date > first_day)
     single = select(Event).where(
@@ -1825,6 +1890,15 @@ def _event_sort_key(event: Event, tz: ZoneInfo) -> datetime:
         return datetime.combine(event.start_date, time(), tz)
     assert event.starts_at is not None
     return event.starts_at
+
+
+def _skipped(begin: datetime, all_day: bool, skipped: set[str]) -> bool:
+    """An occurrence the calendar cancelled (EXDATE) or moved (RECURRENCE-ID):
+    `skipped` holds dates for all-day series, UTC times (or a whole local date)
+    for timed ones."""
+    if all_day:
+        return begin.date().isoformat() in skipped
+    return begin.astimezone(UTC).isoformat() in skipped or begin.date().isoformat() in skipped
 
 
 def occurrences(event: Event, start: datetime, end: datetime, tz: ZoneInfo) -> list[Event]:
@@ -1849,9 +1923,12 @@ def occurrences(event: Event, start: datetime, end: datetime, tz: ZoneInfo) -> l
         starts: list[datetime] = rule.between(window_start - length, window_end, inc=True)
     except (ValueError, TypeError):
         starts = [first] if first < window_end and first + length >= window_start else []
+    skipped = set(event.exdates or ())
     copies: list[Event] = []
     for begin in starts:
         if begin >= window_end or (length and begin + length <= window_start):
+            continue
+        if skipped and _skipped(begin, all_day, skipped):
             continue
         copy = Event(
             id=event.id,

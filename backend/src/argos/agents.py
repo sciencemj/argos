@@ -1431,10 +1431,7 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
     raise AgentUnavailable("로컬 모델이 정해지지 않았어요 (설정 → 인박스 분류)")
 
 
-def cloud_model_name(model: str) -> bool:
-    """Ollama's cloud models by name: `name:cloud` or a tag ending in `-cloud`."""
-    _, _, tag = model.rpartition(":")
-    return ":" in model and (tag == "cloud" or tag.endswith("-cloud"))
+cloud_model_name = providers.cloud_model_name
 
 
 def private_allowed(agent: Agent, settings: Settings) -> bool:

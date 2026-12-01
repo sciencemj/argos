@@ -126,7 +126,7 @@ def test_feed_exports_events_and_open_deadlines(client: TestClient) -> None:
     assert items[f"event-{weekly['id']}@argos"]["RRULE"]["FREQ"] == ["WEEKLY"]
 
     deadline = items[f"task-{report['id']}@argos"]
-    assert deadline["SUMMARY"] == "마감 · 보고서 제출"
+    assert deadline["SUMMARY"] == "보고서 제출"  # the title alone, no "마감 · " prefix
     assert deadline["DTEND"].dt == due  # ends at the deadline, never runs past it
     assert deadline["DTSTART"].dt == due - timedelta(minutes=30)
     assert deadline["TRANSP"] == "TRANSPARENT"
