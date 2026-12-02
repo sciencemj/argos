@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { type LmsDigest, useLmsDigest } from "./api";
 import { fmt } from "./dates";
 import { tr } from "./i18n";
+import { Markdown } from "./markdown";
 import { card } from "./ui";
 
 const SHOWN_ITEMS = 4;
@@ -129,7 +130,7 @@ export function LmsDigestBanner({ channelId }: { channelId: string }) {
             <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-[13.5px] text-text">
               {bullets.map((line) => (
                 <li key={line} className="select-text">
-                  {line}
+                  <Markdown text={line} />
                 </li>
               ))}
             </ul>

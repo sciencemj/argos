@@ -22,7 +22,7 @@ import {
 } from "../api";
 import { AreaIconPicker } from "../areaIcons";
 import { tr, tt } from "../i18n";
-import { AreaIcon, HomeIcon, PlusIcon, SettingsIcon } from "../icons";
+import { AreaIcon, DogIcon, PlusIcon, SettingsIcon } from "../icons";
 import { btn, ContextMenu, Dialog, ErrorText, field, label } from "../ui";
 import { BROWSING } from "./drawer";
 
@@ -120,7 +120,7 @@ export function Rail({
         className={`${railButton} ${activeKey === "home" ? active : idle}`}
         onClick={() => onPickArea(null)}
       >
-        <HomeIcon size={19} />
+        <DogIcon />
       </Link>
       <div className="my-0.5 h-px w-6 bg-line" />
       {data?.areas.map((area) => (
