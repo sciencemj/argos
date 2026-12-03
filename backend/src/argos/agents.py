@@ -870,7 +870,9 @@ class ClaudeSDKAdapter:
         tools: list[str] | None = None,
         coding: bool = False,
         harness: ClaudeHarness | None = None,
+        effort: str | None = None,
     ) -> None:
+        self._effort = effort  # default chat's reasoning effort; None: Claude Code's own
         # With `harness` (a run from the runner): tool step cards, Argos approvals through
         # `can_use_tool`, and the Argos tools in-process instead of the /mcp server.
         self._harness = harness
@@ -908,6 +910,7 @@ class ClaudeSDKAdapter:
             "setting_sources": [],  # none of the user's settings, hooks or plugins
             "cwd": str(self._workspace),
             "model": self._model,
+            "effort": self._effort,
             "include_partial_messages": True,
             "resume": session_id if exists else None,
             "session_id": None if exists else session_id,
@@ -1128,7 +1131,9 @@ class CodexAppServerAdapter:
         sessions: SessionIds,
         job: bool = False,
         coding: bool = False,
+        effort: str | None = None,
     ) -> None:
+        self._effort = effort or "low"  # default chat's reasoning effort when picked
         self._job = job or coding  # shell on, writes allowed inside the workspace
         self._coding = coding  # coding mode: network too
         self._name = name
@@ -1254,7 +1259,7 @@ class CodexAppServerAdapter:
         last = transcript[-1] if transcript else None
         if last is not None and last.skill is not None and last.skill_path is not None:
             items.insert(0, {"type": "skill", "name": last.skill, "path": last.skill_path})
-        turn: dict[str, Any] = {"threadId": thread_id, "input": items, "effort": "low"}
+        turn: dict[str, Any] = {"threadId": thread_id, "input": items, "effort": self._effort}
         if self._coding:
             turn["sandboxPolicy"] = {"type": "workspaceWrite", "networkAccess": True}
         started = await call("turn/start", turn)
@@ -1361,6 +1366,9 @@ async def codex_models(settings: Settings) -> list[ModelChoice]:
                 reply = _obj(json.loads(line))
                 if reply.get("id") != 2:
                     continue
+                if (error := reply.get("error")) is not None:
+                    message = _obj(error).get("message") or "unknown error"
+                    raise AgentUnavailable(f"Codex가 모델 목록을 주지 않았어요: {message}")
                 rows = cast(list[Any], _obj(reply.get("result")).get("data") or [])
                 return [
                     ModelChoice(
@@ -1397,6 +1405,15 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
     Without a model of its own an agent borrows the inbox classifier's chat model, but
     only on the classifier's own connection: another server would not have it (and a
     local model name must not be sent to an outside provider)."""
+    if agent.backend in (AgentBackend.CLAUDE_CODE, AgentBackend.CODEX):
+        # A CLI with its own sign-in: its model, or "" for the one it picks itself.
+        claude = agent.backend == AgentBackend.CLAUDE_CODE
+        binary = settings.claude_bin if claude else settings.codex_bin
+        if shutil.which(binary) is None:
+            raise AgentUnavailable(f"{binary} 명령을 찾을 수 없어요")
+        return (
+            providers.CLAUDE_PROVIDER if claude else providers.CODEX_PROVIDER
+        ), agent.model or ""
     harness = agent.backend == AgentBackend.NATIVE
     mlx_classifier = settings.classifier_provider == "mlx"
     classifier_conn = classifier_connection(settings)
@@ -1437,7 +1454,7 @@ def local_target(agent: Agent, settings: Settings) -> tuple[providers.ProviderCo
 
 # Connection kinds whose native harness adapter sends default chat's reasoning effort
 # (OpenAIChatLLM); MLX, Anthropic and Google adapters ignore it.
-EFFORT_KINDS = ("ollama", "openai")
+EFFORT_KINDS = ("ollama", "openai", "claude_code", "codex")
 
 
 def uses_effort(kind: str) -> bool:
@@ -1701,7 +1718,14 @@ def build_adapter(
                     harness=bridge,
                 )
             return ClaudeSDKAdapter(
-                agent.name, agent.model, workspace, mcp, cli, tools=tools, harness=bridge
+                agent.name,
+                agent.model,
+                workspace,
+                mcp,
+                cli,
+                tools=tools,
+                harness=bridge,
+                effort=harness.effort if harness is not None else None,
             )
         case AgentBackend.CODEX:
             binary = shutil.which(settings.codex_bin)
@@ -1719,9 +1743,12 @@ def build_adapter(
                     sessions or _NoSessions(),
                     job=job_workspace is not None,
                     coding=coding and job_workspace is not None,
+                    effort=harness.effort if harness is not None else None,
                 )
             if job_workspace is not None:
                 raise AgentUnavailable("코딩 잡은 codex app-server 모드에서만 실행돼요")
+            # Default chat's reasoning effort when picked (low | medium | high), else low.
+            effort = (harness.effort if harness is not None else None) or "low"
             argv = [
                 settings.codex_bin,
                 "exec",
@@ -1739,7 +1766,7 @@ def build_adapter(
                 "-c", "features.computer_use=false",
                 "-c", "features.image_generation=false",
                 "-c", "features.in_app_browser=false",
-                "-c", 'model_reasoning_effort="low"',
+                "-c", f'model_reasoning_effort="{effort}"',
             ]  # fmt: skip
             if agent.model:
                 argv += ["--model", agent.model]

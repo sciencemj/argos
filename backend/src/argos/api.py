@@ -1793,6 +1793,8 @@ async def _chat_settings_out(session: AsyncSession, config: Settings) -> ChatSet
         name = provider.name
         if provider.kind == "mlx" and config.language == "en":
             name = "This Mac (MLX)"
+        if not model:  # Claude Code or Codex with no model picked: the CLI's own
+            model = "Default model" if config.language == "en" else "기본 모델"
         return ChatSettingsOut(
             provider_id=chat["provider_id"],
             model=chat["model"],
@@ -1859,6 +1861,38 @@ def mlx_chat_models(config: Settings) -> list[ChatModelOut]:
     ]
 
 
+async def cli_models(config: Settings) -> tuple[list[ChatModelOut], list[str]]:
+    """The models the signed-in Claude Code and Codex CLIs offer, as the "Claude Code"
+    and "Codex" connections. A CLI that is not installed is left out; one that cannot
+    list its models is reported like an unreachable server."""
+    models: list[ChatModelOut] = []
+    errors: list[str] = []
+    for p, binary, lister in (
+        (providers.CLAUDE_PROVIDER, config.claude_bin, agents.claude_models),
+        (providers.CODEX_PROVIDER, config.codex_bin, agents.codex_models),
+    ):
+        if shutil.which(binary) is None:
+            continue
+        try:
+            found = await lister(config)
+        except Exception as exc:  # signed out, or a CLI that changed: keep the others
+            errors.append(
+                f"{p.name}: {exc if isinstance(exc, agents.AgentUnavailable) else UNREACHABLE_TEXT}"
+            )
+            continue
+        models += [
+            ChatModelOut(
+                provider_id=p.id,
+                provider_name=p.name,
+                model=m.id,
+                remote=True,  # the text goes to Anthropic / OpenAI
+                label=m.label if m.label != m.id else None,
+            )
+            for m in found
+        ]
+    return models, errors
+
+
 class ChatModelsOut(BaseModel):
     models: list[ChatModelOut]
     errors: list[str]  # connections that could not list their models
@@ -1891,9 +1925,10 @@ async def chat_models(request: Request, config: Config) -> ChatModelsOut:
             ChatModelOut(provider_id=p.id, provider_name=p.name, model=m.name, remote=m.remote)
             for m in listed
         ]
-    out = ChatModelsOut(models=models, errors=errors)
+    listed_cli, cli_errors = await cli_models(config)
+    out = ChatModelsOut(models=[*models, *listed_cli], errors=[*errors, *cli_errors])
     cache["chat"] = (now, out)
-    return out.model_copy(update={"models": [*in_app, *models]})
+    return out.model_copy(update={"models": [*in_app, *out.models]})
 
 
 @router.get("/settings/agents")

@@ -31,9 +31,12 @@ export const enTemplates: Record<string, string> = {
     "This event belongs to the '{0}' calendar: edit its title and time in Calendar. Its channel can be changed here.",
   '"{0}" 일정을 삭제할까요?': 'Delete the event "{0}"?',
   " · /ask 채널 {0}개": " · /ask in {0} channels",
-  "@{0} 에이전트를 지울까요? 1:1 대화도 함께 지워져요.":
-    "Delete agent @{0}? Its direct message history will also be deleted.",
+  "@{0} 봇을 지울까요? 1:1 대화도 함께 지워져요.":
+    "Delete bot @{0}? Its direct message history will also be deleted.",
   "@{0} 수정": "Edit @{0}",
+  "{0} 메뉴": "{0} actions",
+  "{0} 모두 선택": "Select all: {0}",
+  "{0} 도구 펼치기": "Show tools: {0}",
   "{0}개 모델": "{0} models",
   "*(첨부: {0})*": "*(Attachment: {0})*",
   "순서 바꾸기 (지금: {0})": "Change sort order (currently: {0})",

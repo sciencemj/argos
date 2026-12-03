@@ -15,7 +15,6 @@ import {
   useMlxModels,
   useOllamaModels,
   useProviders,
-  useRefreshUsage,
   useResolveConflict,
   useRotateCalendarFeed,
   useSaveClassifier,
@@ -23,14 +22,13 @@ import {
   useSaveVault,
   useSyncCalendars,
   useSyncVault,
-  useUsage,
   useVaultSettings,
 } from "../api";
 import { BASE } from "../base";
 import { fmt } from "../dates";
 import { t, tr, tt } from "../i18n";
 import { LanguagePicker, MascotPicker, ThemePicker } from "../LanguagePicker";
-import { ago, until } from "../layout/StatusBar";
+import { setAllProjects, useAllProjects } from "../layout/projectScope";
 import {
   LOCALITY_TEXT,
   type Locality,
@@ -39,7 +37,6 @@ import {
 } from "../locality";
 import { btn, card, ErrorText, field, label, SelectMenu } from "../ui";
 import { ChatModelSection } from "./ChatModelSettings";
-import { AgentsSection } from "./CustomAgents";
 import { LmsSection } from "./LmsSettings";
 import { MlxModels } from "./MlxModels";
 import {
@@ -57,10 +54,10 @@ const OFF = "";
 const TABS = [
   {
     id: "agents",
-    title: tr("에이전트 · 모델", "Agents · Models"),
+    title: tr("모델", "Models"),
     hint: tr(
-      "누가 답하고 어떤 모델에 연결하는지",
-      "Who answers and which models they use",
+      "모델 연결, 기본 채팅 모델, 인박스 분류, 도구 연결",
+      "Model connections, default chat model, inbox classification, tool links",
     ),
   },
   {
@@ -122,7 +119,7 @@ export function tabAfterKey(
   return index === null ? null : TABS[index].id;
 }
 
-/** Settings in three tabs (v0.2): agents & models, integrations, workspace & system. */
+/** Settings in three tabs (v0.2): models, integrations, workspace & system. */
 export function SettingsPage() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -201,14 +198,12 @@ export function SettingsPage() {
         >
           {current === "agents" && (
             <>
-              <AgentsSection />
-              <ChatModelSection />
-              <ToolsSection />
               <ProviderSection>
                 <MlxModels />
               </ProviderSection>
+              <ChatModelSection />
               <ClassifierSection />
-              <UsageSection />
+              <ToolsSection />
             </>
           )}
           {current === "integrations" && (
@@ -250,7 +245,27 @@ function DisplaySection() {
         <LanguagePicker />
         <MascotPicker />
       </div>
+      <AllProjectsToggle />
     </section>
+  );
+}
+
+/** Per device: the sidebar shows every area's projects whichever area is picked. */
+export function AllProjectsToggle() {
+  const on = useAllProjects();
+  return (
+    <label className="flex items-center gap-2 text-[13px] text-text-2">
+      <input
+        type="checkbox"
+        className="accent-[var(--ink)]"
+        checked={on}
+        onChange={(e) => setAllProjects(e.target.checked)}
+      />
+      {tr(
+        "영역을 바꿔도 모든 프로젝트 표시",
+        "Show all projects in every area",
+      )}
+    </label>
   );
 }
 
@@ -1398,104 +1413,6 @@ export function VaultSection() {
           <ErrorText error={sync.error} />
         </>
       )}
-    </section>
-  );
-}
-
-/** Plan usage in the status bar (PLAN Phase 9): connect Claude Code, see Codex. */
-/** The one place for plan usage (the status bar's numbers link here): each window
- * with its reset time, when it was read, today's coding jobs, and a refresh. */
-function UsageSection() {
-  const usage = useUsage();
-  const refresh = useRefreshUsage();
-  const data = usage.data;
-  const now = Date.now();
-  const row = (name: string, title: string, how: string) => {
-    const p = data?.providers.find((x) => x.provider === name);
-    return (
-      <div className="flex flex-col gap-1 rounded-2xl border border-line-soft px-4 py-3">
-        <div className="flex items-baseline gap-2">
-          <span className="grow text-[13.5px] text-ink">
-            {title}
-            {p?.plan && (
-              <span className="ml-1.5 text-[12px] text-meta">{p.plan}</span>
-            )}
-          </span>
-          {p?.observed_at && (
-            <span className="text-[11.5px] text-meta">
-              {t(
-                `${ago(p.observed_at, now)} 확인`,
-                `Checked ${ago(p.observed_at, now)}`,
-              )}
-            </span>
-          )}
-        </div>
-        {p?.windows.length ? (
-          p.windows.map((w) => {
-            const left = until(w.resets_at, now);
-            return (
-              <span
-                key={w.name}
-                className={`font-mono text-[12px] ${p.state === "error" ? "text-danger" : "text-text-2"}`}
-              >
-                {w.name} {left ? `${Math.round(w.used_percent)}%` : "—"}
-                {w.resets_at &&
-                  (left
-                    ? tt` · ${left} 뒤 초기화 (${fmt(w.resets_at, "M/d HH:mm")})`
-                    : tr(" · 초기화됨"))}
-              </span>
-            );
-          })
-        ) : (
-          <span
-            className={`text-[12px] ${p?.state === "error" ? "text-danger" : "text-text-3"}`}
-          >
-            {p?.message ?? tr("정보 없음")}
-          </span>
-        )}
-        <span className="text-[12px] leading-relaxed text-meta">{how}</span>
-      </div>
-    );
-  };
-  return (
-    <section
-      id="usage"
-      aria-label={tr("에이전트 사용량")}
-      className={`${card} flex w-full flex-col gap-4 p-6`}
-    >
-      <h2 className="m-0 text-[20px] font-light tracking-[-0.02em] text-ink">
-        {tr("에이전트 사용량")}
-      </h2>
-      <p className="m-0 text-[13px] leading-relaxed text-text-3">
-        {tr(
-          "아래 상태줄에 Claude·Codex 요금제의 5시간·주간 사용량을 보여줘요. 몇 분마다 새로 읽고, 90%를 넘은 에이전트를 부르면 스레드에 알려줘요.",
-        )}
-      </p>
-      {row(
-        "claude",
-        "Claude",
-        tr(
-          "Claude Code에 로그인한 계정으로 Claude의 사용량 정보를 읽어요(Claude Code의 /usage와 같은 정보). 처음 한 번 macOS가 키체인 접근을 물어볼 수 있어요. 로그인 정보는 저장하지 않아요.",
-        ),
-      )}
-      {row("codex", "Codex", tr("로그인한 Codex CLI에게 사용량을 물어봐요."))}
-      {data && (
-        <p className="m-0 text-[12.5px] text-text-3">
-          {tr("코딩 잡: 실행 중") + " "}
-          {data.jobs_running} {tr("· 오늘") + "  "}
-          {data.jobs_today}
-        </p>
-      )}
-      <div>
-        <button
-          type="button"
-          className={btn.ghost}
-          disabled={refresh.isPending}
-          onClick={() => refresh.mutate()}
-        >
-          {refresh.isPending ? tr("읽는 중…") : tr("지금 새로 읽기")}
-        </button>
-      </div>
     </section>
   );
 }

@@ -23,6 +23,27 @@ const mocks = vi.hoisted(() => ({
   models: { data: undefined as Record<string, unknown> | undefined },
 }));
 vi.mock("../api", () => ({
+  useAgents: () => ({
+    data: [
+      {
+        id: "c",
+        name: "claude",
+        backend: "claude_code",
+        is_builtin: true,
+        available: true,
+        problem: null,
+      },
+      {
+        id: "x",
+        name: "codex",
+        backend: "codex",
+        is_builtin: true,
+        available: false,
+        problem: "codex 명령을 찾을 수 없어요",
+      },
+      { id: "h", name: "hermes", backend: "hermes", is_builtin: true },
+    ],
+  }),
   useProviders: () => mocks.providers,
   useSaveProvider: () => mocks.save,
   useDeleteProvider: () => mocks.remove,
@@ -207,4 +228,13 @@ test("google kind fills the Gemini address and explains API keys only", () => {
     base_url: "https://generativelanguage.googleapis.com",
     api_key: "AIza-1",
   });
+});
+
+test("Claude Code and Codex are listed as connections with their status", () => {
+  render(<ProviderSection />);
+  expect(screen.getByText("Claude Code")).toBeTruthy();
+  expect(screen.getByText("사용 가능")).toBeTruthy();
+  expect(screen.getByText("Codex")).toBeTruthy();
+  expect(screen.getByText("codex 명령을 찾을 수 없어요")).toBeTruthy();
+  expect(screen.queryByText(/Hermes/)).toBeNull();
 });

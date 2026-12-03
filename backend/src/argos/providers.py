@@ -28,8 +28,9 @@ if TYPE_CHECKING:
     from argos.config import Settings
 
 type ProviderKind = Literal["ollama", "openai", "anthropic", "google"]
-# "mlx": the in-app MLX models (local_mlx.py), a connection nobody creates or edits.
-type RuntimeKind = ProviderKind | Literal["mlx"]
+# "mlx": the in-app MLX models (local_mlx.py); "claude_code"/"codex": the signed-in
+# Claude Code and Codex CLIs. Connections nobody creates or edits.
+type RuntimeKind = ProviderKind | Literal["mlx", "claude_code", "codex"]
 type Locality = Literal["device", "network", "cloud"]
 
 LOCALITY_ORDER: tuple[Locality, ...] = ("device", "network", "cloud")
@@ -344,12 +345,22 @@ class Keychain:
 # `model_provider` row: it cannot be renamed, edited or deleted, and has no address.
 MLX_PROVIDER_ID = "mlx"
 MLX_PROVIDER = ProviderConfig(MLX_PROVIDER_ID, "이 Mac (MLX)", "mlx", "", None, "device", False)
+# The Claude Code and Codex CLIs (their own sign-in, agents.py adapters) as connections
+# default chat and bots pick models from, like any other. No row, no address, no key.
+CLAUDE_PROVIDER_ID = "claude-code"
+CODEX_PROVIDER_ID = "codex"
+CLAUDE_PROVIDER = ProviderConfig(
+    CLAUDE_PROVIDER_ID, "Claude Code", "claude_code", "", None, "cloud", False
+)
+CODEX_PROVIDER = ProviderConfig(CODEX_PROVIDER_ID, "Codex", "codex", "", None, "cloud", False)
+BUILT_IN = {p.id: p for p in (MLX_PROVIDER, CLAUDE_PROVIDER, CODEX_PROVIDER)}
+CLI_KINDS = ("claude_code", "codex")
 
 
 def resolve(settings: "Settings", provider_id: str | None) -> ProviderConfig:
     """The chosen provider; a missing or deleted choice falls back to the default."""
-    if provider_id == MLX_PROVIDER_ID:
-        return MLX_PROVIDER
+    if provider_id in BUILT_IN:
+        return BUILT_IN[provider_id]
     for p in settings.model_providers:
         if p.id == provider_id:
             return p

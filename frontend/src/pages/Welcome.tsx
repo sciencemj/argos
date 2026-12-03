@@ -5,7 +5,7 @@ import { tr } from "../i18n";
 import { DogIcon } from "../icons";
 import { LanguagePicker } from "../LanguagePicker";
 import { btn, card, ErrorText } from "../ui";
-import { AgentsSection } from "./CustomAgents";
+import { ChatModelSection } from "./ChatModelSettings";
 import { LmsSection } from "./LmsSettings";
 import { ClassifierSection, VaultSection } from "./SettingsPage";
 import { ToolsSection } from "./ToolIntegrations";
@@ -120,7 +120,7 @@ export function WelcomePage() {
         )}
         {step === 2 && (
           <div className="flex flex-col gap-4">
-            <AgentsSection />
+            <ChatModelSection />
             <ClassifierSection />
             <VaultSection />
             <LmsSection />

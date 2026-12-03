@@ -2825,7 +2825,7 @@ async def save_chat_settings(
     """`inherited_provider`: the connection chat uses while none is set (the inbox
     classifier's; "mlx" when that is an in-app model), checked like a chosen one."""
     if (provider := changes.get("provider_id")) is not None:
-        if provider != providers.MLX_PROVIDER_ID:  # "이 Mac (MLX)" has no row
+        if provider not in providers.BUILT_IN:  # MLX, Claude Code, Codex have no row
             await _get(session, ModelProvider, provider)
     if (effort := changes.get("effort")) is not None and effort not in CHAT_EFFORTS:
         raise InvalidError(f"추론 수준은 {', '.join(CHAT_EFFORTS)} 중 하나예요")

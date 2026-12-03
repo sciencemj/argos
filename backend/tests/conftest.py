@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
@@ -26,6 +27,18 @@ async def _create_schema(url: str) -> None:
         await conn.execute(text(NOTE_FTS_DDL))
         await conn.execute(text(KNOWLEDGE_FTS_DDL))
     await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def no_real_cli_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The chat model list asks the Claude Code and Codex CLIs for theirs; no test starts
+    the developer's signed-in CLIs. Tests of that patch api.cli_models again."""
+    from argos import api
+
+    async def none(config: Settings) -> tuple[list[Any], list[str]]:
+        return [], []
+
+    monkeypatch.setattr(api, "cli_models", none)
 
 
 @pytest.fixture(autouse=True)

@@ -1,52 +1,31 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { Agent } from "../api";
+import { BotSection } from "../layout/Sidebar";
 import { selectValue } from "../test-select";
-import { AgentsSection, windowName } from "./CustomAgents";
+import { BotDialog } from "./CustomAgents";
 
 const mocks = vi.hoisted(() => ({
   save: { mutate: vi.fn(), isPending: false, error: null as unknown },
   modelsFor: vi.fn(),
   agents: [] as Record<string, unknown>[],
-  saveDefault: vi.fn(),
-  setModel: vi.fn(),
   remove: vi.fn(),
+  openDM: vi.fn(),
+  tools: [] as Record<string, unknown>[],
 }));
-vi.mock("../api", () => ({
+vi.mock("../api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api")>()),
+  useOpenDM: () => ({ mutate: mocks.openDM }),
+  useUnread: () => ({ data: {} }),
   agentExportUrl: (name: string) => `/export/${name}`,
   useAgents: () => ({ data: mocks.agents }),
-  useAgentTools: () => ({ data: [] }),
+  useAgentTools: () => ({ data: mocks.tools }),
   useChannels: () => ({ data: { channels: [] } }),
   useDeleteAgent: () => ({
     mutate: mocks.remove,
     isPending: false,
     error: null,
-  }),
-  useAgentSettings: () => ({ data: { default_agent: "claude" } }),
-  useSaveDefaultAgent: () => ({
-    mutate: mocks.saveDefault,
-    isPending: false,
-    error: null,
-  }),
-  useSetAgentModel: () => ({
-    mutate: mocks.setModel,
-    isPending: false,
-    error: null,
-  }),
-  useClassifierSettings: () => ({ data: { provider_id: "home" } }),
-  useUsage: () => ({
-    data: {
-      providers: [
-        {
-          provider: "claude",
-          state: "ok",
-          message: "",
-          windows: [
-            { name: "5h", used_percent: 72.4 },
-            { name: "10080m", used_percent: 11 },
-          ],
-        },
-      ],
-    },
   }),
   useImportAgent: () => ({ mutate: vi.fn(), isPending: false, error: null }),
   useSaveAgent: () => mocks.save,
@@ -114,33 +93,31 @@ beforeEach(() => {
   mocks.save.mutate.mockReset();
   mocks.modelsFor.mockReset();
   mocks.agents = [];
-  mocks.saveDefault.mockReset();
-  mocks.setModel.mockReset();
+  mocks.openDM.mockReset();
+  mocks.tools = [];
   mocks.remove.mockReset();
 });
 afterEach(cleanup);
 
-function openNewAgent(provider: string) {
-  render(<AgentsSection />);
-  fireEvent.click(screen.getByRole("button", { name: "봇 만들기" }));
+function openNewAgent(connection: string) {
+  render(<BotDialog agent={null} onClose={() => {}} />);
   fireEvent.change(screen.getByLabelText("@이름"), {
     target: { value: "gemma" },
   });
   fireEvent.change(screen.getByLabelText("표시 이름"), {
     target: { value: "Gemma" },
   });
-  selectValue(screen.getByLabelText("기반 에이전트"), "ollama");
-  selectValue(screen.getByLabelText("모델 연결"), provider);
+  selectValue(screen.getByLabelText("모델 연결"), connection);
 }
 
 test("picks provider then model", () => {
   openNewAgent("gpu");
-  expect(mocks.modelsFor).toHaveBeenLastCalledWith("ollama", "gpu");
+  expect(mocks.modelsFor).toHaveBeenLastCalledWith("native", "gpu");
   selectValue(screen.getByLabelText("모델"), "gemma4:e4b");
   fireEvent.click(screen.getByRole("button", { name: "만들기" }));
   expect(mocks.save.mutate).toHaveBeenCalledWith(
     expect.objectContaining({
-      backend: "ollama",
+      backend: "native", // a model connection: Argos's own tool loop
       provider_id: "gpu",
       model: "gemma4:e4b",
       send_images: false,
@@ -177,147 +154,101 @@ test("default provider is sent as null", () => {
   );
 });
 
-test("renames an existing agent", () => {
-  mocks.agents = [
-    {
-      id: "a1",
-      name: "gemma",
-      display_name: "Gemma",
-      avatar: null,
-      backend: "ollama",
-      model: "gemma4:e4b",
-      is_builtin: false,
-      system_prompt: null,
-      tools: [],
-      channel_ids: [],
-      available: true,
-      problem: null,
-      provider_id: "gpu",
-      send_images: false,
-    },
-  ];
-  render(<AgentsSection />);
-  fireEvent.click(screen.getByRole("button", { name: "수정" }));
+const BOT: Agent = {
+  id: "a1",
+  name: "gemma",
+  display_name: "Gemma",
+  avatar: null,
+  backend: "ollama",
+  model: "gemma4:e4b",
+  is_builtin: false,
+  system_prompt: null,
+  tools: [],
+  channel_ids: [] as string[],
+  available: true,
+  problem: null,
+  provider_id: "gpu",
+  send_images: false,
+  private_ok: false,
+};
+
+test("Claude Code and Codex are connections in the same list", () => {
+  openNewAgent("codex");
+  expect(mocks.modelsFor).toHaveBeenLastCalledWith("codex", undefined);
+  fireEvent.click(screen.getByRole("button", { name: "만들기" }));
+  expect(mocks.save.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ backend: "codex", provider_id: null }),
+    expect.anything(),
+  );
+});
+
+test("renames an existing bot; an older ollama bot keeps its backend", () => {
+  render(<BotDialog agent={BOT} onClose={() => {}} />);
   const handle = screen.getByLabelText("@이름") as HTMLInputElement;
-  expect(handle.disabled).toBe(false);
   fireEvent.change(handle, { target: { value: "Gem2" } });
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   expect(mocks.save.mutate).toHaveBeenCalledWith(
-    expect.objectContaining({ editing: "gemma", name: "gem2" }),
+    expect.objectContaining({
+      editing: "gemma",
+      name: "gem2",
+      backend: "ollama",
+      provider_id: "gpu",
+    }),
     expect.anything(),
   );
 });
 
-test("unchanged handle is not sent when editing", () => {
-  mocks.agents = [
-    {
-      id: "a1",
-      name: "gemma",
-      display_name: "Gemma",
-      avatar: null,
-      backend: "claude_code",
-      model: null,
-      is_builtin: false,
-      system_prompt: null,
-      tools: [],
-      channel_ids: [],
-      available: true,
-      problem: null,
-      provider_id: null,
-      send_images: false,
-    },
-  ];
-  render(<AgentsSection />);
-  fireEvent.click(screen.getByRole("button", { name: "수정" }));
-  fireEvent.click(screen.getByRole("button", { name: "저장" }));
-  expect(mocks.save.mutate).toHaveBeenCalledWith(
-    expect.objectContaining({ editing: "gemma", name: undefined }),
-    expect.anything(),
+test("a Claude Code bot opens on Claude Code; unchanged handle not sent", () => {
+  const claude: Agent = { ...BOT, backend: "claude_code", provider_id: null };
+  render(<BotDialog agent={claude} onClose={() => {}} />);
+  expect(screen.getByLabelText("모델 연결").textContent).toContain(
+    "Claude Code",
   );
-});
-
-test("the bot form leaves /ask channels to channel settings", () => {
-  mocks.agents = [
-    {
-      id: "a1",
-      name: "gemma",
-      display_name: "Gemma",
-      avatar: null,
-      backend: "claude_code",
-      model: null,
-      is_builtin: false,
-      system_prompt: null,
-      tools: [],
-      channel_ids: ["c1", "c2"],
-      available: true,
-      problem: null,
-      provider_id: null,
-      send_images: false,
-    },
-  ];
-  render(<AgentsSection />);
-  fireEvent.click(screen.getByRole("button", { name: "수정" }));
-  expect(screen.queryByText(/\/ask를 맡을 채널/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   const [body] = mocks.save.mutate.mock.calls[0];
+  expect(body).toMatchObject({ backend: "claude_code", name: undefined });
   expect(body).not.toHaveProperty("channel_ids"); // the channels' own picks stay
 });
 
-const BUILTIN = {
-  id: "b1",
-  name: "claude",
-  display_name: "Claude",
-  avatar: null,
-  backend: "claude_code",
-  model: null,
-  is_builtin: true,
-  system_prompt: null,
-  tools: null,
-  channel_ids: [],
-  available: true,
-  problem: null,
-  provider_id: null,
-  send_images: false,
-};
-
-test("one list: built-in with model, usage and default; custom with actions", () => {
+test("sidebar 봇: only the user's bots, + opens the form", () => {
   mocks.agents = [
-    BUILTIN,
     {
-      ...BUILTIN,
-      id: "a1",
-      name: "gemma",
-      display_name: "Gemma",
-      backend: "ollama",
-      is_builtin: false,
-      tools: [],
-      provider_id: "gpu",
-      model: "gemma4:e4b",
+      ...BOT,
+      id: "b1",
+      name: "claude",
+      display_name: "Claude",
+      is_builtin: true,
     },
+    BOT,
   ];
-  render(<AgentsSection />);
-  // Built-in: usage summary, model picker, and it is the default
-  expect(screen.getByText(/5h 72% · 7d 11%/)).toBeTruthy();
-  selectValue(screen.getByLabelText("Claude 모델"), "gemma4:e4b");
-  expect(mocks.setModel).toHaveBeenCalledWith({
-    name: "claude",
-    model: "gemma4:e4b",
-  });
-  expect(screen.getByText("/ask 기본값")).toBeTruthy();
-  // Custom: make it the /ask default right from its row
-  fireEvent.click(
-    screen.getByRole("button", { name: "@gemma을(를) /ask 기본값으로" }),
+  render(
+    <MemoryRouter>
+      <BotSection />
+    </MemoryRouter>,
   );
-  expect(mocks.saveDefault).toHaveBeenCalledWith("gemma");
-  expect(screen.getByText(/GPU · gemma4:e4b/)).toBeTruthy();
+  expect(screen.getByText("봇")).toBeTruthy();
+  expect(screen.queryByText("Claude")).toBeNull(); // built-in agents are not listed
+  expect(screen.queryByText("/ask 기본값")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Gemma" }));
+  expect(mocks.openDM).toHaveBeenCalledWith("gemma", expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: "봇 만들기" }));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "YAML 가져오기" })).toBeTruthy();
 });
 
-test("deleting a bot asks in a dialog first", () => {
-  mocks.agents = [
-    { ...BUILTIN, id: "a1", name: "gemma", is_builtin: false, tools: [] },
-  ];
-  render(<AgentsSection />);
-  fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+test("right-click a bot to edit it, or delete after a confirmation", () => {
+  mocks.agents = [BOT];
+  render(
+    <MemoryRouter>
+      <BotSection />
+    </MemoryRouter>,
+  );
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Gemma" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "수정" }));
+  expect(screen.getByText("@gemma 수정")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  fireEvent.contextMenu(screen.getByRole("button", { name: "Gemma" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "봇 삭제…" }));
   expect(mocks.remove).not.toHaveBeenCalled();
   const dialog = screen.getByRole("dialog");
   fireEvent.click(
@@ -328,10 +259,90 @@ test("deleting a bot asks in a dialog first", () => {
   expect(mocks.remove).toHaveBeenCalledWith("gemma");
 });
 
-test("usage windows in minutes read as hours or days", () => {
-  expect(windowName("300m")).toBe("5h");
-  expect(windowName("43200m")).toBe("30d");
-  expect(windowName("10080m")).toBe("7d");
-  expect(windowName("90m")).toBe("90m");
-  expect(windowName("5h")).toBe("5h");
+test("a Hermes bot stays on Hermes when edited", () => {
+  const hermes: Agent = { ...BOT, backend: "hermes", provider_id: null };
+  render(<BotDialog agent={hermes} onClose={() => {}} />);
+  expect(screen.getByLabelText("모델 연결").textContent).toContain("Hermes");
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(mocks.save.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ backend: "hermes", provider_id: null }),
+    expect.anything(),
+  );
+});
+
+test("Hermes is offered only to a bot already on it", () => {
+  openNewAgent("home");
+  fireEvent.click(screen.getByLabelText("모델 연결"));
+  expect(screen.queryByRole("option", { name: "Hermes" })).toBeNull();
+});
+
+test("each bot row has an actions button for keyboard and touch", () => {
+  mocks.agents = [BOT];
+  render(
+    <MemoryRouter>
+      <BotSection />
+    </MemoryRouter>,
+  );
+  const actions = screen.getByRole("button", { name: "Gemma 메뉴" });
+  actions.focus();
+  expect(document.activeElement).toBe(actions); // tabbable
+  fireEvent.click(actions);
+  expect(mocks.openDM).not.toHaveBeenCalled(); // not the row's own click
+  fireEvent.click(screen.getByRole("menuitem", { name: "수정" }));
+  expect(screen.getByText("@gemma 수정")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "취소" }));
+  fireEvent.click(actions);
+  expect(screen.getByRole("menuitem", { name: "내보내기" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "봇 삭제…" })).toBeTruthy();
+});
+
+const tool = (name: string, kind: string) => ({
+  name,
+  kind,
+  description: "",
+  source: "core",
+  native_only: false,
+});
+
+test("tools fold by kind: select all or none, count, single tools when opened", () => {
+  mocks.tools = [
+    tool("list_tasks", "read"),
+    tool("search_notes", "read"),
+    tool("add_task", "write"),
+    tool("delete_task", "approval"),
+  ];
+  openNewAgent("home");
+  expect(screen.queryByText("list_tasks")).toBeNull(); // folded
+  expect(screen.getByText("0/2")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("읽기 모두 선택"));
+  expect(screen.getByText("2/2")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "읽기 도구 펼치기" }));
+  fireEvent.click(screen.getByLabelText("search_notes"));
+  expect(screen.getByText("1/2")).toBeTruthy();
+  const all = screen.getByLabelText("읽기 모두 선택") as HTMLInputElement;
+  expect(all.indeterminate).toBe(true);
+  fireEvent.click(screen.getByLabelText("쓰기 모두 선택"));
+  fireEvent.click(screen.getByRole("button", { name: "만들기" }));
+  expect(mocks.save.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ tools: ["list_tasks", "add_task"] }),
+    expect.anything(),
+  );
+  // Select all again, then none.
+  fireEvent.click(all);
+  expect(screen.getByText("2/2")).toBeTruthy();
+  fireEvent.click(all);
+  expect(screen.getByText("0/2")).toBeTruthy();
+});
+
+test("the avatar is picked from a dropdown; a hand-typed one stays", () => {
+  openNewAgent("home");
+  selectValue(screen.getByLabelText("아바타"), "🎓");
+  fireEvent.click(screen.getByRole("button", { name: "만들기" }));
+  expect(mocks.save.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ avatar: "🎓" }),
+    expect.anything(),
+  );
+  cleanup();
+  render(<BotDialog agent={{ ...BOT, avatar: "🦄" }} onClose={() => {}} />);
+  expect(screen.getByLabelText("아바타").textContent).toContain("🦄");
 });

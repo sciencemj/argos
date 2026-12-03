@@ -3,6 +3,7 @@ import {
   errorText,
   type Provider,
   type ProviderForm,
+  useAgents,
   useDeleteProvider,
   useProviderModels,
   useProviders,
@@ -89,7 +90,23 @@ function CloudWarning() {
  * and the inbox classifier pick from. */
 /** `children`: shown at the bottom of the card (the settings page puts the inbox
  * classifier's one-line model pick there). */
+/** Claude Code and Codex: connections that run on their own sign-in (not editable
+ * here); default chat and bots pick their models like any other connection's. */
+const CLI_TEXT: Record<string, { name: string; how: string }> = {
+  claude_code: {
+    name: "Claude Code",
+    how: tr("Claude Code 로그인으로 동작", "Runs on your Claude Code sign-in"),
+  },
+  codex: {
+    name: "Codex",
+    how: tr("Codex 로그인으로 동작", "Runs on your Codex sign-in"),
+  },
+};
+
 export function ProviderSection({ children }: { children?: ReactNode } = {}) {
+  const cliAgents = (useAgents().data ?? []).filter(
+    (a) => a.is_builtin && a.backend in CLI_TEXT,
+  );
   const providers = useProviders();
   const remove = useDeleteProvider();
   const [editing, setEditing] = useState<Provider | "new" | null>(null);
@@ -160,6 +177,27 @@ export function ProviderSection({ children }: { children?: ReactNode } = {}) {
                 {tr("삭제")}
               </button>
             )}
+          </li>
+        ))}
+        {cliAgents.map((a) => (
+          <li
+            key={a.id}
+            className="flex items-center gap-3 rounded-2xl border border-line-soft px-4 py-3"
+          >
+            <span className="flex min-w-0 grow flex-col gap-0.5">
+              <span className="flex flex-wrap items-center gap-2 text-[13.5px] text-ink">
+                <span>{CLI_TEXT[a.backend]?.name}</span>
+                <LocalityBadge locality="cloud" />
+              </span>
+              <span className="text-[12px] text-text-3">
+                {CLI_TEXT[a.backend]?.how}
+              </span>
+              <span
+                className={`text-[12px] ${a.available ? "text-meta" : "text-danger"}`}
+              >
+                {a.available ? tr("사용 가능", "Available") : a.problem}
+              </span>
+            </span>
           </li>
         ))}
       </ul>

@@ -37,13 +37,15 @@ import {
 import { useBusyAgents } from "../agentStream";
 import { AgentAvatar } from "../agents";
 import {
+  type Agent,
+  agentExportUrl,
   type Channel,
   type Task,
-  useAgentSettings,
   useAgents,
   useChannels,
   useChannelThreads,
   useCreateChannel,
+  useDeleteAgent,
   useNotifications,
   useOpenDM,
   usePendingApprovals,
@@ -64,9 +66,11 @@ import {
   ShieldIcon,
   SunIcon,
 } from "../icons";
+import { BotDialog, ImportDialog } from "../pages/CustomAgents";
 import { PawTrail } from "../paws";
 import {
   btn,
+  ConfirmDialog,
   ContextMenu,
   DdayBadge,
   Dialog,
@@ -76,6 +80,7 @@ import {
   SelectMenu,
   useEnterOnChange,
 } from "../ui";
+import { useAllProjects } from "./projectScope";
 
 type Kind = "course" | "project";
 const SECTIONS: { kind: Kind; title: string }[] = [
@@ -87,6 +92,22 @@ const row =
   "flex h-8 items-center gap-[9px] rounded-full px-3 text-text-2 hover:bg-inset aria-[current=page]:bg-inset aria-[current=page]:font-medium aria-[current=page]:text-ink";
 const count =
   "inline-flex min-w-7 shrink-0 items-center justify-center font-mono text-[11.5px] tabular-nums";
+
+/** The channels the sidebar lists for the area picked on the rail (all of them for
+ * none); with `allProjects` (a per-device setting) every area's projects stay. */
+export function inArea(
+  channels: Channel[],
+  areaId: string | null,
+  allProjects: boolean,
+): Channel[] {
+  return channels.filter(
+    (c) =>
+      c.kind !== "system" &&
+      (!areaId ||
+        c.area_id === areaId ||
+        (allProjects && c.kind === "project")),
+  );
+}
 
 /** Nearest open deadline per channel: the sidebar shows D-day instead of unread counts. */
 function nearestDue(tasks: Task[] | undefined): Map<string, number> {
@@ -128,9 +149,7 @@ export function Sidebar({
   const approvals = usePendingApprovals().data?.length ?? 0;
   const unreadNotices = useNotifications().data?.unread ?? 0;
   const unread = useUnread();
-  const inScope = channels.filter(
-    (c) => c.kind !== "system" && (!areaId || c.area_id === areaId),
-  );
+  const inScope = inArea(channels, areaId, useAllProjects());
   // Switching areas: the name and the area's channels ease in.
   const heading = useRef<HTMLDivElement>(null);
   const scoped = useRef<HTMLDivElement>(null);
@@ -256,7 +275,7 @@ export function Sidebar({
             </Section>
           ))}
         </div>
-        <AgentSection />
+        <BotSection />
       </div>
 
       <AddChannelDialog
@@ -588,64 +607,145 @@ export function AddChannelDialog({
   );
 }
 
-/** Agents as bot users (PLAN Phase 5 "DM 섹션"): click opens a 1:1 conversation. */
-function AgentSection() {
+/** 봇 (PLAN Phase 5 "DM 섹션"): the user's own bots; a click opens a 1:1 conversation.
+ * + makes one (or imports a YAML bot); right-click edits, exports or deletes it. */
+export function BotSection() {
   const agents = useAgents();
-  const settings = useAgentSettings();
   const openDM = useOpenDM();
+  const remove = useDeleteAgent();
   const navigate = useNavigate();
   const busy = useBusyAgents();
   const { channelId } = useParams();
   const channels = useChannels();
   const unread = useUnread();
+  const [editing, setEditing] = useState<Agent | "new" | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; bot: Agent } | null>(
+    null,
+  );
+  const [deleting, setDeleting] = useState<Agent | null>(null);
   const current = channels.data?.channels.find((c) => c.id === channelId);
   const dmOf = (agentId: string) =>
     channels.data?.channels.find(
       (c) => c.kind === "dm" && c.default_agent_id === agentId,
     );
+  const bots = (agents.data ?? []).filter((a) => !a.is_builtin);
 
   return (
-    <Section title={tr("에이전트")}>
-      {agents.data?.map((a) => {
+    <Section
+      title={tr("봇", "Bots")}
+      action={
+        <button
+          type="button"
+          aria-label={tr("봇 만들기")}
+          className="flex size-6 cursor-pointer items-center justify-center rounded-full text-meta hover:bg-inset hover:text-ink"
+          onClick={() => setEditing("new")}
+        >
+          <PlusIcon size={14} />
+        </button>
+      }
+    >
+      {bots.map((a) => {
         const active =
           current?.kind === "dm" && current.default_agent_id === a.id;
         const dm = dmOf(a.id);
         const fresh = dm ? (unread.data?.[dm.id] ?? 0) : 0;
         return (
-          <button
-            key={a.id}
-            type="button"
-            title={a.available ? undefined : (a.problem ?? undefined)}
-            aria-current={active ? "page" : undefined}
-            data-navigates
-            onClick={() =>
-              openDM.mutate(a.name, {
-                onSuccess: (dm) => navigate(`/c/${dm.id}`),
-              })
-            }
-            className={`${row} h-[34px] cursor-pointer text-left ${a.available ? "" : "opacity-55"}`}
-          >
-            <AgentAvatar id={a.name} size={22} />
-            <span
-              className={`grow truncate ${fresh ? "font-semibold text-ink" : ""}`}
+          <div key={a.id} className="group relative flex items-center">
+            <button
+              type="button"
+              title={a.available ? undefined : (a.problem ?? undefined)}
+              aria-current={active ? "page" : undefined}
+              data-navigates
+              onClick={() =>
+                openDM.mutate(a.name, {
+                  onSuccess: (dm) => navigate(`/c/${dm.id}`),
+                })
+              }
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenu({ x: event.clientX, y: event.clientY, bot: a });
+              }}
+              className={`${row} h-[34px] min-w-0 grow cursor-pointer pr-9 text-left ${a.available ? "" : "opacity-55"}`}
             >
-              {a.display_name}
-            </span>
-            {fresh > 0 && <UnreadDot count={fresh} />}
-            {busy.has(a.name) ? (
-              <span className="text-[11.5px] text-meta">
-                <PawTrail label={tr("입력 중")} />
+              <AgentAvatar id={a.name} size={22} />
+              <span
+                className={`grow truncate ${fresh ? "font-semibold text-ink" : ""}`}
+              >
+                {a.display_name}
               </span>
-            ) : (
-              settings.data?.default_agent === a.name && (
+              {fresh > 0 && <UnreadDot count={fresh} />}
+              {busy.has(a.name) && (
                 <span className="text-[11.5px] text-meta">
-                  {tr("/ask 기본값", "/ask default")}
+                  <PawTrail label={tr("입력 중")} />
                 </span>
-              )
-            )}
-          </button>
+              )}
+            </button>
+            {/* The same actions as right-click, for keyboard and touch. */}
+            <button
+              type="button"
+              aria-label={tt`${a.display_name} 메뉴`}
+              aria-haspopup="menu"
+              className="absolute right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-full text-meta opacity-0 group-hover:opacity-100 hover:bg-inset hover:text-ink focus-visible:opacity-100 max-md:opacity-100"
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                setMenu({ x: box.left, y: box.bottom + 4, bot: a });
+              }}
+            >
+              ⋯
+            </button>
+          </div>
         );
       })}
+      <ErrorText error={remove.error} />
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={tr("봇 삭제…", "Delete bot…")}
+          items={[
+            { label: tr("수정"), onAction: () => setEditing(menu.bot) },
+            {
+              label: tr("내보내기"),
+              onAction: () =>
+                window.location.assign(agentExportUrl(menu.bot.name)),
+            },
+          ]}
+          onClose={() => setMenu(null)}
+          onAction={() => setDeleting(menu.bot)}
+        />
+      )}
+      {editing && (
+        <BotDialog
+          agent={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onImport={
+            editing === "new"
+              ? () => {
+                  setEditing(null);
+                  setImporting(true);
+                }
+              : undefined
+          }
+        />
+      )}
+      <ImportDialog open={importing} onClose={() => setImporting(false)} />
+      <ConfirmDialog
+        open={deleting !== null}
+        title={tr("봇 삭제", "Delete bot")}
+        message={
+          deleting
+            ? tt`@${deleting.name} 봇을 지울까요? 1:1 대화도 함께 지워져요.`
+            : ""
+        }
+        confirmLabel={tr("삭제")}
+        danger
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.name);
+          setDeleting(null);
+        }}
+        onClose={() => setDeleting(null)}
+      />
     </Section>
   );
 }

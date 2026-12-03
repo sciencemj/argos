@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import attachments, course_lms, knowledge, services
+from argos import attachments, course_lms, knowledge, providers, services
 from argos.agents import (
     AgentAdapter,
     AgentUnavailable,
@@ -96,14 +96,19 @@ def language_line(settings: Settings) -> str:
 def chat_agent(runner: Agent, chat: dict[str, str | None]) -> tuple[Agent, str | None]:
     """The default chat's hidden runner as an unsaved copy carrying the chat model and
     connection (all core tools), and the reasoning effort to ask for."""
+    # Claude Code or Codex picked: their own adapter (agents.build_adapter), not the harness.
+    cli = {
+        providers.CLAUDE_PROVIDER_ID: AgentBackend.CLAUDE_CODE,
+        providers.CODEX_PROVIDER_ID: AgentBackend.CODEX,
+    }.get(chat["provider_id"] or "")
     copy = Agent(
         id=runner.id,
         name=runner.name,
         display_name=runner.display_name,
-        backend=AgentBackend.NATIVE,
+        backend=cli or AgentBackend.NATIVE,
         is_builtin=True,
         model=chat["model"],
-        provider_id=chat["provider_id"],
+        provider_id=None if cli else chat["provider_id"],
         tools_json=None,
         send_images=False,
     )
