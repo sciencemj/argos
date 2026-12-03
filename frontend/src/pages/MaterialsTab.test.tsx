@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MaterialsTab } from "./MaterialsTab";
 
@@ -74,6 +75,14 @@ test("LMS weekly files show by week even without a vault folder", () => {
 });
 
 test("without LMS files or a vault folder the folder hint stays", () => {
-  render(<MaterialsTab />);
+  render(
+    <MemoryRouter>
+      <MaterialsTab />
+    </MemoryRouter>,
+  );
   expect(screen.getByText(/옵시디언 폴더가 없어요/)).toBeInTheDocument();
+  // The empty state links straight to the channel settings.
+  expect(
+    screen.getByRole("link", { name: "폴더 연결" }).getAttribute("href"),
+  ).toBe("/?settings=folder");
 });

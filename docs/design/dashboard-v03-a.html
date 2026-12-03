@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argos v0.3 오늘 · 시안 A 브리핑 컴패니언</title>
+<!-- Argos v0.3 오늘 화면 시안. 빌드 없이 이 파일만 열면 됩니다.
+     색은 frontend/src/index.css 의 토큰을 그대로 옮겼고, 주황(--cta)은 행동 버튼에만 씁니다. -->
+<script>
+  // 첫 그림 전에 테마를 정한다(시스템 설정을 따르고, 오른쪽 위 버튼으로 바꾼다).
+  document.documentElement.dataset.theme =
+    matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* --- 토큰 (frontend/src/index.css) ------------------------------------------- */
+:root {
+  --page: #f7f7f7; --rail: #efefee; --sidebar: #ffffff; --card: #ffffff; --inset: #f2f2f1;
+  --line: #d6d6d5; --line-soft: #e7e7e6;
+  --ink: #000000; --text: #181825; --text-2: #484758; --text-3: #636363; --meta: #6b6b6b; --hash: #949494;
+  --step-1: #d6d6d5; --step-2: #b2b2b2; --step-3: #8b8b8b; --step-4: #484758; --step-5: #181825;
+  --on-dark: #ffffff; --cta: #f69251; --on-cta: #000000;
+  --danger: #a4545f; --danger-bg: #f7ecee; --danger-line: #ebcfd3; --warn: #8a5f14;
+  --shadow-sm: 0 2px 3px -2px rgba(24, 24, 37, 0.12);
+  --shadow-raised: 0 1px 2px 0 rgba(0,0,0,.04), 0 2px 4px 0 rgba(0,0,0,.02), 0 4px 8px 0 rgba(0,0,0,.02);
+  --shadow-lift: 0 12px 28px -8px rgba(24, 24, 37, 0.16);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --page: #1c1c27; --rail: #111118; --sidebar: #17171f; --card: #242433; --inset: #1f1f2c;
+  --line: #3c3c4f; --line-soft: #2f2f40;
+  --ink: #ffffff; --text: #ececf1; --text-2: #c6c6d0; --text-3: #a6a6b2; --meta: #9494a2; --hash: #6f6f7e;
+  --step-1: #3c3c4f; --step-2: #5a5a6e; --step-3: #8a8a9a; --step-4: #c6c6d0; --step-5: #ececf1;
+  --on-dark: #181825;
+  --danger: #e2a0a8; --danger-bg: #2e2330; --danger-line: #4a3440; --warn: #ddb36a;
+  --shadow-sm: 0 2px 3px -2px rgba(0,0,0,.35);
+  --shadow-raised: 0 1px 2px 0 rgba(0,0,0,.25), 0 2px 4px 0 rgba(0,0,0,.15), 0 4px 8px 0 rgba(0,0,0,.15);
+  --shadow-lift: 0 12px 28px -8px rgba(0,0,0,.5);
+  color-scheme: dark;
+}
+
+/* --- 바탕 ------------------------------------------------------------------- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--text);
+  font-family: "IBM Plex Sans KR", system-ui, sans-serif; font-size: 14px; line-height: 1.55;
+  letter-spacing: -0.01em; -webkit-font-smoothing: antialiased;
+  word-break: keep-all; overflow-wrap: anywhere; /* 한국어는 어절 단위로 줄바꿈 */
+}
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: inherit; text-decoration: none; }
+button, input, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--cta); outline-offset: 2px; }
+.mono { font-family: "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* --- 공용 부품: 알약 버튼, 24px 카드, 칩, D-day ------------------------------- */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap;
+  height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid transparent;
+  font-size: 13.5px; font-weight: 500; background: none;
+}
+.btn-cta { background: var(--cta); color: var(--on-cta); padding: 0 18px; box-shadow: var(--shadow-raised); }
+.btn-outline { background: var(--card); border-color: var(--line); color: var(--text); }
+.btn-ghost { padding: 0 10px; font-weight: 400; color: var(--text-3); }
+.btn-ghost:hover { color: var(--ink); }
+.btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; }
+.btn-sm.btn-ghost { padding: 0 8px; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 32px; height: 32px; border-radius: 999px; border: 0; background: none; color: var(--text-3);
+}
+.icon-btn:hover { background: var(--inset); color: var(--ink); }
+.card { background: var(--card); border: 1px solid var(--line-soft); border-radius: 24px; box-shadow: var(--shadow-sm); }
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  border-radius: 999px; background: var(--inset); padding: 2px 9px;
+  font-size: 11.5px; font-weight: 500; color: var(--text-2);
+}
+.dday {
+  display: inline-block; flex: none; min-width: 46px; text-align: center; white-space: nowrap;
+  border-radius: 999px; padding: 2px 8px; background: var(--inset); color: var(--text-2);
+  font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; font-weight: 500; letter-spacing: 0;
+}
+.dday.soon { border: 1px solid var(--line); color: var(--text); font-weight: 600; padding: 1px 7px; }
+.dday.over { background: var(--danger-bg); color: var(--danger); }
+.check {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 26px; height: 26px; border-radius: 999px; border: 1.5px solid var(--step-2); background: var(--card); color: transparent;
+}
+.check:hover { border-color: var(--step-3); color: var(--step-2); }
+.check[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--on-dark); }
+.check svg { width: 13px; height: 13px; stroke-width: 2.4; }
+
+/* --- 강아지 (앱에서는 3D 마스코트 자리) ---------------------------------------- */
+.dog { flex: none; }
+.dog-head, .dog-ear { fill: var(--card); stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+.dog-ink { fill: var(--ink); }
+.dog-line { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; }
+.dog-blush { fill: var(--cta); opacity: .55; }
+
+/* --- 능동 제안의 공통 상태: 수락하면 결과 한 줄 + 되돌리기, 넘기면 사라짐 -------- */
+[data-suggest] .result { display: none; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+[data-suggest][data-state="done"] .actions { display: none; }
+[data-suggest][data-state="done"] .result { display: flex; }
+[data-suggest][data-state="dismissed"] { display: none; }
+.result .tick { color: var(--ink); }
+
+/* --- 앱 틀: 영역 레일 + 본문 -------------------------------------------------- */
+.app { display: grid; grid-template-columns: 68px minmax(0, 1fr); min-height: 100%; }
+.rail {
+  position: sticky; top: 0; height: 100vh; background: var(--rail); border-right: 1px solid var(--line-soft);
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0;
+}
+.rail a, .rail button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  width: 48px; min-height: 44px; border-radius: 14px; border: 0; background: none;
+  font-size: 10.5px; color: var(--text-3);
+}
+.rail a:hover, .rail button:hover { color: var(--ink); }
+.rail a[aria-current="page"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); }
+.rail .mark { font-size: 15px; font-weight: 500; line-height: 1.2; color: var(--text-2); }
+.rail .sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+.rail .grow { flex: 1; }
+main { min-width: 0; }
+
+@media (max-width: 767px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .rail {
+    position: static; height: auto; flex-direction: row; justify-content: flex-start; padding: 8px 12px;
+    border-right: 0; border-bottom: 1px solid var(--line-soft); overflow-x: auto;
+  }
+  .rail .sep { width: 1px; height: 24px; margin: 0 4px; }
+  input, textarea { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+<style>
+/* 시안 A · 브리핑 컴패니언: Argos가 먼저 말을 걸고, 사용자는 답하거나 고르기만 한다. */
+.wrap {
+  display: grid; grid-template-columns: minmax(0, 720px) 300px; gap: 56px; justify-content: center;
+  padding: 36px 40px 0; align-items: start;
+}
+.talk { display: flex; flex-direction: column; min-height: calc(100vh - 36px); }
+
+.who { display: flex; align-items: center; gap: 12px; color: var(--text-3); font-size: 13px; }
+.who strong { color: var(--ink); font-weight: 500; font-size: 15px; }
+.who .at { margin-left: auto; font-size: 12px; color: var(--meta); }
+
+/* 브리핑: 화면에서 가장 큰 글이 곧 Argos의 첫마디다. */
+.brief h1 {
+  margin-top: 22px; font-size: clamp(28px, 3.4vw, 40px); font-weight: 300; line-height: 1.28;
+  letter-spacing: -0.03em; color: var(--ink); text-wrap: balance;
+}
+.brief p { margin-top: 18px; font-size: 16.5px; line-height: 1.8; color: var(--text-2); max-width: 62ch; }
+.ent { color: var(--ink); font-weight: 500; border-bottom: 1.5px solid var(--step-2); }
+.ent:hover { border-bottom-color: var(--ink); }
+
+.block { margin-top: 40px; }
+.block > h2 { font-size: 13px; font-weight: 500; color: var(--text-3); display: flex; align-items: baseline; gap: 8px; }
+.block > h2 .n { font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--meta); letter-spacing: 0; }
+
+/* 먼저 해 둔 일: 이미 끝났고 되돌릴 수 있다 → 카드가 아니라 조용한 줄 */
+.did { margin-top: 10px; border-top: 1px solid var(--line-soft); }
+.did li { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--line-soft); }
+.did .tick { color: var(--step-3); }
+.did .what { flex: 1; min-width: 0; }
+.did .src { display: block; font-size: 12px; color: var(--meta); }
+.did li[data-state="done"] .what { color: var(--meta); text-decoration: line-through; }
+.did li[data-state="done"] .actions { display: none; }
+
+/* 같이 정할 일: 질문 하나 + 그렇게 본 이유 + 답 */
+.ask { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+.ask > li { padding: 20px 22px; }
+.ask h3 { font-size: 17px; font-weight: 500; line-height: 1.45; color: var(--ink); }
+.ask .why { margin-top: 6px; font-size: 13px; color: var(--text-3); max-width: 60ch; }
+.ask .actions, .ask .result { margin-top: 16px; }
+.ask .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.draft {
+  margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: var(--page);
+  font-size: 13px; color: var(--text-2); border-left: 2px solid var(--step-2);
+}
+
+/* Argos가 알고 있는 것: 근거를 보여 주고 고칠 수 있게 */
+.knows { margin-top: 12px; padding: 18px 20px; border-radius: 20px; background: var(--inset); }
+.knows p { font-size: 14px; color: var(--text-2); max-width: 60ch; }
+.knows .actions { margin-top: 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+.knows .result { margin-top: 12px; }
+
+/* 대화: 사용자가 답하면 여기 쌓인다 */
+.log { margin-top: 28px; display: flex; flex-direction: column; gap: 12px; }
+.log .me { align-self: flex-end; max-width: 80%; padding: 10px 16px; border-radius: 20px 20px 6px 20px; background: var(--ink); color: var(--on-dark); }
+.log .argos { display: flex; gap: 10px; align-items: flex-start; max-width: 90%; color: var(--text-2); }
+
+.composer { position: sticky; bottom: 0; margin-top: auto; padding: 28px 0 22px; background: linear-gradient(to top, var(--page) 78%, transparent); }
+.quick { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
+.quick button { border: 1px solid var(--line-soft); background: var(--card); color: var(--text-2); border-radius: 999px; height: 30px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; flex: none; }
+.quick button:hover { color: var(--ink); border-color: var(--line); }
+.composer form { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 20px; border-radius: 999px; }
+.composer input { flex: 1; min-width: 0; height: 36px; border: 0; background: none; outline: none; font-size: 14.5px; }
+.composer input::placeholder { color: var(--meta); }
+.composer form:focus-within { border-color: var(--step-3); }
+.send { width: 36px; height: 36px; border-radius: 999px; border: 0; background: var(--cta); color: var(--on-cta); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+
+/* 오른쪽: 오늘 한눈에. 읽기만 하는 요약이라 카드 하나에 선으로만 나눈다. */
+.glance { position: sticky; top: 36px; padding: 6px 20px; }
+.glance section { padding: 16px 0; border-bottom: 1px solid var(--line-soft); }
+.glance section:last-child { border-bottom: 0; }
+.glance h2 { font-size: 12.5px; font-weight: 500; color: var(--text-3); display: flex; justify-content: space-between; align-items: baseline; }
+.glance h2 a { font-weight: 400; color: var(--meta); }
+.glance h2 a:hover { color: var(--ink); }
+.glance li { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13.5px; }
+.glance .t { width: 42px; flex: none; font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--meta); letter-spacing: 0; }
+.glance .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glance li.past .name, .glance li.past .t { color: var(--hash); }
+.glance li.now .name { color: var(--ink); font-weight: 500; }
+.glance .check { width: 22px; height: 22px; }
+.glance .check svg { width: 11px; height: 11px; }
+
+@media (max-width: 1080px) {
+  .wrap { grid-template-columns: minmax(0, 720px); gap: 24px; }
+  .talk { min-height: 0; }
+  .glance { position: static; margin-bottom: 32px; }
+  .composer { position: sticky; }
+}
+@media (max-width: 767px) {
+  .wrap { padding: 20px 16px 0; }
+  .brief p { font-size: 15.5px; }
+  .ask > li { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="dog" viewBox="0 0 64 64">
+    <path class="dog-ear" d="M15 21c-8 2-11 15-7 23 3 5 8 3 9-3z"/>
+    <path class="dog-ear" d="M49 21c8 2 11 15 7 23-3 5-8 3-9-3z"/>
+    <ellipse class="dog-head" cx="32" cy="32" rx="19" ry="18"/>
+    <circle class="dog-ink" cx="25" cy="30" r="2.4"/>
+    <circle class="dog-ink" cx="39" cy="30" r="2.4"/>
+    <ellipse class="dog-ink" cx="32" cy="37" rx="3.2" ry="2.3"/>
+    <path class="dog-line" d="M32 39.5v2c-1.6 2.6-4.6 2.6-5.6.4M32 41.5c1.6 2.6 4.6 2.6 5.6.4"/>
+    <circle class="dog-blush" cx="19.5" cy="37.5" r="2.6"/>
+    <circle class="dog-blush" cx="44.5" cy="37.5" r="2.6"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4m8-4v4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13 6.5 5h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zm0 0h4.5l1 2.5h5l1-2.5H20"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5c.6 4.6 3.4 7.4 8 8-4.6.6-7.4 3.400-8 8-.6-4.600-3.400-7.400-8-8 4.600-.6 7.400-3.400 8-8z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 11V9a3 3 0 0 1 3-3h11l-3-3m5 10v2a3 3 0 0 1-3 3H6l3 3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.500V21M3 12h2.5M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M5.600 18.400l1.800-1.800M16.600 7.400l1.800-1.800"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.500a8.500 8.500 0 0 0 0 17z" fill="currentColor"/></symbol>
+</svg>
+
+<div class="app">
+  <nav class="rail" aria-label="영역">
+    <a href="#" aria-current="page" title="홈 · 오늘"><svg class="dog" width="28" height="28" aria-hidden="true"><use href="#dog"/></svg><span>오늘</span></a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="#" title="학업"><span class="mark">학</span><span>학업</span></a>
+    <a href="#" title="프로젝트"><span class="mark">프</span><span>프로젝트</span></a>
+    <a href="#" title="일상"><span class="mark">일</span><span>일상</span></a>
+    <span class="grow"></span>
+    <button type="button" id="theme" aria-pressed="false" title="라이트/다크 바꾸기"><svg class="i" aria-hidden="true"><use href="#i-theme"/></svg><span>테마</span></button>
+    <a href="#" title="설정"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>설정</span></a>
+  </nav>
+  <main>
+<div class="wrap">
+  <div class="talk">
+    <div class="who">
+      <svg class="dog" width="44" height="44" aria-hidden="true"><use href="#dog"/></svg>
+      <div><strong>Argos</strong><br>금요일 아침 브리핑</div>
+      <span class="at">12월 4일 09:40에 정리</span>
+    </div>
+
+    <article class="brief" aria-label="아침 브리핑">
+      <h1>좋은 아침이에요. 오늘은 운영체제 과제 3을 낮에 시작해 두는 날이에요.</h1>
+      <p>
+        강의 두 개와 <a class="ent" href="#">캡스톤 팀 회의</a>가 있고, 그 사이
+        <a class="ent" href="#">11:45부터 75분</a>이 비어요.
+        <a class="ent" href="#">운영체제 과제 3</a>은 내일 밤 마감인데 아직 시작 전이라, 그 시간에 첫 삽을 뜨면 저녁이 편해져요.
+        <a class="ent" href="#">기계학습 프로젝트 2</a>는 월요일 마감이고 전처리 담당 팀원의 소식이 이틀째 없어요.
+      </p>
+    </article>
+
+    <section class="block" aria-labelledby="did-h">
+      <h2 id="did-h">먼저 해 둔 일 <span class="n">2</span></h2>
+      <ul class="did">
+        <li data-suggest>
+          <svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg>
+          <span class="what">재무관리 과제 4 마감을 12월 10일에서 15일로 옮겼어요.<span class="src">어제 올라온 LMS 공지를 따랐어요</span></span>
+          <span class="actions"><button class="btn btn-sm btn-ghost" data-act="accept"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg>되돌리기</button></span>
+          <span class="result" role="status">되돌렸어요</span>
+        </li>
+        <li data-suggest>
+          <svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg>
+          <span class="what">회의 자료 두 개를 16:00 캡스톤 회의 일정에 붙여 뒀어요.<span class="src">지난주 회의록과 발표 초안</span></span>
+          <span class="actions"><button class="btn btn-sm btn-ghost" data-act="accept"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg>되돌리기</button></span>
+          <span class="result" role="status">되돌렸어요</span>
+        </li>
+      </ul>
+    </section>
+
+    <section class="block" aria-labelledby="ask-h">
+      <h2 id="ask-h">같이 정할 일 <span class="n" id="ask-n">3</span></h2>
+      <ul class="ask">
+        <li class="card" data-suggest>
+          <h3>11:45~13:00에 운영체제 과제 3 시작 시간을 잡아 둘까요?</h3>
+          <p class="why">내일 23:59 마감이고 두 시간쯤 걸릴 분량이에요. 오늘 비는 시간은 이때와 14:15 이후뿐이에요.</p>
+          <div class="actions">
+            <button class="btn btn-cta" data-act="accept">캘린더에 넣기</button>
+            <button class="btn btn-outline" data-act="accept">14:15로 넣기</button>
+            <button class="btn btn-ghost" data-act="dismiss">오늘은 안 해요</button>
+          </div>
+          <div class="result" role="status"><svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg>캘린더에 넣었어요. 15분 전에 알려 드릴게요.<button class="btn btn-sm btn-ghost" data-act="undo">되돌리기</button></div>
+        </li>
+        <li class="card" data-suggest>
+          <h3>프로젝트 2 전처리가 어디까지 됐는지 팀원에게 물어볼까요?</h3>
+          <p class="why">월요일 마감인데 팀 채널에 이틀째 소식이 없어요. 보낼 말은 써 뒀어요.</p>
+          <p class="draft">"전처리 어디까지 됐어? 주말에 모델 돌리려면 내일 오전까지 데이터가 있으면 좋겠어. 막힌 데 있으면 같이 보자."</p>
+          <div class="actions">
+            <button class="btn btn-outline" data-act="accept">이대로 보내기</button>
+            <button class="btn btn-ghost">고쳐 쓰기</button>
+            <button class="btn btn-ghost" data-act="dismiss">넘기기</button>
+          </div>
+          <div class="result" role="status"><svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg>보냈어요. 답이 오면 알려 드릴게요.<button class="btn btn-sm btn-ghost" data-act="undo">되돌리기</button></div>
+        </li>
+        <li class="card" data-suggest>
+          <h3>지난 마감 여섯 개 중 네 개는 이미 낸 걸로 보여요. 완료로 정리할까요?</h3>
+          <p class="why">LMS에 제출 기록이 있는 과제예요. 나머지 두 개는 기록이 없어서 그대로 둘게요.</p>
+          <div class="actions">
+            <button class="btn btn-outline" data-act="accept">네 개 완료로 정리</button>
+            <button class="btn btn-ghost">하나씩 보기</button>
+            <button class="btn btn-ghost" data-act="dismiss">넘기기</button>
+          </div>
+          <div class="result" role="status"><svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg>네 개를 완료로 옮겼어요. 지난 마감은 두 개 남았어요.<button class="btn btn-sm btn-ghost" data-act="undo">되돌리기</button></div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="block" aria-labelledby="knows-h">
+      <h2 id="knows-h">이렇게 본 이유</h2>
+      <div class="knows" data-suggest>
+        <p>지난 2주 동안 과제 다섯 개 중 네 개를 마감 전날 밤에 시작했어요. 그래서 오늘은 낮에 먼저 자리를 잡아 두자고 한 거예요.</p>
+        <div class="actions">
+          <button class="btn btn-sm btn-outline" data-act="accept">맞아요, 계속 이렇게</button>
+          <button class="btn btn-sm btn-ghost" data-act="dismiss">아니에요, 이건 잊어 줘</button>
+        </div>
+        <div class="result" role="status"><svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg>기억해 둘게요.<button class="btn btn-sm btn-ghost" data-act="undo">되돌리기</button></div>
+      </div>
+    </section>
+
+    <div class="log" id="log" aria-live="polite"></div>
+
+    <div class="composer">
+      <div class="quick" id="quick">
+        <button type="button">오늘 일정 다시 짜 줘</button>
+        <button type="button">이번 주 마감만 보여 줘</button>
+        <button type="button">인박스 메모 정리하자</button>
+        <button type="button">저녁에 다시 브리핑해 줘</button>
+      </div>
+      <form class="card" id="say">
+        <label class="sr" for="msg">Argos에게 말하기</label>
+        <input id="msg" autocomplete="off" placeholder="Argos에게 말하기. 메모만 남겨도 알아서 정리해요">
+        <button class="send" aria-label="보내기"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg></button>
+      </form>
+    </div>
+  </div>
+
+  <aside class="glance card" aria-label="오늘 한눈에">
+    <section>
+      <h2>오늘 일정 <a href="#">캘린더</a></h2>
+      <ul>
+        <li class="past"><span class="t">09:00</span><span class="name">아침 스트레칭</span></li>
+        <li class="now"><span class="t">10:30</span><span class="name">기계학습 강의</span><span class="chip">50분 뒤</span></li>
+        <li><span class="t">13:00</span><span class="name">재무관리 강의</span></li>
+        <li><span class="t">16:00</span><span class="name">캡스톤 팀 회의</span></li>
+        <li><span class="t">19:00</span><span class="name">저녁 약속</span></li>
+      </ul>
+    </section>
+    <section>
+      <h2>다가오는 마감 <a href="#">지난 마감 6</a></h2>
+      <ul>
+        <li><span class="dday soon">D-1</span><span class="name">운영체제 과제 3</span></li>
+        <li><span class="dday soon">D-3</span><span class="name">기계학습 프로젝트 2</span></li>
+        <li><span class="dday">D-11</span><span class="name">재무관리 과제 4</span></li>
+      </ul>
+    </section>
+    <section>
+      <h2>루틴 <span style="font-weight:400;color:var(--meta)">12일째</span></h2>
+      <ul>
+        <li><button class="check" aria-pressed="true" aria-label="아침 스트레칭"><svg class="i"><use href="#i-check"/></svg></button><span class="name">아침 스트레칭</span></li>
+        <li><button class="check" aria-pressed="false" aria-label="영어 단어 20개"><svg class="i"><use href="#i-check"/></svg></button><span class="name">영어 단어 20개</span></li>
+        <li><button class="check" aria-pressed="false" aria-label="논문 한 편 훑기"><svg class="i"><use href="#i-check"/></svg></button><span class="name">논문 한 편 훑기</span></li>
+      </ul>
+    </section>
+    <section>
+      <h2>인박스 <a href="#">메모 3개</a></h2>
+      <ul>
+        <li><span class="name">교수님께 추천서 메일</span><span class="chip">3일째</span></li>
+      </ul>
+    </section>
+  </aside>
+</div>
+  </main>
+</div>
+<script>
+// 테마 토글
+const root = document.documentElement;
+const themeBtn = document.getElementById("theme");
+const syncTheme = () => themeBtn.setAttribute("aria-pressed", String(root.dataset.theme === "dark"));
+themeBtn.addEventListener("click", () => {
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+  syncTheme();
+});
+syncTheme();
+
+// 제안 수락 / 넘기기 / 되돌리기, 체크 버튼. 바뀔 때마다 "argos:change"를 알린다.
+document.addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]");
+  if (act) {
+    const s = act.closest("[data-suggest]");
+    if (act.dataset.act === "accept") s.dataset.state = "done";
+    if (act.dataset.act === "dismiss") s.dataset.state = "dismissed";
+    if (act.dataset.act === "undo") delete s.dataset.state;
+    document.dispatchEvent(new CustomEvent("argos:change"));
+    return;
+  }
+  const check = e.target.closest(".check");
+  if (check) {
+    check.setAttribute("aria-pressed", String(check.getAttribute("aria-pressed") !== "true"));
+    document.dispatchEvent(new CustomEvent("argos:change"));
+  }
+});
+</script>
+<script>
+// 남은 "같이 정할 일" 개수
+const askCount = () => {
+  const left = document.querySelectorAll(".ask > li:not([data-state])").length;
+  document.getElementById("ask-n").textContent = left;
+};
+document.addEventListener("argos:change", askCount);
+
+// 말 걸기: 시안이라 실제 답 대신 자리만 보여 준다.
+const log = document.getElementById("log");
+const say = (text) => {
+  if (!text.trim()) return;
+  const me = document.createElement("p");
+  me.className = "me";
+  me.textContent = text;
+  const argos = document.createElement("div");
+  argos.className = "argos";
+  argos.innerHTML = '<svg class="dog" width="28" height="28" aria-hidden="true"><use href="#dog"/></svg><p>시안에서는 여기까지예요. 실제 앱에서는 이 자리에서 Argos가 답하고, 필요하면 일정이나 할 일을 바로 고쳐요.</p>';
+  log.append(me, argos);
+  argos.scrollIntoView({ block: "center", behavior: "smooth" });
+};
+document.getElementById("say").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("msg");
+  say(input.value);
+  input.value = "";
+});
+document.getElementById("quick").addEventListener("click", (e) => {
+  if (e.target.tagName === "BUTTON") say(e.target.textContent);
+});
+</script>
+</body>
+</html>

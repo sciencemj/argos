@@ -2,7 +2,7 @@ import { usePendingApprovals } from "../api";
 import { ApprovalCard } from "../cards";
 import { tr } from "../i18n";
 
-/** Everything agents asked to delete, waiting on the user (PLAN P5). */
+/** Every pending approval (deletions, merges, tool calls), waiting on the user (PLAN P5). */
 export function ApprovalsPage() {
   const { data, isSuccess } = usePendingApprovals();
   return (
@@ -16,7 +16,8 @@ export function ApprovalsPage() {
         </h1>
         <p className="m-0 max-w-[580px] text-[13px] text-text-3">
           {tr(
-            "에이전트가 지우려는 항목이에요. 승인하기 전에는 아무것도 삭제되지 않아요.",
+            "봇이나 LMS 동기화가 실행하기 전에 확인을 받으려는 작업이에요(삭제, 채널 합치기, 도구 실행). 승인하기 전에는 아무것도 바뀌지 않아요.",
+            "Actions a bot or the LMS sync wants you to confirm first (deletions, channel merges, tool calls). Nothing changes until you approve.",
           )}
         </p>
         {isSuccess && data.length === 0 && (

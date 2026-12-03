@@ -54,6 +54,21 @@ const toInput = (e: CalEvent): EventInput =>
         editable: !e.rrule && !e.read_only,
       };
 
+/** A one-hour draft from the next full hour, for the "+ 일정" button. */
+export function nextHourDraft(now: Date): Draft {
+  const start = new Date(now);
+  start.setMinutes(0, 0, 0);
+  start.setHours(start.getHours() + 1);
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+  return {
+    allDay: false,
+    start,
+    end,
+    startStr: start.toISOString(),
+    endStr: end.toISOString(),
+  };
+}
+
 /** Week/month views (PLAN Phase 2). Times render in the browser's zone, which for this
  * local-first app is the configured display zone. */
 export function CalendarTab() {
@@ -144,7 +159,7 @@ export function CalendarTab() {
         </div>
       )}
       <ErrorText error={update.error} />
-      <div className="min-h-0 grow rounded-3xl border border-line-soft bg-card p-4 shadow-sm">
+      <div className="min-h-0 grow">
         <FullCalendar
           plugins={[timeGridPlugin, dayGridPlugin, interactionPlugin]}
           initialView="timeGridWeek"
@@ -153,7 +168,13 @@ export function CalendarTab() {
           headerToolbar={{
             left: "prev,next today",
             center: "title",
-            right: "timeGridWeek,dayGridMonth",
+            right: "addEvent timeGridWeek,dayGridMonth",
+          }}
+          customButtons={{
+            addEvent: {
+              text: tr("+ 일정", "+ Event"),
+              click: () => setDraft(nextHourDraft(new Date())),
+            },
           }}
           nowIndicator
           selectable

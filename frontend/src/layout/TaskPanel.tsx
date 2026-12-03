@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   type Activity,
@@ -44,6 +44,26 @@ export function TaskPanel({ taskId }: { taskId: string }) {
     next.delete("task");
     setParams(next);
   };
+
+  // Esc closes the panel. In a field it first leaves the field, which saves it (onBlur).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector("dialog[open]")) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable]")) {
+        target.blur();
+        return;
+      }
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("task");
+        return next;
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setParams]);
 
   return (
     <aside
@@ -198,7 +218,7 @@ function TaskDetail({
       </div>
       <ErrorText error={update.error} />
 
-      <JobSection task={task} />
+      <JobSection task={task} folded={channel?.kind === "course"} />
 
       <Trail taskId={task.id} />
 

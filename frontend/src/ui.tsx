@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { ddayLabel, ddayTone } from "./dates";
 import { tr } from "./i18n";
+import { CheckIcon } from "./icons";
 
 // Shared class strings (Tokens: pill buttons, 24px cards, CTA orange only on actions).
 // Buttons never shrink or wrap: "내려받기" must not break into "내려받/기".
@@ -23,10 +24,13 @@ export const btn = {
     "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 cursor-pointer hover:text-ink",
   icon: "inline-flex shrink-0 whitespace-nowrap size-8 items-center justify-center rounded-full text-text-3 cursor-pointer hover:bg-inset hover:text-ink",
   danger:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger cursor-pointer",
+    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger cursor-pointer disabled:opacity-50",
 };
 
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
+
+/** Every floating menu (select, context menu, model picker, slash menu): one surface. */
+export const popover = "rounded-2xl border border-line bg-card shadow-lift";
 
 export const field =
   "h-10 w-full border-0 border-b border-line bg-transparent px-0.5 text-[14px] text-text outline-none placeholder:text-meta focus:border-ink";
@@ -50,7 +54,7 @@ export function DdayBadge({ days }: { days: number }) {
   }[tone];
   return (
     <span
-      className={`rounded-full font-mono text-[11.5px] whitespace-nowrap ${cls}`}
+      className={`inline-block min-w-[46px] shrink-0 rounded-full text-center font-mono text-[11.5px] whitespace-nowrap ${cls}`}
     >
       {ddayLabel(days)}
     </span>
@@ -62,11 +66,14 @@ export function Dialog({
   open,
   onClose,
   title,
+  wide = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Forms with many fields (bot editor) get a wider sheet. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -81,7 +88,7 @@ export function Dialog({
       ref={ref}
       onClose={onClose}
       aria-label={title}
-      className="m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
+      className={`m-auto ${wide ? "w-[540px]" : "w-[420px]"} max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30`}
     >
       <h2 className="m-0 mb-5 text-[22px] font-light tracking-[-0.02em] text-ink">
         {title}
@@ -138,7 +145,7 @@ export function ContextMenu({
       ref={ref}
       role="menu"
       aria-label={tr("삭제 메뉴")}
-      className="fixed z-50 min-w-40 rounded-xl border border-line bg-card p-1 shadow-lift"
+      className={`fixed z-50 min-w-40 p-1 ${popover}`}
       style={{
         left: Math.max(8, Math.min(x, window.innerWidth - 168)),
         // One ~40px row per item plus the destructive action, and the menu's padding.
@@ -455,7 +462,7 @@ export function SelectMenu<V extends string>({
               width: box.width,
               maxHeight: Math.max(120, Math.min(box.maxHeight, 360)),
             }}
-            className="z-[1000] flex flex-col gap-0.5 overflow-y-auto rounded-2xl border border-line-soft bg-card p-1.5 text-text shadow-xl outline-none"
+            className={`z-[1000] flex flex-col gap-0.5 overflow-y-auto p-1.5 text-text outline-none ${popover}`}
           >
             {options.map((o, i) => {
               const selected = o.value === value;
@@ -496,10 +503,13 @@ export function SelectMenu<V extends string>({
                       </span>
                     )}
                   </span>
+                  {/* The same check mark as the model picker. */}
                   <span
                     aria-hidden="true"
-                    className={`mt-1.5 size-2 shrink-0 rounded-full ${selected ? "bg-ink" : "bg-transparent"}`}
-                  />
+                    className={`mt-0.5 shrink-0 text-ink ${selected ? "" : "invisible"}`}
+                  >
+                    <CheckIcon size={15} />
+                  </span>
                 </div>
               );
             })}

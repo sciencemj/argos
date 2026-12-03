@@ -93,7 +93,7 @@ export function NotifySection() {
           <div className="flex items-center gap-2">
             <SelectMenu
               id="notify-target"
-              className={field}
+              className={`${field} min-w-0 grow`}
               value={data.hermes_target ?? ""}
               disabled={save.isPending}
               onChange={(value) => change({ hermes_target: value || null })}

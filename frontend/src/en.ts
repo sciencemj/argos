@@ -238,8 +238,6 @@ export const en: Record<string, string> = {
   "넓게 보기": "Wide view",
   "스레드 넓게 보기": "Open thread wide",
   "이 메시지를 찾을 수 없어요.": "Message not found.",
-  "에이전트가 지우려는 항목이에요. 승인하기 전에는 아무것도 삭제되지 않아요.":
-    "An agent has requested to delete this item. Nothing will be deleted until you approve.",
   "기다리는 승인이 없어요.": "No pending approvals.",
   "고르러 가기": "Review conflicts",
   "일정 추가": "Add event",
@@ -343,8 +341,6 @@ export const en: Record<string, string> = {
   "· 읽기 전용": " · Read-only",
   "이 채널에 연결된 옵시디언 폴더가 없어요.":
     "No Obsidian folder connected to this channel.",
-  "채널 설정(오른쪽 위 톱니바퀴)에서 폴더를 고르세요. 볼트는 앱 설정에서 지정해요.":
-    "Select a folder in Channel settings (top-right gear). Vault is set in App settings.",
   "마감 임박": "Due soon",
   "마감 지남": "Overdue",
   인박스: "Inbox",

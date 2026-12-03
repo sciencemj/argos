@@ -95,14 +95,16 @@ export function LmsDigestBanner({ channelId }: { channelId: string }) {
         <span className="shrink-0 rounded-full bg-inset px-2 py-px text-[11px] font-medium text-text-2">
           LMS
         </span>
-        <span className="text-[13.5px] font-medium text-ink">
+        <span className="shrink-0 text-[13.5px] font-medium whitespace-nowrap text-ink">
           {tr("최근 LMS 요약", "Recent LMS")}
         </span>
-        <span className="text-[12px] text-meta">{scope(data)}</span>
+        <span className="min-w-0 truncate text-[12px] whitespace-nowrap text-meta">
+          {scope(data)}
+        </span>
         <span className="grow" />
         <button
           type="button"
-          className="cursor-pointer rounded-full px-2 py-0.5 text-[12px] text-text-3 hover:text-ink"
+          className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-[12px] whitespace-nowrap text-text-3 hover:text-ink"
           aria-expanded={!folded}
           onClick={() => {
             setFolded(!folded);
@@ -114,7 +116,7 @@ export function LmsDigestBanner({ channelId }: { channelId: string }) {
         <button
           type="button"
           aria-label={tr("요약 닫기", "Dismiss summary")}
-          className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-text-3 hover:bg-inset hover:text-ink"
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 hover:bg-inset hover:text-ink"
           onClick={() => {
             const value = signature(data);
             setDismissed(value);

@@ -104,3 +104,12 @@ test("another calendar's event: only its channel changes", () => {
   );
   expect(screen.queryByRole("button", { name: "삭제" })).toBeNull();
 });
+
+test("+ 일정 drafts an hour from the next full hour", async () => {
+  const { nextHourDraft } = await import("./CalendarTab");
+  const draft = nextHourDraft(new Date(2026, 11, 4, 9, 41));
+  expect(draft.allDay).toBe(false);
+  expect(draft.start).toEqual(new Date(2026, 11, 4, 10, 0));
+  expect(draft.end).toEqual(new Date(2026, 11, 4, 11, 0));
+  expect(draft.startStr).toBe(draft.start.toISOString());
+});

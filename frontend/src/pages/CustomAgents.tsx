@@ -95,6 +95,10 @@ export function BotDialog({
   const openai = chosenProvider?.kind === "openai";
   const [prompt, setPrompt] = useState(agent?.system_prompt ?? "");
   const [allowed, setAllowed] = useState<string[]>(agent?.tools ?? []);
+  // Native-only tools are hidden for bots that call tools through MCP.
+  const visibleTools = (tools.data ?? []).filter(
+    (t) => native || !t.native_only,
+  );
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -125,6 +129,7 @@ export function BotDialog({
       open
       onClose={onClose}
       title={agent ? tt`@${agent.name} 수정` : tr("봇 만들기")}
+      wide
     >
       <form
         onSubmit={submit}
@@ -199,6 +204,7 @@ export function BotDialog({
           <label className="flex items-center gap-2 text-[13px] text-text-2">
             <input
               type="checkbox"
+              className="accent-[var(--ink)]"
               checked={sendImages}
               onChange={(e) => setSendImages(e.target.checked)}
             />
@@ -235,13 +241,20 @@ export function BotDialog({
             <ToolSection
               key={kind}
               kind={kind}
-              tools={(tools.data ?? []).filter(
-                (t) => t.kind === kind && (native || !t.native_only),
-              )}
+              tools={visibleTools.filter((t) => t.kind === kind)}
               allowed={allowed}
               onChange={setAllowed}
             />
           ))}
+          {visibleTools.length > 0 &&
+            !visibleTools.some((t) => allowed.includes(t.name)) && (
+              <p className="m-0 text-[12px] text-warn">
+                {tr(
+                  "도구를 하나도 고르지 않았어요. 이 봇은 대화만 하고 할 일·일정·노트를 읽거나 쓰지 못해요.",
+                  "No tools selected. This bot can only chat; it cannot read or change tasks, events or notes.",
+                )}
+              </p>
+            )}
         </fieldset>
         <ErrorText error={save.error} />
         <div className="flex justify-end gap-2">

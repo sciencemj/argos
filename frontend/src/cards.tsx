@@ -595,6 +595,18 @@ const ACTION_VERB: Record<string, string> = {
   merge_channels: tr("승인하고 합치기", "Approve and merge"),
 };
 
+const ACTION_NAME: Record<string, () => string> = {
+  delete_task: () => tr("할 일 삭제", "Delete task"),
+  delete_event: () => tr("일정 삭제", "Delete event"),
+  merge_channels: () => tr("채널 합치기", "Merge channels"),
+};
+
+/** What an approval would do, in words: a tool call shows its tool name. */
+export function actionName(action: string, tool?: string): string {
+  if (action === "tool") return tool ?? action;
+  return ACTION_NAME[action]?.() ?? action;
+}
+
 /** A destructive action an agent asked for. Nothing happens until the user decides. */
 export function ApprovalCard({ approval }: { approval: Approval }) {
   const resolve = useResolveApproval();
@@ -619,15 +631,17 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
 
   return (
     <div
-      className={`${card} flex max-w-[580px] flex-col gap-3.5 px-5 py-[18px]`}
+      className={`${card} flex w-full max-w-[760px] flex-col gap-3.5 px-5 py-[18px]`}
     >
       <div className="flex items-center gap-2 text-danger">
         <ShieldIcon />
         <span className="text-[13px] font-medium">
           {pending ? tr("승인 필요") : STATUS_TEXT[approval.status]}
         </span>
-        <span className="font-mono text-[12px] text-meta">
-          {toolCall ? payload.tool : approval.action}
+        <span
+          className={`text-[12px] text-meta ${toolCall ? "font-mono" : ""}`}
+        >
+          {actionName(approval.action, payload.tool)}
         </span>
         <span className="grow" />
         <span className="text-[12px] text-meta">
@@ -663,7 +677,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
             type="button"
             disabled={resolve.isPending}
             onClick={() => resolve.mutate({ id: approval.id, approve: true })}
-            className="inline-flex h-9 cursor-pointer items-center rounded-full bg-danger px-[18px] text-[13.5px] font-medium text-on-dark disabled:opacity-50"
+            className={deletes ? btn.danger : btn.cta}
           >
             {ACTION_VERB[approval.action] ?? tr("승인")}
           </button>

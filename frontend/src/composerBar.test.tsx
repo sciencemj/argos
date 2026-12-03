@@ -74,3 +74,8 @@ test("the ring warns near the limit", () => {
   expect(ring.getAttribute("title")).toMatch(/tokens · \d+%/);
   expect(ring.className).toContain("text-warn");
 });
+
+test("the ring stays hidden while the context is nearly empty", () => {
+  render(<ContextRing chars={0} backend="claude_code" />);
+  expect(screen.queryByRole("img")).toBeNull();
+});

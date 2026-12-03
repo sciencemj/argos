@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   type Note,
   type NoteSort,
@@ -11,7 +11,7 @@ import {
 import { fmt } from "../dates";
 import { tr, tt } from "../i18n";
 import { Markdown } from "../markdown";
-import { card, ErrorText, field } from "../ui";
+import { btn, card, ErrorText, field } from "../ui";
 import { useChannel } from "./ChannelPage";
 
 /** Obsidian's own syntax, turned into plain Markdown for reading: [[note|label]] →
@@ -286,14 +286,18 @@ export function NoFolder() {
   return (
     <div className="px-8 pb-[22px] max-md:px-4">
       <div
-        className={`${card} flex flex-col gap-1 px-6 py-8 text-center text-[13.5px] text-text-3`}
+        className={`${card} flex flex-col items-center gap-1 px-6 py-8 text-center text-[13.5px] text-text-3`}
       >
         <span>{tr("이 채널에 연결된 옵시디언 폴더가 없어요.")}</span>
         <span className="text-[12.5px]">
           {tr(
-            "채널 설정(오른쪽 위 톱니바퀴)에서 폴더를 고르세요. 볼트는 앱 설정에서 지정해요.",
+            "채널 설정에서 폴더를 고르세요. 볼트는 앱 설정에서 지정해요.",
+            "Pick a folder in the channel settings. The vault is set in app settings.",
           )}
         </span>
+        <Link to="?settings=folder" className={`${btn.outline} mt-3`}>
+          {tr("폴더 연결", "Link a folder")}
+        </Link>
       </div>
     </div>
   );

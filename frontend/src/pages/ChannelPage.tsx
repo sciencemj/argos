@@ -146,7 +146,7 @@ function ChannelTabs({ channel, space }: { channel: Channel; space: boolean }) {
     <div className="flex min-w-0 items-center gap-2.5">
       <nav
         aria-label={tr("채널 탭")}
-        className="flex gap-0.5 rounded-full bg-inset p-[3px] text-[13.5px] whitespace-nowrap max-md:overflow-x-auto"
+        className="flex gap-0.5 rounded-full bg-inset p-[3px] text-[13.5px] whitespace-nowrap max-md:overflow-x-auto max-md:pr-6 max-md:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]"
       >
         {tabs.map((t, i) => (
           <NavLink
@@ -184,6 +184,15 @@ export function ChannelPage() {
   const navigate = useNavigate();
   const { data, isLoading } = useChannels();
   const [editing, setEditing] = useState(false);
+  // "?settings" (e.g. the empty notes tab's "폴더 연결") opens the channel settings.
+  const settingsAsked = new URLSearchParams(location.search).has("settings");
+  const closeSettings = () => {
+    setEditing(false);
+    if (!settingsAsked) return;
+    const next = new URLSearchParams(location.search);
+    next.delete("settings");
+    navigate({ search: next.toString() }, { replace: true });
+  };
   const [deleting, setDeleting] = useState<Channel | null>(null);
   const channel = data?.channels.find((c) => c.id === channelId);
   const inbox = data?.channels.find(
@@ -333,10 +342,10 @@ export function ChannelPage() {
           key={settingsChannel.id}
           channel={settingsChannel}
           space={space}
-          open={editing}
-          onClose={() => setEditing(false)}
+          open={editing || settingsAsked}
+          onClose={closeSettings}
           onDelete={() => {
-            setEditing(false);
+            closeSettings();
             setDeleting(settingsChannel);
           }}
         />
@@ -495,6 +504,24 @@ function ChannelSettings({
     folder.toLocaleLowerCase().includes(folderQuery.toLocaleLowerCase()),
   );
 
+  const workspaceField = (
+    <>
+      <input
+        id={`workspace-${channel.id}`}
+        aria-label={tr("작업 폴더 (코딩 모드, 선택)")}
+        className={`${field} font-mono`}
+        value={workspace}
+        onChange={(e) => setWorkspace(e.target.value)}
+        placeholder={tr("예: my-project (코딩 잡 허용 폴더 안)")}
+      />
+      <span className="text-[12px] text-meta">
+        {tr(
+          "정하면 입력창의 코딩 토글로 Claude·Codex가 이 폴더에서 파일·셸·네트워크를 써요.",
+        )}
+      </span>
+    </>
+  );
+
   return (
     <Dialog
       open={open}
@@ -547,22 +574,23 @@ function ChannelSettings({
             ]}
           />
         </label>
-        {!space && (
-          <label className="flex flex-col gap-1">
-            <span className={label}>{tr("작업 폴더 (코딩 모드, 선택)")}</span>
-            <input
-              className={`${field} font-mono`}
-              value={workspace}
-              onChange={(e) => setWorkspace(e.target.value)}
-              placeholder={tr("예: my-project (코딩 잡 허용 폴더 안)")}
-            />
-            <span className="text-[12px] text-meta">
-              {tr(
-                "정하면 입력창의 코딩 토글로 Claude·Codex가 이 폴더에서 파일·셸·네트워크를 써요.",
-              )}
-            </span>
-          </label>
-        )}
+        {!space &&
+          (channel.kind === "course" && !channel.workspace_path ? (
+            // Courses rarely use coding mode: keep the field folded until wanted.
+            <details>
+              <summary className={`${label} cursor-pointer`}>
+                {tr("작업 폴더 (코딩 모드, 선택)")}
+              </summary>
+              <div className="mt-2 flex flex-col gap-1">{workspaceField}</div>
+            </details>
+          ) : (
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`workspace-${channel.id}`} className={label}>
+                {tr("작업 폴더 (코딩 모드, 선택)")}
+              </label>
+              {workspaceField}
+            </div>
+          ))}
         <div className="flex flex-col gap-1">
           <label htmlFor={`vault-folder-${channel.id}`} className={label}>
             {tr("옵시디언 폴더 (선택)")}

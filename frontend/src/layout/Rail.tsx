@@ -72,7 +72,15 @@ export function Rail({
   const [pill, setPill] = useState<{ top: number; moved: boolean } | null>(
     null,
   );
-  const activeKey = onSettings ? "settings" : (areaId ?? "home");
+  // Alerts, approvals and review belong to no area and are not Home either.
+  const offRail = /^\/(notifications|approvals|review)(\/|$)/.test(
+    location.pathname,
+  );
+  const activeKey = onSettings
+    ? "settings"
+    : offRail
+      ? null
+      : (areaId ?? "home");
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the buttons change
   useLayoutEffect(() => {
     const place = () => {

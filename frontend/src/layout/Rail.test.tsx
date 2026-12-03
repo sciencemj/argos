@@ -34,3 +34,18 @@ test("the one Home icon opens the Today page, not the last channel", () => {
   fireEvent.click(homes[0]);
   expect(screen.getByText("today page")).toBeTruthy();
 });
+
+test("Home is not marked current on alerts, approvals or review", () => {
+  for (const path of ["/notifications", "/approvals", "/review", "/today"]) {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Rail areaId={null} onPickArea={() => {}} />
+      </MemoryRouter>,
+    );
+    const home = screen.getByRole("link", { name: "홈 · 오늘" });
+    expect(home.getAttribute("aria-current")).toBe(
+      path === "/today" ? "page" : null,
+    );
+    cleanup();
+  }
+});

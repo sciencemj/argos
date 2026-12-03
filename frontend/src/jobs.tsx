@@ -153,7 +153,14 @@ export function JobLine({
 }
 
 /** TaskPanel section: start a job on this card, or follow and retry the latest one. */
-export function JobSection({ task }: { task: Task }) {
+/** `folded` (course channels): without a job yet, the form stays behind a disclosure. */
+export function JobSection({
+  task,
+  folded = false,
+}: {
+  task: Task;
+  folded?: boolean;
+}) {
   const job = task.job;
   const config = useConfig();
   const start = useStartJob();
@@ -165,6 +172,76 @@ export function JobSection({ task }: { task: Task }) {
   );
   const [directory, setDirectory] = useState(job?.workspace ?? "");
   const roots = config.data?.job_roots ?? [];
+
+  const form = !(job && active(job)) && (
+    <form
+      className="flex flex-col gap-3 rounded-xl bg-page p-3.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        start.mutate({
+          id: task.id,
+          agent,
+          instructions,
+          directory: directory.trim() || null,
+        });
+      }}
+    >
+      <label className="flex flex-col gap-1">
+        <span className={label}>{tr("에이전트")}</span>
+        <SelectMenu
+          className={field}
+          value={agent}
+          onChange={(value) => setAgent(value)}
+          options={[
+            ...JOB_AGENTS.map((a) => ({ value: a.name, label: a.label })),
+          ]}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className={label}>{tr("맡길 일")}</span>
+        <textarea
+          rows={3}
+          required
+          className={`${field} h-auto resize-y py-2`}
+          value={instructions}
+          onChange={(e) => setInstructions(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className={label}>{tr("작업 디렉터리 (비우면 새 폴더)")}</span>
+        <input
+          className={`${field} font-mono text-[12.5px]`}
+          value={directory}
+          placeholder={roots[0] ? `${roots[0]}/…` : ""}
+          onChange={(e) => setDirectory(e.target.value)}
+        />
+        {roots.length > 0 && (
+          <span className="text-[11.5px] text-meta">
+            {tr("허용:") + " "}
+            {roots.join(", ")}
+          </span>
+        )}
+      </label>
+      <ErrorText error={start.error} />
+      <div>
+        <button
+          type="submit"
+          className={btn.cta}
+          disabled={start.isPending || !instructions.trim()}
+        >
+          {job ? tr("다시 실행") : tr("잡 시작")}
+        </button>
+      </div>
+    </form>
+  );
+
+  if (folded && !job)
+    return (
+      <details aria-label={tr("코딩 잡")}>
+        <summary className={`${label} cursor-pointer`}>{tr("코딩 잡")}</summary>
+        <div className="mt-3">{form}</div>
+      </details>
+    );
 
   return (
     <section aria-label={tr("코딩 잡")} className="flex flex-col gap-3">
@@ -224,69 +301,7 @@ export function JobSection({ task }: { task: Task }) {
           )}
         </div>
       )}
-      {!(job && active(job)) && (
-        <form
-          className="flex flex-col gap-3 rounded-xl bg-page p-3.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            start.mutate({
-              id: task.id,
-              agent,
-              instructions,
-              directory: directory.trim() || null,
-            });
-          }}
-        >
-          <label className="flex flex-col gap-1">
-            <span className={label}>{tr("에이전트")}</span>
-            <SelectMenu
-              className={field}
-              value={agent}
-              onChange={(value) => setAgent(value)}
-              options={[
-                ...JOB_AGENTS.map((a) => ({ value: a.name, label: a.label })),
-              ]}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={label}>{tr("맡길 일")}</span>
-            <textarea
-              rows={3}
-              required
-              className={`${field} h-auto resize-y py-2`}
-              value={instructions}
-              onChange={(e) => setInstructions(e.target.value)}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={label}>
-              {tr("작업 디렉터리 (비우면 새 폴더)")}
-            </span>
-            <input
-              className={`${field} font-mono text-[12.5px]`}
-              value={directory}
-              placeholder={roots[0] ? `${roots[0]}/…` : ""}
-              onChange={(e) => setDirectory(e.target.value)}
-            />
-            {roots.length > 0 && (
-              <span className="text-[11.5px] text-meta">
-                {tr("허용:") + " "}
-                {roots.join(", ")}
-              </span>
-            )}
-          </label>
-          <ErrorText error={start.error} />
-          <div>
-            <button
-              type="submit"
-              className={btn.cta}
-              disabled={start.isPending || !instructions.trim()}
-            >
-              {job ? tr("다시 실행") : tr("잡 시작")}
-            </button>
-          </div>
-        </form>
-      )}
+      {form}
     </section>
   );
 }

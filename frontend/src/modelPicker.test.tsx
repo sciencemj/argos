@@ -193,7 +193,8 @@ test("the picker says it is app-wide and can go back to automatic", () => {
   const button = screen.getByRole("button", { name: "채팅 모델" });
   expect(button.title).toContain("모든 채팅의 기본 모델");
   fireEvent.click(button);
-  expect(screen.getByText(/모든 채팅에 적용돼요/)).toBeTruthy();
+  expect(screen.getByText("앱 전체 기본 모델")).toBeTruthy();
+  expect(screen.getByText(/모든 채널의 채팅에 적용돼요/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /자동/ }));
   expect(mocks.save).toHaveBeenCalledWith(
     { provider_id: null, model: null },

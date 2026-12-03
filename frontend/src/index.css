@@ -199,6 +199,25 @@ body {
     user-select: text;
   }
 
+  /* One disclosure chevron everywhere: the browser marker differs by engine. Summaries
+     that draw their own chevron (list-none) are left alone. */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(.list-none)::before {
+    content: "›";
+    display: inline-block;
+    width: 1em;
+    color: var(--meta);
+    transition: transform 0.15s;
+  }
+  details[open] > summary:not(.list-none)::before {
+    transform: rotate(90deg);
+  }
+
   a {
     color: inherit;
     text-decoration: none;
@@ -290,8 +309,39 @@ body {
 .fc .fc-button-group {
   gap: 4px;
 }
-.fc .fc-button-group > .fc-button {
+/* FullCalendar squares the inner corners of grouped buttons with a more specific rule. */
+.fc .fc-toolbar .fc-button-group > .fc-button.fc-button {
+  margin: 0;
   border-radius: 999px;
+}
+.fc .fc-addEvent-button,
+.fc .fc-addEvent-button:hover,
+.fc .fc-addEvent-button:not(:disabled):active {
+  border-color: transparent;
+  background: var(--cta);
+  color: var(--on-cta);
+  font-weight: 500;
+}
+/* Today's column header and day number stand out from the rest of the week. */
+.fc .fc-col-header-cell.fc-day-today .fc-col-header-cell-cushion,
+.fc .fc-day-today .fc-daygrid-day-number {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fc .fc-col-header-cell.fc-day-today {
+  background: var(--inset);
+}
+/* Grid scrollers keep a thin bar so it is clear the hours continue. */
+.fc .fc-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.fc .fc-scroller::-webkit-scrollbar {
+  width: 8px;
+}
+.fc .fc-scroller::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--line);
 }
 .fc .fc-toolbar-title {
   font-size: 20px;

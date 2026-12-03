@@ -62,7 +62,7 @@ const TABS = [
   },
   {
     id: "integrations",
-    title: tr("일정 · 자료 · LMS", "Calendar · Notes · LMS"),
+    title: tr("연동 · 알림", "Integrations · Alerts"),
     hint: tr(
       "알림, 옵시디언, 애플 캘린더, LMS, 폰",
       "Alerts, Obsidian, Apple Calendar, LMS, phone",
@@ -689,7 +689,7 @@ export function ClassifierSection() {
 
       {!hermes && <ErrorText error={save.error} />}
       {!hermes && (
-        <div className="flex items-center gap-3">
+        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 flex items-center gap-3 rounded-b-3xl border-t border-line-soft bg-card px-6 py-3">
           <button
             type="button"
             className={btn.cta}

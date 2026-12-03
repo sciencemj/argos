@@ -27,6 +27,7 @@ import {
   createContext,
   type FormEvent,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -233,7 +234,8 @@ export function KanbanTab() {
   };
   const undo = useUpdateTask();
   const [params, setParams] = useSearchParams();
-  const [creating, setCreating] = useState(false);
+  // The column a new card starts in; null while the dialog is closed.
+  const [creating, setCreating] = useState<TaskStatus | null>(null);
   // While dragging, the board renders this local copy; otherwise the server order.
   // The ref mirrors it so drag handlers never read a stale render's value.
   const [dragColumns, setDragColumnsState] = useState<Columns | null>(null);
@@ -345,7 +347,7 @@ export function KanbanTab() {
         <button
           type="button"
           className={btn.cta}
-          onClick={() => setCreating(true)}
+          onClick={() => setCreating("todo")}
         >
           <PlusIcon />
           {tr("할 일")}
@@ -381,6 +383,7 @@ export function KanbanTab() {
                 byId={byId}
                 wipLimit={s.id === "in_progress" ? wipLimit : undefined}
                 onOpen={openTask}
+                onAdd={() => setCreating(s.id)}
               />
             ))}
           </div>
@@ -396,8 +399,9 @@ export function KanbanTab() {
       <NewTaskDialog
         channelId={channel.id}
         chooseChannel={all}
-        open={creating}
-        onClose={() => setCreating(false)}
+        initialStatus={creating ?? "todo"}
+        open={creating !== null}
+        onClose={() => setCreating(null)}
       />
     </>
   );
@@ -410,6 +414,7 @@ function Column({
   byId,
   wipLimit,
   onOpen,
+  onAdd,
 }: {
   status: TaskStatus;
   title: string;
@@ -417,6 +422,7 @@ function Column({
   byId: Map<string, Task>;
   wipLimit?: number;
   onOpen: (id: string) => void;
+  onAdd: () => void;
 }) {
   const { setNodeRef } = useDroppable({ id: status });
   const overLimit = wipLimit !== undefined && ids.length >= wipLimit;
@@ -459,6 +465,16 @@ function Column({
           ) : null;
         })}
       </SortableContext>
+      {ids.length === 0 && (
+        <button
+          type="button"
+          onClick={onAdd}
+          className="flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-line text-[12.5px] text-text-3 hover:text-ink"
+        >
+          <PlusIcon size={14} />
+          {tr("할 일 추가")}
+        </button>
+      )}
     </section>
   );
 }
@@ -559,10 +575,12 @@ function CardBody({
 function NewTaskDialog({
   channelId,
   chooseChannel = false,
+  initialStatus = "todo",
   open,
   onClose,
 }: {
   channelId: string;
+  initialStatus?: TaskStatus;
   /** Combined board: the card can go to any channel. */
   chooseChannel?: boolean;
   open: boolean;
@@ -574,6 +592,9 @@ function NewTaskDialog({
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
   const [status, setStatus] = useState<TaskStatus>("todo");
+  useEffect(() => {
+    if (open) setStatus(initialStatus);
+  }, [open, initialStatus]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

@@ -23,7 +23,7 @@ export function modelLocality(
 
 export function LocalityBadge({ locality }: { locality: Locality }) {
   const tone =
-    locality === "cloud" ? "bg-danger-bg text-danger" : "bg-inset text-text-2";
+    locality === "cloud" ? "bg-inset text-warn" : "bg-inset text-text-2";
   return (
     <span
       className={`rounded-full px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${tone}`}

@@ -314,8 +314,10 @@ test("tools fold by kind: select all or none, count, single tools when opened", 
   openNewAgent("home");
   expect(screen.queryByText("list_tasks")).toBeNull(); // folded
   expect(screen.getByText("0/2")).toBeTruthy();
+  expect(screen.getByText(/도구를 하나도 고르지 않았어요/)).toBeTruthy();
   fireEvent.click(screen.getByLabelText("읽기 모두 선택"));
   expect(screen.getByText("2/2")).toBeTruthy();
+  expect(screen.queryByText(/도구를 하나도 고르지 않았어요/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "읽기 도구 펼치기" }));
   fireEvent.click(screen.getByLabelText("search_notes"));
   expect(screen.getByText("1/2")).toBeTruthy();

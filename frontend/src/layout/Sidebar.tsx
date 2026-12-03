@@ -29,7 +29,6 @@ import {
 import {
   Link,
   NavLink,
-  useMatch,
   useNavigate,
   useParams,
   useSearchParams,
@@ -198,7 +197,7 @@ export function Sidebar({
         <Section title={tr("지켜보는 중")}>
           <NavLink to="/today" className={row}>
             <SunIcon />
-            <span className="grow">today</span>
+            <span className="grow">{tr("오늘", "Today")}</span>
             <span className={`${count} text-meta`}>{todayCount}</span>
           </NavLink>
           {inbox && (
@@ -468,8 +467,6 @@ function ChannelSessions({
 }) {
   const threads = useChannelThreads(channelId);
   const [params] = useSearchParams();
-  // 내 공간's inbox tab is not its chat: "+ 새 대화" is current only on the chat view.
-  const onChat = useMatch(base) !== null;
   const [all, setAll] = useState(false);
   const current = params.get("session");
   const list = threads.data ?? [];
@@ -481,11 +478,8 @@ function ChannelSessions({
       aria-label={tr("대화 목록", "Conversations")}
       className="flex flex-col gap-px pb-1"
     >
-      <Link
-        to={base}
-        aria-current={(current === null && onChat) || undefined}
-        className={item}
-      >
+      {/* An action, not a place: the channel row above already marks the open chat. */}
+      <Link to={base} className={item}>
         <PlusIcon size={12} />
         <span className="grow truncate">
           {tr("새 대화", "New conversation")}

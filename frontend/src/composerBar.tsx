@@ -14,7 +14,7 @@ import {
 } from "./api";
 import { tr, tt } from "./i18n";
 import { CheckIcon, SearchIcon } from "./icons";
-import { SelectMenu, type SelectOption, useIsMobile } from "./ui";
+import { popover, SelectMenu, type SelectOption, useIsMobile } from "./ui";
 
 /** The chat composer's bottom bar (v0.2, Orca-style): attach and permission mode on
  * the left; agent, context ring and send on the right. */
@@ -161,6 +161,8 @@ export function contextUsage(
   return { tokens, window, ratio: Math.min(1, tokens / window) };
 }
 
+const RING_FROM = 10; // percent
+
 /** A ring showing roughly how much of the agent's context this conversation fills. */
 export function ContextRing({
   chars,
@@ -176,12 +178,14 @@ export function ContextRing({
   const radius = 8;
   const length = 2 * Math.PI * radius;
   const label = tt`약 ${tokens.toLocaleString()} / ${window.toLocaleString()} tokens · ${percent}%`;
+  // Under 10% it says nothing useful and looks like a spinner next to Send.
+  if (percent < RING_FROM) return null;
   return (
     <span
       role="img"
       aria-label={label}
       title={label}
-      className={`inline-flex size-8 shrink-0 items-center justify-center max-md:size-6 ${tone}`}
+      className={`inline-flex h-8 shrink-0 items-center justify-center gap-1 max-md:h-6 ${tone}`}
     >
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
         <circle
@@ -205,6 +209,9 @@ export function ContextRing({
           transform="rotate(-90 10 10)"
         />
       </svg>
+      <span aria-hidden className="font-mono text-[11px] max-md:hidden">
+        {percent}%
+      </span>
     </span>
   );
 }
@@ -293,7 +300,7 @@ export function ModelPicker() {
         <div
           role="dialog"
           aria-label={tr("모델 고르기", "Pick a model")}
-          className="absolute right-0 bottom-10 z-30 flex w-[320px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-lift"
+          className={`absolute right-0 bottom-10 z-30 flex w-[340px] max-w-[calc(100vw-32px)] flex-col overflow-hidden ${popover}`}
         >
           <ModelChooser autoFocus onPicked={() => setOpen(false)} />
         </div>
@@ -347,10 +354,14 @@ export function ModelChooser({
 
   return (
     <div className="flex min-w-0 flex-col">
-      <p className="m-0 border-b border-line-soft px-3 py-2 text-[11.5px] text-meta">
+      <p className="m-0 border-b border-line-soft px-3 py-2 text-[11.5px] leading-snug text-meta">
+        <span className="font-medium text-text-2">
+          {tr("앱 전체 기본 모델", "App-wide default model")}
+        </span>
+        {" · "}
         {tr(
-          "모든 채팅에 적용돼요 · 봇(@이름)은 자기 모델을 써요",
-          "Applies to every chat · bots (@name) use their own model",
+          "모든 채널의 채팅에 적용돼요. 봇(@이름)은 자기 모델을 써요.",
+          "Applies to chats in every channel. Bots (@name) use their own model.",
         )}
       </p>
       <label className="flex items-center gap-2 border-b border-line-soft px-3 py-2.5 text-meta">
@@ -396,7 +407,7 @@ export function ModelChooser({
           <span className="truncate text-[13.5px] text-ink">
             {tr("자동", "Automatic")}
           </span>
-          <span className="truncate text-[11.5px] text-meta">
+          <span className="text-[11.5px] leading-snug text-meta">
             {tr(
               "인박스 분류 연결을 따라요 (채팅을 못 하는 모델이면 기본 연결)",
               "Follows the inbox classifier's connection (the default one if its model cannot chat)",
@@ -486,7 +497,7 @@ export function ModelChooser({
                   effort: data?.effort === e.value ? null : e.value,
                 })
               }
-              className="h-7 cursor-pointer rounded-full px-2.5 text-[12.5px] text-text-3 hover:text-ink aria-pressed:bg-inset aria-pressed:font-medium aria-pressed:text-ink"
+              className="h-7 cursor-pointer rounded-full border border-transparent px-2.5 text-[12.5px] text-text-3 hover:text-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:font-medium aria-pressed:text-on-dark"
             >
               {e.label}
             </button>

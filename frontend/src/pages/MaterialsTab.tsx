@@ -19,7 +19,7 @@ function size(bytes: number) {
 
 const row = "flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-inset";
 const badge =
-  "rounded-md bg-inset px-1.5 py-0.5 font-mono text-[10.5px] text-text-2 uppercase";
+  "inline-block min-w-[42px] shrink-0 rounded-md bg-inset px-1.5 py-0.5 text-center font-mono text-[10.5px] text-text-2 uppercase";
 const meta = "font-mono text-[11.5px] whitespace-nowrap text-meta";
 
 /** LMS weekly learning files (saved by the LMS sync) and lecture files in the

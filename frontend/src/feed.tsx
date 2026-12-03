@@ -61,7 +61,7 @@ import { LmsNoticeCard } from "./lmsNotice";
 import { Markdown } from "./markdown";
 import { PawTrail } from "./paws";
 import { ToolSteps } from "./toolSteps";
-import { btn, card, Dialog, ErrorText, field, label } from "./ui";
+import { btn, card, Dialog, ErrorText, field, label, popover } from "./ui";
 
 const COMMANDS = [
   { name: "/task", usage: tr("제목 [날짜] [시간] — 할 일") },
@@ -992,7 +992,7 @@ export function Composer({
           aria-label={
             typedSlash !== undefined ? tr("명령 고르기") : tr("에이전트 부르기")
           }
-          className={`absolute bottom-full ${narrow ? "left-5" : "left-8"} mb-2 flex max-h-80 max-w-[560px] min-w-[260px] flex-col gap-0.5 overflow-y-auto rounded-2xl border border-line-soft bg-card p-1.5 shadow-lift`}
+          className={`absolute bottom-full ${narrow ? "left-5" : "left-8"} mb-2 flex max-h-80 max-w-[560px] min-w-[260px] flex-col gap-0.5 overflow-y-auto p-1.5 ${popover}`}
         >
           {options.map((o, i) => (
             <button

@@ -43,9 +43,12 @@ export function LmsSection() {
       className={`${card} flex w-full flex-col gap-4 p-6`}
       aria-labelledby="lms-title"
     >
-      <h3 id="lms-title" className="m-0 text-base font-semibold">
+      <h2
+        id="lms-title"
+        className="m-0 text-[20px] font-light tracking-[-0.02em] text-ink"
+      >
         {tr("학교 LMS", "School LMS")}
-      </h3>
+      </h2>
       <p className="m-0 text-sm text-text-3">
         {tr(
           "학교 LMS(Canvas)에서 발급한 액세스 토큰으로 과제·공지·메시지와 주차학습 자료를 15분마다 가져와요. 브라우저를 켜 두지 않아도 돼요.",
@@ -77,20 +80,25 @@ export function LmsSection() {
             {status.data.courses.map((course) => (
               <li
                 key={course.channel_id}
-                className="flex flex-wrap items-center gap-x-2"
+                // Three columns: LMS name, Argos name, merge menu (never pushed down).
+                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(150px,auto)] items-center gap-x-3"
               >
-                <span className="text-meta">{course.original}</span>
-                <span className="text-meta" aria-hidden>
-                  →
+                <span className="truncate text-meta" title={course.original}>
+                  {course.original}
                 </span>
-                <span>{course.name}</span>
+                <span className="truncate" title={course.name}>
+                  <span className="text-meta" aria-hidden>
+                    →{" "}
+                  </span>
+                  {course.name}
+                </span>
                 {course.course && targets.length > 0 && (
                   <SelectMenu
                     ariaLabel={tr(
                       `${course.name} 합칠 채널`,
                       `Merge ${course.name} into`,
                     )}
-                    className="ml-auto rounded-md border border-line bg-card px-1.5 py-0.5 text-xs text-text-2"
+                    className={`${field} h-8 text-xs whitespace-nowrap`}
                     value=""
                     disabled={merge.isPending}
                     onChange={(value) => {
