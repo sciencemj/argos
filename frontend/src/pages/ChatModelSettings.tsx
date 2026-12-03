@@ -16,8 +16,8 @@ export function ChatModelSection() {
       </h2>
       <p className="m-0 text-[13px] leading-relaxed text-text-3">
         {tr(
-          "앱 전체 설정이에요. 에이전트를 부르지 않은 모든 채팅은 이 모델이 Argos 도구와 메인 기억으로 답해요. 에이전트는 @이름으로 부르면 자기 모델과 기억을 써요. 입력창의 모델 선택도 같은 설정을 바꿔요.",
-          "An app-wide setting: every chat that calls no agent is answered by this model with Argos's tools and main memory. An agent called with @name uses its own model and memory. The composer's model picker changes this same setting.",
+          "앱 전체 설정이에요. 봇을 부르지 않은 모든 채팅은 이 모델이 Argos 도구와 메인 기억으로 답해요. 봇은 @이름으로 부르면 자기 모델과 기억을 써요. 입력창의 모델 선택도 같은 설정을 바꿔요.",
+          "An app-wide setting: every chat that calls no bot is answered by this model with Argos's tools and main memory. A bot called with @name uses its own model and memory. The composer's model picker changes this same setting.",
         )}
       </p>
       <div className="overflow-hidden rounded-2xl border border-line-soft">

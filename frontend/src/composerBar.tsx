@@ -106,7 +106,7 @@ export function PermissionSelect({ channel }: { channel: Channel }) {
   return (
     <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
       <SelectMenu<ModeChoice>
-        ariaLabel={tr("에이전트 실행 권한", "Agent permissions")}
+        ariaLabel={tr("실행 권한", "Permissions")}
         value={own ?? INHERIT}
         options={options}
         placement="top"
@@ -216,6 +216,15 @@ const EFFORTS: { value: ChatEffort; label: string }[] = [
 ];
 
 /** The models in `list` whose name or connection contains `query`, case-insensitive. */
+/** A model id for people: "gemma4:e2b-mlx" → "Gemma4 e2b", "qwen3:latest" → "Qwen3".
+ * Names that are not ids ("기본 모델", "Opus") come back as they are. */
+export function modelName(id: string): string {
+  const [name, tag = ""] = (id.split("/").pop() ?? id).split(":");
+  const variant = tag.replace(/-mlx$|^latest$/, "");
+  const head = name.charAt(0).toUpperCase() + name.slice(1);
+  return variant ? `${head} ${variant}` : head;
+}
+
 export function filterModels(list: ChatModel[], query: string): ChatModel[] {
   const key = query.trim().toLowerCase();
   if (!key) return list;
@@ -340,8 +349,8 @@ export function ModelChooser({
     <div className="flex min-w-0 flex-col">
       <p className="m-0 border-b border-line-soft px-3 py-2 text-[11.5px] text-meta">
         {tr(
-          "모든 채팅에 적용돼요 · 에이전트(@이름)는 자기 모델을 써요",
-          "Applies to every chat · agents (@name) use their own model",
+          "모든 채팅에 적용돼요 · 봇(@이름)은 자기 모델을 써요",
+          "Applies to every chat · bots (@name) use their own model",
         )}
       </p>
       <label className="flex items-center gap-2 border-b border-line-soft px-3 py-2.5 text-meta">
@@ -514,8 +523,8 @@ export function AgentBadge({ agent }: { agent: Agent }) {
     <span
       className={`${pill} flex min-w-0 items-center gap-1.5`}
       title={tr(
-        "에이전트가 자기 모델로 답해요",
-        "The agent answers with its own model",
+        "봇이 자기 모델로 답해요",
+        "The bot answers with its own model",
       )}
     >
       <AgentAvatar id={agent.name} size={18} />

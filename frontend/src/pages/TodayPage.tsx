@@ -144,7 +144,8 @@ export function TodayPage() {
               start={todayStart}
               now={now}
             />
-            <div className="flex grow flex-wrap items-stretch gap-[18px]">
+            {/* items-start: a long deadline list must not stretch the inbox card. */}
+            <div className="flex flex-wrap items-start gap-[18px]">
               <Deadlines
                 due={due}
                 tasks={tasks.data ?? []}
@@ -232,7 +233,7 @@ function Kpis({
   const active = tasks.filter(
     (x) => x.status === "in_progress" || x.status === "review",
   ).length;
-  const first = due[0]?.due_at;
+  const first = splitDue(due, now).upcoming[0]?.due_at;
   const urgent = first !== undefined && first !== null && dday(first, now) <= 1;
   const nextToday =
     next && next.start < dayStart(now.getTime()) + DAY_MS ? next : undefined;
@@ -266,7 +267,7 @@ function Kpis({
       <Kpi
         icon={<ClockIcon size={20} />}
         label={tr("마감 임박")}
-        value={due.length}
+        value={splitDue(due, now).upcoming.length}
         sub={
           first
             ? t(
@@ -510,6 +511,42 @@ function TimelineMark({
 
 // --- deadlines ----------------------------------------------------------------
 
+/** The due tasks the backend sends (overdue and the next few days), split. */
+export function splitDue(due: Task[], now: Date) {
+  const overdue = due.filter((x) => dday(x.due_at ?? "", now) < 0);
+  return { upcoming: due.filter((x) => !overdue.includes(x)), overdue };
+}
+
+const SHOWN = 5;
+
+/** The first few rows, the rest behind "N개 더 보기". */
+export function Capped<T>({
+  items,
+  render,
+}: {
+  items: T[];
+  render: (item: T) => ReactNode;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, SHOWN);
+  return (
+    <>
+      {shown.map(render)}
+      {items.length > SHOWN && (
+        <button
+          type="button"
+          className="cursor-pointer self-start text-[12.5px] text-text-3 underline underline-offset-[3px] hover:text-ink"
+          onClick={() => setAll(!all)}
+        >
+          {all
+            ? tr("접기", "Show less")
+            : tt`${items.length - SHOWN}개 더 보기`}
+        </button>
+      )}
+    </>
+  );
+}
+
 function Deadlines({
   due,
   tasks,
@@ -524,6 +561,31 @@ function Deadlines({
   const config = useConfig();
   const completion = useCompleteTask();
   const undated = tasks.filter((x) => !x.due_at && x.status !== "done");
+  // Overdue ones get their own group: D+74 is not "within 3 days".
+  const { upcoming, overdue } = splitDue(due, now);
+  const row = (x: Task) => (
+    <div
+      key={x.id}
+      className={`flex items-center gap-3 rounded-xl bg-page px-3.5 py-2.5 ${completion.pending.has(x.id) ? "completing" : ""}`}
+    >
+      <DdayBadge days={dday(x.due_at ?? "", now)} />
+      <Link
+        to={`/c/${x.channel_id}/kanban?task=${x.id}`}
+        className="flex min-w-0 grow flex-col gap-0.5"
+      >
+        <span className="truncate font-medium text-ink">{x.title}</span>
+        <span className="truncate text-[12px] text-text-3">
+          {channelName(byId.get(x.channel_id))} ·{" "}
+          {relativeDue(x.due_at ?? "", now)}
+        </span>
+      </Link>
+      <CheckButton
+        checked={completion.pending.has(x.id)}
+        label={tt`${x.title} 완료 처리`}
+        onClick={() => completion.complete(x)}
+      />
+    </div>
+  );
 
   return (
     <Panel
@@ -535,30 +597,16 @@ function Deadlines({
       }
     >
       <div className="flex min-h-0 grow flex-col gap-2.5">
-        {due.length === 0 && <Empty>{tr("가까운 마감이 없어요.")}</Empty>}
-        {due.map((x) => (
-          <div
-            key={x.id}
-            className={`flex items-center gap-3 rounded-xl bg-page px-3.5 py-2.5 ${completion.pending.has(x.id) ? "completing" : ""}`}
-          >
-            <DdayBadge days={dday(x.due_at ?? "", now)} />
-            <Link
-              to={`/c/${x.channel_id}/kanban?task=${x.id}`}
-              className="flex min-w-0 grow flex-col gap-0.5"
-            >
-              <span className="truncate font-medium text-ink">{x.title}</span>
-              <span className="truncate text-[12px] text-text-3">
-                {channelName(byId.get(x.channel_id))} ·{" "}
-                {relativeDue(x.due_at ?? "", now)}
-              </span>
-            </Link>
-            <CheckButton
-              checked={completion.pending.has(x.id)}
-              label={tt`${x.title} 완료 처리`}
-              onClick={() => completion.complete(x)}
-            />
-          </div>
-        ))}
+        {upcoming.length === 0 && <Empty>{tr("가까운 마감이 없어요.")}</Empty>}
+        <Capped items={upcoming} render={row} />
+        {overdue.length > 0 && (
+          <>
+            <h3 className="m-0 mt-1 text-[12.5px] font-medium text-danger">
+              {tt`지난 마감 ${overdue.length}`}
+            </h3>
+            <Capped items={overdue} render={row} />
+          </>
+        )}
         {undated.length > 0 && (
           <div className="mt-auto flex items-center gap-2.5 rounded-xl border border-dashed border-line px-3.5 py-2.5 text-[12.5px] text-text-3">
             <span className="grow">

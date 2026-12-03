@@ -39,7 +39,7 @@ afterEach(() => {
 test("a channel without its own mode follows the app default and says so", () => {
   mocks.appMode = "ask";
   render(<PermissionSelect channel={channel(null)} />);
-  const select = screen.getByLabelText("에이전트 실행 권한");
+  const select = screen.getByLabelText("실행 권한");
   expect(select.textContent).toContain("기본값 · Ask");
   selectValue(select, "auto_edit");
   expect(mocks.update).toHaveBeenCalledWith({
@@ -50,7 +50,7 @@ test("a channel without its own mode follows the app default and says so", () =>
 
 test("an overridden channel can go back to the app default", () => {
   render(<PermissionSelect channel={channel("ask")} />);
-  const select = screen.getByLabelText("에이전트 실행 권한");
+  const select = screen.getByLabelText("실행 권한");
   expect(select.textContent).toContain("Ask");
   expect(select.textContent).not.toContain("기본값");
   selectValue(select, "inherit");

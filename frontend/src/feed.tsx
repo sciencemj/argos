@@ -56,8 +56,6 @@ import {
   KanbanIcon,
   PaperclipIcon,
   PinIcon,
-  PlusIcon,
-  SendIcon,
 } from "./icons";
 import { LmsNoticeCard } from "./lmsNotice";
 import { Markdown } from "./markdown";
@@ -1086,12 +1084,12 @@ export function Composer({
               (chatBar && !(coding && codeable)
                 ? threadRootId
                   ? tr(
-                      "답장… (@이름으로 에이전트 호출)",
-                      "Reply… (@name calls an agent)",
+                      "답장… (@이름으로 봇 호출)",
+                      "Reply… (@name calls a bot)",
                     )
                   : tr(
-                      "메시지 — 새 대화가 시작돼요 (@이름으로 에이전트 호출)",
-                      "Message — starts a new conversation (@name calls an agent)",
+                      "메시지 — 새 대화가 시작돼요 (@이름으로 봇 호출)",
+                      "Message — starts a new conversation (@name calls a bot)",
                     )
                 : null) ??
               (coding && codeable
@@ -1114,7 +1112,7 @@ export function Composer({
               onClick={() => picker.current?.click()}
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-inset text-text-2 hover:text-ink"
             >
-              <PlusIcon size={15} />
+              <PaperclipIcon size={15} />
             </button>
             <input
               ref={picker}
@@ -1222,7 +1220,7 @@ export function Composer({
                   </>
                 ) : (
                   <>
-                    {tr("@로 에이전트 호출 · /ask는") + " "}
+                    {tr("@로 봇 호출 · /ask는") + " "}
                     <AgentName id={askTarget?.name} />
                     {channelDefault ? tr(" (채널 기본)") : tr(" (기본)")}
                   </>
@@ -1236,7 +1234,7 @@ export function Composer({
               disabled={!canSend(text, files.drafts) || post.isPending}
               className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-cta text-on-cta shadow-raised disabled:opacity-40"
             >
-              <SendIcon />
+              <ArrowUpIcon size={15} />
             </button>
           </div>
         )}

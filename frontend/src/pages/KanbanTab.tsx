@@ -425,7 +425,7 @@ function Column({
     <section
       aria-label={title}
       ref={setNodeRef}
-      className="flex min-h-0 flex-col gap-2.5 overflow-y-auto rounded-3xl bg-inset p-3.5"
+      className="flex min-h-0 flex-col gap-2.5 overflow-y-auto rounded-3xl border border-line-soft bg-inset p-3.5"
     >
       <div className="flex items-center gap-2 px-1.5 pt-0.5 pb-1">
         <span className={`size-[7px] rounded-full ${DOT[status]}`} />

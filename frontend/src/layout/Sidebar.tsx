@@ -110,13 +110,21 @@ export function inArea(
 }
 
 /** Nearest open deadline per channel: the sidebar shows D-day instead of unread counts. */
-function nearestDue(tasks: Task[] | undefined): Map<string, number> {
-  const out = new Map<string, number>();
+/** Per channel: the nearest upcoming deadline (D-day) and how many have passed. The
+ * badge shows the upcoming one; a channel with only past deadlines shows a count, not
+ * a red D+59. */
+export function nearestDue(
+  tasks: Task[] | undefined,
+  now: Date = new Date(),
+): Map<string, { days?: number; overdue: number }> {
+  const out = new Map<string, { days?: number; overdue: number }>();
   for (const t of tasks ?? []) {
     if (!t.due_at || t.status === "done") continue;
-    const days = dday(t.due_at);
-    const prev = out.get(t.channel_id);
-    if (prev === undefined || days < prev) out.set(t.channel_id, days);
+    const days = dday(t.due_at, now);
+    const entry = out.get(t.channel_id) ?? { overdue: 0 };
+    if (days < 0) entry.overdue += 1;
+    else if (entry.days === undefined || days < entry.days) entry.days = days;
+    out.set(t.channel_id, entry);
   }
   return out;
 }
@@ -338,7 +346,7 @@ function SortableChannels({
   onMenu,
 }: {
   channels: Channel[];
-  due: Map<string, number>;
+  due: ReturnType<typeof nearestDue>;
   unread: Record<string, number> | undefined;
   onMenu: (event: MouseEvent<HTMLAnchorElement>, channel: Channel) => void;
 }) {
@@ -393,7 +401,7 @@ function ChannelRow({
   onContextMenu,
 }: {
   channel: Channel;
-  days: number | undefined;
+  days: { days?: number; overdue: number } | undefined;
   unread: number;
   onContextMenu: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -436,7 +444,13 @@ function ChannelRow({
         {channel.name}
       </span>
       {unread > 0 && <UnreadDot count={unread} />}
-      {days !== undefined && <DdayBadge days={days} />}
+      {days?.days !== undefined ? (
+        <DdayBadge days={days.days} />
+      ) : days?.overdue ? (
+        <span className="rounded-full bg-inset px-[9px] py-0.5 font-mono text-[11.5px] whitespace-nowrap text-text-3">
+          {tt`지남 ${days.overdue}`}
+        </span>
+      ) : null}
     </NavLink>
   );
 }

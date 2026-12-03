@@ -38,21 +38,31 @@ const tab =
 export const useChannel = () => useOutletContext<Channel>();
 
 // Courses and projects open on a conversation (v0.2 "가안 A"); the feed keeps the rest.
-const TABS = [
-  { path: "", label: tr("채팅", "Chat") },
-  { path: "feed", label: tr("피드") },
+// One line telling the two apart: chat is a conversation, the feed a log.
+export const CHAT_HINT = tr("AI와 대화해요", "Talk with the AI");
+export const FEED_HINT = tr(
+  "메모·할 일을 적어 두면 자동으로 정리돼요",
+  "Jot notes and tasks; they get sorted for you",
+);
+
+const TABS: { path: string; label: string; hint?: string }[] = [
+  { path: "", label: tr("채팅", "Chat"), hint: CHAT_HINT },
+  { path: "feed", label: tr("피드"), hint: FEED_HINT },
   { path: "kanban", label: tr("칸반") },
   { path: "calendar", label: tr("캘린더") },
   { path: "notes", label: tr("노트") },
   { path: "materials", label: tr("자료") },
 ];
 
-const FEED_FIRST = [{ path: "", label: tr("피드") }, ...TABS.slice(2)];
+const FEED_FIRST = [
+  { path: "", label: tr("피드"), hint: FEED_HINT },
+  ...TABS.slice(2),
+];
 const SYSTEM_TABS = FEED_FIRST.slice(0, 3); // #today-style channels have no vault folder
 // 내 공간: the capture inbox stays first; chat (with the personal channel) is next.
 const SPACE_TABS = [
   { path: "", label: tr("수집함") },
-  { path: "chat", label: tr("채팅", "Chat") },
+  { path: "chat", label: tr("채팅", "Chat"), hint: CHAT_HINT },
   ...TABS.slice(2),
 ];
 const PANEL = "argos-workspace-panel";
@@ -144,7 +154,7 @@ function ChannelTabs({ channel, space }: { channel: Channel; space: boolean }) {
             to={t.path || "."}
             end={t.path === ""}
             className={tab}
-            title={`${t.label} (${ALT}${i + 1})`}
+            title={`${t.hint ? `${t.label} · ${t.hint}` : t.label} (${ALT}${i + 1})`}
             aria-keyshortcuts={`Alt+${i + 1}`}
           >
             {t.label}
@@ -208,7 +218,8 @@ export function ChannelPage() {
       // nothing to remember then
     }
   }, [channel]);
-  const column = onFeed ? FEED_COLUMN : "mx-auto w-full max-w-[1480px]";
+  // Header and tabs keep one width on every tab; only the tab body narrows for the feed.
+  const column = "mx-auto w-full max-w-[1480px]";
   // Reading the feed clears the sidebar's unread mark (내 공간 also shows 일상).
   const shownIds = [channel?.id, channel?.id === inbox?.id ? personal?.id : ""];
   useMarkRead(
@@ -286,6 +297,11 @@ export function ChannelPage() {
             </div>
             <div className="flex items-center gap-3.5">
               <ChannelTabs channel={channel} space={space} />
+              {!space && chatFirst && (onIndex || onFeedTab) && (
+                <span className="truncate text-[12.5px] text-meta max-md:hidden">
+                  {onFeedTab ? FEED_HINT : CHAT_HINT}
+                </span>
+              )}
               <span className="grow" />
               {settingsChannel?.vault_path && (
                 <span className="truncate text-[12.5px] text-meta max-md:hidden">

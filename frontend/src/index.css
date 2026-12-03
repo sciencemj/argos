@@ -63,7 +63,7 @@
   --rail: #111118;
   --sidebar: #17171f;
   --card: #242433;
-  --inset: #1f1f2c;
+  --inset: #2a2a3a; /* lighter than --page so dark columns and selected rows show */
   --line: #3c3c4f;
   --line-soft: #2f2f40;
   --ink: #ffffff;

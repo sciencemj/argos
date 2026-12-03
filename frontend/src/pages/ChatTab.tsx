@@ -7,6 +7,7 @@ import {
   useChatSettings,
   useThread,
 } from "../api";
+import { modelName } from "../composerBar";
 import { Composer, FEED_COLUMN, ThreadReplies } from "../feed";
 import { tr, tt } from "../i18n";
 import { LmsDigestBanner } from "../lmsDigest";
@@ -99,10 +100,10 @@ function NewChat({ channel }: { channel: Channel }) {
             </h2>
             <p className="m-0 max-w-[460px] text-[13px] text-text-3">
               {chat.data?.resolved_model
-                ? tt`${chat.data.resolved_model}에게 바로 물어보세요. 이 채널의 할 일·일정·자료를 함께 봐요. 에이전트는 @이름으로 불러요.`
+                ? tt`${modelName(chat.data.resolved_model)}에게 바로 물어보세요. 이 채널의 할 일·일정·자료를 함께 봐요. 봇은 @이름으로 불러요.`
                 : tr(
-                    "아래에서 모델을 골라 바로 대화하세요. 에이전트는 @이름으로 불러요.",
-                    "Pick a model below to start. Call an agent with @name.",
+                    "아래에서 모델을 골라 바로 대화하세요. 봇은 @이름으로 불러요.",
+                    "Pick a model below to start. Call a bot with @name.",
                   )}
             </p>
             {chat.data?.problem && (

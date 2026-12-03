@@ -144,7 +144,7 @@ export const en: Record<string, string> = {
   "스레드에 답장… (/task, /debate 같은 명령도 돼요)":
     "Reply to thread... (Commands like /task, /debate also work)",
   "받는 이 ·": "To ·",
-  "@로 에이전트 호출 · /ask는": "Call agent with @ · /ask is",
+  "@로 봇 호출 · /ask는": "Call a bot with @ · /ask is",
   " (채널 기본)": " (Channel default)",
   " (기본)": " (Default)",
   보내기: "Send",

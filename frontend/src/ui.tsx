@@ -14,15 +14,16 @@ import { ddayLabel, ddayTone } from "./dates";
 import { tr } from "./i18n";
 
 // Shared class strings (Tokens: pill buttons, 24px cards, CTA orange only on actions).
+// Buttons never shrink or wrap: "내려받기" must not break into "내려받/기".
 export const btn = {
-  cta: "inline-flex h-9 items-center gap-1.5 rounded-full bg-cta px-[18px] text-[13.5px] font-medium text-on-cta shadow-raised cursor-pointer disabled:opacity-50",
+  cta: "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full bg-cta px-[18px] text-[13.5px] font-medium text-on-cta shadow-raised cursor-pointer disabled:opacity-50",
   outline:
-    "inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-card px-4 text-[13.5px] font-medium text-text cursor-pointer disabled:opacity-50",
+    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-line bg-card px-4 text-[13.5px] font-medium text-text cursor-pointer disabled:opacity-50",
   ghost:
-    "inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 cursor-pointer hover:text-ink",
-  icon: "inline-flex size-8 items-center justify-center rounded-full text-text-3 cursor-pointer hover:bg-inset hover:text-ink",
+    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 cursor-pointer hover:text-ink",
+  icon: "inline-flex shrink-0 whitespace-nowrap size-8 items-center justify-center rounded-full text-text-3 cursor-pointer hover:bg-inset hover:text-ink",
   danger:
-    "inline-flex h-9 items-center gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger cursor-pointer",
+    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger cursor-pointer",
 };
 
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
