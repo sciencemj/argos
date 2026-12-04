@@ -41,6 +41,7 @@ import { LmsSection } from "./LmsSettings";
 import { MlxModels } from "./MlxModels";
 import {
   AppUpdateSection,
+  DreamingSection,
   NotifySection,
   OpsSection,
   UninstallSection,
@@ -203,6 +204,7 @@ export function SettingsPage() {
               </ProviderSection>
               <ChatModelSection />
               <ClassifierSection />
+              <DreamingSection />
               <ToolsSection />
             </>
           )}

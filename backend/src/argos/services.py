@@ -45,6 +45,7 @@ from argos.models import (
     DebateMode,
     DebateStatus,
     DmSession,
+    DreamSuggestion,
     Event,
     EventChannel,
     InboxItem,
@@ -1177,7 +1178,8 @@ async def update_channel(
     session: AsyncSession, channel_id: str, changes: dict[str, Any], actor: str
 ) -> Channel:
     channel = await get_channel(session, channel_id)
-    if channel.kind == ChannelKind.SYSTEM:
+    # #today is the main chat (v0.3): its permission mode is the one thing a user sets.
+    if channel.kind == ChannelKind.SYSTEM and set(changes) - {"permission_mode"}:
         raise InvalidError("system channels cannot be changed")
     if changes.get("kind") in (ChannelKind.SYSTEM, ChannelKind.PERSONAL) or (
         channel.kind == ChannelKind.PERSONAL and changes.get("kind", channel.kind) != channel.kind
@@ -1458,6 +1460,27 @@ async def update_task(
     return await _update(session, task, changes, actor)
 
 
+async def update_tasks(
+    session: AsyncSession, changes: Sequence[tuple[str, dict[str, Any]]], actor: str
+) -> None:
+    """Edits of several tasks (status, due date, title) in one commit: all or none. Tasks
+    whose status changes go to the end of their new column, in the order given."""
+    ends: dict[TaskStatus, float] = {}
+    updates: list[tuple[Record, dict[str, Any]]] = []
+    for task_id, change in changes:
+        if "channel_id" in change:
+            raise InvalidError("update_tasks does not move tasks between channels")
+        task = await get_task(session, task_id)
+        status = change.get("status", task.status)
+        if status != task.status:
+            end = ends[status] if status in ends else await _end_position(session, status)
+            change = {**change, "position": end}
+            ends[status] = end + POSITION_STEP
+        updates.append((task, change))
+    if updates:
+        await _update_all(session, updates, actor)
+
+
 async def move_task(
     session: AsyncSession,
     task_id: str,
@@ -1644,9 +1667,11 @@ async def create_event(
     exdates: list[str] | None = None,
     calendar_id: str | None = None,
     link: SourceLink | None = None,
+    event_id: str | None = None,
 ) -> Event:
     """`link`: the calendar resource an imported event comes from, written in the same
-    commit, so an interrupted sync never leaves an unlinked copy to import again."""
+    commit, so an interrupted sync never leaves an unlinked copy to import again.
+    `event_id`: a caller that records the id elsewhere in the same commit picks it first."""
     channel_id = await _personal_destination(session, channel_id)
     times = _check_event_times(starts_at, ends_at, start_date, end_date)
     event = Event(
@@ -1658,6 +1683,8 @@ async def create_event(
         calendar_id=calendar_id,
         **times,
     )
+    if event_id is not None:
+        event.id = event_id
     if link is not None:
         session.add(event)
         await session.flush()
@@ -3083,6 +3110,17 @@ async def remember(session: AsyncSession, scope: str, text: str, actor: str) -> 
     return await _create(session, Memory(scope=scope, text=text), actor)
 
 
+async def forget(
+    session: AsyncSession, memory_id: str, actor: str, *, scope: str = MAIN_MEMORY
+) -> None:
+    """Deletes one memory ("잊어 줘") of `scope` only: a bot's own memories are not
+    reachable by id from the main memory's screen (another scope reads as not found)."""
+    memory = await session.get(Memory, memory_id)
+    if memory is None or memory.scope != scope:
+        raise NotFoundError("memory", memory_id)
+    await _delete(session, memory, actor)
+
+
 async def delete_agent(session: AsyncSession, agent_id: str, actor: str) -> None:
     """Channels that had it as their default fall back to the app default; its 1:1
     conversation goes with it."""
@@ -3708,3 +3746,57 @@ async def seed_defaults(session: AsyncSession, config: dict[str, Any]) -> None:
                 vault_path=ch.get("vault_path"),
             )
             await _create(session, channel, "system")
+
+
+# --- dreaming (v0.3) -------------------------------------------------------------------
+
+DREAM_ACTOR = "system:dream"
+DREAM_INTERVAL = "dream_interval_hours"
+
+
+async def dream_interval_hours(session: AsyncSession, default: int) -> int:
+    value = await get_setting(session, DREAM_INTERVAL)
+    return default if value is None else int(value)
+
+
+async def set_dream_interval_hours(session: AsyncSession, value: int, actor: str) -> None:
+    if not 0 <= value <= 168:
+        raise InvalidError("생각 주기는 0~168시간이어야 해요")
+    await set_setting(session, DREAM_INTERVAL, value, actor)
+
+
+async def create_dream_suggestion(
+    session: AsyncSession,
+    *,
+    title: str,
+    reason: str,
+    kind: str,
+    channel_id: str | None,
+    action_label: str,
+    prompt: str,
+    fingerprint: str,
+    expires_at: datetime,
+) -> DreamSuggestion:
+    if channel_id is not None and await session.get(Channel, channel_id) is None:
+        channel_id = None  # deleted while the model was thinking
+    row = DreamSuggestion(
+        title=title,
+        reason=reason,
+        kind=kind,
+        channel_id=channel_id,
+        action_label=action_label,
+        prompt=prompt,
+        fingerprint=fingerprint,
+        status="pending",
+        expires_at=expires_at,
+    )
+    return await _create(session, row, DREAM_ACTOR)
+
+
+async def settle_dream_suggestion(
+    session: AsyncSession, dream_id: str, status: Literal["accepted", "dismissed"], actor: str
+) -> DreamSuggestion:
+    row = await _get(session, DreamSuggestion, dream_id)
+    if row.status != "pending":
+        raise ConflictError("이미 정한 제안이에요")
+    return await _update(session, row, {"status": status}, actor)

@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     morning_digest_hour: int = 7
     morning_digest_agent: str = ""  # agent name; empty: the default agent
     notify_hermes_target: str | None = None  # e.g. "discord" or "discord:#general"
+    # Dreaming (v0.3): hours between background reflections that propose ideas for the
+    # Today page (dreaming.py); 0 turns it off. The settings screen can override it.
+    dream_interval_hours: int = 4
     # LMS notices at least this long (characters) get an AI summary; 0 turns it off.
     lms_summary_min_chars: int = 300
     # Canvas access-token sync (PLAN Phase 17): minutes between syncs; 0 turns it off.

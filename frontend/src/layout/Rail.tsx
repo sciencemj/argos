@@ -117,8 +117,7 @@ export function Rail({
           style={{ top: pill.top }}
         />
       )}
-      {/* The one Home: Today (the sidebar keeps the counted "today" row). "/" would
-          go to the last open channel instead (HomeRedirect). */}
+      {/* The one Home: Today (the sidebar keeps the counted "today" row). */}
       <Link
         to="/today"
         aria-label={tr("홈 · 오늘")}

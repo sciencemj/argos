@@ -33,6 +33,9 @@ export type Approval = Schemas["ApprovalOut"];
 export type Agent = Schemas["AgentOut"];
 export type Run = Schemas["RunOut"];
 export type Routines = Schemas["RoutinesOut"];
+export type TodayCompanion = Schemas["TodayCompanion"];
+export type Suggestion = Schemas["Suggestion"];
+export type Localized = Schemas["Text"];
 export type InboxAccept = Schemas["InboxAccept"];
 export type PromoteFields = Schemas["MessageConvert"];
 export type Attachment = Schemas["AttachmentOut"];
@@ -154,7 +157,7 @@ export function invalidateFor(
     channel_read: [["unread"]],
     dm_session: [["dm-sessions"]],
     routine: [["routines"]],
-    approval: [["approvals"], ["run-steps"], ...feeds],
+    approval: [["approvals"], ["run-steps"], ["today"], ...feeds],
     // Job status lives on the card; a finished answer becomes unread.
     agent_run: [
       ["tasks"],
@@ -165,6 +168,10 @@ export function invalidateFor(
       ...feeds,
     ],
     routine_check: [["routines"]],
+    // main memories show on Today ("이렇게 본 이유")
+    memory: [["today"]],
+    // ideas from dreaming (dreaming.py) are Today proposals
+    dream_suggestion: [["today"]],
     channel: [
       ["channels"],
       ["tasks"],
@@ -303,6 +310,15 @@ export const useToday = () =>
   useQuery({
     queryKey: ["today"],
     queryFn: () => call(client.GET("/api/v1/today")),
+  });
+
+/** The v0.3 Today page (today_companion.py). Under ["today"], so task, event and inbox
+ * changes refresh it. */
+export const useTodayCompanion = () =>
+  useQuery({
+    queryKey: ["today", "companion"],
+    queryFn: () => call(client.GET("/api/v1/today/companion")),
+    refetchInterval: 5 * 60_000, // the ribbon's now line and free gaps move
   });
 
 export const useEvents = (start: string, end: string, channelId?: string) =>
@@ -1928,3 +1944,57 @@ export async function streamPrivate(
     signal.removeEventListener("abort", stop);
   }
 }
+
+// --- Today companion (v0.3) ---------------------------------------------------------
+
+/** Accept, dismiss or undo a Today proposal; accepting may write tasks or events, and
+ * accepting an idea from dreaming returns the `prompt` to send into #today. */
+export const useActOnSuggestion = () =>
+  useWrite(
+    ["task", "event", "inbox_item", "dream_suggestion"],
+    ({ id, ...body }: Schemas["SuggestionAct"] & { id: string }) =>
+      call(
+        client.POST("/api/v1/today/suggestions/{suggestion_id}/act", {
+          params: { path: { suggestion_id: id } },
+          body,
+        }),
+      ),
+  );
+
+/** "새로 생각해보기": one dreaming pass now; its new ideas join the proposals. */
+export const useDreamNow = () =>
+  useWrite("dream_suggestion", () => call(client.POST("/api/v1/today/dream")));
+
+export const useDreamSettings = () =>
+  useQuery({
+    queryKey: ["settings", "dream"],
+    queryFn: () => call(client.GET("/api/v1/today/dream/settings")),
+  });
+
+export function useSaveDreamSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["DreamSettingsIn"]) =>
+      call(client.PUT("/api/v1/today/dream/settings", { body })),
+    onSuccess: (data) => qc.setQueryData(["settings", "dream"], data),
+  });
+}
+
+/** Reverses something Argos did on its own ("먼저 해 둔 일"). */
+export const useUndoTodayAction = () =>
+  useWrite(["task", "event"], (id: string) =>
+    call(
+      client.POST("/api/v1/today/actions/{activity_id}/undo", {
+        params: { path: { activity_id: id } },
+      }),
+    ),
+  );
+
+export const useForgetMemory = () =>
+  useWrite("memory", (id: string) =>
+    call(
+      client.DELETE("/api/v1/memories/{memory_id}", {
+        params: { path: { memory_id: id } },
+      }),
+    ),
+  );

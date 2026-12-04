@@ -2120,6 +2120,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/today/companion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Today Companion
+         * @description The v0.3 Today page: briefing, day ribbon, what Argos did, proposals, memories.
+         */
+        get: operations["get_today_companion_api_v1_today_companion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/suggestions/{suggestion_id}/act": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Act On Suggestion */
+        post: operations["act_on_suggestion_api_v1_today_suggestions__suggestion_id__act_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dream Now
+         * @description "지금 생각해보기": one dreaming pass now (joins one that is already running).
+         */
+        post: operations["dream_now_api_v1_today_dream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/dream/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dream Settings */
+        get: operations["get_dream_settings_api_v1_today_dream_settings_get"];
+        /** Save Dream Settings */
+        put: operations["save_dream_settings_api_v1_today_dream_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/actions/{activity_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo Today Action */
+        post: operations["undo_today_action_api_v1_today_actions__activity_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget Memory */
+        delete: operations["forget_memory_api_v1_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lms/status": {
         parameters: {
             query?: never;
@@ -2669,6 +2778,24 @@ export interface components {
          * @enum {string}
          */
         AuthorType: "user" | "agent" | "system";
+        /** AutonomousAction */
+        AutonomousAction: {
+            /** Id */
+            id: string;
+            text: components["schemas"]["Text"];
+            source: components["schemas"]["Text"];
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Href */
+            href: string | null;
+            /** Undoable */
+            undoable: boolean;
+            /** Undone */
+            undone: boolean;
+        };
         /** BackupIn */
         BackupIn: {
             /** Keep */
@@ -2695,6 +2822,11 @@ export interface components {
              * @default
              */
             folder: string;
+        };
+        /** Briefing */
+        Briefing: {
+            headline: components["schemas"]["Text"];
+            body: components["schemas"]["Text"];
         };
         /** CalendarChannelIn */
         CalendarChannelIn: {
@@ -3047,6 +3179,25 @@ export interface components {
              * Format: date-time
              */
             last_active_at: string;
+        };
+        /** DreamOut */
+        DreamOut: {
+            /** Created */
+            created: number;
+            /** Model Ready */
+            model_ready: boolean;
+        };
+        /** DreamSettings */
+        DreamSettings: {
+            /** Interval Hours */
+            interval_hours: number;
+            /** Model Ready */
+            model_ready: boolean;
+        };
+        /** DreamSettingsIn */
+        DreamSettingsIn: {
+            /** Interval Hours */
+            interval_hours: number;
         };
         /** EventCreate */
         EventCreate: {
@@ -3667,6 +3818,18 @@ export interface components {
              */
             modified_at: string;
         };
+        /** MemoryChip */
+        MemoryChip: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** MessageConvert */
         MessageConvert: {
             /** Title */
@@ -3984,6 +4147,12 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** Option */
+        Option: {
+            /** Key */
+            key: string;
+            label: components["schemas"]["Text"];
+        };
         /** PluginOut */
         PluginOut: {
             /** Name */
@@ -4157,6 +4326,37 @@ export interface components {
             allowed: string[];
             /** Autostart */
             autostart: boolean;
+        };
+        /** Ribbon */
+        Ribbon: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Now */
+            now: number;
+            /** Blocks */
+            blocks: components["schemas"]["RibbonBlock"][];
+        };
+        /** RibbonBlock */
+        RibbonBlock: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "event" | "suggestion";
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Title */
+            title: string;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Event Id */
+            event_id?: string | null;
+            /** Suggestion Id */
+            suggestion_id?: string | null;
         };
         /** RoutineCheckIn */
         RoutineCheckIn: {
@@ -4338,6 +4538,97 @@ export interface components {
             /** Description */
             description: string;
         };
+        /** Suggestion */
+        Suggestion: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "focus" | "overdue" | "inbox" | "approvals" | "dream";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "accepted";
+            title: components["schemas"]["Text"];
+            reason: components["schemas"]["Text"];
+            result?: components["schemas"]["Text"] | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Chips */
+            chips: components["schemas"]["Text"][];
+            /** Slot Start */
+            slot_start?: number | null;
+            /** Slot End */
+            slot_end?: number | null;
+            /** Options */
+            options: components["schemas"]["Option"][];
+            /** Href */
+            href?: string | null;
+            /**
+             * Undoable
+             * @default false
+             */
+            undoable: boolean;
+            /**
+             * Target Ids
+             * @default []
+             */
+            target_ids: string[];
+            /**
+             * Token
+             * @default
+             */
+            token: string;
+            /**
+             * Source
+             * @default rules
+             * @enum {string}
+             */
+            source: "rules" | "dream";
+            /** Prompt */
+            prompt?: string | null;
+        };
+        /** SuggestionAct */
+        SuggestionAct: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accept" | "dismiss" | "undo";
+            /** Token */
+            token: string;
+            /** Option */
+            option?: string | null;
+            /**
+             * Language
+             * @default ko
+             * @enum {string}
+             */
+            language: "ko" | "en";
+        };
+        /** SuggestionActed */
+        SuggestionActed: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            briefing: components["schemas"]["Briefing"];
+            ribbon: components["schemas"]["Ribbon"];
+            /** Autonomous Actions */
+            autonomous_actions: components["schemas"]["AutonomousAction"][];
+            /** Suggestions */
+            suggestions: components["schemas"]["Suggestion"][];
+            /** Memories */
+            memories: components["schemas"]["MemoryChip"][];
+            /** Prompt */
+            prompt?: string | null;
+        };
         /** SyncStatusOut */
         SyncStatusOut: {
             /** Running */
@@ -4438,11 +4729,37 @@ export interface components {
             /** Priority */
             priority?: number | null;
         };
+        /**
+         * Text
+         * @description The same sentence in both UI languages; the page picks one.
+         */
+        Text: {
+            /** Ko */
+            ko: string;
+            /** En */
+            en: string;
+        };
         /** ThreadOut */
         ThreadOut: {
             root: components["schemas"]["MessageOut"];
             /** Replies */
             replies: components["schemas"]["MessageOut"][];
+        };
+        /** TodayCompanion */
+        TodayCompanion: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            briefing: components["schemas"]["Briefing"];
+            ribbon: components["schemas"]["Ribbon"];
+            /** Autonomous Actions */
+            autonomous_actions: components["schemas"]["AutonomousAction"][];
+            /** Suggestions */
+            suggestions: components["schemas"]["Suggestion"][];
+            /** Memories */
+            memories: components["schemas"]["MemoryChip"][];
         };
         /** TodayOut */
         TodayOut: {
@@ -8875,6 +9192,194 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TodayOut"];
+                };
+            };
+        };
+    };
+    get_today_companion_api_v1_today_companion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayCompanion"];
+                };
+            };
+        };
+    };
+    act_on_suggestion_api_v1_today_suggestions__suggestion_id__act_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionAct"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionActed"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dream_now_api_v1_today_dream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamOut"];
+                };
+            };
+        };
+    };
+    get_dream_settings_api_v1_today_dream_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamSettings"];
+                };
+            };
+        };
+    };
+    save_dream_settings_api_v1_today_dream_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DreamSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_today_action_api_v1_today_actions__activity_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayCompanion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_memory_api_v1_memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

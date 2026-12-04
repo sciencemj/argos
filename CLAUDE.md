@@ -101,6 +101,10 @@ vitest, build), api-types 최신 여부.
   시각~정오 사이 하루 한 번(알림 키 `digest:날짜`) #today에 루트 메시지를 만들고, 별도 태스크에서 고른 에이전트를
   `run_turn(no_tools=True)`로 실행해 그 스레드에 쓰게 한 뒤 같은 글을 `hermes send`로 보낸다. 에이전트가 없거나
   실패·빈 답이면 `digest_markdown` 목록. "지금 보내기"는 `POST /notify/digest`(별도 키라 그날 자동 요약을 막지 않음).
+- **`dreaming.py`**: 주기적 제안 생성(v0.3). `Dreamer`가 `dream_interval_hours`(0 끄기, 첫 시작은 한 주기 뒤)마다 읽기 전용 스냅샷을 분류기 채팅 모델에 보내 JSON 제안 최대 3개를
+  `dream_suggestion`에 저장(지문으로 중복·넘긴 제안 거름, 48시간 만료). 자동 실행은 이 기기·내 네트워크 모델만(`automatic_allowed`).
+  Today "같이 정할 일"에 `source: "dream"` 카드, 수락은 프롬프트를 #today 입력창에 채우고 보낸 뒤 accepted.
+  `POST /today/dream`은 잠금으로 하나씩, `stop()`이 모든 실행을 취소·대기.
 - **`agents.py`**: 어댑터 `stream(transcript, context, session)`가 `Token`/`Status`/`Failure`를 낸다.
   `AgentBackend`: `native`(Argos 하네스, 아래), Hermes(게이트웨이 Responses API + `conversation`), Claude(claude-agent-sdk, uuid5 세션 +
   `get_session_info`로 resume 판단), Codex(`codex app-server` JSON-RPC, 전용 `CODEX_HOME`에 auth.json·skills·AGENTS.md만
@@ -169,8 +173,7 @@ vitest, build), api-types 최신 여부.
   생기면 여기에 추가.
 - `realtime.ts`: `/ws` 하나로 `object.*` 이벤트 → `invalidateFor`, `agent.*` 이벤트 → `agentStream.ts`
   (스트리밍 중인 답 텍스트를 메시지별로 보관). 재연결 시 전체 refetch.
-- 라우트(`main.tsx`): `/`는 마지막으로 연 채널(`lastChannel.ts`, 없으면 첫 과목·프로젝트, 그것도 없으면 Today)로
-  이동(`HomeRedirect.tsx`), Today는 `/today`. `/c/:channelId`는 과목·프로젝트면 첫 탭이 채팅(`pages/ChatTab.tsx`,
+- 라우트(`main.tsx`): `/`는 Today(`/today`)로 이동(`HomeRedirect.tsx`, v0.3: Today의 #today 채팅이 메인 채팅, `?session=`). `/c/:channelId`는 과목·프로젝트면 첫 탭이 채팅(`pages/ChatTab.tsx`,
   `?session=<루트 메시지 id>`), 피드는 `/c/:id/feed`, 그 밖에 `/kanban`, `/calendar`, `/notes`, `/materials`.
   시스템·내 공간 채널은 피드 그대로. `/settings`, `/approvals`, `/notifications`, `/review`, `/quick`, `/welcome`.
   우측 패널은 URL 쿼리(`?task=`, `?thread=`, `&wide=1`)로 열린다(`layout/Shell.tsx`). 사이드바 세션 목록은

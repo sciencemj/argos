@@ -769,6 +769,7 @@ export function Composer({
   draft,
   chatBar = false,
   historyChars = 0,
+  disabled = false,
 }: {
   channel: Channel;
   /** The thread replied to: its agent gets the skills, its coding mode the toggle. */
@@ -786,6 +787,8 @@ export function Composer({
   chatBar?: boolean;
   /** Characters of the conversation so far, for the context ring. */
   historyChars?: number;
+  /** Hold sending (the thread to reply to is still loading). */
+  disabled?: boolean;
 }) {
   const threadRootId = root?.id;
   const post = usePostMessage();
@@ -909,7 +912,7 @@ export function Composer({
 
   const send = () => {
     const body = text.trim();
-    if (!canSend(text, files.drafts) || post.isPending) return;
+    if (disabled || !canSend(text, files.drafts) || post.isPending) return;
     post.mutate(
       {
         channelId: channel.id,
@@ -1154,7 +1157,9 @@ export function Composer({
               type="button"
               aria-label={tr("보내기")}
               onClick={send}
-              disabled={!canSend(text, files.drafts) || post.isPending}
+              disabled={
+                disabled || !canSend(text, files.drafts) || post.isPending
+              }
               className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-cta text-on-cta shadow-raised disabled:opacity-40"
             >
               <ArrowUpIcon size={15} />
@@ -1231,7 +1236,9 @@ export function Composer({
               type="button"
               aria-label={tr("보내기")}
               onClick={send}
-              disabled={!canSend(text, files.drafts) || post.isPending}
+              disabled={
+                disabled || !canSend(text, files.drafts) || post.isPending
+              }
               className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-cta text-on-cta shadow-raised disabled:opacity-40"
             >
               <ArrowUpIcon size={15} />

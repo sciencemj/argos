@@ -795,3 +795,15 @@ async def test_precheck_fails_before_any_approval(tmp_path: Path) -> None:
     events = await run(adapter(llm, registry, tmp_path, gate))
     assert ToolResult("c1", "rm", "오류: 캘린더 앱에서 고쳐 주세요", True) in events
     assert gate.requests == []  # no approval was asked for
+
+
+def test_today_is_the_main_chat_so_only_its_permission_mode_changes(app: TestClient) -> None:
+    channels = app.get("/api/v1/channels").json()["channels"]
+    today = next(c["id"] for c in channels if c["kind"] == "system" and c["name"] == "today")
+    patched = app.patch(f"/api/v1/channels/{today}", json={"permission_mode": "ask"})
+    assert patched.status_code == 200
+    assert patched.json()["permission_mode"] == "ask"
+    renamed = app.patch(
+        f"/api/v1/channels/{today}", json={"name": "x", "permission_mode": "auto_edit"}
+    )
+    assert renamed.status_code == 422

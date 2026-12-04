@@ -3,11 +3,13 @@ import {
   useAgents,
   useBackupKeep,
   useBackupNow,
+  useDreamSettings,
   useInstallService,
   useNotifySettings,
   useNotifyTargets,
   useOps,
   usePrepareUninstall,
+  useSaveDreamSettings,
   useSaveNotify,
   useSendDigest,
   useTestNotify,
@@ -627,6 +629,65 @@ export function UninstallSection() {
           </div>
         </div>
       </Dialog>
+    </section>
+  );
+}
+
+const DREAM_HOURS = [0, 2, 4, 8, 12, 24];
+
+/** Dreaming (v0.3): how often Argos reflects in the background and proposes ideas on
+ * the Today page. Uses the inbox classifier's chat model. */
+export function DreamingSection() {
+  const current = useDreamSettings();
+  const save = useSaveDreamSettings();
+  const data = current.data;
+  if (!data) return null;
+  const hours = DREAM_HOURS.includes(data.interval_hours)
+    ? DREAM_HOURS
+    : [...DREAM_HOURS, data.interval_hours].sort((a, b) => a - b);
+  return (
+    <section
+      aria-label={tr(
+        "주기적 제안 생성 (Dreaming)",
+        "Periodic ideas (Dreaming)",
+      )}
+      className={`${card} flex w-full flex-col gap-4 p-6`}
+    >
+      <h2 className="m-0 text-[20px] font-light tracking-[-0.02em] text-ink">
+        {tr("주기적 제안 생성 (Dreaming)", "Periodic ideas (Dreaming)")}
+      </h2>
+      <p className="m-0 text-[13px] leading-relaxed text-text-3">
+        {tr(
+          "Argos가 틈틈이 일정·마감·메모·기억을 돌아보고 오늘 화면 “같이 정할 일”에 제안을 올려요. 인박스 분류의 채팅 모델을 쓰고, 자동으로는 이 기기나 내 네트워크의 모델일 때만 생각해요. 클라우드 모델은 “새로 생각해보기”를 눌렀을 때만 보내요.",
+          "Every so often Argos looks over your events, deadlines, notes and memories and adds ideas to “Let's decide” on Today. It uses the inbox classifier's chat model and thinks on its own only when that model runs on this device or your local network. A cloud model gets your context only when you press “Think of new ideas”.",
+        )}
+      </p>
+      <div className="flex flex-col gap-1">
+        <label htmlFor="dream-interval" className={label}>
+          {tr("생각하는 주기", "How often")}
+        </label>
+        <SelectMenu
+          id="dream-interval"
+          className={field}
+          value={String(data.interval_hours)}
+          disabled={save.isPending}
+          onChange={(value) => save.mutate({ interval_hours: Number(value) })}
+          options={hours.map((h) => ({
+            value: String(h),
+            label:
+              h === 0 ? tr("끄기", "Off") : tr(`${h}시간마다`, `Every ${h}h`),
+          }))}
+        />
+      </div>
+      {!data.model_ready && (
+        <p className="m-0 text-[12.5px] text-meta">
+          {tr(
+            "지금은 생각할 모델이 없어요. 위 “인박스 분류”에서 채팅 모델을 고르면 시작해요.",
+            "No model to think with yet. Pick a chat model under “Inbox classifier” above.",
+          )}
+        </p>
+      )}
+      <ErrorText error={save.error} />
     </section>
   );
 }

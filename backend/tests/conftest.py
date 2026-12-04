@@ -117,6 +117,7 @@ def settings(tmp_path: Path) -> Settings:
         lms_poll_minutes=0,  # no LMS token sync (it reads the Keychain); tests run it
         usage_poll_minutes=0,  # no Codex polling; Claude usage read from a temp folder
         notify_interval_minutes=0,  # tests run notification passes themselves
+        dream_interval_hours=0,  # no background dreaming; tests call Dreamer.dream
         auto_backup=False,
         backup_dir=tmp_path / "backups",
         claude_dir=tmp_path / "claude",

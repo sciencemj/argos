@@ -61,9 +61,14 @@ class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
 export function MascotSlot({
   mood,
   doneCount,
+  className = "size-[150px] max-md:size-[96px]",
+  fallback = null,
 }: {
   mood: Mood;
   doneCount: number;
+  className?: string;
+  /** Shown instead when the 3D dog cannot or should not run. */
+  fallback?: ReactNode;
 }) {
   const pref = useMascotPref();
   const reducedMotion = useReducedMotion();
@@ -78,7 +83,7 @@ export function MascotSlot({
     lastDone.current = doneCount;
   }, [doneCount]);
 
-  if (!webgl || pref === "off") return null;
+  if (!webgl || pref === "off") return <>{fallback}</>;
   const label = `${t("Argos 강아지", "Argos the dog")} · ${moodLabel(mood)}`;
   return (
     <button
@@ -86,7 +91,7 @@ export function MascotSlot({
       onClick={() => setJumps((n) => n + 1)}
       aria-label={label}
       title={label}
-      className="size-[150px] shrink-0 cursor-pointer rounded-xl border-0 bg-transparent p-0 max-md:size-[96px]"
+      className={`${className} shrink-0 cursor-pointer rounded-xl border-0 bg-transparent p-0`}
     >
       <Quiet>
         <Suspense fallback={null}>

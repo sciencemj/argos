@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from argos import (
     argos_tools,
     caldav_sync,
+    dreaming,
     lms,
     lms_canvas,
     lms_digest,
@@ -115,6 +116,13 @@ def create_app(
             lambda: app.state.settings,
             lambda: datetime.now(UTC),
         )
+        app.state.dreamer = dreaming.Dreamer(
+            app.state.sessionmaker,
+            lambda s: build_text_model(s, app.state.mlx),
+            lambda: app.state.settings,
+            lambda: datetime.now(UTC),
+        )
+        app.state.dreamer.start()  # checks the interval itself (0 = off)
         app.state.lms_sync = lms_canvas.LmsSync(
             app.state.sessionmaker,
             lambda: app.state.settings,
@@ -185,6 +193,7 @@ def create_app(
         await app.state.lms_sync.stop()
         await app.state.lms_summaries.stop()
         await app.state.lms_digests.stop()
+        await app.state.dreamer.stop()
         await app.state.mlx_downloads.stop()
         await app.state.backups.stop()
         await app.state.calendar_sync.stop()

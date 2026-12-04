@@ -27,7 +27,6 @@ import { fmt } from "../dates";
 import { FEED_COLUMN, Feed } from "../feed";
 import { tr, tt } from "../i18n";
 import { FolderIcon, PlusIcon, SettingsIcon } from "../icons";
-import { LAST_CHANNEL } from "../lastChannel";
 import { btn, Dialog, ErrorText, field, label, SelectMenu } from "../ui";
 import { WorkspacePanel } from "../workspacePanel";
 import { PrivateCovered, PrivateGhost, PrivateOverlay } from "./PrivateLayer";
@@ -219,14 +218,6 @@ export function ChannelPage() {
       // private windows: the panel just won't be remembered
     }
   };
-  useEffect(() => {
-    if (!channel || channel.kind === "dm") return;
-    try {
-      localStorage.setItem(LAST_CHANNEL, channel.id);
-    } catch {
-      // nothing to remember then
-    }
-  }, [channel]);
   // Header and tabs keep one width on every tab; only the tab body narrows for the feed.
   const column = "mx-auto w-full max-w-[1480px]";
   // Reading the feed clears the sidebar's unread mark (내 공간 also shows 일상).

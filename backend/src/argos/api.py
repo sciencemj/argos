@@ -48,6 +48,7 @@ from argos import (
     caldav_sync,
     chat,
     classifier,
+    dreaming,
     ics,
     knowledge,
     lms_canvas,
@@ -62,6 +63,7 @@ from argos import (
     services,
     sft_export,
     summarizer,
+    today_companion,
     usage,
     vault,
 )
@@ -4036,6 +4038,95 @@ async def today(session: Session, config: Config) -> TodayOut:
         done_this_week=result["done_this_week"],
         done_last_week=result["done_last_week"],
     )
+
+
+@router.get("/today/companion")
+async def get_today_companion(session: Session, config: Config) -> today_companion.TodayCompanion:
+    """The v0.3 Today page: briefing, day ribbon, what Argos did, proposals, memories."""
+    return await today_companion.build(session, now=datetime.now(UTC), tz=config.zoneinfo)
+
+
+class SuggestionAct(BaseModel):
+    action: Literal["accept", "dismiss", "undo"]
+    # The card's `token` as it was shown; a card that changed since is refused (409).
+    token: str = Field(max_length=64)
+    option: str | None = Field(default=None, max_length=40)  # e.g. overdue: done | postpone
+    language: Literal["ko", "en"] = "ko"  # for the title of an event it creates
+
+
+class SuggestionActed(today_companion.TodayCompanion):
+    # An accepted idea from dreaming: what to send into the #today main chat now.
+    prompt: str | None = None
+
+
+@router.post("/today/suggestions/{suggestion_id}/act")
+async def act_on_suggestion(
+    session: Session, config: Config, suggestion_id: str, body: SuggestionAct
+) -> SuggestionActed:
+    now = datetime.now(UTC)
+    prompt = await today_companion.act(
+        session,
+        suggestion_id,
+        action=body.action,
+        token=body.token,
+        option=body.option,
+        language=body.language,
+        now=now,
+        tz=config.zoneinfo,
+    )
+    companion = await today_companion.build(session, now=now, tz=config.zoneinfo)
+    return SuggestionActed(**companion.model_dump(), prompt=prompt)
+
+
+class DreamOut(BaseModel):
+    created: int  # new ideas from this pass (0: nothing new, or no model)
+    model_ready: bool
+
+
+@router.post("/today/dream")
+async def dream_now(request: Request) -> DreamOut:
+    """ "지금 생각해보기": one dreaming pass now (joins one that is already running)."""
+    dreamer: dreaming.Dreamer = request.app.state.dreamer
+    return DreamOut(created=await dreamer.dream(), model_ready=dreamer.model_ready())
+
+
+class DreamSettings(BaseModel):
+    interval_hours: int  # 0: no periodic dreaming
+    model_ready: bool
+
+
+class DreamSettingsIn(BaseModel):
+    interval_hours: int = Field(ge=0, le=168)
+
+
+@router.get("/today/dream/settings")
+async def get_dream_settings(request: Request) -> DreamSettings:
+    dreamer: dreaming.Dreamer = request.app.state.dreamer
+    return DreamSettings(
+        interval_hours=await dreamer.interval_hours(), model_ready=dreamer.model_ready()
+    )
+
+
+@router.put("/today/dream/settings")
+async def save_dream_settings(
+    request: Request, session: Session, body: DreamSettingsIn
+) -> DreamSettings:
+    await services.set_dream_interval_hours(session, body.interval_hours, USER)
+    return await get_dream_settings(request)
+
+
+@router.post("/today/actions/{activity_id}/undo")
+async def undo_today_action(
+    session: Session, config: Config, activity_id: str
+) -> today_companion.TodayCompanion:
+    now = datetime.now(UTC)
+    await today_companion.undo_action(session, activity_id, now=now, tz=config.zoneinfo)
+    return await today_companion.build(session, now=now, tz=config.zoneinfo)
+
+
+@router.delete("/memories/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def forget_memory(session: Session, memory_id: str) -> None:
+    await services.forget(session, memory_id, USER, scope=services.MAIN_MEMORY)
 
 
 ws_router = APIRouter()

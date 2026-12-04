@@ -471,6 +471,27 @@ class Memory(Record):
     text: Mapped[str] = mapped_column(Text)
 
 
+class DreamSuggestion(Record):
+    """An idea from a background "dreaming" pass (dreaming.py, v0.3) for the Today page's
+    "같이 정할 일". `prompt` is what accepting sends into the #today main chat;
+    `fingerprint` keeps a dismissed or still-open idea from being proposed again."""
+
+    __tablename__ = "dream_suggestion"
+
+    title: Mapped[str] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(12))  # prep | follow_up | focus | routine | check_in
+    channel_id: Mapped[str | None] = mapped_column(
+        ForeignKey("channel.id", ondelete="SET NULL"), index=True
+    )
+    action_label: Mapped[str] = mapped_column(String(60))
+    prompt: Mapped[str] = mapped_column(Text)
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    # pending | accepted | dismissed
+    status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+
+
 class AgentRun(Record):
     """One agent answering one message; the reply message fills in as it streams."""
 

@@ -15,8 +15,7 @@ vi.mock("../api", () => ({
 beforeEach(() => localStorage.setItem("argos-language", "ko"));
 afterEach(cleanup);
 
-// "/" sends the app to the channel last open (HomeRedirect); Home is labelled
-// 홈 · 오늘, so it must go to the Today page instead.
+// Home is labelled 홈 · 오늘, so it must open the Today page.
 test("the one Home icon opens the Today page, not the last channel", () => {
   render(
     <MemoryRouter initialEntries={["/c/some-channel"]}>
