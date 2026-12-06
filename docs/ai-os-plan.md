@@ -1,6 +1,6 @@
 # Argos AI OS 리뉴얼 계획 (그린필드 재구축)
 
-`main` 브랜치(`v0.3.0`)를 동결한 상태에서 `feat/ai-os-renewal` 브랜치의 기존 코드베이스를 비우고, [`docs/design-system.md`](design-system.md)만 유지한 채 **Personal AI OS(능동형 개인 AI 운영체제)**로 처음부터 다시 구축하는 마스터 플랜이다.
+`main` 브랜치(`v0.3.0`)를 동결한 상태에서 `feat/ai-os-renewal` 브랜치의 기존 코드베이스를 비우고, [`docs/design-system.md`](design-system.md)의 핵심 요소와 메인 컬러 토큰만 유지한 채(3D 모델 제외) **Personal AI OS(능동형 개인 AI 운영체제)**로 처음부터 다시 구축하는 마스터 플랜이다.
 
 ---
 

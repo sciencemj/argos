@@ -123,6 +123,7 @@
 - 단계 1의 Claude Code·Codex 어댑터는 텍스트 답만(툴 없이, `--tools ""`·`--sandbox read-only`). Anthropic은 `messages.stream()`, OpenAI 호환은 `chat.completions` 스트리밍.
 - Alembic(SQLite)은 마이그레이션 동안 외래 키를 끄고(batch 모드가 다른 행이 가리키는 표를 다시 만들 수 있게) 커밋 전에 `PRAGMA foreign_key_check`로 전체를 검사한다. 드라이버 자동 트랜잭션 대신 명시적 `BEGIN` + `transactional_ddl`이라 실패한 실행은 DDL까지 통째로 되돌아간다(`alembic/env.py`).
 - `SelectMenu`는 항상 아래로 열린다(화면 아래쪽에서 잘릴 수 있음, 필요해지면 위치 계산 추가).
+- UI는 [`design-system.md`](design-system.md)의 모든 배치·부품을 그대로 따르지 않고 핵심 요소와 메인 컬러 토큰만 따른다. 3D 모델(마스코트)은 지금 넣지 않는다.
 
 ## 문서
 

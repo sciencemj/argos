@@ -29,8 +29,8 @@ v0.2(`feat/v0.2-agent-harness`)부터 과목·프로젝트 채널 첫 화면은 
   `uv venv` + `uv pip install -r ...`. bare `python`/`python3`/`pip`는 쓰지 않는다. 프런트엔드·데스크톱 JS는
   **`bun`**만 쓴다: `bun install`, `bun run <script>`, `bunx <tool>`. `npm`/`npx`/`yarn`/`pnpm`은 쓰지 않는다
   (lockfile은 `bun.lock`).
-- UI는 `docs/design/*.dc.html`(라이트/다크 쌍) 디자인 캔버스를 따른다. 색은 `frontend/src/index.css`의
-  토큰(CSS 변수)만 쓴다.
+- UI는 `docs/design-system.md`를 완전히 복제하지 않고 **핵심 요소와 메인 컬러 토큰만** 따른다(색은
+  `frontend/src/index.css`의 CSS 변수만 사용). **3D 모델(마스코트)은 지금 넣지 않는다.**
 
 ## 문서 규칙 (`docs/README.md`)
 
