@@ -64,8 +64,9 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("2b1ca803da7e",)]
+    assert version == [("02515f58539a",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
+    assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
 
 
 def test_alembic_refuses_a_v03_database_untouched(
@@ -340,3 +341,67 @@ def test_knowledge_migration_round_trips_a_populated_database(
         spaces = connection.execute("SELECT id, name FROM space").fetchall()
     assert spaces == [("s1", "강의")]
     assert not {t for t in tables if t.startswith("knowledge")}
+
+
+def test_connectors_migration_round_trips_a_populated_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """02515f58539a adds source_link, automation_rule/run, push_subscription and
+    runtime_state, and drops them again without touching the rest."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "2b1ca803da7e")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, private, created_at, "
+            "updated_at) VALUES ('s1', '강의', 'class', 'workspace', 0, 0, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO event (id, space_id, title, start_date, end_date, created_at, "
+            "updated_at) VALUES ('e1', 's1', '시험', '2026-12-10', '2026-12-11', ?, ?)",
+            (now, now),
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO source_link (id, object_type, object_id, source, external_id, "
+            "container, container_name, uid, read_only, created_at, updated_at) VALUES "
+            "('l1', 'event', 'e1', 'icloud', 'https://x/a.ics', 'https://x/', 'Argos', "
+            "'event-e1@argos', 0, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO automation_rule (id, name, enabled, trigger_kind, cron_expr, "
+            "space_id, prompt_template, require_approval, created_at, updated_at) VALUES "
+            "('r1', '아침', 1, 'cron', '0 8 * * *', 's1', '정리해 줘', 1, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO automation_run (id, rule_id, trigger, status, created_at) "
+            "VALUES ('u1', 'r1', 'cron', 'started', ?)",
+            (now,),
+        )
+        connection.execute(
+            "INSERT INTO push_subscription (id, endpoint, p256dh, auth, label, created_at) "
+            "VALUES ('p1', 'https://fcm.googleapis.com/x', 'k', 'a', '', ?)",
+            (now,),
+        )
+        connection.execute(
+            "INSERT INTO runtime_state (key, value_json, updated_at) VALUES ('c', '1', ?)",
+            (now,),
+        )
+        with pytest.raises(sqlite3.IntegrityError):  # one link per outside item
+            connection.execute(
+                "INSERT INTO source_link (id, object_type, object_id, source, external_id, "
+                "container, container_name, uid, read_only, created_at, updated_at) VALUES "
+                "('l2', 'event', 'e1', 'icloud', 'https://x/a.ics', '', '', '', 1, ?, ?)",
+                (now, now),
+            )
+    command.downgrade(config, "2b1ca803da7e")
+    with sqlite3.connect(db) as connection:
+        events = connection.execute("SELECT id, title FROM event").fetchall()
+    assert events == [("e1", "시험")]
+    gone = {"source_link", "automation_rule", "automation_run", "push_subscription"}
+    assert not gone & _tables(db) and "runtime_state" not in _tables(db)

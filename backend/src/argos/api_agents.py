@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -257,6 +257,24 @@ async def start_turn(
 ) -> PostedOut:
     """Routes the message (before saving it, so a refused turn leaves nothing behind),
     saves it and starts the agent run that answers it. Also the command bar's agent turn."""
+    return await begin_turn(request.app.state, session, hub, runner, space_id, body)
+
+
+async def begin_turn(
+    state: Any,
+    session: AsyncSession,
+    hub: Hub,
+    runner: Runner,
+    space_id: str,
+    body: MessageIn,
+    *,
+    actor: str = USER,
+    force_mode: str | None = None,
+    message_id: str | None = None,
+) -> PostedOut:
+    """start_turn without a request (`state` is app.state): automations post as
+    `actor`, `force_mode` ("ask") makes every write of the run wait for approval, and
+    `message_id` names the message so a restart can tell whether it was posted."""
     space = await session.get(Space, space_id)
     if space is None:
         raise services.NotFoundError(f"space {space_id} not found")
@@ -268,7 +286,7 @@ async def start_turn(
         pin = TierTarget(provider_id=body.provider_id, model_id=body.model_id)
     elif bot is not None and bot.provider_id:
         pin = TierTarget(provider_id=bot.provider_id, model_id=bot.model)
-    settings = request.app.state.settings
+    settings = state.settings
     decision = await route(
         session,
         hub,
@@ -276,21 +294,24 @@ async def start_turn(
         space=space,
         bot_id=bot.id if bot else None,
         pin=pin,
-        llm_factory=request.app.state.llm_factory,
+        llm_factory=state.llm_factory,
         router_timeout=settings.router_timeout,
         timezone=settings.timezone,
-        where=request.app.state.locality,
-        sessionmaker=request.app.state.sessionmaker,
+        where=state.locality,
+        sessionmaker=state.sessionmaker,
     )
-    message = await services.create(
-        session, hub, Message, {"space_id": space.id, "role": "user", "body": body.body}, USER
-    )
+    data = {"space_id": space.id, "role": "user", "body": body.body}
+    if message_id is not None:
+        data["id"] = message_id
+    message = await services.create(session, hub, Message, data, actor)
     try:
-        run = await runner.start(session, space=space, message=message, decision=decision, bot=bot)
+        run = await runner.start(
+            session, space=space, message=message, decision=decision, bot=bot, force_mode=force_mode
+        )
     except BaseException:
         # No run to answer it (an error or a cancelled request): take the message back so
         # a retry doesn't post it twice.
-        sessionmaker = request.app.state.sessionmaker
+        sessionmaker = state.sessionmaker
 
         async def take_back(fresh: AsyncSession) -> None:
             await services.delete(fresh, hub, Message, message.id, "system")

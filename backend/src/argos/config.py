@@ -51,6 +51,31 @@ class Settings(BaseSettings):
     knowledge_max_files: int = 5000
     # Where in-app MLX embedding models are downloaded from (a mirror can stand in).
     hf_endpoint: str = "https://huggingface.co"
+    # The calendar connector's CalDAV server (iCloud; another CalDAV server works too).
+    caldav_url: str = "https://caldav.icloud.com"
+    # Seconds between checks whether an enabled connector is due a sync.
+    connector_check_interval: float = 60.0
+    # Seconds between automation passes (event_log reads; cron rules fire once a minute).
+    automation_tick: float = 5.0
+    # Seconds before an event rule may fire again (a runaway guard).
+    automation_cooldown: float = 60.0
+    # Web Push: the VAPID "sub" claim, and the push services a subscription may point at
+    # (host or its subdomains; https only).
+    vapid_subject: str = "mailto:argos@users.noreply.github.com"
+    push_hosts: list[str] = [
+        "fcm.googleapis.com",
+        "push.services.mozilla.com",
+        "push.apple.com",
+        "notify.windows.com",
+    ]
+    # Seconds between notifier passes (approval notices, the daily briefing).
+    notify_tick: float = 15.0
+    # Daily SQLite backups in data_dir/backups; the newest `backup_keep` stay (the app's
+    # setting overrides it).
+    backup_keep: int = 14
+    backup_interval_hours: float = 24.0
+    # The built frontend, served on the API's port (the desktop app); None in development.
+    static_dir: Path | None = None
 
     @field_validator("host")
     @classmethod

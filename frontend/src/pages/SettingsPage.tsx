@@ -1,9 +1,13 @@
 import { useHealth } from "../api";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
 import { btn, card, label } from "../ui";
+import { AutomationsSection } from "./settings/AutomationsSection";
+import { BackupSection } from "./settings/BackupSection";
 import { BudgetSection } from "./settings/BudgetSection";
+import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { DreamSection } from "./settings/DreamSection";
 import { KnowledgeSection } from "./settings/KnowledgeSection";
+import { NotificationsSection } from "./settings/NotificationsSection";
 import { ProvidersSection } from "./settings/ProvidersSection";
 import { RouterSection } from "./settings/RouterSection";
 
@@ -26,6 +30,10 @@ export function SettingsPage() {
       <BudgetSection />
       <DreamSection />
       <KnowledgeSection />
+      <ConnectorsSection />
+      <AutomationsSection />
+      <NotificationsSection />
+      <BackupSection />
       <fieldset
         className={`${card} m-0 flex flex-wrap gap-2 p-5 pt-3 [&>legend]:float-left [&>legend]:mb-3 [&>legend]:w-full`}
       >

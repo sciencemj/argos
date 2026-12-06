@@ -32,9 +32,42 @@ api-types:
 	cd backend && uv run python -c "import json; from argos.main import app; print(json.dumps(app.openapi()))" > ../frontend/openapi.json
 	cd frontend && bunx openapi-typescript openapi.json --default-non-nullable false -o src/api-types.ts && rm openapi.json
 
-# The desktop app (Tauri shell, PyInstaller server) and its release flow are rebuilt in a
-# later AI OS phase (docs/ai-os-plan.md); desktop/ does not exist on this branch yet.
-# v0.3's recipes are on `main`.
-app release:
-	@echo "make $@: 데스크톱 앱(Tauri 셸)은 이후 단계에서 다시 만듭니다. desktop/ 폴더가 아직 없어요 (v0.3 방식은 main 브랜치 참고)." >&2
-	@exit 1
+# The desktop app: frontend build + PyInstaller server folder (onedir, copied into
+# Contents/Resources by tauri.conf.json, with in-app MLX from the `mlx` extra) + Tauri shell.
+# Output: desktop/build/Argos.app and desktop/build/Argos.dmg (drag to Applications).
+# The dmg is made with hdiutil: Tauri's styled dmg drives Finder over AppleScript, which
+# needs an automation permission a terminal often lacks. Signing and notarizing happen in
+# the release workflow, not here.
+app:
+	cd frontend && bun run build
+	cd backend && uv run --group desktop --extra mlx pyinstaller --noconfirm --clean \
+		--distpath ../desktop/build/dist --workpath ../desktop/build/work ../desktop/argos-server.spec
+	# Update artifacts need the updater key: CI gets it from secrets; locally it is read from
+	# ~/.tauri/argos-updater.key (password in the Keychain). Without it: no update files.
+	cd desktop && bun install && \
+	if [ -n "$$TAURI_SIGNING_PRIVATE_KEY" ]; then bunx tauri build; \
+	elif [ -f ~/.tauri/argos-updater.key ]; then \
+		TAURI_SIGNING_PRIVATE_KEY="$$(cat ~/.tauri/argos-updater.key)" \
+		TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$$(security find-generic-password -s argos-updater-key-password -w)" \
+		bunx tauri build; \
+	else bunx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'; fi
+	rm -rf desktop/build/Argos.app desktop/build/dmg desktop/build/Argos.dmg
+	mkdir -p desktop/build/dmg
+	cp -R desktop/src-tauri/target/release/bundle/macos/Argos.app desktop/build/
+	cp -R desktop/build/Argos.app desktop/build/dmg/ && ln -s /Applications desktop/build/dmg/Applications
+	hdiutil create -volname Argos -srcfolder desktop/build/dmg -ov -format UDZO desktop/build/Argos.dmg
+	rm -rf desktop/build/dmg
+
+# Publishes a new app version: bumps the version, commits, tags and pushes; the Release
+# workflow builds, signs and uploads it, and installed apps update themselves.
+# Usage: make release VERSION=x.y.z
+release:
+	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z"; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "commit or stash your changes first"; exit 1; }
+	@grep -q "^## $(VERSION) · " CHANGELOG.md || { echo "CHANGELOG.md has no '## $(VERSION) · YYYY-MM-DD' section"; exit 1; }
+	uv run --project backend python -c "import json; p='desktop/src-tauri/tauri.conf.json'; d=json.load(open(p)); d['version']='$(VERSION)'; open(p,'w').write(json.dumps(d, indent=2, ensure_ascii=False)+'\\n')"
+	sed -i '' 's/^version = ".*"/version = "$(VERSION)"/' desktop/src-tauri/Cargo.toml
+	cd desktop/src-tauri && cargo update -p argos-desktop --offline -q
+	git commit -am "chore: release v$(VERSION)"
+	git tag "v$(VERSION)"
+	git push && git push origin "v$(VERSION)"

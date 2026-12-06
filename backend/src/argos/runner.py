@@ -194,9 +194,11 @@ class Runner:
         message: Message,
         decision: RouteDecision,
         bot: Bot | None,
+        force_mode: str | None = None,
     ) -> AgentRun:
+        """`force_mode` can only make the run stricter (an automation's approval gate)."""
         inherited = space.permission_mode or self.settings.permission_mode
-        mode = stricter(bot.permission_mode if bot else None, inherited) or inherited
+        mode = stricter(force_mode, bot.permission_mode if bot else None, inherited) or inherited
         run = AgentRun(
             id=new_id(),  # known before the commit, to clean up after a cancelled one
             space_id=space.id,

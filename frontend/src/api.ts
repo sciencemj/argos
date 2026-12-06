@@ -44,6 +44,17 @@ export type Citation = Schemas["Citation"];
 export type IndexReport = Schemas["IndexReport"];
 export type TaskPatch = Schemas["TaskPatch"];
 export type EventInput = Schemas["EventIn"];
+export type Connector = Schemas["ConnectorOut"];
+export type ConnectorPatch = Schemas["ConnectorPatch"];
+export type CalendarConflict = Schemas["CalendarConflictOut"];
+export type Automation = Schemas["AutomationOut"];
+export type AutomationInput = Schemas["AutomationIn"];
+export type AutomationPatch = Schemas["AutomationPatch"];
+export type AutomationRun = Schemas["AutomationRunOut"];
+export type Notifications = Schemas["NotificationsOut"];
+export type NotificationConfig = Schemas["NotificationConfig"];
+export type PushSubscriptionInput = Schemas["PushSubscriptionIn"];
+export type Backups = Schemas["BackupsOut"];
 export type PermissionMode = "ask" | "auto_edit" | "full_auto";
 export type Tier = "fast_local" | "balanced" | "strong_cloud";
 
@@ -123,6 +134,22 @@ const ERROR_TEXT: Record<string, string> = {
   embed_model: "임베딩 모델 이름을 적어 주세요.",
   embed_cloud:
     "임베딩 모델은 이 Mac이나 내 네트워크에서 돌아야 해요. 비공개 자료도 임베딩하기 때문이에요.",
+  connector_unknown: "모르는 연결이에요.",
+  connector_secret: "토큰(또는 앱 전용 암호)을 먼저 저장해 주세요.",
+  connector_incomplete: "켜기 전에 필요한 항목을 채워 주세요.",
+  connector_url: "https://로 시작하는 주소를 적어 주세요.",
+  connector_calendar: "캘린더 이름을 확인해 주세요.",
+  connector_interval: "동기화 주기는 1분에서 24시간 사이로 정해 주세요.",
+  connector_off: "먼저 연결을 켜 주세요.",
+  sync_running: "이미 동기화하는 중이에요.",
+  conflict_gone: "이미 정리된 충돌이에요.",
+  cron_expr: "반복 시각을 알아보지 못했어요. 예: 0 8 * * 1-5 (평일 오전 8시)",
+  automation_filter: "어떤 변화에 반응할지 하나 이상 골라 주세요.",
+  automation_trigger: "언제 실행할지 골라 주세요.",
+  push_endpoint: "알려진 푸시 서비스의 구독만 받을 수 있어요.",
+  backup_folder:
+    "백업 폴더가 다른 곳을 가리켜요. Argos 데이터 폴더를 확인해 주세요.",
+  backup_failed: "백업하지 못했어요. 디스크 공간을 확인해 주세요.",
 };
 
 const STATUS_CODE: Record<number, string> = {
@@ -176,17 +203,30 @@ export const keys = {
   knowledgeSettings: ["knowledge", "settings"] as const,
   knowledgeSearch: (q: string, spaceId?: string) =>
     ["knowledge", "search", q, spaceId ?? ""] as const,
+  connectors: ["connectors"] as const,
+  conflicts: ["connectors", "conflicts"] as const,
+  automations: ["automations"] as const,
+  notifications: ["notifications"] as const,
+  backups: ["backups"] as const,
 };
 
 // The single place mapping a written object type to the queries that show it.
 const objectQueries: Record<string, readonly (readonly string[])[]> = {
   space: [keys.spaces],
   task: [["tasks"], keys.today],
-  event: [["events"], keys.today],
+  event: [["events"], keys.today, keys.conflicts],
   memory: [["memories"], keys.today],
   bot: [keys.bots],
   model_provider: [keys.providers],
-  app_setting: [keys.router, keys.dreamConfig, keys.knowledgeSettings],
+  app_setting: [
+    keys.router,
+    keys.dreamConfig,
+    keys.knowledgeSettings,
+    keys.connectors,
+    keys.notifications,
+    keys.backups,
+  ],
+  automation_rule: [keys.automations],
   budget_policy: [keys.budgets],
   message: [["messages"]],
   approval: [keys.approvals, keys.today],
@@ -793,4 +833,152 @@ export const useSaveObsidian = () =>
     (body: { path: string | null; space_id?: string | null }) =>
       data(api.PUT("/api/v1/knowledge/obsidian", { body })),
     ["knowledge"],
+  );
+
+// Connectors, automations, notifications, backups -----------------------------------------
+
+export const useConnectors = () =>
+  useQuery({
+    queryKey: keys.connectors,
+    queryFn: () => data(api.GET("/api/v1/connectors")),
+  });
+
+export const useSaveConnector = () =>
+  useWrite(
+    ({ key, patch }: { key: Connector["key"]; patch: ConnectorPatch }) =>
+      data(
+        api.PATCH("/api/v1/connectors/{key}", {
+          params: { path: { key } },
+          body: patch,
+        }),
+      ),
+    keys.connectors,
+  );
+
+export const useSyncConnector = () =>
+  useWrite(
+    (key: Connector["key"]) =>
+      data(
+        api.POST("/api/v1/connectors/{key}/sync", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.connectors,
+  );
+
+export const useCalendarConflicts = (enabled: boolean) =>
+  useQuery({
+    queryKey: keys.conflicts,
+    queryFn: () => data(api.GET("/api/v1/connectors/caldav/conflicts")),
+    enabled,
+  });
+
+export const useResolveConflict = () =>
+  useWrite(
+    ({ id, keep }: { id: string; keep: "app" | "calendar" }) =>
+      data(
+        api.POST("/api/v1/connectors/caldav/conflicts/{link_id}", {
+          params: { path: { link_id: id } },
+          body: { keep },
+        }),
+      ),
+    keys.connectors,
+  );
+
+export const useAutomations = () =>
+  useQuery({
+    queryKey: keys.automations,
+    queryFn: () => data(api.GET("/api/v1/automations")),
+  });
+
+export const useCreateAutomation = () =>
+  useWrite(
+    (body: AutomationInput) => data(api.POST("/api/v1/automations", { body })),
+    keys.automations,
+  );
+
+export const useUpdateAutomation = () =>
+  useWrite(
+    ({ id, patch }: { id: string; patch: AutomationPatch }) =>
+      data(
+        api.PATCH("/api/v1/automations/{rule_id}", {
+          params: { path: { rule_id: id } },
+          body: patch,
+        }),
+      ),
+    keys.automations,
+  );
+
+export const useDeleteAutomation = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/automations/{rule_id}", {
+          params: { path: { rule_id: id } },
+        }),
+      ),
+    keys.automations,
+  );
+
+export const useRunAutomation = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/automations/{rule_id}/run", {
+          params: { path: { rule_id: id } },
+        }),
+      ),
+    keys.automations,
+  );
+
+export const useNotifications = () =>
+  useQuery({
+    queryKey: keys.notifications,
+    queryFn: () => data(api.GET("/api/v1/notifications")),
+  });
+
+export const useSaveNotifications = () =>
+  useWrite(
+    (body: NotificationConfig) =>
+      data(api.PUT("/api/v1/notifications", { body })),
+    keys.notifications,
+  );
+
+export const useSubscribePush = () =>
+  useWrite(
+    (body: PushSubscriptionInput) =>
+      data(api.POST("/api/v1/notifications/subscriptions", { body })),
+    keys.notifications,
+  );
+
+export const useUnsubscribePush = () =>
+  useWrite(
+    (endpoint: string) =>
+      data(
+        api.POST("/api/v1/notifications/subscriptions/delete", {
+          body: { endpoint },
+        }),
+      ),
+    keys.notifications,
+  );
+
+export const useTestNotification = () =>
+  useMutation({
+    mutationFn: () => data(api.POST("/api/v1/notifications/test")),
+  });
+
+export const useBackups = () =>
+  useQuery({
+    queryKey: keys.backups,
+    queryFn: () => data(api.GET("/api/v1/backups")),
+  });
+
+export const useBackupNow = () =>
+  useWrite(() => data(api.POST("/api/v1/backups")), keys.backups);
+
+export const useBackupKeep = () =>
+  useWrite(
+    (keep: number) =>
+      data(api.PUT("/api/v1/backups/config", { body: { keep } })),
+    keys.backups,
   );

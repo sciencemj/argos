@@ -1,22 +1,42 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import __version__, api, api_agents, api_knowledge, api_os, budgets, services, ws
+from argos import (
+    __version__,
+    api,
+    api_agents,
+    api_integrations,
+    api_knowledge,
+    api_os,
+    budgets,
+    services,
+    ws,
+)
+from argos.automation import Automations, actor_for
+from argos.backup import Backups
+from argos.caldav_sync import CalDAVConnector
 from argos.config import Settings, settings
+from argos.connectors import Connectors
 from argos.db import make_engine, make_sessionmaker
 from argos.dreaming import Dreamer
+from argos.github_sync import GitHubConnector
 from argos.keychain import KeyringStore, MemoryStore, SecretStore
 from argos.knowledge import Knowledge, make_embedder_factory
+from argos.lms_canvas import CanvasConnector
 from argos.mcp_server import build_mcp
 from argos.mlx_embed import MlxEmbeddings
+from argos.models import AutomationRule
 from argos.providers import LocalityProbe, make_llm_factory
+from argos.push import MacNotifier, Notifier, PushSender
 from argos.runner import Runner
 from argos.runtime import MlxLocalRuntime
-from argos.schemas import JobOut
+from argos.schemas import JobOut, MessageIn
 from argos.supervisor import Job, JobSupervisor
 from argos.ws import Hub
 
@@ -86,6 +106,40 @@ def create_app(config: Settings | None = None) -> FastAPI:
             locality,
         )
         app.state.dreamer = dreamer
+        # External connectors; tests swap a module's server/client factory for a fake.
+        connectors = Connectors(
+            sessionmaker,
+            hub,
+            supervisor,
+            config,
+            secrets,
+            [CalDAVConnector(), CanvasConnector(), GitHubConnector()],
+        )
+        app.state.connectors = connectors
+
+        async def start_automation(
+            session: AsyncSession, rule: AutomationRule, body: str, message_id: str
+        ) -> tuple[str, str]:
+            posted = await api_agents.begin_turn(
+                app.state,
+                session,
+                hub,
+                runner,
+                rule.space_id,
+                MessageIn(body=body, bot_id=rule.bot_id),
+                actor=actor_for(rule.id),
+                force_mode="ask" if rule.require_approval else None,
+                message_id=message_id,
+            )
+            return posted.message.id, posted.run.id
+
+        automations = Automations(sessionmaker, hub, config, start_automation)
+        app.state.automations = automations
+        # Tests swap push.transport (httpx MockTransport) and mac.run.
+        notifier = Notifier(sessionmaker, hub, config, PushSender(secrets, config), MacNotifier())
+        app.state.notifier = notifier
+        backups = Backups(sessionmaker, supervisor, config)
+        app.state.backups = backups
         approval_work: set[asyncio.Future[None]] = set()  # approved MCP calls running
         app.state.approval_work = approval_work
 
@@ -107,6 +161,14 @@ def create_app(config: Settings | None = None) -> FastAPI:
             )
             supervisor.start("제안 주기 확인", dreamer.loop(), kind="timer")
             supervisor.start("지식 감시", knowledge.loop(), kind="timer")
+            await connectors.recover()
+            # Cursors first: a request answered after startup always writes past them.
+            await automations.seed()
+            await notifier.seed()
+            supervisor.start("커넥터 주기 확인", connectors.loop(), kind="timer")
+            supervisor.start("자동화", automations.loop(), kind="timer")
+            supervisor.start("알림", notifier.loop(), kind="timer")
+            supervisor.start("DB 백업 주기 확인", backups.loop(), kind="timer")
             async with mcp.session_manager.run():
                 yield
         finally:
@@ -121,6 +183,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(api_agents.router)
     app.include_router(api_os.router)
     app.include_router(api_knowledge.router)
+    app.include_router(api_integrations.router)
     app.include_router(ws.router)
     # MCP over Streamable HTTP at /mcp (stateless JSON; DNS-rebinding protection on).
     mcp = build_mcp(app)
@@ -130,12 +193,35 @@ def create_app(config: Settings | None = None) -> FastAPI:
         ).routes
     )
 
+    if config.static_dir is not None:
+        serve_frontend(app, config.static_dir)
+
     @app.exception_handler(services.KernelError)
     async def kernel_error(_request: Request, exc: services.KernelError) -> JSONResponse:
         # `code` is stable; the UI words its own message from it.
         return JSONResponse({"detail": str(exc), "code": exc.code}, status_code=exc.status)
 
     return app
+
+
+def serve_frontend(app: FastAPI, root: Path) -> None:
+    """The built frontend on the API's own port (the desktop app). Unknown paths get
+    index.html so client-side routes (/s/…, /settings) load on refresh. Registered after
+    the API and MCP routes, so those always win."""
+    root = root.resolve()
+    index = root / "index.html"
+
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def frontend(path: str) -> Response:  # pyright: ignore[reportUnusedFunction]
+        if path.split("/", 1)[0] in ("api", "ws", "mcp"):
+            raise HTTPException(404)
+        file = (root / path).resolve()
+        if path and file.is_file() and file.is_relative_to(root):
+            # Built assets carry a content hash in their names; the page itself must not stick.
+            hashed = path.startswith("assets/")
+            cache = "public, max-age=31536000, immutable" if hashed else "no-cache"
+            return FileResponse(file, headers={"Cache-Control": cache})
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

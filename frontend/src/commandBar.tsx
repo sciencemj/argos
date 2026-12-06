@@ -13,6 +13,7 @@ import {
   useRunCommand,
   useSpaces,
 } from "./api";
+import { hideQuickWindow, openMainWindow } from "./desktop";
 import { setThemePref, type ThemePref } from "./theme";
 import { Chip, ErrorText, popover } from "./ui";
 
@@ -85,7 +86,30 @@ export function CommandBar() {
   return <Bar />;
 }
 
-function Bar() {
+/** The desktop app's quick window (⌘⇧Space): the same bar alone on a see-through
+ * window; leaving hides the window and results open in the main window. */
+export function QuickCommand() {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    for (const el of [document.documentElement, document.body])
+      el.style.background = "transparent";
+    // The window is reused: a fresh bar every time it comes back.
+    // lib.rs dispatches argos:quick-show each time it shows the window.
+    const onShow = () => setShown((n) => n + 1);
+    window.addEventListener("argos:quick-show", onShow);
+    return () => window.removeEventListener("argos:quick-show", onShow);
+  }, []);
+  return (
+    <Bar
+      key={shown}
+      quick={{ close: () => void hideQuickWindow(), go: openMainWindow }}
+    />
+  );
+}
+
+type Quick = { close: () => void; go: (to: string) => void };
+
+function Bar({ quick }: { quick?: Quick }) {
   const navigate = useNavigate();
   const match = useMatch("/s/:spaceId/*");
   const { data: spaces = [] } = useSpaces();
@@ -101,14 +125,15 @@ function Bar() {
 
   useEffect(() => input.current?.focus(), []);
 
-  const close = () => setCommandBar(false);
+  const close = quick?.close ?? (() => setCommandBar(false));
   const theme = (pref: ThemePref) => {
     setThemePref(pref);
     close();
   };
   const go = (to: string) => {
     close();
-    navigate(to);
+    if (quick) quick.go(to);
+    else navigate(to);
   };
   /** A space's page, or 오늘 for #today. */
   const spacePath = (id?: string | null, tab?: string) =>
@@ -280,13 +305,17 @@ function Bar() {
     (slash && settled === text.trim() ? preview.error : null);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh] max-md:pt-[calc(env(safe-area-inset-top)+16px)]">
-      <button
-        type="button"
-        aria-label="명령 창 닫기"
-        className="absolute inset-0 bg-black/30"
-        onClick={close}
-      />
+    <div
+      className={`fixed inset-0 z-50 flex items-start justify-center ${quick ? "p-2" : "px-4 pt-[12vh] max-md:pt-[calc(env(safe-area-inset-top)+16px)]"}`}
+    >
+      {!quick && (
+        <button
+          type="button"
+          aria-label="명령 창 닫기"
+          className="absolute inset-0 bg-black/30"
+          onClick={close}
+        />
+      )}
       <div
         role="dialog"
         aria-label="명령"

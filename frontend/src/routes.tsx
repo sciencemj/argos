@@ -1,4 +1,5 @@
 import { Navigate, type RouteObject } from "react-router";
+import { QuickCommand } from "./commandBar";
 import { Shell } from "./layout/Shell";
 import { ActivityPage } from "./pages/ActivityPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
@@ -7,6 +8,7 @@ import { SpacePage } from "./pages/SpacePage";
 import { TodayPage } from "./pages/TodayPage";
 
 export const routes: RouteObject[] = [
+  { path: "quick", element: <QuickCommand /> },
   {
     element: <Shell />,
     children: [

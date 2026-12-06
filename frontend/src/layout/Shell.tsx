@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router";
+import { Outlet, useLocation, useNavigate } from "react-router";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
+import { onMainNavigate } from "../desktop";
 import { MenuIcon } from "../icons";
 import { btn } from "../ui";
 import { Rail } from "./Rail";
@@ -13,6 +14,9 @@ export function Shell() {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
   useCommandShortcut();
+  const navigate = useNavigate();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: subscribe once
+  useEffect(() => onMainNavigate((path) => navigate(path)), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation
   useEffect(() => setDrawer(false), [pathname]);
 

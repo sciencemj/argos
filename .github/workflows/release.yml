@@ -31,7 +31,7 @@ jobs:
           version=$(python3 -c "import json; print(json.load(open('desktop/src-tauri/tauri.conf.json'))['version'])")
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != app version $version"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      - run: cd backend && uv sync --locked --group desktop --extra lfm3
+      - run: cd backend && uv sync --locked --group desktop --extra mlx
       - run: cd frontend && bun install --frozen-lockfile
       - name: Build
         env:

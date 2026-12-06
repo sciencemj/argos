@@ -329,6 +329,99 @@ class KnowledgeChunk(Base):
     embed_dim: Mapped[int | None] = mapped_column(Integer)
 
 
+class SourceLink(Record):
+    """Where an Argos object came from or is mirrored to outside (a connector): a CalDAV
+    resource per synced event or pushed deadline, a Canvas assignment or announcement, a
+    GitHub issue or notification. Sync bookkeeping, written by the connector next to the
+    object's own (logged) write, in its transaction. Change detection compares the outside
+    state (ETag, content hash) and the object's updated_at with what they were at the last
+    sync. Same layout as v0.3's, so the CalDAV rules carry over."""
+
+    __tablename__ = "source_link"
+    __table_args__ = (UniqueConstraint("source", "external_id", name="uq_source_link_external"),)
+
+    object_type: Mapped[str] = mapped_column(String(20))  # event | task | message
+    object_id: Mapped[str] = mapped_column(String(36), index=True)
+    source: Mapped[str] = mapped_column(String(20))  # icloud | canvas | github
+    external_id: Mapped[str] = mapped_column(String(1000))  # CalDAV href, "assignment:12"…
+    # Where it lives outside: the calendar (URL, name), the course, the repository.
+    container: Mapped[str] = mapped_column(String(1000), default="")
+    container_name: Mapped[str] = mapped_column(String(200), default="")
+    uid: Mapped[str] = mapped_column(String(500), default="")
+    etag: Mapped[str | None] = mapped_column(String(200))
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+    # Only Argos's own calendars are written to; everything else is shown, not edited.
+    read_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    local_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Remote fields waiting for the user when both sides changed since the last sync.
+    conflict: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class AutomationRule(Record):
+    """A trigger (cron in the app's timezone, or an event_log filter) that sends a prompt to
+    a bot in a space. require_approval: the run's writes all wait for the user (the turn
+    runs in "ask" mode). event_filter: {object_type?, kind? (created|updated|deleted),
+    actor? (prefix, e.g. "connector:canvas"), space_id?}."""
+
+    __tablename__ = "automation_rule"
+
+    name: Mapped[str] = mapped_column(String(200))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    trigger_kind: Mapped[str] = mapped_column(String(10))  # cron | event
+    cron_expr: Mapped[str | None] = mapped_column(String(100))
+    event_filter: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    space_id: Mapped[str] = mapped_column(ForeignKey("space.id"), index=True)
+    bot_id: Mapped[str | None] = mapped_column(String(36))
+    prompt_template: Mapped[str] = mapped_column(Text)
+    require_approval: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AutomationRun(Base):
+    """One firing of a rule (telemetry, like agent_run: not in event_log, so a rule's own
+    row only changes when the user edits it). trigger: cron | event | test. status:
+    pending (matched, not started) | starting (claimed; message_id is the message it
+    posts) | started | error | skipped. event_seq: the event_log entry, or for cron the
+    minute (Unix time // 60) it fired for."""
+
+    __tablename__ = "automation_run"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    rule_id: Mapped[str] = mapped_column(String(36), index=True)
+    trigger: Mapped[str] = mapped_column(String(10))
+    event_seq: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10))
+    run_id: Mapped[str | None] = mapped_column(String(36))
+    message_id: Mapped[str | None] = mapped_column(String(36))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class PushSubscription(Base):
+    """A browser's Web Push subscription. Written directly, not through event_log: its
+    keys (p256dh, auth) would otherwise reach the audit log and every /ws client."""
+
+    __tablename__ = "push_subscription"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    label: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class RuntimeState(Base):
+    """Background bookkeeping that is not user data: connector status, the automation
+    and notifier event_log cursors, the calendars Argos made. Written directly."""
+
+    __tablename__ = "runtime_state"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value_json: Mapped[Any] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
 # Lexical index of knowledge_chunk.content (trigram: substrings of 3+ characters, so
 # Korean words match without a tokenizer). Kept in step by the indexer; the migration
 # creates the same table.
@@ -377,5 +470,6 @@ MODELS: dict[str, type[Base]] = {
         DreamSuggestion,
         # Not knowledge_doc: the index is derived from the files; a rescan restores it.
         KnowledgeSource,
+        AutomationRule,
     )
 }

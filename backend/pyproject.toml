@@ -8,6 +8,7 @@ dependencies = [
     "alembic",
     "anthropic>=2.17.0",
     "fastapi",
+    "icalendar>=7.3.0",
     "keyring>=25.7.0",
     "mcp>=2.2.0",
     "openai>=3.65.0",
@@ -29,7 +30,11 @@ requires = ["uv_build>=0.12,<0.14"]
 build-backend = "uv_build"
 
 [dependency-groups]
+desktop = [
+    "pyinstaller>=6.22.3",
+]
 dev = [
+    "http-ece>=1.2.1",
     "httpx2>=2.18.0",
     "pyright",
     "pytest",

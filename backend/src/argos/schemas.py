@@ -588,3 +588,174 @@ class Citation(BaseModel):
     score: float
     # Which searches found it: lexical (FTS5 trigram), semantic (embeddings).
     matched: list[Literal["lexical", "semantic"]]
+
+
+# Connectors, automations, notifications, backups (Phase 4) --------------------------------
+
+
+class NamedRef(BaseModel):
+    id: str
+    name: str
+
+
+class CalendarRef(BaseModel):
+    url: str
+    name: str
+    writable: bool = False
+
+
+class ConnectorStatus(BaseModel):
+    """never: not synced yet. idle: a sync was stopped (cancelled or the server quit)."""
+
+    state: Literal["never", "syncing", "ok", "error", "idle"] = "never"
+    last_sync_at: datetime | None = None
+    last_attempt_at: datetime | None = None
+    last_error: str | None = None
+    counts: dict[str, int] = {}
+    account: str | None = None
+    courses: list[NamedRef] = []  # Canvas: active courses, to map to spaces
+    calendars: list[CalendarRef] = []  # CalDAV: the calendars found
+    conflicts: int = 0  # CalDAV: events changed on both sides, waiting for the user
+
+
+class ConnectorOut(BaseModel):
+    key: Literal["caldav", "canvas", "github"]
+    label: str
+    enabled: bool
+    interval_minutes: int
+    # The connector's own settings (never its secret).
+    settings: dict[str, Any]
+    has_secret: bool
+    running: bool
+    status: ConnectorStatus
+
+
+class ConnectorPatch(BaseModel):
+    enabled: bool | None = None
+    interval_minutes: int | None = Field(None, ge=1, le=1440)
+    settings: dict[str, Any] | None = None
+    # A new token or app password ("" deletes it and switches the connector off).
+    secret: str | None = Field(None, max_length=4000)
+
+
+class CalendarConflictOut(BaseModel):
+    id: str
+    calendar: str
+    app_title: str
+    calendar_title: str
+
+
+class ConflictResolve(BaseModel):
+    keep: Literal["app", "calendar"]
+
+
+class EventFilter(BaseModel):
+    object_type: str | None = Field(None, max_length=50)
+    kind: Literal["created", "updated", "deleted"] | None = None
+    actor: str | None = Field(None, max_length=100)  # prefix: "user", "connector:canvas"
+    space_id: str | None = None
+
+
+class AutomationIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    enabled: bool = True
+    trigger_kind: Literal["cron", "event"]
+    cron_expr: str | None = Field(None, max_length=100)
+    event_filter: EventFilter | None = None
+    space_id: str
+    bot_id: str | None = None
+    prompt_template: str = Field(min_length=1, max_length=8000)
+    require_approval: bool = True
+
+
+class AutomationPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    enabled: bool | None = None
+    trigger_kind: Literal["cron", "event"] | None = None
+    cron_expr: str | None = Field(None, max_length=100)
+    event_filter: EventFilter | None = None
+    space_id: str | None = None
+    bot_id: str | None = None
+    prompt_template: str | None = Field(None, min_length=1, max_length=8000)
+    require_approval: bool | None = None
+
+
+class AutomationRunOut(Out):
+    id: str
+    rule_id: str
+    trigger: Literal["cron", "event", "test"]
+    status: Literal["pending", "starting", "started", "error", "skipped"]
+    run_id: str | None
+    message_id: str | None
+    error: str | None
+    created_at: AwareDatetime
+
+
+class AutomationOut(Out):
+    id: str
+    name: str
+    enabled: bool
+    trigger_kind: Literal["cron", "event"]
+    cron_expr: str | None
+    event_filter: EventFilter | None
+    space_id: str
+    bot_id: str | None
+    prompt_template: str
+    require_approval: bool
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    last_run: AutomationRunOut | None = None
+    next_run_at: datetime | None = None
+
+
+class NotificationConfig(BaseModel):
+    push: bool = False
+    mac: bool = False
+    approvals: bool = True
+    # "HH:MM" in the app's timezone; None = no daily briefing notice.
+    briefing_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class NotificationsOut(BaseModel):
+    config: NotificationConfig
+    vapid_public_key: str
+    subscriptions: int
+    mac_available: bool
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=200)
+    auth: str = Field(min_length=8, max_length=100)
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2000)
+    keys: PushKeys
+    label: str = Field("", max_length=200)
+
+
+class PushSubscriptionDelete(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2000)
+
+
+class NotifyTestOut(BaseModel):
+    push: int
+    failed: int
+    mac: bool
+
+
+class BackupOut(BaseModel):
+    name: str
+    size: int
+    created_at: AwareDatetime
+
+
+class BackupsOut(BaseModel):
+    keep: int
+    interval_hours: float
+    backups: list[BackupOut]
+    last_error: str | None
+
+
+class BackupConfig(BaseModel):
+    keep: int = Field(ge=1, le=365)

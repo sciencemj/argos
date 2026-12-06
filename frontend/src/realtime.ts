@@ -13,7 +13,9 @@ type Message =
       type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
       run_id: string;
     }
-  | { type: "budget.downgraded" };
+  | { type: "budget.downgraded" }
+  | { type: "connector.updated"; key: string }
+  | { type: "automation.ran"; rule_id: string };
 
 let status: RealtimeStatus = "connecting";
 const listeners = new Set<() => void>();
@@ -40,6 +42,16 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       // A model download started, finished or failed: its state in Settings.
       if (message.job?.kind === "download")
         queryClient.invalidateQueries({ queryKey: keys.knowledgeSettings });
+      if (message.job?.kind === "sync")
+        queryClient.invalidateQueries({ queryKey: keys.connectors });
+      if (message.job?.kind === "backup")
+        queryClient.invalidateQueries({ queryKey: keys.backups });
+      return;
+    case "connector.updated":
+      queryClient.invalidateQueries({ queryKey: keys.connectors });
+      return;
+    case "automation.ran":
+      queryClient.invalidateQueries({ queryKey: keys.automations });
       return;
     case "agent.token":
       appendToken(message.run_id, message.text);
