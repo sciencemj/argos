@@ -3,6 +3,7 @@ event_log (undo, audit) and reach the screen over /ws like the user's own edits.
 cloud model never sees or touches a private space: lists leave them out and any id inside
 one is refused."""
 
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import knowledge, services
+from argos import knowledge, perception, services
 from argos.models import Approval, Event, Memory, Space, Task
 from argos.runtime import ToolSpec
 from argos.schemas import (
@@ -49,6 +50,10 @@ class ToolDef:
     kind: ToolKind
     params: type[BaseModel]
     fn: Callable[[ToolContext, Any], Awaitable[Any]]
+    # Reads local, sensitive data (OS context): never offered to a cloud run or MCP.
+    local_only: bool = False
+    # Only means something inside Argos's own chat (render_artifact): not served over MCP.
+    mcp: bool = True
 
     def spec(self) -> ToolSpec:
         return ToolSpec(self.name, self.description, self.params.model_json_schema())
@@ -61,8 +66,8 @@ class ToolRegistry:
     def get(self, name: str) -> ToolDef | None:
         return self.tools.get(name)
 
-    def specs(self) -> list[ToolSpec]:
-        return [t.spec() for t in self.tools.values()]
+    def specs(self, cloud: bool = False) -> list[ToolSpec]:
+        return [t.spec() for t in self.tools.values() if not (cloud and t.local_only)]
 
 
 class NoArgs(BaseModel):
@@ -119,6 +124,30 @@ class SearchKnowledgeArgs(BaseModel):
     query: str = Field(min_length=1, max_length=500, description="What to look for")
     space_id: str | None = Field(default=None, description="Only this space's documents")
     limit: int = Field(default=8, ge=1, le=20)
+
+
+ARTIFACT_KINDS = ("html", "svg", "mermaid", "tsx")
+MAX_ARTIFACT_CODE = 100_000
+MAX_ARTIFACT_STATE = 64_000  # bytes of JSON a mini app may keep
+
+
+class RenderArtifactArgs(BaseModel):
+    title: str = Field(min_length=1, max_length=200, description="Shown above the artifact")
+    kind: Literal["html", "svg", "mermaid", "tsx"] = Field(
+        description="html: a static page (scripts don't run); svg; mermaid: a diagram; "
+        "tsx: an interactive Preact component (export default), the only kind that runs code"
+    )
+    code: str = Field(min_length=1, max_length=MAX_ARTIFACT_CODE)
+    state: Any = Field(
+        default=None,
+        description="Optional starting state for a tsx mini app (JSON). The app reads "
+        "argos.state, saves with argos.save(state) and hears state saved elsewhere "
+        "through argos.onState(fn).",
+    )
+
+
+class OsContextArgs(BaseModel):
+    limit: int = Field(default=5, ge=1, le=20)
 
 
 def memory_scope(space_id: str | None) -> str:
@@ -310,6 +339,21 @@ async def recall(ctx: ToolContext, args: RecallArgs) -> list[dict[str, Any]]:
         return [MemoryOut.model_validate(m).model_dump(mode="json") for m in rows]
 
 
+async def render_artifact(ctx: ToolContext, args: RenderArtifactArgs) -> dict[str, Any]:
+    """Draws nothing itself: the screen renders the call's arguments in a sandboxed frame.
+    Validation (kind, size) happens here so a bad artifact comes back to the model."""
+    if args.state is not None and len(json.dumps(args.state)) > MAX_ARTIFACT_STATE:
+        raise services.InvalidError("artifact state is too large", "artifact_state_size")
+    return {"rendered": True, "title": args.title, "kind": args.kind}
+
+
+async def os_context(ctx: ToolContext, args: OsContextArgs) -> list[dict[str, Any]]:
+    if ctx.cloud:  # the registry hides it from cloud runs; this is the second lock
+        raise services.ForbiddenError("OS context stays on this Mac", "perception_local_only")
+    async with ctx.sessionmaker() as session:
+        return (await perception.recent(session))[: args.limit]
+
+
 def core_tools() -> ToolRegistry:
     return ToolRegistry(
         [
@@ -396,6 +440,28 @@ def core_tools() -> ToolRegistry:
                 "read",
                 SearchKnowledgeArgs,
                 search_knowledge,
+            ),
+            ToolDef(
+                "render_artifact",
+                "Show the user a visual or interactive artifact in the chat: a static HTML "
+                "page, an SVG, a Mermaid diagram, or an interactive TSX (Preact) component. "
+                "A TSX app runs in a worker with no network, no links and no innerHTML "
+                "(render with JSX only); it keeps state with argos.save(state) and may ask "
+                "the user to create a task or send a message through "
+                "argos.action(name, payload).",
+                "read",
+                RenderArtifactArgs,
+                render_artifact,
+                mcp=False,
+            ),
+            ToolDef(
+                "os_context",
+                "The user's recent OS context they chose to share (redacted clipboard text, "
+                "the app and window in front), newest first. Empty unless they captured some.",
+                "read",
+                OsContextArgs,
+                os_context,
+                local_only=True,
             ),
         ]
     )

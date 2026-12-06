@@ -389,6 +389,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/artifacts/{step_id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact State */
+        get: operations["get_artifact_state_api_v1_artifacts__step_id__state_get"];
+        /**
+         * Put Artifact State
+         * @description Saves a mini app's state (through services: in event_log, live on other screens).
+         */
+        put: operations["put_artifact_state_api_v1_artifacts__step_id__state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots": {
         parameters: {
             query?: never;
@@ -1054,6 +1075,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/perception": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Perception */
+        get: operations["get_perception_api_v1_perception_get"];
+        /** Put Perception */
+        put: operations["put_perception_api_v1_perception_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Capture */
+        post: operations["capture_api_v1_perception_capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear Recent */
+        delete: operations["clear_recent_api_v1_perception_recent_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/shortcut/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Token
+         * @description A new token replaces the old one. This response is the only time it is shown.
+         */
+        post: operations["rotate_token_api_v1_perception_shortcut_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/shortcut": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shortcut
+         * @description From a macOS Shortcut: the text (redacted like any capture) becomes a task, a note,
+         *     or a turn in #today or the given space.
+         */
+        post: operations["shortcut_api_v1_perception_shortcut_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1094,6 +1208,22 @@ export interface components {
         ApprovalResolve: {
             /** Approve */
             approve: boolean;
+        };
+        /** ArtifactStateIn */
+        ArtifactStateIn: {
+            /** State */
+            state: unknown;
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
+        };
+        /** ArtifactStateOut */
+        ArtifactStateOut: {
+            /** Id */
+            id: string;
+            /** State */
+            state?: unknown;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** AutomationIn */
         AutomationIn: {
@@ -2037,6 +2167,75 @@ export interface components {
             /** Space Id */
             space_id?: string | null;
         };
+        /** PerceptionConfig */
+        PerceptionConfig: {
+            /**
+             * Clipboard Enabled
+             * @default false
+             */
+            clipboard_enabled?: boolean;
+            /**
+             * Active Window Enabled
+             * @default false
+             */
+            active_window_enabled?: boolean;
+            /**
+             * Shortcuts Enabled
+             * @default false
+             */
+            shortcuts_enabled?: boolean;
+            /** Denylist */
+            denylist?: string[];
+        };
+        /** PerceptionItem */
+        PerceptionItem: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Blocked */
+            blocked: boolean;
+            /** Reason */
+            reason?: ("denylisted" | "unknown_app") | null;
+            /**
+             * Redacted
+             * @default []
+             */
+            redacted?: string[];
+            /** App */
+            app?: string | null;
+            /** Bundle Id */
+            bundle_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Clipboard */
+            clipboard?: string | null;
+        };
+        /** PerceptionOut */
+        PerceptionOut: {
+            /**
+             * Clipboard Enabled
+             * @default false
+             */
+            clipboard_enabled?: boolean;
+            /**
+             * Active Window Enabled
+             * @default false
+             */
+            active_window_enabled?: boolean;
+            /**
+             * Shortcuts Enabled
+             * @default false
+             */
+            shortcuts_enabled?: boolean;
+            /** Denylist */
+            denylist?: string[];
+            /** Has Token */
+            has_token: boolean;
+            /** Recent */
+            recent: components["schemas"]["PerceptionItem"][];
+        };
         /** PostedOut */
         PostedOut: {
             message: components["schemas"]["MessageOut"];
@@ -2236,6 +2435,38 @@ export interface components {
             subtitle?: string | null;
             /** Space Id */
             space_id?: string | null;
+        };
+        /** ShortcutIn */
+        ShortcutIn: {
+            /** Text */
+            text: string;
+            /** Url */
+            url?: string | null;
+            /**
+             * Action
+             * @default note
+             * @enum {string}
+             */
+            action?: "task" | "note" | "ask";
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** ShortcutOut */
+        ShortcutOut: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "task" | "note" | "ask";
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** ShortcutToken */
+        ShortcutToken: {
+            /** Token */
+            token: string;
         };
         /** SpaceIn */
         SpaceIn: {
@@ -3433,6 +3664,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApprovalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_state_api_v1_artifacts__step_id__state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_artifact_state_api_v1_artifacts__step_id__state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactStateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStateOut"];
                 };
             };
             /** @description Validation Error */
@@ -4739,6 +5036,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackupsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_perception_api_v1_perception_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerceptionOut"];
+                };
+            };
+        };
+    };
+    put_perception_api_v1_perception_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PerceptionConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerceptionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capture_api_v1_perception_capture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerceptionItem"];
+                };
+            };
+        };
+    };
+    clear_recent_api_v1_perception_recent_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rotate_token_api_v1_perception_shortcut_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortcutToken"];
+                };
+            };
+        };
+    };
+    shortcut_api_v1_perception_shortcut_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShortcutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortcutOut"];
                 };
             };
             /** @description Validation Error */

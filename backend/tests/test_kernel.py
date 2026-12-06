@@ -64,9 +64,10 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("02515f58539a",)]
+    assert version == [("05bb76168462",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
     assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
+    assert "artifact_state" in _tables(db)
 
 
 def test_alembic_refuses_a_v03_database_untouched(
@@ -405,3 +406,47 @@ def test_connectors_migration_round_trips_a_populated_database(
     assert events == [("e1", "시험")]
     gone = {"source_link", "automation_rule", "automation_run", "push_subscription"}
     assert not gone & _tables(db) and "runtime_state" not in _tables(db)
+
+
+def test_artifact_state_migration_round_trips_a_populated_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """05bb76168462 adds artifact_state (cascading with its space) and drops it again
+    without touching the rest."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "02515f58539a")
+    now = "2026-12-07 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, private, created_at, "
+            "updated_at) VALUES ('s1', '강의', 'class', 'workspace', 0, 0, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO runtime_state (key, value_json, updated_at) VALUES ('c', '1', ?)",
+            (now,),
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(db) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")  # a no-op inside a transaction
+        connection.execute(
+            "INSERT INTO artifact_state (id, space_id, state_json, created_at, updated_at) "
+            "VALUES ('a1', 's1', '{\"n\": 3}', ?, ?)",
+            (now, now),
+        )
+        assert connection.execute("SELECT state_json FROM artifact_state").fetchall() == [
+            ('{"n": 3}',)
+        ]
+        with pytest.raises(sqlite3.IntegrityError):  # a state belongs to an existing space
+            connection.execute(
+                "INSERT INTO artifact_state (id, space_id, created_at, updated_at) "
+                "VALUES ('a2', 'gone', ?, ?)",
+                (now, now),
+            )
+    command.downgrade(config, "02515f58539a")
+    with sqlite3.connect(db) as connection:
+        spaces = connection.execute("SELECT id, name FROM space").fetchall()
+        state = connection.execute("SELECT key FROM runtime_state").fetchall()
+    assert spaces == [("s1", "강의")] and state == [("c",)]
+    assert "artifact_state" not in _tables(db)

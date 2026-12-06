@@ -11,6 +11,7 @@ from typing import Any
 from argos.mlx_embed import EmbeddingModel
 from argos.models import ModelProvider
 from argos.parsers import Parsed, Section
+from argos.perception import ActiveWindow
 from argos.runtime import LLM, Completion, Event, Msg, TextDelta, ToolCall, ToolSpec
 
 
@@ -108,3 +109,19 @@ class FakeParser:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         sections = [Section(line, page=i + 1) for i, line in enumerate(lines) if line.strip()]
         return Parsed("fake", sections, path.stem, len(lines))
+
+
+class FakeOsPerceptionReader:
+    """Stands in for pbpaste/osascript: tests set what the clipboard and front window hold."""
+
+    def __init__(self, clipboard: str = "", window: ActiveWindow | None = None) -> None:
+        self.text = clipboard
+        self.window = window
+        self.reads = 0
+
+    async def clipboard(self) -> str:
+        self.reads += 1
+        return self.text
+
+    async def active_window(self) -> ActiveWindow | None:
+        return self.window

@@ -14,6 +14,7 @@ from argos import (
     api_integrations,
     api_knowledge,
     api_os,
+    api_perception,
     budgets,
     services,
     ws,
@@ -32,6 +33,7 @@ from argos.lms_canvas import CanvasConnector
 from argos.mcp_server import build_mcp
 from argos.mlx_embed import MlxEmbeddings
 from argos.models import AutomationRule
+from argos.perception import MacReader
 from argos.providers import LocalityProbe, make_llm_factory
 from argos.push import MacNotifier, Notifier, PushSender
 from argos.runner import Runner
@@ -116,6 +118,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
             [CalDAVConnector(), CanvasConnector(), GitHubConnector()],
         )
         app.state.connectors = connectors
+        # Reads the clipboard/front window only when the user asks; tests swap in a fake.
+        app.state.perception_reader = MacReader()
 
         async def start_automation(
             session: AsyncSession, rule: AutomationRule, body: str, message_id: str
@@ -184,6 +188,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(api_os.router)
     app.include_router(api_knowledge.router)
     app.include_router(api_integrations.router)
+    app.include_router(api_perception.router)
     app.include_router(ws.router)
     # MCP over Streamable HTTP at /mcp (stateless JSON; DNS-rebinding protection on).
     mcp = build_mcp(app)

@@ -1,6 +1,7 @@
 """Runtime API: model connections, the router, budgets, chat turns, runs and approvals."""
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -17,6 +18,7 @@ from argos.models import (
     AgentRun,
     AgentRunStep,
     Approval,
+    ArtifactState,
     Bot,
     BudgetPolicy,
     Message,
@@ -29,6 +31,8 @@ from argos.runner import Runner
 from argos.schemas import (
     ApprovalOut,
     ApprovalResolve,
+    ArtifactStateIn,
+    ArtifactStateOut,
     BudgetOut,
     BudgetPatch,
     BudgetUsage,
@@ -41,7 +45,7 @@ from argos.schemas import (
     RunOut,
     StepOut,
 )
-from argos.tools import ToolRegistry
+from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
 from argos.ws import Hub
 
 router = APIRouter(prefix="/api/v1")
@@ -448,3 +452,50 @@ async def resolve_approval(
         tracked = request.app.state.approval_work
         await carry_out(approval, sessionmaker, hub, runner.registry, tracked)
     return ApprovalOut.model_validate(approval)
+
+
+# Artifacts (render_artifact mini apps) -----------------------------------------------------
+
+
+async def _artifact_space(session: AsyncSession, step_id: str) -> str:
+    step = await session.get(AgentRunStep, step_id)
+    if step is None or step.kind != "tool_call" or step.tool_name != "render_artifact":
+        raise services.NotFoundError(f"artifact {step_id} not found")
+    run = await session.get(AgentRun, step.run_id)
+    if run is None or run.space_id is None:
+        raise services.NotFoundError(f"artifact {step_id} has no space")
+    return run.space_id
+
+
+@router.get("/artifacts/{step_id}/state")
+async def get_artifact_state(step_id: str, session: Session) -> ArtifactStateOut:
+    await _artifact_space(session, step_id)
+    row = await session.get(ArtifactState, step_id)
+    if row is None:
+        return ArtifactStateOut(id=step_id)
+    return ArtifactStateOut(id=step_id, state=row.state_json, updated_at=row.updated_at)
+
+
+@router.put("/artifacts/{step_id}/state")
+async def put_artifact_state(
+    step_id: str, body: ArtifactStateIn, session: Session, hub: HubDep
+) -> ArtifactStateOut:
+    """Saves a mini app's state (through services: in event_log, live on other screens)."""
+    if len(json.dumps(body.state)) > MAX_ARTIFACT_STATE:
+        raise services.InvalidError("artifact state is too large", "artifact_state_size")
+    async with services.write_lock(session):
+        space_id = await _artifact_space(session, step_id)
+        step = await session.get(AgentRunStep, step_id)  # loaded under this lock just now
+        if step is None or step.args_json is None:  # scrubbed: its OS context was cleared
+            raise services.ConflictError("the artifact was cleared", "artifact_cleared")
+        row = await session.get(ArtifactState, step_id, populate_existing=True)
+        current = row.updated_at if row else None
+        if current != body.expected_updated_at:
+            raise services.ConflictError("the state changed elsewhere", "state_conflict")
+        if row is None:
+            data = {"id": step_id, "space_id": space_id, "state_json": body.state}
+            row = await services.create(session, hub, ArtifactState, data, USER)
+        else:
+            changes = {"state_json": body.state}
+            row = await services.update(session, hub, ArtifactState, step_id, changes, USER)
+    return ArtifactStateOut(id=step_id, state=row.state_json, updated_at=row.updated_at)

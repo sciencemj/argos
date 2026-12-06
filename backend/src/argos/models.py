@@ -358,6 +358,17 @@ class SourceLink(Record):
     conflict: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
+class ArtifactState(Record):
+    """The saved state of an interactive artifact (a render_artifact mini app). id is the
+    tool_call step that drew it; its code stays on that step. Written through services,
+    so every save is in event_log and reaches other screens over /ws."""
+
+    __tablename__ = "artifact_state"
+
+    space_id: Mapped[str] = mapped_column(ForeignKey("space.id", ondelete="CASCADE"), index=True)
+    state_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+
+
 class AutomationRule(Record):
     """A trigger (cron in the app's timezone, or an event_log filter) that sends a prompt to
     a bot in a space. require_approval: the run's writes all wait for the user (the turn
@@ -471,5 +482,6 @@ MODELS: dict[str, type[Base]] = {
         # Not knowledge_doc: the index is derived from the files; a rescan restores it.
         KnowledgeSource,
         AutomationRule,
+        ArtifactState,
     )
 }

@@ -8,6 +8,7 @@ import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { DreamSection } from "./settings/DreamSection";
 import { KnowledgeSection } from "./settings/KnowledgeSection";
 import { NotificationsSection } from "./settings/NotificationsSection";
+import { PerceptionSection } from "./settings/PerceptionSection";
 import { ProvidersSection } from "./settings/ProvidersSection";
 import { RouterSection } from "./settings/RouterSection";
 
@@ -33,6 +34,7 @@ export function SettingsPage() {
       <ConnectorsSection />
       <AutomationsSection />
       <NotificationsSection />
+      <PerceptionSection />
       <BackupSection />
       <fieldset
         className={`${card} m-0 flex flex-wrap gap-2 p-5 pt-3 [&>legend]:float-left [&>legend]:mb-3 [&>legend]:w-full`}

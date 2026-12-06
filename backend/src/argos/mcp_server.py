@@ -165,5 +165,6 @@ def build_mcp(app: FastAPI) -> MCPServer:
         mcp.add_tool(call, name=tool.name, description=tool.description, structured_output=False)
 
     for tool in registry.tools.values():
-        register(tool)
+        if tool.mcp and not tool.local_only:  # OS context never leaves through MCP
+            register(tool)
     return mcp

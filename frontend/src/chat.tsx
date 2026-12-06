@@ -21,6 +21,7 @@ import {
   useRuns,
   useSendMessage,
 } from "./api";
+import { type ArtifactKind, ArtifactView } from "./artifact";
 import {
   btn,
   Chip,
@@ -43,6 +44,9 @@ export const TOOL_LABEL: Record<string, string> = {
   delete_event: "일정 삭제",
   remember: "기억하기",
   recall: "기억 찾기",
+  search_knowledge: "문서 찾기",
+  render_artifact: "아티팩트 그리기",
+  os_context: "최근 맥락 보기",
 };
 
 const toolLabel = (name?: string | null) =>
@@ -97,38 +101,82 @@ export function RouterBadge({ run }: { run: Run }) {
   );
 }
 
-function Steps({ steps }: { steps: RunStep[] }) {
+type ArtifactArgs = {
+  title?: unknown;
+  kind?: unknown;
+  code?: unknown;
+  state?: unknown;
+};
+const KINDS = new Set(["html", "svg", "mermaid", "tsx"]);
+
+function Steps({
+  steps,
+  spaceId,
+}: {
+  steps: RunStep[];
+  spaceId?: string | null;
+}) {
   const calls = steps.filter((s) => s.kind === "tool_call");
   if (calls.length === 0) return null;
   const results = steps.filter((s) => s.kind === "tool_result");
+  // Artifacts the tool accepted draw inline, outside the collapsed step list.
+  const artifacts = calls.filter((step, index) => {
+    const args = (step.args_json ?? {}) as ArtifactArgs;
+    const result = results[index]?.result_json as
+      | { rendered?: boolean }
+      | undefined;
+    return (
+      step.tool_name === "render_artifact" &&
+      result?.rendered === true &&
+      typeof args.code === "string" &&
+      KINDS.has(String(args.kind))
+    );
+  });
   return (
-    <details className="text-[12.5px] text-text-2">
-      <summary className="cursor-pointer text-meta">
-        도구 {calls.length}번 사용
-      </summary>
-      <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
-        {calls.map((step, index) => {
-          const result = results[index]?.result_json as
-            | { error?: string }
-            | undefined;
+    <>
+      {spaceId &&
+        artifacts.map((step) => {
+          const args = step.args_json as ArtifactArgs;
           return (
-            <li key={step.id} className="flex flex-wrap items-baseline gap-2">
-              <Chip>{toolLabel(step.tool_name)}</Chip>
-              <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-meta">
-                {JSON.stringify(step.args_json)}
-              </code>
-              <span className={result?.error ? "text-danger" : "text-meta"}>
-                {result === undefined
-                  ? "실행 중…"
-                  : result.error
-                    ? "실패"
-                    : "완료"}
-              </span>
-            </li>
+            <ArtifactView
+              key={step.id}
+              stepId={step.id}
+              spaceId={spaceId}
+              title={String(args.title ?? "아티팩트")}
+              kind={args.kind as ArtifactKind}
+              code={args.code as string}
+              initialState={args.state}
+            />
           );
         })}
-      </ol>
-    </details>
+      <details className="text-[12.5px] text-text-2">
+        <summary className="cursor-pointer text-meta">
+          도구 {calls.length}번 사용
+        </summary>
+        <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
+          {calls.map((step, index) => {
+            const result = results[index]?.result_json as
+              | { error?: string }
+              | undefined;
+            return (
+              <li key={step.id} className="flex flex-wrap items-baseline gap-2">
+                <Chip>{toolLabel(step.tool_name)}</Chip>
+                <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-meta">
+                  {JSON.stringify(step.args_json)}
+                </code>
+                <span className={result?.error ? "text-danger" : "text-meta"}>
+                  {result === undefined
+                    ? "실행 중…"
+                    : result.error
+                      ? "실패"
+                      : "완료"}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </details>
+    </>
   );
 }
 
@@ -196,7 +244,7 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
           {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
         </p>
       )}
-      <Steps steps={run.steps ?? []} />
+      <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       {waiting.map((a) => (
         <ApprovalCard key={a.id} approval={a} />
       ))}
@@ -221,7 +269,7 @@ function Reply({ message, run }: { message: ChatMessage; run?: Run }) {
       <p className="m-0 text-[14px] whitespace-pre-wrap text-text select-text">
         {message.body}
       </p>
-      {run && <Steps steps={run.steps ?? []} />}
+      {run && <Steps steps={run.steps ?? []} spaceId={run.space_id} />}
     </div>
   );
 }
@@ -237,7 +285,7 @@ function Failed({ run }: { run: Run }) {
           ? "중지했어요."
           : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
       </p>
-      <Steps steps={run.steps ?? []} />
+      <Steps steps={run.steps ?? []} spaceId={run.space_id} />
     </div>
   );
 }

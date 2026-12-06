@@ -8,13 +8,13 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, services
+from argos import budgets, perception, services
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
 from argos.knowledge import QueryEmbed
@@ -153,6 +153,21 @@ class Runner:
         self.waits = ApprovalWaits()
         self.gate = Gate()
         self.jobs: dict[str, str] = {}  # run id -> job id
+
+    def guarded_sessions(self, run_id: str) -> async_sessionmaker[AsyncSession]:
+        """Sessions for a run's tool writes and approvals: each write lock re-checks, inside
+        its own transaction, that the OS context the run read was not cleared meanwhile."""
+
+        async def guard(session: AsyncSession) -> None:
+            run = await session.get(AgentRun, run_id, populate_existing=True)
+            if run and await perception.read_then_cleared(session, run.router_decision_json):
+                raise services.ForbiddenError(
+                    "the OS context this run read was cleared", "context_cleared"
+                )
+
+        maker = self.sessionmaker
+        kw: dict[str, Any] = {**maker.kw, "info": {services.WRITE_GUARD: guard}}
+        return async_sessionmaker(class_=maker.class_, **kw)
 
     # Lifecycle -------------------------------------------------------------------------
 
@@ -337,20 +352,26 @@ class Runner:
         messages = [Msg("system", system_prompt(space, bot, self.settings.timezone))]
         messages += [Msg("user" if m.role == "user" else "assistant", m.body) for m in history]
         llm = await self.llm_factory(provider, model_id)
+        guarded = self.guarded_sessions(run_id)
         ctx = ToolContext(
-            self.sessionmaker,
+            guarded,
             self.hub,
             actor,
             space.id,
             cloud=cloud,
             embed_query=self.embed_query,
         )
-        hooks = _Hooks(self, run, provider, model_id, cloud, slot)
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
         result = await run_loop(
             llm, messages, self.registry, ctx, mode, hooks, self.settings.max_tool_steps
         )
-        async with self.sessionmaker() as session:
+        async with self.sessionmaker() as session, services.write_lock(session):
+            # Its OS context was cleared while it ran: the reply may quote it.
+            done = await session.get(AgentRun, run_id, populate_existing=True)
+            cleared = done is not None and await perception.read_then_cleared(
+                session, done.router_decision_json
+            )
             reply = await services.create(
                 session,
                 self.hub,
@@ -358,7 +379,7 @@ class Runner:
                 {
                     "space_id": space.id,
                     "role": "assistant",
-                    "body": result.text or "(빈 답변)",
+                    "body": perception.CLEARED_REPLY if cleared else result.text or "(빈 답변)",
                     "run_id": run_id,
                 },
                 actor,
@@ -407,8 +428,10 @@ class _Hooks:
         model_id: str,
         cloud: bool,
         slot: Slot,
+        guarded: async_sessionmaker[AsyncSession],
     ) -> None:
         self.runner = runner
+        self.guarded = guarded
         self.run_id = run.id
         self.space_id = run.space_id
         self.bot_id = run.bot_id
@@ -470,7 +493,30 @@ class _Hooks:
         approval_id: str | None = None,
     ) -> None:
         self.seq += 1
-        async with self.runner.sessionmaker() as session:
+        if tool_name == "os_context" and kind == "tool_result":
+            # The captured OS context goes to the model only: never into agent_run_step or
+            # /ws, so "최근 감지 맥락 지우기" leaves no copy behind.
+            output: Any = result
+            if isinstance(output, list):
+                result = {"items": len(cast(list[Any], output)), "kept_local": True}
+            else:
+                error = cast(dict[str, Any], output or {})
+                result = {k: error[k] for k in ("error", "code") if k in error}
+        async with self.runner.sessionmaker() as session, services.write_lock(session):
+            run = await session.get(AgentRun, self.run_id, populate_existing=True)
+            decision: dict[str, Any] = (run.router_decision_json if run else None) or {}
+            if run is not None and tool_name == "os_context" and kind == "tool_call":
+                # Its reply (and the question) may quote that context: keep the turn out
+                # of every later cloud history, like a private or sensitive turn. The first
+                # read is what a later "지우기" is measured against.
+                run.router_decision_json = {
+                    **decision,
+                    "local_only": True,
+                    "os_context": True,
+                    "os_context_at": decision.get("os_context_at") or utcnow().isoformat(),
+                }
+            elif await perception.read_then_cleared(session, decision):
+                args, result = perception.scrub_step(kind, args, result)
             step = AgentRunStep(
                 run_id=self.run_id,
                 seq=self.seq,
@@ -481,7 +527,7 @@ class _Hooks:
                 approval_id=approval_id,
             )
             session.add(step)
-            await session.commit()
+            await session.flush()  # committed as the lock exits
             payload = {
                 "id": step.id,
                 "seq": step.seq,
@@ -501,25 +547,42 @@ class _Hooks:
             }
         )
 
+    async def gate(
+        self, call: ToolCall, tool: ToolDef, decision: Literal["run", "ask"]
+    ) -> Literal["run", "ask", "refuse"]:
+        """A run that read OS context: once that context is cleared it may not call any
+        tool, and until then every write goes past the user first (it may carry the
+        context into a task, note or event)."""
+        async with self.runner.sessionmaker() as session:
+            run = await session.get(AgentRun, self.run_id, populate_existing=True)
+            decision_json = (run.router_decision_json if run else None) or {}
+            read = bool(decision_json.get("os_context_at"))
+            if read and await perception.read_then_cleared(session, decision_json):
+                return "refuse"
+        return "ask" if read and tool.kind != "read" else decision
+
     async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
         runner = self.runner
-        async with runner.sessionmaker() as session:
-            approval = await services.create(
-                session,
-                runner.hub,
-                Approval,
-                {
-                    "action": "tool",
-                    "run_id": self.run_id,
-                    "payload_json": {
-                        "tool": tool.name,
-                        "kind": tool.kind,
-                        "args": call.arguments,
-                        "space_id": self.space_id,
+        try:
+            async with self.guarded() as session:
+                approval = await services.create(
+                    session,
+                    runner.hub,
+                    Approval,
+                    {
+                        "action": "tool",
+                        "run_id": self.run_id,
+                        "payload_json": {
+                            "tool": tool.name,
+                            "kind": tool.kind,
+                            "args": call.arguments,
+                            "space_id": self.space_id,
+                        },
                     },
-                },
-                "system",
-            )
+                    "system",
+                )
+        except services.ForbiddenError:  # cleared since the gate looked: ask nothing
+            return False
         await self.step(
             "status", tool.name, result={"status": "waiting_approval"}, approval_id=approval.id
         )

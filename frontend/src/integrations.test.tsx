@@ -277,3 +277,71 @@ test("the desktop quick window is the command bar alone", async () => {
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "명령 창 닫기" })).toBeNull();
 });
+
+test("OS perception starts off, shows the shortcut token once and clears captures", async () => {
+  const config = {
+    clipboard_enabled: false,
+    active_window_enabled: false,
+    shortcuts_enabled: true,
+    denylist: ["1Password", "com.apple.keychainaccess"],
+    has_token: false,
+    recent: [
+      {
+        at,
+        blocked: false,
+        redacted: ["api_key"],
+        app: "Safari",
+        bundle_id: "com.apple.Safari",
+        title: "과제 안내",
+        clipboard: "토큰 [REDACTED:api_key]",
+      },
+    ],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/perception": config,
+    "PUT /api/v1/perception": (r: Request) =>
+      r
+        .clone()
+        .json()
+        .then((b) => ({ ...config, ...b })),
+    "POST /api/v1/perception/shortcut/token": { token: "tok-once" },
+    "DELETE /api/v1/perception/recent": () =>
+      new Response(null, { status: 204 }),
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "맥락 감지" });
+  expect(await within(section).findByLabelText(/클립보드/)).not.toBeChecked();
+  expect(within(section).getByText("토큰 [REDACTED:api_key]")).toBeVisible();
+  expect(
+    within(section).getByRole("button", { name: "지금 읽기" }),
+  ).toBeDisabled();
+
+  fireEvent.click(within(section).getByLabelText(/클립보드/));
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/perception")).toEqual([
+      {
+        clipboard_enabled: true,
+        active_window_enabled: false,
+        shortcuts_enabled: true,
+        denylist: ["1Password", "com.apple.keychainaccess"],
+      },
+    ]),
+  );
+
+  expect(within(section).queryByLabelText("새 단축어 토큰")).toBeNull();
+  fireEvent.click(within(section).getByRole("button", { name: "토큰 만들기" }));
+  expect(await within(section).findByLabelText("새 단축어 토큰")).toHaveValue(
+    "tok-once",
+  );
+  expect(
+    within(section).getByText(/Authorization: Bearer tok-once/),
+  ).toBeVisible();
+
+  fireEvent.click(
+    within(section).getByRole("button", { name: "최근 감지 맥락 지우기" }),
+  );
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+});

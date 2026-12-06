@@ -55,6 +55,9 @@ export type Notifications = Schemas["NotificationsOut"];
 export type NotificationConfig = Schemas["NotificationConfig"];
 export type PushSubscriptionInput = Schemas["PushSubscriptionIn"];
 export type Backups = Schemas["BackupsOut"];
+export type Perception = Schemas["PerceptionOut"];
+export type PerceptionConfig = Schemas["PerceptionConfig"];
+export type PerceptionItem = Schemas["PerceptionItem"];
 export type PermissionMode = "ask" | "auto_edit" | "full_auto";
 export type Tier = "fast_local" | "balanced" | "strong_cloud";
 
@@ -84,6 +87,14 @@ const ERROR_TEXT: Record<string, string> = {
   event_order: "끝이 시작보다 빨라요.",
   event_exdate: "반복 예외 날짜가 일정 종류와 맞지 않아요.",
   forbidden: "허용되지 않은 동작이에요.",
+  perception_off:
+    "켜진 맥락 감지가 없어요. 먼저 클립보드나 앞 창 감지를 켜 주세요.",
+  artifact_state_size: "아티팩트가 저장하려는 내용이 너무 커요.",
+  not_local: "이 Mac이나 내 tailnet에서만 쓸 수 있어요.",
+  cross_site: "다른 사이트에서 온 요청이라 막았어요.",
+  remote_user:
+    "이 기기 사용자는 맥락 감지 설정을 볼 수 없어요. ARGOS_PERCEPTION_REMOTE_USERS에 추가해 주세요.",
+  this_mac_only: "이 동작은 Argos가 도는 Mac에서만 할 수 있어요.",
   bad_url: "주소는 http:// 또는 https://로 시작해야 해요.",
   no_provider: "켜진 모델 연결이 없어요. 설정 → 모델 연결에서 추가해 주세요.",
   no_local_provider:
@@ -208,6 +219,8 @@ export const keys = {
   automations: ["automations"] as const,
   notifications: ["notifications"] as const,
   backups: ["backups"] as const,
+  perception: ["perception"] as const,
+  artifactState: (stepId: string) => ["artifact-state", stepId] as const,
 };
 
 // The single place mapping a written object type to the queries that show it.
@@ -225,6 +238,7 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
     keys.connectors,
     keys.notifications,
     keys.backups,
+    keys.perception,
   ],
   automation_rule: [keys.automations],
   budget_policy: [keys.budgets],
@@ -233,6 +247,8 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   dream_suggestion: [keys.today],
   knowledge_doc: [["knowledge"]],
   knowledge_source: [["knowledge"]],
+  artifact_state: [["artifact-state"]],
+  agent_run: [["runs"]],
 };
 
 export function invalidateFor(queryClient: QueryClient, objectType: string) {
@@ -982,3 +998,67 @@ export const useBackupKeep = () =>
       data(api.PUT("/api/v1/backups/config", { body: { keep } })),
     keys.backups,
   );
+
+// OS perception (opt-in) and the Shortcuts token -------------------------------------------
+
+export const usePerception = () =>
+  useQuery({
+    queryKey: keys.perception,
+    queryFn: () => data(api.GET("/api/v1/perception")),
+  });
+
+export const useUpdatePerception = () =>
+  useWrite(
+    (body: PerceptionConfig) => data(api.PUT("/api/v1/perception", { body })),
+    keys.perception,
+  );
+
+export const useCapturePerception = () =>
+  useWrite(() => data(api.POST("/api/v1/perception/capture")), keys.perception);
+
+export const useClearPerception = () =>
+  useWrite(
+    () => data(api.DELETE("/api/v1/perception/recent")),
+    keys.perception,
+  );
+
+/** The new token comes back once, in this mutation's data. */
+export const useRotateShortcutToken = () =>
+  useWrite(
+    () => data(api.POST("/api/v1/perception/shortcut/token")),
+    keys.perception,
+  );
+
+// render_artifact mini apps -----------------------------------------------------------------
+
+export const useArtifactState = (stepId: string) =>
+  useQuery({
+    queryKey: keys.artifactState(stepId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/artifacts/{step_id}/state", {
+          params: { path: { step_id: stepId } },
+        }),
+      ),
+  });
+
+/** Saves on top of `expected_updated_at` (the version the frame holds). Another
+ * writer's newer state comes back as `{ conflict: true }` (409), never overwritten. */
+export const useSaveArtifactState = (stepId: string) =>
+  useMutation({
+    mutationFn: async ({
+      state,
+      expected,
+    }: {
+      state: unknown;
+      expected: string | null;
+    }) => {
+      const call = api.PUT("/api/v1/artifacts/{step_id}/state", {
+        params: { path: { step_id: stepId } },
+        body: { state, expected_updated_at: expected },
+      });
+      const { response } = await call;
+      if (response.status === 409) return { conflict: true as const };
+      return { conflict: false as const, saved: await data(call) };
+    },
+  });

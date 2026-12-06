@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Browser origins allowed on /ws besides loopback pages, exactly as the browser sends
     # them, e.g. ["https://my-mac.tailnet-name.ts.net"] for phone access via tailscale serve.
     ws_allowed_origins: list[str] = []
+    # Tailnet logins (Tailscale-User-Login via tailscale serve) that may see and change the
+    # OS perception settings from another device. Capture and token rotation stay on this Mac.
+    perception_remote_users: list[str] = []
     # API keys: the macOS keychain, or "memory" (tests; nothing persists).
     secret_backend: Literal["keyring", "memory"] = "keyring"
     # Spaces without their own mode run agents with this one.

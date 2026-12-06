@@ -37,6 +37,14 @@ def no_real_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def no_real_os_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test runs pbpaste or osascript: the app gets an empty fake reader."""
+    from fakes import FakeOsPerceptionReader
+
+    monkeypatch.setattr("argos.main.MacReader", FakeOsPerceptionReader)
+
+
 async def _create_schema(url: str) -> None:
     engine = make_engine(url)
     async with engine.begin() as conn:

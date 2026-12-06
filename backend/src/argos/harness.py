@@ -86,6 +86,10 @@ class Hooks(Protocol):
 
     async def approve(self, call: ToolCall, tool: ToolDef) -> bool: ...
 
+    async def gate(
+        self, call: ToolCall, tool: ToolDef, decision: Literal["run", "ask"]
+    ) -> Literal["run", "ask", "refuse"]: ...  # may only tighten `decision`
+
 
 @dataclass
 class Result:
@@ -122,7 +126,7 @@ async def run_loop(
     max_steps: int = 8,
 ) -> Result:
     result = Result("")
-    specs = registry.specs()
+    specs = registry.specs(cloud=ctx.cloud)
     for _ in range(max_steps):
         completion: Completion | None = None
         await hooks.before_call()
@@ -148,9 +152,14 @@ async def run_loop(
         for call in completion.tool_calls:
             await hooks.step("tool_call", call.name, call.arguments)
             tool = registry.get(call.name)
-            if tool is None:
+            if tool is None or (ctx.cloud and tool.local_only):
                 output: Any = {"error": f"unknown tool {call.name}"}
-            elif decide(tool.kind, mode) == "ask" and not await hooks.approve(call, tool):
+            elif (gate := await hooks.gate(call, tool, decide(tool.kind, mode))) == "refuse":
+                output = {
+                    "error": "the OS context this run read was cleared: no more tool calls",
+                    "code": "context_cleared",
+                }
+            elif gate == "ask" and not await hooks.approve(call, tool):
                 output = {"error": "the user did not approve this action"}
             else:
                 output = await run_tool(tool, call, ctx)

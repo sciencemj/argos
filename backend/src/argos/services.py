@@ -53,6 +53,11 @@ class ForbiddenError(KernelError):
     code = "forbidden"
 
 
+class UnauthorizedError(KernelError):
+    status = 401
+    code = "unauthorized"
+
+
 class ConflictError(KernelError):
     status = 409
     code = "conflict"
@@ -117,6 +122,9 @@ async def _integrity(session: AsyncSession) -> AsyncGenerator[None]:
 
 _DEPTH = "argos_write_depth"
 _EVENTS = "argos_pending_events"
+# session.info key: an async check(session) the outermost write_lock runs right after
+# BEGIN IMMEDIATE, so what it reads cannot change before the write commits.
+WRITE_GUARD = "argos_write_guard"
 
 
 @asynccontextmanager
@@ -136,6 +144,8 @@ async def write_lock(session: AsyncSession) -> AsyncGenerator[None]:
             await connection.exec_driver_sql("BEGIN IMMEDIATE")
     session.info[_DEPTH] = depth + 1
     try:
+        if depth == 0 and (guard := session.info.get(WRITE_GUARD)) is not None:
+            await guard(session)
         yield
     except BaseException:
         session.info[_EVENTS] = []

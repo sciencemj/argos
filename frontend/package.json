@@ -14,10 +14,13 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.103.2",
+    "mermaid": "^12.3.0",
     "openapi-fetch": "^0.17.0",
+    "preact": "^10",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router": "^7.18.7"
+    "react-router": "^7.18.7",
+    "sucrase": "^3.35.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",

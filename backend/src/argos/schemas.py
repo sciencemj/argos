@@ -759,3 +759,44 @@ class BackupsOut(BaseModel):
 
 class BackupConfig(BaseModel):
     keep: int = Field(ge=1, le=365)
+
+
+class ArtifactStateIn(BaseModel):
+    state: Any
+    # The updated_at of the state this write builds on (None: there was none yet). A
+    # different stored version means another writer got there first: 409 state_conflict.
+    expected_updated_at: datetime | None = None
+
+
+class ArtifactStateOut(BaseModel):
+    id: str  # the render_artifact tool_call step
+    state: Any = None
+    updated_at: datetime | None = None
+
+
+class PerceptionItem(BaseModel):
+    at: datetime
+    blocked: bool  # nothing was read: see reason
+    reason: Literal["denylisted", "unknown_app"] | None = None
+    redacted: list[str] = []  # kinds of secrets masked
+    app: str | None = None
+    bundle_id: str | None = None
+    title: str | None = None
+    clipboard: str | None = None
+
+
+class ShortcutIn(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    url: str | None = Field(default=None, max_length=2000)
+    action: Literal["task", "note", "ask"] = "note"
+    space_id: str | None = None  # defaults: #today for ask, the personal space otherwise
+
+
+class ShortcutOut(BaseModel):
+    action: Literal["task", "note", "ask"]
+    id: str  # the task, memory or message made
+    space_id: str | None = None
+
+
+class ShortcutToken(BaseModel):
+    token: str  # shown once, after a rotate
