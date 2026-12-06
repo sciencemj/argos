@@ -1,5 +1,6 @@
 import { useParams } from "react-router";
 import { useEvents, useSpaces, useTasks } from "../api";
+import { SpaceChat } from "../chat";
 import { Chip, card, Empty, formatTime } from "../ui";
 
 const STATUS_LABEL = {
@@ -30,6 +31,7 @@ export function SpacePage() {
       <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
         <span className="text-hash">#</span> {space.name}
       </h1>
+      <SpaceChat space={space} />
       <section className={`${card} flex flex-col gap-3 p-5`}>
         <h2 className="m-0 text-[15px] font-medium text-ink">할 일</h2>
         {tasks.length === 0 ? (

@@ -85,7 +85,7 @@ def test_app_shutdown_awaits_jobs_before_disposing_the_engine(settings: Settings
 
         job: Job = client.portal.call(lambda: _start(supervisor, worker()))  # type: ignore[union-attr]
         listed = client.get("/api/v1/jobs").json()
-        assert [(j["id"], j["status"]) for j in listed] == [(job.id, "running")]
+        assert (job.id, "running") in [(j["id"], j["status"]) for j in listed]
 
     assert job.status == "cancelled"
 

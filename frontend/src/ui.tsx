@@ -1,4 +1,12 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { CheckIcon, ChevronDownIcon } from "./icons";
 
 // Shared class strings (docs/design-system.md 5): pill buttons, 24px cards, orange only
 // on the one main action. Buttons never shrink or wrap ("내려받기" must not break).
@@ -90,4 +98,213 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", {
 /** Viewer's local time, e.g. "12. 6. 17:30". */
 export function formatTime(iso: string): string {
   return timeFormat.format(new Date(iso));
+}
+
+const LOCALITY_LABEL = {
+  device: "이 기기",
+  lan: "내 네트워크",
+  cloud: "클라우드",
+} as const;
+
+export type Locality = keyof typeof LOCALITY_LABEL;
+
+export function localityLabel(locality: string): string {
+  return LOCALITY_LABEL[locality as Locality] ?? locality;
+}
+
+/** Where a model runs. "클라우드" is a notice, not a danger: --warn, never rose. */
+export function LocalityBadge({ locality }: { locality: string }) {
+  return (
+    <span
+      className={`rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
+        locality === "cloud" ? "text-warn" : "text-text-2"
+      }`}
+    >
+      {localityLabel(locality)}
+    </span>
+  );
+}
+
+export type Option<T extends string> = {
+  value: T;
+  label: string;
+  hint?: string;
+};
+
+/** The themed select (docs/design-system.md 5.3): an underlined field that opens a
+ * listbox popover. ↑↓ Home End Enter Space Esc. */
+export function SelectMenu<T extends string>({
+  value,
+  options,
+  onChange,
+  label: name,
+  placeholder = "선택",
+  disabled,
+}: {
+  value: T | undefined;
+  options: Option<T>[];
+  onChange: (value: T) => void;
+  label: string;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const current = options.find((o) => o.value === value);
+
+  useEffect(() => {
+    if (!open) return;
+    list.current?.focus();
+    const away = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+
+  const show = () => {
+    setActive(Math.max(0, options.indexOf(current as Option<T>)));
+    setOpen(true);
+  };
+  const choose = (option: Option<T>) => {
+    setOpen(false);
+    button.current?.focus();
+    if (option.value !== value) onChange(option.value);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const last = options.length - 1;
+    const moves: Record<string, number> = {
+      ArrowDown: Math.min(last, active + 1),
+      ArrowUp: Math.max(0, active - 1),
+      Home: 0,
+      End: last,
+    };
+    if (event.key in moves) setActive(moves[event.key]);
+    else if (event.key === "Enter" || event.key === " ")
+      choose(options[active]);
+    else if (event.key === "Escape") {
+      setOpen(false);
+      button.current?.focus();
+    } else return;
+    event.preventDefault();
+  };
+
+  // shortcut: always opens downward; flip-up near the window edge comes with long lists.
+  return (
+    <div ref={root} className="relative">
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-label={name}
+        disabled={disabled}
+        onClick={() => (open ? setOpen(false) : show())}
+        className={`${field} flex cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
+      >
+        <span className={`truncate ${current ? "" : "text-meta"}`}>
+          {current?.label ?? placeholder}
+        </span>
+        <span
+          className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+        >
+          <ChevronDownIcon />
+        </span>
+      </button>
+      {open && (
+        <div
+          ref={list}
+          id={listId}
+          role="listbox"
+          aria-label={name}
+          aria-activedescendant={`${listId}-${active}`}
+          tabIndex={-1}
+          onKeyDown={onKey}
+          className={`${popover} absolute top-full left-0 z-30 mt-1 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+        >
+          {options.map((option, index) => {
+            const selected = option.value === value;
+            return (
+              // Keys go to the listbox (aria-activedescendant), so options take no focus.
+              // biome-ignore lint/a11y/useKeyWithClickEvents: listbox handles the keyboard
+              <div
+                key={option.value}
+                id={`${listId}-${index}`}
+                role="option"
+                tabIndex={-1}
+                aria-selected={selected}
+                onMouseEnter={() => setActive(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(option)}
+                className={`flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-2 ${
+                  index === active ? "bg-inset" : ""
+                }`}
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span
+                    className={`text-[13.5px] ${selected ? "font-medium text-ink" : "text-text"}`}
+                  >
+                    {option.label}
+                  </span>
+                  {option.hint && (
+                    <span className="text-[12px] text-meta">{option.hint}</span>
+                  )}
+                </span>
+                {selected && (
+                  <span className="text-ink">
+                    <CheckIcon size={15} />
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Asks before an action that cannot be undone (instead of window.confirm). */
+export function ConfirmDialog({
+  open,
+  title,
+  message,
+  confirm,
+  danger,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  message: string;
+  confirm: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={open} onClose={onClose} title={title}>
+      <p className="m-0 text-[13.5px] text-text-2">{message}</p>
+      <div className="mt-6 flex justify-end gap-2">
+        <button type="button" className={btn.ghost} onClick={onClose}>
+          취소
+        </button>
+        <button
+          type="button"
+          className={danger ? btn.danger : btn.cta}
+          onClick={() => {
+            onConfirm();
+            onClose();
+          }}
+        >
+          {confirm}
+        </button>
+      </div>
+    </Dialog>
+  );
 }

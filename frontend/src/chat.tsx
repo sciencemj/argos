@@ -1,0 +1,339 @@
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { Link } from "react-router";
+import { useStreamText } from "./agentStream";
+import {
+  type Approval,
+  type ChatMessage,
+  type Run,
+  type RunStep,
+  type Space,
+  useApprovals,
+  useCancelRun,
+  useMessages,
+  useResolveApproval,
+  useRuns,
+  useSendMessage,
+} from "./api";
+import { btn, Chip, card, Empty, ErrorText, localityLabel } from "./ui";
+
+export const TOOL_LABEL: Record<string, string> = {
+  list_spaces: "스페이스 보기",
+  list_tasks: "할 일 보기",
+  create_task: "할 일 추가",
+  update_task: "할 일 수정",
+  delete_task: "할 일 삭제",
+  list_events: "일정 보기",
+  create_event: "일정 추가",
+  update_event: "일정 수정",
+  delete_event: "일정 삭제",
+};
+
+const toolLabel = (name?: string | null) =>
+  name ? (TOOL_LABEL[name] ?? name) : "도구";
+
+const MODE_LABEL: Record<string, string> = {
+  ask: "매번 묻기",
+  auto_edit: "자동 편집",
+  full_auto: "전부 자동",
+};
+
+const ADAPTER_LABEL: Record<string, string> = {
+  tev: "Tev1",
+  custom_model: "라우터",
+  rule: "규칙",
+  pinned: "직접 선택",
+};
+
+const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
+
+type Decision = {
+  adapter?: string;
+  source?: string;
+  locality?: string;
+  provider_name?: string;
+  model_id?: string;
+  reason?: string;
+  downgraded?: boolean;
+};
+
+/** "Tev1 → 이 기기": who routed the turn and where it ran. */
+export function RouterBadge({ run }: { run: Run }) {
+  const d = (run.router_decision_json ?? {}) as Decision;
+  const who = ADAPTER_LABEL[d.adapter ?? ""] ?? d.adapter ?? "라우터";
+  const fallback = d.source === "fallback" ? " (대체)" : "";
+  const title = [d.provider_name, d.model_id, d.reason]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <span className="flex flex-wrap items-center gap-1.5" title={title}>
+      <span
+        className={`rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
+          d.locality === "cloud" ? "text-warn" : "text-text-2"
+        }`}
+      >
+        {who}
+        {fallback} → {localityLabel(d.locality ?? "")}
+      </span>
+      {d.downgraded && <Chip>예산 한도로 로컬</Chip>}
+      <span className="font-mono text-[11.5px] text-meta">{d.model_id}</span>
+    </span>
+  );
+}
+
+function Steps({ steps }: { steps: RunStep[] }) {
+  const calls = steps.filter((s) => s.kind === "tool_call");
+  if (calls.length === 0) return null;
+  const results = steps.filter((s) => s.kind === "tool_result");
+  return (
+    <details className="text-[12.5px] text-text-2">
+      <summary className="cursor-pointer text-meta">
+        도구 {calls.length}번 사용
+      </summary>
+      <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
+        {calls.map((step, index) => {
+          const result = results[index]?.result_json as
+            | { error?: string }
+            | undefined;
+          return (
+            <li key={step.id} className="flex flex-wrap items-baseline gap-2">
+              <Chip>{toolLabel(step.tool_name)}</Chip>
+              <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-meta">
+                {JSON.stringify(step.args_json)}
+              </code>
+              <span className={result?.error ? "text-danger" : "text-meta"}>
+                {result === undefined
+                  ? "실행 중…"
+                  : result.error
+                    ? "실패"
+                    : "완료"}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+export function ApprovalCard({ approval }: { approval: Approval }) {
+  const resolve = useResolveApproval();
+  const payload = approval.payload_json as {
+    tool?: string;
+    kind?: string;
+    args?: unknown;
+  };
+  const destructive = payload.kind === "destructive";
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl bg-inset p-3">
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="font-medium text-danger">승인 대기</span>
+        <span className="text-ink">{toolLabel(payload.tool)}</span>
+      </div>
+      <code className="font-mono text-[11.5px] break-all text-text-2">
+        {JSON.stringify(payload.args)}
+      </code>
+      <ErrorText error={resolve.error} />
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          className={btn.ghost}
+          disabled={resolve.isPending}
+          onClick={() => resolve.mutate({ id: approval.id, approve: false })}
+        >
+          거절
+        </button>
+        <button
+          type="button"
+          className={destructive ? btn.danger : btn.outline}
+          disabled={resolve.isPending}
+          onClick={() => resolve.mutate({ id: approval.id, approve: true })}
+        >
+          승인
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
+  const text = useStreamText(run.id);
+  const cancel = useCancelRun();
+  const waiting = approvals.filter((a) => a.run_id === run.id);
+  return (
+    <div className="flex flex-col gap-2">
+      <RouterBadge run={run} />
+      {text ? (
+        <p className="m-0 text-[14px] whitespace-pre-wrap text-text select-text">
+          {text}
+        </p>
+      ) : (
+        <p className="m-0 text-[13px] text-meta" aria-live="polite">
+          {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
+        </p>
+      )}
+      <Steps steps={run.steps ?? []} />
+      {waiting.map((a) => (
+        <ApprovalCard key={a.id} approval={a} />
+      ))}
+      <div>
+        <button
+          type="button"
+          className={btn.ghost}
+          disabled={cancel.isPending}
+          onClick={() => cancel.mutate(run.id)}
+        >
+          중지
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Reply({ message, run }: { message: ChatMessage; run?: Run }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {run && <RouterBadge run={run} />}
+      <p className="m-0 text-[14px] whitespace-pre-wrap text-text select-text">
+        {message.body}
+      </p>
+      {run && <Steps steps={run.steps ?? []} />}
+    </div>
+  );
+}
+
+function Failed({ run }: { run: Run }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <RouterBadge run={run} />
+      <p
+        className={`m-0 text-[13px] ${run.status === "cancelled" ? "text-meta" : "text-danger"}`}
+      >
+        {run.status === "cancelled"
+          ? "중지했어요."
+          : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
+      </p>
+      <Steps steps={run.steps ?? []} />
+    </div>
+  );
+}
+
+function Composer({ space }: { space: Space }) {
+  const send = useSendMessage(space.id);
+  const [body, setBody] = useState("");
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    const text = body.trim();
+    if (!text || send.isPending) return;
+    send.mutate(text, { onSuccess: () => setBody("") });
+  };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      submit();
+    }
+  };
+  return (
+    <form
+      onSubmit={submit}
+      className={`${card} flex flex-col gap-3 px-[18px] pt-4 pb-3`}
+    >
+      <textarea
+        aria-label="메시지"
+        rows={2}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        onKeyDown={onKey}
+        placeholder={`#${space.name}에 메시지 보내기`}
+        className="w-full resize-none border-0 bg-transparent text-[14px] text-text outline-none select-text placeholder:text-meta"
+      />
+      <ErrorText error={send.error} />
+      <div className="flex items-center gap-2">
+        <Chip>{MODE_LABEL[space.permission_mode ?? "auto_edit"]}</Chip>
+        {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
+        {space.private && <Chip>비공개 · 클라우드 안 씀</Chip>}
+        <span className="ml-auto text-[12px] text-meta">모델 자동 선택</span>
+        <button
+          type="submit"
+          className={btn.cta}
+          disabled={!body.trim() || send.isPending}
+        >
+          보내기
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The space's conversation: messages, streaming replies, tool steps and approvals. */
+export function SpaceChat({ space }: { space: Space }) {
+  const { data: messages = [], isPending } = useMessages(space.id);
+  const { data: runs = [] } = useRuns(space.id);
+  const { data: approvals = [] } = useApprovals();
+  const end = useRef<HTMLDivElement>(null);
+  const byId = new Map(runs.map((r) => [r.id, r]));
+  const byMessage = new Map(runs.map((r) => [r.message_id, r]));
+  const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
+
+  // Follow the conversation as messages and runs arrive.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the counts are the trigger
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: "end" });
+  }, [messages.length, runs.length]);
+
+  return (
+    <section aria-label="대화" className="flex flex-col gap-4">
+      {messages.length === 0 ? (
+        <Empty>
+          {isPending
+            ? "불러오는 중…"
+            : "아직 대화가 없어요. 아래에 물어보세요."}
+        </Empty>
+      ) : (
+        <ol className="m-0 flex list-none flex-col gap-5 p-0">
+          {messages.map((message) => {
+            if (message.role === "assistant")
+              return (
+                <li key={message.id}>
+                  <Reply
+                    message={message}
+                    run={byId.get(message.run_id ?? "")}
+                  />
+                </li>
+              );
+            const run = byMessage.get(message.id);
+            return (
+              <li key={message.id} className="flex flex-col gap-5">
+                <p className="m-0 max-w-[80%] self-end rounded-2xl bg-inset px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text select-text">
+                  {message.body}
+                </p>
+                {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
+                  <PendingReply run={run} approvals={approvals} />
+                )}
+                {run &&
+                  !replied.has(run.id) &&
+                  (run.status === "error" || run.status === "cancelled") && (
+                    <Failed run={run} />
+                  )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div ref={end} />
+      <Composer space={space} />
+      <p className="m-0 text-[12px] text-meta">
+        승인이 필요한 요청은 <Link to="/approvals">승인 대기</Link>에도 모여요.
+      </p>
+    </section>
+  );
+}

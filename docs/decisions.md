@@ -109,6 +109,21 @@
 - `make app`/`make release`는 데스크톱 셸을 다시 만들 때까지 안내 문구와 함께 실패한다.
 - 프런트엔드 라우터는 React Router v7(`react-router@7`), 테스트 HTTP 클라이언트는 `httpx2`(Starlette가 `httpx` 사용을 경고).
 
+## AI OS 런타임·라우터·예산 (단계 1: 런타임과 네이티브 하네스, `feat/ai-os-renewal`)
+
+- 모델 연결은 `model_provider` 행(종류 `openai`·`ollama`·`anthropic`·`mlx_local`·`claude_code`·`codex`). API 키는 키체인(`keychain.py`, 서비스 이름 `Argos`, 테스트는 `ARGOS_SECRET_BACKEND=memory`)에만 두고, 환경 변수 `ANTHROPIC_API_KEY`·`OPENAI_API_KEY`는 읽지 않으며 Claude Code·Codex CLI를 띄울 때 환경에서 지운다.
+- 위치(이 기기/내 네트워크/클라우드)는 쓸 때마다 종류와 현재 주소로 계산한다(저장된 `locality` 열은 화면 표시용, `providers.LocalityProbe`). Ollama 모델은 서버의 `/api/tags`가 그 서버에서 도는 모델(`remote_host` 없음)로 보여 줄 때만 로컬이고, `remote_host`가 있거나 이름이 `*-cloud`·`*:cloud`이거나 목록에 없거나(별칭 포함) 서버에 묻지 못하면 클라우드로 본다(실패는 닫힘, 목록은 60초 캐시, 못 받은 목록은 다음에 바로 다시 물음). 러너는 실행 직전에 다시 확인해 그새 클라우드가 된 연결로 로컬 전용 턴을 돌리지 않는다.
+- 라우터는 교체 가능한 어댑터(`router.py`): Tev1(기본, 작은 로컬 판단 모델), 직접 고른 모델(JSON 답), 규칙 기반. Tev1은 글을 쓰지 못해 질문(단계·민감 여부·도구 필요)마다 글자 보기 하나를 고른다: Ollama 연결은 `/v1/systemone` 한 번, 그 밖(앱 안 MLX, OpenAI 호환)은 모델 카드의 판단 지시문 + JSON 과제로 질문마다 한 턴. 설정은 `app_setting`의 `router` 키, 화면에서 바꾸면 바로 저장한다.
+- 라우터 불변식: 모델을 직접 고르면 라우터를 건너뛰되 `source: "pinned"`로 남기고, 보호 규칙은 그대로 받는다(클라우드 모델이면 비공개 스페이스 403 `private_cloud_blocked`, 민감한 내용 403 `sensitive_cloud_blocked`, 예산 초과 429, 다른 모델로 몰래 바꾸지 않음). 라우터 모델이 시간 초과(`ARGOS_ROUTER_TIMEOUT`, 기본 8초)·알 수 없는 답·오류면 규칙으로 대신 정한다(`source: "fallback"`). 비공개 스페이스(`space.private`)와 민감한 내용(규칙의 낱말 검사를 어떤 모델보다 먼저)은 클라우드 모델로 가지 않고, 클라우드 라우터 모델에 보내지도 않는다(결정의 `local_only`).
+- 예산(`budget_policy`, 전체·스페이스·봇 범위): 클라우드 호출마다(라우터 호출, 툴 루프의 매 단계 포함) 그 자리에서 `agent_run.cloud_tokens`·`cost_usd`에 더하고(클라우드 라우터 호출은 턴과 따로 `kind="router"` 행에 써서 턴이 거절돼도 남고, `GET /runs`에는 `kind="turn"`만), Tev1의 질문마다 호출 전에 한도를 본다. 사용량을 알려 주지 않는 원격 Ollama `/v1/systemone`은 클라우드 한도가 하나라도 있으면 쓰지 않고 규칙으로 정한다. `agent_run.space_id`는 `ON DELETE SET NULL`이라 계량 행만 남은 빈 스페이스도 지울 수 있고 사용량은 전체 합계에 남는다. 토큰은 그날 자정부터, 비용은 그달 1일부터(연결별 `config_json.prices` 1M 토큰당 가격) 센다. 클라우드 호출 전마다 한도를 다시 보고 넘었으면 run을 `budget_exceeded`로 멈춘다. 한도를 넘은 클라우드 턴은 빠른 로컬 모델로 바꾸고 `budget.downgraded`를 보내며, 로컬 모델이 없으면 429 `budget_exceeded`. 한도 0은 "클라우드 쓰지 않음"이다.
+- `agent_run`·`agent_run_step`은 실행 기록(텔레메트리)이라 `services`를 거치지 않고 `event_log`에도 남기지 않는다. 답 메시지·승인·연결·예산·설정은 `services`로 쓴다.
+- 클라우드 모델 run은 비공개 스페이스를 못 본다: 앞선 로컬 전용 턴(사용자 메시지와 그 답)과 규칙상 민감한 사용자 메시지는 대화 기록에서 빼고, 도구 목록에서 비공개 스페이스를 빼며 그 안의 id는 403 `private_space`로 거절한다. 쓰기 도구는 이 검사와 쓰기를 한 쓰기 잠금(`write_lock`, 중첩 가능) 안에서, 목록 도구는 `space.private = false` 조인을 읽는 쿼리 자체에 넣어 그사이 스페이스가 비공개로 바뀌어도 새지 않는다.
+- 툴 권한 `decide()`: `ask`는 쓰기도 승인, `auto_edit`(기본)는 삭제만 승인, `full_auto`도 삭제는 항상 `approval` 행(`action="tool"`, `run_id`)을 만든다. run은 프로세스 안 future + 5초 DB 재확인으로 기다리고, 기다리는 동안 동시 실행 슬롯(`max_concurrent_jobs`)을 돌려준다. 시간 초과·취소·재시작 때 남은 툴 승인은 `expired`(사용자 결정과 같은 쓰기 잠금 안에서 `pending`일 때만, 먼저 내린 승인·거절을 덮지 않음). 슬롯은 run이 실제로 잡고 있을 때만 돌려준다.
+- 실행은 `JobSupervisor` 작업으로 돌고 `/ws`로 `agent.token|step|status|done|error`를 보낸다. 앱 안 MLX 모델은 하나만 올린다: 불러오기와 생성이 한 잠금 안에서 하나씩 돌고, 호출한 쪽이 취소돼도 스레드가 끝날 때까지 잠금을 놓지 않고, 차례를 기다리던 호출이 취소되면 잠금 전후·스레드 안에서 취소 표시를 보고 모델을 불러오지 않고 끝난다. 유휴 시간(기본 1분)이 지나면 타이머 작업(`kind="timer"`)이 내린다. 타이머는 화면의 "실행 중" 수에 넣지 않는다.
+- 단계 1의 Claude Code·Codex 어댑터는 텍스트 답만(툴 없이, `--tools ""`·`--sandbox read-only`). Anthropic은 `messages.stream()`, OpenAI 호환은 `chat.completions` 스트리밍.
+- Alembic(SQLite)은 마이그레이션 동안 외래 키를 끄고(batch 모드가 다른 행이 가리키는 표를 다시 만들 수 있게) 커밋 전에 `PRAGMA foreign_key_check`로 전체를 검사한다. 드라이버 자동 트랜잭션 대신 명시적 `BEGIN` + `transactional_ddl`이라 실패한 실행은 DDL까지 통째로 되돌아간다(`alembic/env.py`).
+- `SelectMenu`는 항상 아래로 열린다(화면 아래쪽에서 잘릴 수 있음, 필요해지면 위치 계산 추가).
+
 ## 문서
 
 - `docs/`에는 지금 유효한 결정·구조·안내만, 이유·실험·검증 기록·옛 설계안은 `experiments/`에 둔다([`README.md`](README.md)).

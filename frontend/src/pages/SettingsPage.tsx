@@ -1,6 +1,9 @@
 import { useHealth } from "../api";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
 import { btn, card, label } from "../ui";
+import { BudgetSection } from "./settings/BudgetSection";
+import { ProvidersSection } from "./settings/ProvidersSection";
+import { RouterSection } from "./settings/RouterSection";
 
 const THEMES: [ThemePref, string][] = [
   ["system", "시스템"],
@@ -16,6 +19,9 @@ export function SettingsPage() {
       <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
         설정
       </h1>
+      <ProvidersSection />
+      <RouterSection />
+      <BudgetSection />
       <fieldset
         className={`${card} m-0 flex flex-wrap gap-2 p-5 pt-3 [&>legend]:float-left [&>legend]:mb-3 [&>legend]:w-full`}
       >

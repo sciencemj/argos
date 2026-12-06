@@ -13,6 +13,18 @@ export type Task = Schemas["TaskOut"];
 export type CalendarEvent = Schemas["EventOut"];
 export type LogEntry = Schemas["EventLogOut"];
 export type Job = Schemas["JobOut"];
+export type Provider = Schemas["ProviderOut"];
+export type ProviderInput = Schemas["ProviderIn"];
+export type ProviderPatch = Schemas["ProviderPatch"];
+export type RouterConfig = Schemas["RouterConfig"];
+export type Budget = Schemas["BudgetOut"];
+export type BudgetPatch = Schemas["BudgetPatch"];
+export type BudgetUsage = Schemas["BudgetUsage"];
+export type ChatMessage = Schemas["MessageOut"];
+export type Run = Schemas["RunOut"];
+export type RunStep = Schemas["StepOut"];
+export type Approval = Schemas["ApprovalOut"];
+export type Tier = "fast_local" | "balanced" | "strong_cloud";
 
 // Under /argos/ in development (Vite base), at the root in builds.
 export const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -39,9 +51,25 @@ const ERROR_TEXT: Record<string, string> = {
   event_no_start: "일정의 시작 시각이나 날짜가 필요해요.",
   event_order: "끝이 시작보다 빨라요.",
   event_exdate: "반복 예외 날짜가 일정 종류와 맞지 않아요.",
+  forbidden: "허용되지 않은 동작이에요.",
+  bad_url: "주소는 http:// 또는 https://로 시작해야 해요.",
+  no_provider: "켜진 모델 연결이 없어요. 설정 → 모델 연결에서 추가해 주세요.",
+  no_local_provider:
+    "이 대화는 이 Mac 밖으로 나갈 수 없는데, 켜진 로컬 모델이 없어요. 설정에서 로컬 모델을 연결해 주세요.",
+  private_cloud_blocked: "비공개 스페이스에서는 클라우드 모델을 쓸 수 없어요.",
+  sensitive_cloud_blocked:
+    "민감한 내용이 있는 메시지는 클라우드 모델로 보낼 수 없어요.",
+  private_space: "비공개 스페이스는 클라우드 모델이 읽거나 바꿀 수 없어요.",
+  budget_exceeded:
+    "클라우드 예산을 다 썼고, 대신 쓸 로컬 모델이 없어요. 설정 → 예산과 자원을 확인해 주세요.",
+  budget_scope: "예산 범위를 확인해 주세요.",
+  router_provider: "라우터로 쓸 모델 연결을 골라 주세요.",
+  approval_resolved: "이미 처리된 승인 요청이에요.",
+  run_inactive: "이미 끝난 실행이에요.",
 };
 
 const STATUS_CODE: Record<number, string> = {
+  403: "forbidden",
   404: "not_found",
   409: "conflict",
   422: "invalid",
@@ -72,6 +100,13 @@ export const keys = {
   events: (spaceId?: string) => ["events", spaceId ?? "all"] as const,
   log: ["events-log"] as const,
   jobs: ["jobs"] as const,
+  providers: ["providers"] as const,
+  router: ["router"] as const,
+  budgets: ["budgets"] as const,
+  usage: ["budgets", "usage"] as const,
+  messages: (spaceId: string) => ["messages", spaceId] as const,
+  runs: (spaceId?: string) => ["runs", spaceId ?? "all"] as const,
+  approvals: ["approvals"] as const,
 };
 
 // The single place mapping a written object type to the queries that show it.
@@ -79,6 +114,11 @@ const objectQueries: Record<string, readonly string[]> = {
   space: keys.spaces,
   task: ["tasks"],
   event: ["events"],
+  model_provider: keys.providers,
+  app_setting: keys.router,
+  budget_policy: keys.budgets,
+  message: ["messages"],
+  approval: keys.approvals,
 };
 
 export function invalidateFor(queryClient: QueryClient, objectType: string) {
@@ -175,3 +215,156 @@ export function useCancelJob() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.jobs }),
   });
 }
+
+// Runtime: model connections, router, budgets -----------------------------------------
+
+/** A mutation whose success refetches `queryKey` (the /ws event does too; this covers
+ * a socket that is down). */
+function useWrite<A, R>(
+  fn: (arg: A) => Promise<R>,
+  queryKey: readonly string[],
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+  });
+}
+
+export const useProviders = () =>
+  useQuery({
+    queryKey: keys.providers,
+    queryFn: () => data(api.GET("/api/v1/providers")),
+  });
+
+export const useCreateProvider = () =>
+  useWrite(
+    (body: ProviderInput) => data(api.POST("/api/v1/providers", { body })),
+    keys.providers,
+  );
+
+export const useUpdateProvider = () =>
+  useWrite(
+    ({ id, ...body }: ProviderPatch & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/providers/{provider_id}", {
+          params: { path: { provider_id: id } },
+          body,
+        }),
+      ),
+    keys.providers,
+  );
+
+export const useDeleteProvider = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/providers/{provider_id}", {
+          params: { path: { provider_id: id } },
+        }),
+      ),
+    keys.providers,
+  );
+
+export const useRouterConfig = () =>
+  useQuery({
+    queryKey: keys.router,
+    queryFn: () => data(api.GET("/api/v1/router")),
+  });
+
+export const useSaveRouter = () =>
+  useWrite(
+    (body: RouterConfig) => data(api.PUT("/api/v1/router", { body })),
+    keys.router,
+  );
+
+export const useBudgets = () =>
+  useQuery({
+    queryKey: keys.budgets,
+    queryFn: () => data(api.GET("/api/v1/budgets")),
+  });
+
+export const useBudgetUsage = () =>
+  useQuery({
+    queryKey: keys.usage,
+    queryFn: () => data(api.GET("/api/v1/budgets/usage")),
+  });
+
+export const usePatchBudget = () =>
+  useWrite(
+    (body: BudgetPatch) => data(api.PATCH("/api/v1/budgets", { body })),
+    keys.budgets,
+  );
+
+// Chat, runs, approvals ---------------------------------------------------------------
+
+export const useMessages = (spaceId: string) =>
+  useQuery({
+    queryKey: keys.messages(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/messages", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+export const useRuns = (spaceId?: string) =>
+  useQuery({
+    queryKey: keys.runs(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/runs", { params: { query: { space_id: spaceId } } }),
+      ),
+  });
+
+export function useSendMessage(spaceId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) =>
+      data(
+        api.POST("/api/v1/spaces/{space_id}/messages", {
+          params: { path: { space_id: spaceId } },
+          body: { body },
+        }),
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.messages(spaceId) });
+      queryClient.invalidateQueries({ queryKey: ["runs"] });
+    },
+  });
+}
+
+export const useCancelRun = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/runs/{run_id}/cancel", {
+          params: { path: { run_id: id } },
+        }),
+      ),
+    ["runs"],
+  );
+
+export const useApprovals = () =>
+  useQuery({
+    queryKey: keys.approvals,
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/approvals", {
+          params: { query: { status: "pending" } },
+        }),
+      ),
+  });
+
+export const useResolveApproval = () =>
+  useWrite(
+    ({ id, approve }: { id: string; approve: boolean }) =>
+      data(
+        api.POST("/api/v1/approvals/{approval_id}/resolve", {
+          params: { path: { approval_id: id } },
+          body: { approve },
+        }),
+      ),
+    keys.approvals,
+  );

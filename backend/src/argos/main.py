@@ -4,9 +4,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from argos import __version__, api, services, ws
+from argos import __version__, api, api_agents, budgets, services, ws
 from argos.config import Settings, settings
 from argos.db import make_engine, make_sessionmaker
+from argos.keychain import KeyringStore, MemoryStore, SecretStore
+from argos.providers import LocalityProbe, make_llm_factory
+from argos.runner import Runner
+from argos.runtime import MlxLocalRuntime
 from argos.schemas import JobOut
 from argos.supervisor import Job, JobSupervisor
 from argos.ws import Hub
@@ -27,13 +31,49 @@ def create_app(config: Settings | None = None) -> FastAPI:
             )
 
         supervisor = JobSupervisor(on_change=job_changed)
+        sessionmaker = make_sessionmaker(engine)
+        secrets: SecretStore = (
+            MemoryStore() if config.secret_backend == "memory" else KeyringStore()
+        )
+        mlx = MlxLocalRuntime()
+        llm_factory = make_llm_factory(secrets, mlx)
         app.state.settings = config
-        app.state.sessionmaker = make_sessionmaker(engine)
+        app.state.sessionmaker = sessionmaker
         app.state.hub = hub
         app.state.supervisor = supervisor
+        app.state.secrets = secrets
+        app.state.mlx = mlx
+        # Tests swap these for fakes; the runner reads app.state.llm_factory at each run.
+        app.state.llm_factory = llm_factory
+        # Live model locality (and Ollama's native API); tests give it a fake transport.
+        locality = LocalityProbe()
+        app.state.locality = locality
+        runner = Runner(
+            sessionmaker,
+            hub,
+            supervisor,
+            config,
+            lambda p, m: app.state.llm_factory(p, m),
+            where=locality,
+        )
+        app.state.runner = runner
+
+        async def idle_seconds() -> float:
+            async with sessionmaker() as session:
+                minutes = (await budgets.global_policy(session, hub)).idle_unload_minutes
+            return 60.0 * (1.0 if minutes is None else minutes)
+
         try:
-            async with app.state.sessionmaker() as session:
+            async with sessionmaker() as session:
                 await services.seed_defaults(session, hub)
+                policy = await budgets.global_policy(session, hub)
+            await runner.gate.set_limit(policy.max_concurrent_jobs)
+            await runner.recover()
+            supervisor.start(
+                "MLX idle unload",
+                mlx.idle_loop(config.idle_check_interval, idle_seconds),
+                kind="timer",
+            )
             yield
         finally:
             # Background work first: it may still write through the engine.
@@ -43,6 +83,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Argos", version=__version__, lifespan=lifespan)
     app.include_router(api.router)
+    app.include_router(api_agents.router)
     app.include_router(ws.router)
 
     @app.exception_handler(services.KernelError)

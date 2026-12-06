@@ -4,9 +4,11 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Date,
     DateTime,
     Dialect,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -66,6 +68,8 @@ class Space(Record):
     # None = the app-wide default permission mode.
     permission_mode: Mapped[str | None] = mapped_column(String(20))
     workspace_path: Mapped[str | None] = mapped_column(Text)
+    # Private: the router never sends this space's turns to a cloud model.
+    private: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class Task(Record):
@@ -120,6 +124,8 @@ class Message(Base):
     thread_id: Mapped[str | None] = mapped_column(ForeignKey("message.id"), index=True)
     role: Mapped[str] = mapped_column(String(20))  # user | assistant | system
     body: Mapped[str] = mapped_column(Text)
+    # The agent_run that wrote this assistant reply.
+    run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
@@ -144,8 +150,91 @@ class Approval(Base):
     action: Mapped[str] = mapped_column(String(100))
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    # A tool approval's agent_run (action="tool").
+    run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class ModelProvider(Record):
+    """A model connection. kind: mlx_local | ollama | openai | anthropic | claude_code |
+    codex. locality (device | lan | cloud) is computed from kind and host on write. The
+    API key lives in the keychain, never here."""
+
+    __tablename__ = "model_provider"
+
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20))
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    model_id: Mapped[str] = mapped_column(String(200))
+    locality: Mapped[str] = mapped_column(String(10))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # prices: {"<model id or *>": {"input": usd, "output": usd}} per 1M tokens.
+    config_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class AgentRun(Base):
+    """One agent turn, or one cloud router call metered on its own (kind="router", so a
+    turn refused after routing still counts). Runtime telemetry: written directly, not
+    through event_log. status: queued | running | waiting_approval | done | error |
+    cancelled."""
+
+    __tablename__ = "agent_run"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    kind: Mapped[str] = mapped_column(String(10), default="turn", server_default="turn")
+    # SET NULL: a space with nothing left but metering rows can still be deleted; the
+    # usage stays counted globally.
+    space_id: Mapped[str | None] = mapped_column(
+        ForeignKey("space.id", ondelete="SET NULL"), index=True
+    )
+    # The user message this run answers.
+    message_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    bot_id: Mapped[str | None] = mapped_column(String(36))
+    provider_id: Mapped[str | None] = mapped_column(String(36))
+    model_id: Mapped[str | None] = mapped_column(String(200))
+    router_decision_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    permission_mode: Mapped[str] = mapped_column(String(20), default="auto_edit")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # Tokens this run sent to or got from cloud models: what budgets count.
+    cloud_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error_text: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class AgentRunStep(Base):
+    """kind: tool_call | tool_result | status."""
+
+    __tablename__ = "agent_run_step"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("agent_run.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20))
+    tool_name: Mapped[str | None] = mapped_column(String(100))
+    args_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    result_json: Mapped[Any] = mapped_column(JSON, nullable=True)
+    approval_id: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class BudgetPolicy(Base):
+    """Limits on cloud use. scope: global (scope_id None) | space | bot. None = no limit."""
+
+    __tablename__ = "budget_policy"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    scope: Mapped[str] = mapped_column(String(10))
+    scope_id: Mapped[str | None] = mapped_column(String(36))
+    daily_token_limit: Mapped[int | None] = mapped_column(Integer)
+    monthly_cost_usd_limit: Mapped[float | None] = mapped_column(Float)
+    max_concurrent_jobs: Mapped[int | None] = mapped_column(Integer)
+    idle_unload_minutes: Mapped[float | None] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
 class AppSetting(Base):
@@ -179,5 +268,17 @@ class EventLog(Base):
 
 # Object types the kernel writes, by table name (event_log.object_type).
 MODELS: dict[str, type[Base]] = {
-    m.__tablename__: m for m in (Space, Task, Event, Memory, Message, Bot, Approval, AppSetting)
+    m.__tablename__: m
+    for m in (
+        Space,
+        Task,
+        Event,
+        Memory,
+        Message,
+        Bot,
+        Approval,
+        AppSetting,
+        ModelProvider,
+        BudgetPolicy,
+    )
 }

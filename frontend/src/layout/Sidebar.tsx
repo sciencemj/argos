@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
-import { useJobs, useSpaces } from "../api";
+import { useApprovals, useJobs, useSpaces } from "../api";
 import { ChartIcon, PlusIcon, ShieldIcon, SunIcon } from "../icons";
 
 const row =
@@ -52,7 +52,12 @@ function Group({
 export function Sidebar() {
   const { data: spaces = [] } = useSpaces();
   const { data: jobs = [] } = useJobs();
-  const running = jobs.filter((j) => j.status === "running").length;
+  const { data: approvals = [] } = useApprovals();
+  // Timers (e.g. the MLX idle unload) always run; they are not work in progress.
+  const running = jobs.filter(
+    (j) => j.status === "running" && j.kind !== "timer",
+  ).length;
+  const pending = approvals.length;
   return (
     <nav
       aria-label="사이드바"
@@ -68,11 +73,14 @@ export function Sidebar() {
             <span className="font-mono text-[11.5px] text-meta">{running}</span>
           )}
         </Item>
-        {/* Approvals arrive with the agent runtime (Phase 1). */}
-        <span className={`${row} text-meta`} aria-disabled="true">
-          <ShieldIcon />
-          승인 대기
-        </span>
+        <Item to="/approvals" icon={<ShieldIcon />}>
+          <span className="flex-1">승인 대기</span>
+          {pending > 0 && (
+            <span className="font-mono text-[11.5px] text-danger">
+              {pending}
+            </span>
+          )}
+        </Item>
       </div>
       <Group title="스페이스">
         {/* System spaces (#today) open from 오늘 above. */}

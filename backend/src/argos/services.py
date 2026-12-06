@@ -13,7 +13,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos.db import Base
-from argos.models import MODELS, Event, EventLog, Space, UTCDateTime, utcnow
+from argos.models import (
+    MODELS,
+    Approval,
+    AppSetting,
+    Event,
+    EventLog,
+    Space,
+    UTCDateTime,
+    utcnow,
+)
 from argos.ws import Hub
 
 
@@ -37,6 +46,11 @@ class NotFoundError(KernelError):
 class InvalidError(KernelError):
     status = 422
     code = "invalid"
+
+
+class ForbiddenError(KernelError):
+    status = 403
+    code = "forbidden"
 
 
 class ConflictError(KernelError):
@@ -313,3 +327,30 @@ async def seed_defaults(session: AsyncSession, hub: Hub) -> None:
     for position, (slug, kind) in enumerate([("today", "system"), ("personal", "personal")]):
         data = {"name": slug, "slug": slug, "kind": kind, "position": position}
         await create(session, hub, Space, data, "system")
+
+
+async def get_setting(session: AsyncSession, key: str, default: Any = None) -> Any:
+    row = await session.get(AppSetting, key, populate_existing=True)
+    return default if row is None else row.value_json
+
+
+async def set_setting(session: AsyncSession, hub: Hub, key: str, value: Any, actor: str) -> None:
+    """Creates or replaces one app_setting (logged like any other write)."""
+    async with write_lock(session):
+        row = await session.get(AppSetting, key, populate_existing=True)
+        if row is None:
+            await _create(session, hub, AppSetting(key=key, value_json=value), actor)
+        else:
+            await _update(session, hub, row, {"value_json": value}, actor)
+
+
+async def resolve_approval(
+    session: AsyncSession, hub: Hub, approval_id: str, status: str, actor: str
+) -> Approval:
+    """pending -> approved | denied, once: the check and the write share one lock."""
+    async with write_lock(session):
+        approval = await _get(session, Approval, approval_id)
+        if approval.status != "pending":
+            raise ConflictError(f"approval is {approval.status}", "approval_resolved")
+        await _update(session, hub, approval, {"status": status, "resolved_at": utcnow()}, actor)
+    return approval

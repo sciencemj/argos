@@ -6,7 +6,10 @@ requires-python = ">=3.13"
 dependencies = [
     "aiosqlite",
     "alembic",
+    "anthropic>=2.17.0",
     "fastapi",
+    "keyring>=25.7.0",
+    "openai>=3.65.0",
     "pydantic>=2",
     "pydantic-settings",
     "sqlalchemy[asyncio]>=2.0",

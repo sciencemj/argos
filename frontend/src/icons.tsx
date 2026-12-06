@@ -104,3 +104,10 @@ export const ChartIcon = ({ size = 16 }: P) => (
     <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
   </Stroke>
 );
+
+/** Select box chevron: 12px, stroke 2 (docs/design-system.md 5.7). */
+export const ChevronDownIcon = ({ size = 12 }: P) => (
+  <Stroke size={size} width={2}>
+    <path d="m6 9 6 6 6-6" />
+  </Stroke>
+);

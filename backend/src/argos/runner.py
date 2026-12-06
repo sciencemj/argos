@@ -1,0 +1,483 @@
+"""Agent turns. A chat message is routed, recorded as an agent_run and executed as a
+JobSupervisor job: the run streams agent.token / agent.step / agent.status / agent.done /
+agent.error over /ws, records tool steps and usage, and saves the reply as a message
+through services (so it is logged and undoable like any other write)."""
+
+import asyncio
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from argos import budgets, services
+from argos.config import Settings
+from argos.harness import ApprovalWaits, PermissionMode, run_loop
+from argos.models import (
+    AgentRun,
+    AgentRunStep,
+    Approval,
+    Bot,
+    Message,
+    ModelProvider,
+    Space,
+    utcnow,
+)
+from argos.providers import LLMFactory, LocalityProbe, price
+from argos.router import SENSITIVE, RouteDecision
+from argos.runtime import Completion, Msg, ToolCall
+from argos.supervisor import JobSupervisor
+from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
+from argos.ws import Hub
+
+log = logging.getLogger(__name__)
+
+HISTORY = 30  # earlier messages sent with a turn
+ACTIVE = ("queued", "running", "waiting_approval")
+
+
+class Slot:
+    """One run's place in the Gate. `held` says whether it holds it right now."""
+
+    held = False
+
+
+class Gate:
+    """At most `limit` runs execute at once (budget max_concurrent_jobs). A run waiting
+    for an approval gives its slot back meanwhile."""
+
+    def __init__(self, limit: int | None = None) -> None:
+        self.limit = limit
+        self.active = 0
+        self._cond = asyncio.Condition()
+
+    async def _enter(self, slot: Slot) -> None:
+        async with self._cond:
+            await self._cond.wait_for(
+                lambda: self.limit is None or self.active < max(1, self.limit)
+            )
+            self.active += 1
+            slot.held = True  # no await between: a cancellation cannot split the two
+
+    async def _leave(self, slot: Slot) -> None:
+        if not slot.held:
+            return
+        slot.held = False
+        self.active -= 1  # before any await: counted even if cancelled while notifying
+        async with self._cond:
+            self._cond.notify_all()
+
+    async def set_limit(self, limit: int | None) -> None:
+        async with self._cond:
+            self.limit = limit
+            self._cond.notify_all()
+
+    @asynccontextmanager
+    async def slot(self) -> AsyncGenerator[Slot]:
+        slot = Slot()
+        try:
+            await self._enter(slot)
+            yield slot
+        finally:
+            await self._leave(slot)
+
+    @asynccontextmanager
+    async def released(self, slot: Slot) -> AsyncGenerator[None]:
+        """Gives the slot back for the block, then waits for one again. Cancelled or
+        failed: the run is ending, so it does not take one back."""
+        await self._leave(slot)
+        yield
+        await self._enter(slot)
+
+
+def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
+    now = datetime.now(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M (%a)")
+    base = (
+        bot.system_prompt
+        if bot and bot.system_prompt
+        else (
+            "You are Argos, the user's personal assistant for study and projects. "
+            "Answer in the user's language (usually Korean), briefly."
+        )
+    )
+    return (
+        f"{base}\n\nNow: {now}, timezone {timezone}. Current space: {space.name} "
+        f"(id {space.id}). Use the tools to read or change tasks and events instead of "
+        "guessing; times you pass need a timezone offset."
+    )
+
+
+class Runner:
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        hub: Hub,
+        supervisor: JobSupervisor,
+        settings: Settings,
+        llm_factory: LLMFactory,
+        registry: ToolRegistry | None = None,
+        where: LocalityProbe | None = None,
+    ) -> None:
+        self.sessionmaker = sessionmaker
+        self.hub = hub
+        self.supervisor = supervisor
+        self.settings = settings
+        self.llm_factory = llm_factory
+        self.registry = registry or core_tools()
+        self.where = where or LocalityProbe()
+        self.waits = ApprovalWaits()
+        self.gate = Gate()
+        self.jobs: dict[str, str] = {}  # run id -> job id
+
+    # Lifecycle -------------------------------------------------------------------------
+
+    async def recover(self) -> None:
+        """At startup: runs left active by a stopped server cannot resume; their pending
+        tool approvals are void."""
+        async with self.sessionmaker() as session:
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.status.in_(ACTIVE))
+                .values(status="error", error_text="server restarted", finished_at=utcnow())
+            )
+            await session.commit()
+            pending = await session.scalars(
+                select(Approval.id).where(Approval.status == "pending", Approval.action == "tool")
+            )
+            for approval_id in list(pending):
+                await self.expire(approval_id)
+
+    async def expire(self, approval_id: str) -> str:
+        """pending -> expired, unless the user resolved it first (checked and written under
+        one write lock, so a concurrent approve or deny always wins or loses whole).
+        Returns the approval's final status."""
+        async with self.sessionmaker() as session:
+            try:
+                await services.resolve_approval(session, self.hub, approval_id, "expired", "system")
+                return "expired"
+            except services.ConflictError:
+                row = await session.get(Approval, approval_id, populate_existing=True)
+                return row.status if row else "expired"
+
+    # Starting a run --------------------------------------------------------------------
+
+    async def start(
+        self,
+        session: AsyncSession,
+        *,
+        space: Space,
+        message: Message,
+        decision: RouteDecision,
+        bot: Bot | None,
+    ) -> AgentRun:
+        mode = space.permission_mode or self.settings.permission_mode
+        run = AgentRun(
+            space_id=space.id,
+            message_id=message.id,
+            bot_id=bot.id if bot else None,
+            provider_id=decision.provider_id,
+            model_id=decision.model_id,
+            router_decision_json=decision.model_dump(mode="json"),
+            status="queued",
+            permission_mode=mode,
+        )
+        session.add(run)
+        await session.commit()
+        self._status(run)
+        job = self.supervisor.start(f"agent run {run.id[:8]}", self.execute(run.id), kind="agent")
+        self.jobs[run.id] = job.id
+        return run
+
+    def cancel(self, run_id: str) -> bool:
+        job_id = self.jobs.get(run_id)
+        return job_id is not None and self.supervisor.cancel(job_id)
+
+    # Execution -------------------------------------------------------------------------
+
+    def _status(self, run: AgentRun) -> None:
+        self.hub.publish(
+            {
+                "type": "agent.status",
+                "run_id": run.id,
+                "space_id": run.space_id,
+                "status": run.status,
+            }
+        )
+
+    async def set_run(self, run_id: str, **values: Any) -> AgentRun:
+        async with self.sessionmaker() as session:
+            run = await session.get(AgentRun, run_id, populate_existing=True)
+            assert run is not None
+            for key, value in values.items():
+                setattr(run, key, value)
+            await session.commit()
+            if "status" in values:
+                self._status(run)
+            return run
+
+    async def execute(self, run_id: str) -> None:
+        try:
+            async with self.gate.slot() as slot:
+                await self._execute(run_id, slot)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._finish_error(run_id, "cancelled", None))
+            raise
+        except Exception as exc:
+            log.exception("agent run %s failed", run_id)
+            await self._finish_error(run_id, "error", exc)
+        finally:
+            self.jobs.pop(run_id, None)
+
+    async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
+        code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
+        text = str(exc) if exc else None
+        async with self.sessionmaker() as session:  # its approvals can no longer act
+            pending = list(
+                await session.scalars(
+                    select(Approval.id).where(
+                        Approval.run_id == run_id, Approval.status == "pending"
+                    )
+                )
+            )
+        for approval_id in pending:
+            await self.expire(approval_id)
+        run = await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
+        self.hub.publish(
+            {
+                "type": "agent.error",
+                "run_id": run_id,
+                "space_id": run.space_id,
+                "status": status,
+                "code": code,
+                "message": text,
+            }
+        )
+
+    async def _execute(self, run_id: str, slot: Slot) -> None:
+        async with self.sessionmaker() as session:
+            run = await session.get(AgentRun, run_id)
+            assert run is not None
+            space = await session.get(Space, run.space_id)
+            provider = await session.get(ModelProvider, run.provider_id or "")
+            bot = await session.get(Bot, run.bot_id) if run.bot_id else None
+            if space is None or provider is None:
+                raise services.NotFoundError("the space or model connection is gone", "no_provider")
+            model_id = run.model_id or provider.model_id
+            # Where the model runs now: the connection may have changed since routing.
+            await self.where.refresh([provider])
+            cloud = self.where(provider, model_id) == "cloud"
+            if cloud and (space.private or local_only(run.router_decision_json)):
+                raise services.ForbiddenError(
+                    "this turn must stay local, but its model now runs in the cloud",
+                    "private_cloud_blocked",
+                )
+            rows = await session.scalars(
+                select(Message)
+                .where(Message.space_id == space.id, Message.role.in_(("user", "assistant")))
+                .order_by(Message.created_at.desc())
+                .limit(HISTORY)
+            )
+            history = list(rows)[::-1]
+            if cloud:
+                history = await shareable(session, history)
+        await self.set_run(run_id, status="running")
+        actor = f"agent:{bot.name if bot else 'argos'}"
+        messages = [Msg("system", system_prompt(space, bot, self.settings.timezone))]
+        messages += [Msg("user" if m.role == "user" else "assistant", m.body) for m in history]
+        llm = await self.llm_factory(provider, model_id)
+        ctx = ToolContext(self.sessionmaker, self.hub, actor, space.id, cloud=cloud)
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot)
+        mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
+        result = await run_loop(
+            llm, messages, self.registry, ctx, mode, hooks, self.settings.max_tool_steps
+        )
+        async with self.sessionmaker() as session:
+            reply = await services.create(
+                session,
+                self.hub,
+                Message,
+                {
+                    "space_id": space.id,
+                    "role": "assistant",
+                    "body": result.text or "(빈 답변)",
+                    "run_id": run_id,
+                },
+                actor,
+            )
+        await self.set_run(run_id, status="done", finished_at=utcnow())
+        self.hub.publish(
+            {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
+        )
+
+
+def local_only(decision: dict[str, Any] | None) -> bool:
+    """A turn routed as private or sensitive (older decisions lack the flag)."""
+    d = decision or {}
+    classification: dict[str, Any] = d.get("classification") or {}
+    return bool(
+        d.get("local_only") or d.get("private") or classification.get("privacy") == "sensitive"
+    )
+
+
+async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
+    """History a cloud model may see: no message of a local-only turn (the user's message
+    or the reply to it) and no user message the rules call sensitive."""
+    ids = [m.id for m in history]
+    run_ids = [m.run_id for m in history if m.run_id]
+    runs = await session.scalars(
+        select(AgentRun).where(or_(AgentRun.message_id.in_(ids), AgentRun.id.in_(run_ids)))
+    )
+    blocked_runs = [r for r in runs if local_only(r.router_decision_json)]
+    blocked = {r.message_id for r in blocked_runs}
+    blocked_run_ids = {r.id for r in blocked_runs}
+    return [
+        m
+        for m in history
+        if m.id not in blocked
+        and m.run_id not in blocked_run_ids
+        and not (m.role == "user" and SENSITIVE.search(m.body))
+    ]
+
+
+class _Hooks:
+    def __init__(
+        self,
+        runner: Runner,
+        run: AgentRun,
+        provider: ModelProvider,
+        model_id: str,
+        cloud: bool,
+        slot: Slot,
+    ) -> None:
+        self.runner = runner
+        self.run_id = run.id
+        self.space_id = run.space_id
+        self.bot_id = run.bot_id
+        self.provider = provider
+        self.model_id = model_id
+        self.cloud = cloud
+        self.slot = slot
+        self.seq = 0
+
+    async def before_call(self) -> None:
+        """Every cloud call is gated: a long tool loop stops at the budget too."""
+        if not self.cloud:
+            return
+        runner = self.runner
+        async with runner.sessionmaker() as session:
+            limit = await budgets.exceeded(
+                session, runner.settings.timezone, self.space_id, self.bot_id
+            )
+        if limit is not None:
+            raise budgets.BudgetExceededError(f"cloud budget exceeded ({limit})")
+
+    async def usage(self, completion: Completion) -> None:
+        """Metered per call, so budgets see a run's spending while it runs."""
+        spent = completion.input_tokens + completion.output_tokens
+        cost = completion.cost_usd
+        if cost is None:
+            where = "cloud" if self.cloud else "local"
+            cost = price(
+                self.provider,
+                self.model_id,
+                completion.input_tokens,
+                completion.output_tokens,
+                where,
+            )
+        async with self.runner.sessionmaker() as session:
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.id == self.run_id)
+                .values(
+                    input_tokens=AgentRun.input_tokens + completion.input_tokens,
+                    output_tokens=AgentRun.output_tokens + completion.output_tokens,
+                    cloud_tokens=AgentRun.cloud_tokens + (spent if self.cloud else 0),
+                    cost_usd=AgentRun.cost_usd + (cost if self.cloud else 0.0),
+                )
+            )
+            await session.commit()
+
+    async def token(self, text: str) -> None:
+        self.runner.hub.publish(
+            {"type": "agent.token", "run_id": self.run_id, "space_id": self.space_id, "text": text}
+        )
+
+    async def step(
+        self,
+        kind: Literal["tool_call", "tool_result", "status"],
+        tool_name: str | None,
+        args: Any = None,
+        result: Any = None,
+        approval_id: str | None = None,
+    ) -> None:
+        self.seq += 1
+        async with self.runner.sessionmaker() as session:
+            step = AgentRunStep(
+                run_id=self.run_id,
+                seq=self.seq,
+                kind=kind,
+                tool_name=tool_name,
+                args_json=args,
+                result_json=result,
+                approval_id=approval_id,
+            )
+            session.add(step)
+            await session.commit()
+            payload = {
+                "id": step.id,
+                "seq": step.seq,
+                "kind": kind,
+                "tool_name": tool_name,
+                "args_json": args,
+                "result_json": result,
+                "approval_id": approval_id,
+                "created_at": step.created_at.isoformat(),
+            }
+        self.runner.hub.publish(
+            {
+                "type": "agent.step",
+                "run_id": self.run_id,
+                "space_id": self.space_id,
+                "step": payload,
+            }
+        )
+
+    async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
+        runner = self.runner
+        async with runner.sessionmaker() as session:
+            approval = await services.create(
+                session,
+                runner.hub,
+                Approval,
+                {
+                    "action": "tool",
+                    "run_id": self.run_id,
+                    "payload_json": {
+                        "tool": tool.name,
+                        "kind": tool.kind,
+                        "args": call.arguments,
+                        "space_id": self.space_id,
+                    },
+                },
+                "system",
+            )
+        await self.step(
+            "status", tool.name, result={"status": "waiting_approval"}, approval_id=approval.id
+        )
+        await runner.set_run(self.run_id, status="waiting_approval")
+
+        async def check() -> str:
+            async with runner.sessionmaker() as session:
+                row = await session.get(Approval, approval.id, populate_existing=True)
+                return row.status if row else "expired"
+
+        async with runner.gate.released(self.slot):
+            status = await runner.waits.wait(approval.id, check, runner.settings.approval_timeout)
+        if status == "expired":  # timed out, unless the user answered at the last moment
+            status = await runner.expire(approval.id)
+        await runner.set_run(self.run_id, status="running")
+        return status == "approved"

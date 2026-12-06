@@ -1,0 +1,529 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
+
+from argos.keychain import MemoryStore, provider_key
+from argos.models import ModelProvider
+from argos.providers import LocalityProbe, locality, make_llm_factory, price
+from argos.runtime import (
+    AnthropicLLM,
+    ClaudeCodeAdapter,
+    CodexAdapter,
+    Completion,
+    LLMError,
+    MlxChatLLM,
+    MlxLocalRuntime,
+    Msg,
+    OpenAIChatLLM,
+    TextDelta,
+    ToolCall,
+    ToolSpec,
+    anthropic_messages,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+TOOL = ToolSpec("list_tasks", "List tasks", {"type": "object", "properties": {}})
+
+
+async def collect(stream: AsyncIterator[Any]) -> tuple[str, Completion]:
+    text, final = "", None
+    async for event in stream:
+        if isinstance(event, TextDelta):
+            text += event.text
+        else:
+            final = event
+    assert final is not None
+    return text, final
+
+
+def sse(*events: dict[str, Any], named: bool = False) -> bytes:
+    lines: list[str] = []
+    for event in events:
+        if named:
+            lines.append(f"event: {event['type']}")
+        lines.append(f"data: {json.dumps(event)}\n")
+    if not named:
+        lines.append("data: [DONE]\n")
+    return "\n".join(lines).encode()
+
+
+# Locality and prices ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "url", "expected"),
+    [
+        ("mlx_local", None, "device"),
+        ("ollama", None, "device"),
+        ("ollama", "http://localhost:11434/v1", "device"),
+        ("openai", "http://192.168.0.7:8000/v1", "lan"),
+        ("openai", "http://100.101.1.2:8000/v1", "lan"),
+        ("openai", "http://studio.local:1234/v1", "lan"),
+        ("openai", "https://box.tailnet.ts.net/v1", "lan"),
+        ("openai", None, "cloud"),
+        ("openai", "https://api.together.xyz/v1", "cloud"),
+        ("anthropic", "http://127.0.0.1:9000", "cloud"),
+        ("claude_code", None, "cloud"),
+        ("codex", None, "cloud"),
+    ],
+)
+def test_locality(kind: str, url: str | None, expected: str) -> None:
+    assert locality(kind, url) == expected
+
+
+def test_price_uses_model_then_wildcard_and_local_is_free() -> None:
+    prices = {"prices": {"big": {"input": 4, "output": 20}, "*": {"input": 1, "output": 2}}}
+    cloud = ModelProvider(kind="openai", locality="cloud", config_json=prices)
+    assert price(cloud, "big", 1_000_000, 500_000, "cloud") == pytest.approx(14.0)
+    assert price(cloud, "other", 1_000_000, 1_000_000, "cloud") == pytest.approx(3.0)
+    local = ModelProvider(kind="ollama", locality="device", config_json=prices)
+    assert price(local, "big", 1_000_000, 1_000_000, "device") == 0.0
+
+
+# Keys -----------------------------------------------------------------------------------
+
+
+async def test_factory_never_reads_ambient_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-anthropic")
+    monkeypatch.setenv("OPENAI_API_KEY", "env-openai")
+    secrets = MemoryStore()
+    factory = make_llm_factory(secrets, MlxLocalRuntime())
+    claude = ModelProvider(id="a", kind="anthropic", model_id="m", locality="cloud")
+    with pytest.raises(LLMError):
+        await factory(claude, "m")  # no saved key: refused, the env key is ignored
+    await secrets.set(provider_key("a"), "saved")
+    built = await factory(claude, "m")
+    assert isinstance(built, AnthropicLLM) and built.client.api_key == "saved"
+    openai = ModelProvider(id="o", kind="openai", model_id="m", locality="cloud")
+    built = await factory(openai, "m")
+    assert isinstance(built, OpenAIChatLLM) and built.client.api_key == "unused"
+
+
+# OpenAI-compatible ---------------------------------------------------------------------
+
+
+def _chunk(delta: dict[str, Any] | None = None, usage: dict[str, int] | None = None):
+    return {
+        "id": "c1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "m",
+        "choices": [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": None}],
+        "usage": usage,
+    }
+
+
+async def test_openai_streams_text_tool_calls_and_usage() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        body = sse(
+            _chunk({"role": "assistant", "content": "Hel"}),
+            _chunk({"content": "lo"}),
+            _chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "list_tasks", "arguments": '{"status":'},
+                        }
+                    ]
+                }
+            ),
+            _chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"todo"}'}}]}),
+            _chunk(usage={"prompt_tokens": 12, "completion_tokens": 7, "total_tokens": 19}),
+        )
+        return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+
+    client = AsyncOpenAI(
+        api_key="k",
+        base_url="http://test/v1",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    llm = OpenAIChatLLM(client, "m")
+    text, final = await collect(llm.stream([Msg("user", "hi")], [TOOL]))
+    assert text == "Hello" and final.text == "Hello"
+    assert final.tool_calls == [ToolCall("call_1", "list_tasks", {"status": "todo"})]
+    assert (final.input_tokens, final.output_tokens) == (12, 7)
+    sent = json.loads(seen[0].content)
+    assert sent["stream_options"] == {"include_usage": True}
+    assert sent["tools"][0]["function"]["name"] == "list_tasks"
+    assert seen[0].headers["authorization"] == "Bearer k"
+
+
+# Anthropic -------------------------------------------------------------------------------
+
+
+async def test_anthropic_streams_text_tool_use_and_usage() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        body = sse(
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "model": "m",
+                    "stop_reason": None,
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 12, "output_tokens": 1},
+                },
+            },
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": "Hi"},
+            },
+            {"type": "content_block_stop", "index": 0},
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "tu_1",
+                    "name": "list_tasks",
+                    "input": {},
+                },
+            },
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": '{"status": "todo"}'},
+            },
+            {"type": "content_block_stop", "index": 1},
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+                "usage": {"output_tokens": 7},
+            },
+            {"type": "message_stop"},
+            named=True,
+        )
+        return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+
+    client = AsyncAnthropic(
+        api_key="k",
+        base_url="http://test",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    llm = AnthropicLLM(client, "m")
+    messages = [Msg("system", "be brief"), Msg("user", "hi")]
+    text, final = await collect(llm.stream(messages, [TOOL]))
+    assert text == "Hi"
+    assert final.tool_calls == [ToolCall("tu_1", "list_tasks", {"status": "todo"})]
+    assert (final.input_tokens, final.output_tokens) == (12, 7)
+    assert final.raw[1]["type"] == "tool_use"  # the turn goes back as the API sent it
+    sent = json.loads(seen[0].content)
+    assert sent["system"] == "be brief" and sent["tools"][0]["input_schema"]["type"] == "object"
+    assert seen[0].headers["authorization"] == "Bearer k"  # the saved key, sent as given
+
+
+def test_anthropic_messages_groups_tool_results() -> None:
+    calls = [ToolCall("a", "list_tasks", {}), ToolCall("b", "list_spaces", {})]
+    system, turns = anthropic_messages(
+        [
+            Msg("system", "sys"),
+            Msg("user", "hi"),
+            Msg("assistant", "checking", calls),
+            Msg("tool", "[]", tool_call_id="a"),
+            Msg("tool", "[]", tool_call_id="b"),
+        ]
+    )
+    assert system == "sys"
+    assert [t["role"] for t in turns] == ["user", "assistant", "user"]
+    assert [b["tool_use_id"] for b in turns[2]["content"]] == ["a", "b"]
+    assert turns[1]["content"][1] == {
+        "type": "tool_use",
+        "id": "a",
+        "name": "list_tasks",
+        "input": {},
+    }
+
+
+# Agent CLIs --------------------------------------------------------------------------------
+
+
+def fixture_runner(name: str, record: list[tuple[list[str], str]]):
+    async def run(argv: list[str], stdin: str) -> AsyncIterator[str]:
+        record.append((argv, stdin))
+        for line in (FIXTURES / name).read_text().splitlines():
+            yield line
+
+    return run
+
+
+async def test_claude_code_adapter_parses_stream_json() -> None:
+    record: list[tuple[list[str], str]] = []
+    adapter = ClaudeCodeAdapter("claude-haiku-4-5", fixture_runner("claude_stream.jsonl", record))
+    text, final = await collect(
+        adapter.stream([Msg("system", "sys"), Msg("user", "오늘 마감?")], [])
+    )
+    assert text == final.text and "장보기" in text
+    assert final.cost_usd == pytest.approx(0.0226162)
+    assert final.input_tokens > 0 and final.output_tokens > 0
+    argv, stdin = record[0]
+    assert argv[:2] == ["claude", "-p"] and "--no-session-persistence" in argv
+    assert argv[argv.index("--tools") + 1] == ""  # no tools in this phase
+    assert argv[argv.index("--system-prompt") + 1] == "sys"
+    assert stdin == "오늘 마감?"
+
+
+async def test_codex_adapter_parses_exec_json() -> None:
+    record: list[tuple[list[str], str]] = []
+    adapter = CodexAdapter("gpt-5", fixture_runner("codex_exec.jsonl", record))
+    text, final = await collect(
+        adapter.stream([Msg("user", "hi"), Msg("assistant", "yo"), Msg("user", "today?")], [])
+    )
+    assert text == final.text and "장보기" in text and text.startswith("Argos에서")
+    assert (final.input_tokens, final.output_tokens) == (59205, 139)
+    argv, stdin = record[0]
+    assert argv[:3] == ["codex", "exec", "--json"] and argv[-1] == "-"
+    assert "read-only" in argv and "--ignore-user-config" in argv
+    assert "User: hi" in stdin and "Assistant: yo" in stdin
+
+
+async def test_cli_failure_raises() -> None:
+    async def failing(argv: list[str], stdin: str) -> AsyncIterator[str]:
+        yield json.dumps({"type": "turn.failed", "error": {"message": "quota"}})
+
+    with pytest.raises(LLMError, match="quota"):
+        await collect(CodexAdapter("m", failing).stream([Msg("user", "x")], []))
+
+
+# In-app MLX -------------------------------------------------------------------------------
+
+
+class FakeMlx:
+    def __init__(self, pieces: list[str]) -> None:
+        self.pieces = pieces
+        self.seen: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
+
+    def generate(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> Iterator[str]:
+        self.seen.append((messages, tools))
+        yield from self.pieces
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_mlx_keeps_one_model_and_unloads_when_idle() -> None:
+    loads: list[str] = []
+    clock = Clock()
+
+    def loader(model_id: str) -> FakeMlx:
+        loads.append(model_id)
+        return FakeMlx(["ok"])
+
+    runtime = MlxLocalRuntime(loader, clock)
+    await runtime.run("a", lambda m: m)
+    await runtime.run("a", lambda m: m)
+    assert loads == ["a"]  # loaded once
+    await runtime.run("b", lambda m: m)
+    assert loads == ["a", "b"] and runtime.model_id == "b"  # a was replaced
+    clock.now = 30
+    assert not runtime.unload_if_idle(60)
+    clock.now = 61
+    assert runtime.unload_if_idle(60) and runtime.model_id is None
+    await runtime.run("b", lambda m: m)
+    assert loads == ["a", "b", "b"]  # loaded again on use
+
+
+async def test_mlx_idle_timer_unloads_through_the_loop() -> None:
+    clock = Clock()
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]), clock)
+    await runtime.run("a", lambda m: m)
+    clock.now = 100
+
+    async def idle() -> float:
+        return 60.0
+
+    timer = asyncio.create_task(runtime.idle_loop(0.01, idle))
+    for _ in range(100):
+        if runtime.model_id is None:
+            break
+        await asyncio.sleep(0.01)
+    timer.cancel()
+    assert runtime.model_id is None
+
+
+async def test_mlx_chat_parses_tool_calls_and_hides_them() -> None:
+    pieces = [
+        "Let me ",
+        "check.<tool",
+        '_call>{"name": "list_tasks", ',
+        '"arguments": {"status": "todo"}}</tool_call>',
+    ]
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx(pieces))
+    text, final = await collect(MlxChatLLM(runtime, "qwen").stream([Msg("user", "hi")], [TOOL]))
+    assert text == "Let me check." and final.text == "Let me check."
+    assert final.tool_calls == [ToolCall("call_0", "list_tasks", {"status": "todo"})]
+    assert not runtime.lock.locked()
+
+
+async def test_mlx_never_holds_two_models_even_when_called_concurrently() -> None:
+    import time as clock_time
+
+    log: list[str] = []
+
+    class Tracked(FakeMlx):
+        def __init__(self, model_id: str) -> None:
+            super().__init__([model_id])
+            self.model_id = model_id
+
+        def generate(
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        ) -> Iterator[str]:
+            log.append(f"gen {self.model_id}")
+            clock_time.sleep(0.05)  # a slow generation: the other call must wait
+            yield from super().generate(messages, tools)
+            log.append(f"end {self.model_id}")
+
+    def loader(model_id: str) -> FakeMlx:
+        log.append(f"load {model_id}")
+        return Tracked(model_id)
+
+    runtime = MlxLocalRuntime(loader)
+    results = await asyncio.gather(
+        collect(MlxChatLLM(runtime, "a").stream([Msg("user", "hi")], [])),
+        collect(MlxChatLLM(runtime, "b").stream([Msg("user", "hi")], [])),
+    )
+    assert [text for text, _ in results] == ["a", "b"]
+    # Strictly one after the other: b is loaded only after a's generation ended.
+    assert log == ["load a", "gen a", "end a", "load b", "gen b", "end b"]
+    assert runtime.model_id == "b" and not runtime.lock.locked()
+
+
+async def test_mlx_cancelled_caller_keeps_the_runtime_until_its_thread_ends() -> None:
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def work(_model: Any) -> None:
+        started.set()
+        release.wait(5)
+
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]))
+    caller = asyncio.create_task(runtime.run("a", work))
+    assert await asyncio.to_thread(started.wait, 5)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    # The thread still uses the model: no other load and no idle unload may happen yet.
+    assert runtime.lock.locked() and not runtime.unload_if_idle(0)
+    release.set()
+    for _ in range(100):
+        if not runtime.lock.locked():
+            break
+        await asyncio.sleep(0.01)
+    assert not runtime.lock.locked()
+
+
+async def test_mlx_load_failure_ends_the_stream_with_the_error() -> None:
+    def loader(_model: str) -> FakeMlx:
+        raise RuntimeError("no such model")
+
+    runtime = MlxLocalRuntime(loader)
+    with pytest.raises(RuntimeError, match="no such model"):
+        await collect(MlxChatLLM(runtime, "a").stream([Msg("user", "hi")], []))
+    assert not runtime.lock.locked()
+
+
+async def test_locality_probe_reads_ollama_remote_models_and_the_current_url() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        asked.append(str(request.url))
+        models = [
+            {"name": "qwen3:latest"},
+            {"name": "big:latest", "remote_host": "https://ollama.com:443"},
+        ]
+        return httpx2.Response(200, json={"models": models})
+
+    probe = LocalityProbe(transport=httpx2.MockTransport(handler))
+    ollama = ModelProvider(kind="ollama", base_url="http://127.0.0.1:11434/v1", locality="device")
+    await probe.refresh([ollama])
+    await probe.refresh([ollama])  # cached: asked once
+    assert asked == ["http://127.0.0.1:11434/api/tags"]
+    # No "-cloud" suffix, but the server says it runs remotely.
+    assert probe(ollama, "big") == "cloud" and probe(ollama, "big:latest") == "cloud"
+    assert probe(ollama, "qwen3") == "device"
+    # The stored column is not trusted: the URL decides.
+    moved = ModelProvider(kind="openai", base_url="https://api.x.ai/v1", locality="device")
+    assert probe(moved, "grok") == "cloud"
+
+
+async def test_locality_probe_fails_closed_when_ollama_is_down_or_the_model_unknown() -> None:
+    up = False
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        if not up:
+            raise httpx2.ConnectError("down")
+        return httpx2.Response(200, json={"models": [{"name": "qwen3:latest"}]})
+
+    probe = LocalityProbe(transport=httpx2.MockTransport(handler))
+    ollama = ModelProvider(kind="ollama", base_url=None, locality="device")
+    await probe.refresh([ollama])
+    # Unverified: the server could not say the model runs here, so it counts as cloud.
+    assert probe(ollama, "qwen3") == "cloud"
+    up = True
+    await probe.refresh([ollama])  # an unknown list is asked again at once
+    assert probe(ollama, "qwen3") == "device"
+    assert probe(ollama, "mystery-alias") == "cloud"  # not on this server: unverified
+    assert probe(ollama, "qwen3-cloud") == "cloud"
+
+
+async def test_mlx_cancelled_queued_call_never_loads_its_model() -> None:
+    import threading
+
+    loads: list[str] = []
+    release = threading.Event()
+    loaded = threading.Event()
+
+    def loader(model_id: str) -> FakeMlx:
+        loads.append(model_id)
+        loaded.set()
+        return FakeMlx(["ok"])
+
+    def busy(_model: Any) -> None:
+        release.wait(5)
+
+    runtime = MlxLocalRuntime(loader)
+    first = asyncio.create_task(runtime.run("a", busy))
+    assert await asyncio.to_thread(loaded.wait, 5)
+    # A second chat queues behind it for another model, then its caller goes away.
+    queued = asyncio.create_task(collect(MlxChatLLM(runtime, "b").stream([Msg("user", "hi")], [])))
+    await asyncio.sleep(0.05)
+    queued.cancel()
+    await asyncio.gather(queued, return_exceptions=True)
+    release.set()
+    await first
+    await asyncio.sleep(0.05)
+    assert loads == ["a"] and runtime.model_id == "a"  # b was never loaded
+    assert not runtime.lock.locked()

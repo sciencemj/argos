@@ -1,12 +1,19 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
+import { appendToken, clearStream } from "./agentStream";
 import { basePath, invalidateFor, keys } from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
 type Message =
   | { type: `object.${string}`; object_type: string }
-  | { type: "job.updated" };
+  | { type: "job.updated" }
+  | { type: "agent.token"; run_id: string; text: string }
+  | {
+      type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
+      run_id: string;
+    }
+  | { type: "budget.downgraded" };
 
 let status: RealtimeStatus = "connecting";
 const listeners = new Set<() => void>();
@@ -27,10 +34,30 @@ export function useRealtimeStatus(): RealtimeStatus {
 }
 
 export function handleMessage(queryClient: QueryClient, message: Message) {
-  if (message.type === "job.updated")
-    queryClient.invalidateQueries({ queryKey: keys.jobs });
-  else if ("object_type" in message)
-    invalidateFor(queryClient, message.object_type);
+  switch (message.type) {
+    case "job.updated":
+      queryClient.invalidateQueries({ queryKey: keys.jobs });
+      return;
+    case "agent.token":
+      appendToken(message.run_id, message.text);
+      return;
+    case "agent.done":
+    case "agent.error":
+      // The saved reply (agent.done) arrives with its own object.created event.
+      void queryClient
+        .invalidateQueries({ queryKey: ["runs"] })
+        .then(() => clearStream(message.run_id));
+      queryClient.invalidateQueries({ queryKey: keys.usage });
+      return;
+    case "agent.step":
+    case "agent.status":
+      queryClient.invalidateQueries({ queryKey: ["runs"] });
+      return;
+    case "budget.downgraded":
+      queryClient.invalidateQueries({ queryKey: keys.usage });
+      return;
+  }
+  if ("object_type" in message) invalidateFor(queryClient, message.object_type);
 }
 
 /** One /ws connection for the app; reconnects with backoff and refetches everything

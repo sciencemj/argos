@@ -1,6 +1,7 @@
 import ipaddress
 from functools import cached_property
 from pathlib import Path
+from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,6 +23,18 @@ class Settings(BaseSettings):
     # Browser origins allowed on /ws besides loopback pages, exactly as the browser sends
     # them, e.g. ["https://my-mac.tailnet-name.ts.net"] for phone access via tailscale serve.
     ws_allowed_origins: list[str] = []
+    # API keys: the macOS keychain, or "memory" (tests; nothing persists).
+    secret_backend: Literal["keyring", "memory"] = "keyring"
+    # Spaces without their own mode run agents with this one.
+    permission_mode: Literal["ask", "auto_edit", "full_auto"] = "auto_edit"
+    # A tool approval nobody answers is refused after this many seconds.
+    approval_timeout: float = 24 * 3600
+    # Seconds the router model may take before the rule router decides instead.
+    router_timeout: float = 8.0
+    # Seconds between idle checks of the in-app MLX model.
+    idle_check_interval: float = 15.0
+    # Tool rounds per agent turn.
+    max_tool_steps: int = 8
 
     @field_validator("host")
     @classmethod

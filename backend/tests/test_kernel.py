@@ -1,5 +1,6 @@
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.config import Config
@@ -63,8 +64,8 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("a18d48a5b65f",)]
-    assert {"space", "task", "event_log"} <= _tables(db)
+    assert version == [("8d1aca84cc9c",)]
+    assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
 
 
 def test_alembic_refuses_a_v03_database_untouched(
@@ -202,3 +203,67 @@ def test_a_symlinked_crashed_wal_v03_database_is_refused_untouched(
 
     assert _files(db) == before  # target's main file, -wal and -shm, byte for byte
     assert sorted(p.name for p in links.iterdir()) == ["argos-os.db"]  # no sidecars by the link
+
+
+def test_agent_run_rebuild_keeps_rows_that_reference_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """8d1aca84cc9c rebuilds agent_run (SQLite batch mode); agent_run_step rows point at it
+    and must survive both ways with foreign keys intact."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "4813575aff00")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, created_at, updated_at) "
+            "VALUES ('s1', 'work', 'work', 'project', 0, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO agent_run (id, space_id, status, permission_mode, input_tokens, "
+            "output_tokens, cost_usd, router_decision_json, created_at) "
+            "VALUES ('r1', 's1', 'done', 'auto_edit', 30, 10, 0.5, ?, ?)",
+            ('{"locality": "cloud"}', now),
+        )
+        connection.execute(
+            "INSERT INTO agent_run_step (id, run_id, seq, kind, created_at) "
+            "VALUES ('st1', 'r1', 1, 'tool_call', ?)",
+            (now,),
+        )
+
+    def state() -> tuple[list[Any], list[Any], list[Any]]:
+        with sqlite3.connect(db) as connection:
+            connection.execute("PRAGMA foreign_keys=ON")
+            runs = connection.execute("SELECT id, space_id FROM agent_run").fetchall()
+            steps = connection.execute("SELECT id, run_id FROM agent_run_step").fetchall()
+            broken = connection.execute("PRAGMA foreign_key_check").fetchall()
+        return runs, steps, broken
+
+    command.upgrade(config, "8d1aca84cc9c")
+    assert state() == ([("r1", "s1")], [("st1", "r1")], [])
+    with sqlite3.connect(db) as connection:
+        metered = connection.execute("SELECT kind, cloud_tokens FROM agent_run").fetchall()
+    assert metered == [("turn", 40)]  # earlier cloud usage carried over
+
+    command.downgrade(config, "4813575aff00")
+    assert state() == ([("r1", "s1")], [("st1", "r1")], [])
+
+
+def test_a_migration_breaking_foreign_keys_is_rolled_back_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "4813575aff00")
+    with sqlite3.connect(db) as connection:  # a dangling row the final check will find
+        connection.execute(
+            "INSERT INTO agent_run_step (id, run_id, seq, kind, created_at) "
+            "VALUES ('st1', 'missing', 1, 'tool_call', '2026-12-06')"
+        )
+    with pytest.raises(RuntimeError, match="foreign key check failed"):
+        command.upgrade(config, "8d1aca84cc9c")
+    with sqlite3.connect(db) as connection:
+        version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+        columns = {r[1] for r in connection.execute("PRAGMA table_info(agent_run)")}
+    assert version == [("4813575aff00",)] and "kind" not in columns  # nothing applied

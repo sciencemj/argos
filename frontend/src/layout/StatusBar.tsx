@@ -12,7 +12,10 @@ export function StatusBar({ className = "" }: { className?: string }) {
   const status = useRealtimeStatus();
   const { data: jobs = [] } = useJobs();
   const { data: health } = useHealth();
-  const running = jobs.filter((j) => j.status === "running").length;
+  // Timers (e.g. the MLX idle unload) always run; they are not work in progress.
+  const running = jobs.filter(
+    (j) => j.status === "running" && j.kind !== "timer",
+  ).length;
   return (
     <footer
       className={`flex items-center gap-4 border-t border-line-soft bg-rail px-[18px] font-mono text-[11.5px] text-text-3 ${className}`}

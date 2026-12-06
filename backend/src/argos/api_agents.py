@@ -1,0 +1,325 @@
+"""Runtime API: model connections, the router, budgets, chat turns, runs and approvals."""
+
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import select
+
+from argos import budgets, services
+from argos.api import USER, HubDep, Session
+from argos.keychain import SecretStore, provider_key
+from argos.models import (
+    AgentRun,
+    AgentRunStep,
+    Approval,
+    Bot,
+    BudgetPolicy,
+    Message,
+    ModelProvider,
+    Space,
+)
+from argos.providers import locality
+from argos.router import RouterConfig, TierTarget, load_config, route, save_config
+from argos.runner import Runner
+from argos.schemas import (
+    ApprovalOut,
+    ApprovalResolve,
+    BudgetOut,
+    BudgetPatch,
+    BudgetUsage,
+    MessageIn,
+    MessageOut,
+    PostedOut,
+    ProviderIn,
+    ProviderOut,
+    ProviderPatch,
+    RunOut,
+    StepOut,
+)
+
+router = APIRouter(prefix="/api/v1")
+
+
+def _secrets(request: Request) -> SecretStore:
+    return request.app.state.secrets
+
+
+def _runner(request: Request) -> Runner:
+    return request.app.state.runner
+
+
+Secrets = Annotated[SecretStore, Depends(_secrets)]
+RunnerDep = Annotated[Runner, Depends(_runner)]
+
+
+def _check_url(url: str | None) -> None:
+    if url is not None and urlsplit(url).scheme not in ("http", "https"):
+        raise services.InvalidError("base_url must be an http(s) URL", "bad_url")
+
+
+async def _provider_out(provider: ModelProvider, secrets: SecretStore) -> ProviderOut:
+    out = ProviderOut.model_validate(provider)
+    out.has_key = bool(await secrets.get(provider_key(provider.id)))
+    return out
+
+
+# Providers ------------------------------------------------------------------------------
+
+
+@router.get("/providers")
+async def list_providers(session: Session, secrets: Secrets) -> list[ProviderOut]:
+    rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
+    return [await _provider_out(p, secrets) for p in rows]
+
+
+@router.post("/providers", status_code=201)
+async def create_provider(
+    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets
+) -> ProviderOut:
+    _check_url(body.base_url)
+    data = body.model_dump(exclude={"api_key"})
+    data["locality"] = locality(body.kind, body.base_url)
+    provider = await services.create(session, hub, ModelProvider, data, USER)
+    if body.api_key:
+        await secrets.set(provider_key(provider.id), body.api_key)
+    return await _provider_out(provider, secrets)
+
+
+@router.patch("/providers/{provider_id}")
+async def update_provider(
+    provider_id: str, body: ProviderPatch, session: Session, hub: HubDep, secrets: Secrets
+) -> ProviderOut:
+    changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
+    if "base_url" in changes:
+        _check_url(changes["base_url"])
+        current = await session.get(ModelProvider, provider_id)
+        if current is None:
+            raise services.NotFoundError(f"model_provider {provider_id} not found")
+        changes["locality"] = locality(current.kind, changes["base_url"])
+    provider = await services.update(session, hub, ModelProvider, provider_id, changes, USER)
+    if body.api_key is not None:
+        if body.api_key:
+            await secrets.set(provider_key(provider_id), body.api_key)
+        else:
+            await secrets.delete(provider_key(provider_id))
+    return await _provider_out(provider, secrets)
+
+
+@router.delete("/providers/{provider_id}", status_code=204)
+async def delete_provider(
+    provider_id: str, session: Session, hub: HubDep, secrets: Secrets
+) -> None:
+    await services.delete(session, hub, ModelProvider, provider_id, USER)
+    await secrets.delete(provider_key(provider_id))
+
+
+# Router -----------------------------------------------------------------------------------
+
+
+@router.get("/router")
+async def get_router(session: Session) -> RouterConfig:
+    return await load_config(session)
+
+
+@router.put("/router")
+async def put_router(body: RouterConfig, session: Session, hub: HubDep) -> RouterConfig:
+    ids = {body.provider_id} | {t.provider_id for t in body.tiers.values() if t is not None}
+    ids.discard(None)
+    found = set(await session.scalars(select(ModelProvider.id).where(ModelProvider.id.in_(ids))))
+    if ids - found:
+        raise services.NotFoundError("model connection not found", "no_provider")
+    if body.adapter == "custom_model" and body.provider_id is None:
+        raise services.InvalidError("pick the router's model connection", "router_provider")
+    await save_config(session, hub, body, USER)
+    return body
+
+
+# Budgets ----------------------------------------------------------------------------------
+
+
+@router.get("/budgets")
+async def list_budgets(session: Session, hub: HubDep) -> list[BudgetOut]:
+    await budgets.global_policy(session, hub)
+    rows = await session.scalars(select(BudgetPolicy).order_by(BudgetPolicy.scope))
+    return [BudgetOut.model_validate(r) for r in rows]
+
+
+@router.patch("/budgets")
+async def patch_budget(
+    body: BudgetPatch, request: Request, session: Session, hub: HubDep
+) -> BudgetOut:
+    """Upserts the policy for (scope, scope_id); fields left out keep their value."""
+    if (body.scope == "global") != (body.scope_id is None):
+        raise services.InvalidError(
+            "global has no scope_id; space and bot need one", "budget_scope"
+        )
+    same_id = (
+        BudgetPolicy.scope_id.is_(None)
+        if body.scope_id is None
+        else BudgetPolicy.scope_id == body.scope_id
+    )
+    query = select(BudgetPolicy).where(BudgetPolicy.scope == body.scope, same_id)
+    changes = body.model_dump(exclude_unset=True, exclude={"scope", "scope_id"})
+    policy = await session.scalar(query)
+    if policy is None:
+        data = {"scope": body.scope, "scope_id": body.scope_id, **changes}
+        policy = await services.create(session, hub, BudgetPolicy, data, USER)
+    else:
+        policy = await services.update(session, hub, BudgetPolicy, policy.id, changes, USER)
+    if policy.scope == "global":
+        await request.app.state.runner.gate.set_limit(policy.max_concurrent_jobs)
+    return BudgetOut.model_validate(policy)
+
+
+@router.get("/budgets/usage")
+async def budget_usage(
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    scope: Literal["global", "space", "bot"] = "global",
+    scope_id: str | None = None,
+) -> BudgetUsage:
+    timezone = request.app.state.settings.timezone
+    if scope == "global":
+        policy: BudgetPolicy | None = await budgets.global_policy(session, hub)
+    else:
+        policy = await session.scalar(
+            select(BudgetPolicy).where(
+                BudgetPolicy.scope == scope, BudgetPolicy.scope_id == scope_id
+            )
+        )
+    used = await budgets.usage(session, timezone, scope, scope_id)
+    return BudgetUsage(
+        scope=scope,
+        scope_id=scope_id,
+        today_tokens=used.today_tokens,
+        month_cost_usd=used.month_cost_usd,
+        daily_token_limit=policy.daily_token_limit if policy else None,
+        monthly_cost_usd_limit=policy.monthly_cost_usd_limit if policy else None,
+    )
+
+
+# Chat -------------------------------------------------------------------------------------
+
+
+@router.get("/spaces/{space_id}/messages")
+async def list_messages(
+    space_id: str, session: Session, limit: Annotated[int, Query(ge=1, le=500)] = 100
+) -> list[MessageOut]:
+    """The latest `limit` messages, oldest first."""
+    rows = await session.scalars(
+        select(Message)
+        .where(Message.space_id == space_id)
+        .order_by(Message.created_at.desc())
+        .limit(limit)
+    )
+    return [MessageOut.model_validate(m) for m in list(rows)[::-1]]
+
+
+@router.post("/spaces/{space_id}/messages", status_code=201)
+async def post_message(
+    space_id: str,
+    body: MessageIn,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
+) -> PostedOut:
+    """Routes the message (before saving it, so a refused turn leaves nothing behind),
+    saves it and starts the agent run that answers it."""
+    space = await session.get(Space, space_id)
+    if space is None:
+        raise services.NotFoundError(f"space {space_id} not found")
+    bot = await session.get(Bot, body.bot_id) if body.bot_id else None
+    if body.bot_id and bot is None:
+        raise services.NotFoundError(f"bot {body.bot_id} not found")
+    pin: TierTarget | None = None
+    if body.provider_id:
+        pin = TierTarget(provider_id=body.provider_id, model_id=body.model_id)
+    elif bot is not None and bot.provider_id:
+        pin = TierTarget(provider_id=bot.provider_id, model_id=bot.model)
+    settings = request.app.state.settings
+    decision = await route(
+        session,
+        hub,
+        text=body.body,
+        space=space,
+        bot_id=bot.id if bot else None,
+        pin=pin,
+        llm_factory=request.app.state.llm_factory,
+        router_timeout=settings.router_timeout,
+        timezone=settings.timezone,
+        where=request.app.state.locality,
+        sessionmaker=request.app.state.sessionmaker,
+    )
+    message = await services.create(
+        session, hub, Message, {"space_id": space.id, "role": "user", "body": body.body}, USER
+    )
+    run = await runner.start(session, space=space, message=message, decision=decision, bot=bot)
+    return PostedOut(message=MessageOut.model_validate(message), run=RunOut.model_validate(run))
+
+
+# Runs -------------------------------------------------------------------------------------
+
+
+@router.get("/runs")
+async def list_runs(
+    session: Session,
+    space_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[RunOut]:
+    query = (
+        select(AgentRun)
+        .where(AgentRun.kind == "turn")
+        .order_by(AgentRun.created_at.desc())
+        .limit(limit)
+    )
+    if space_id is not None:
+        query = query.where(AgentRun.space_id == space_id)
+    runs = list(await session.scalars(query))
+    steps: dict[str, list[StepOut]] = {r.id: [] for r in runs}
+    rows = await session.scalars(
+        select(AgentRunStep).where(AgentRunStep.run_id.in_(steps)).order_by(AgentRunStep.seq)
+    )
+    for step in rows:
+        steps[step.run_id].append(StepOut.model_validate(step))
+    out: list[RunOut] = []
+    for run in runs:
+        item = RunOut.model_validate(run)
+        item.steps = steps[run.id]
+        out.append(item)
+    return out
+
+
+@router.post("/runs/{run_id}/cancel", status_code=202)
+async def cancel_run(run_id: str, session: Session, runner: RunnerDep) -> RunOut:
+    run = await session.get(AgentRun, run_id)
+    if run is None:
+        raise services.NotFoundError(f"run {run_id} not found")
+    if not runner.cancel(run_id):
+        raise services.ConflictError("run is not active", "run_inactive")
+    return RunOut.model_validate(run)
+
+
+# Approvals --------------------------------------------------------------------------------
+
+
+@router.get("/approvals")
+async def list_approvals(
+    session: Session, status: Literal["pending", "approved", "denied", "expired"] | None = None
+) -> list[ApprovalOut]:
+    query = select(Approval).order_by(Approval.created_at.desc()).limit(200)
+    if status is not None:
+        query = query.where(Approval.status == status)
+    return [ApprovalOut.model_validate(a) for a in await session.scalars(query)]
+
+
+@router.post("/approvals/{approval_id}/resolve")
+async def resolve_approval(
+    approval_id: str, body: ApprovalResolve, session: Session, hub: HubDep, runner: RunnerDep
+) -> ApprovalOut:
+    status = "approved" if body.approve else "denied"
+    approval = await services.resolve_approval(session, hub, approval_id, status, USER)
+    runner.waits.notify(approval_id, status)
+    return ApprovalOut.model_validate(approval)

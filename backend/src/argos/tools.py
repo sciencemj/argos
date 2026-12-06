@@ -1,0 +1,277 @@
+"""Domain tools for agents. Every write goes through services, so agent actions land in
+event_log (undo, audit) and reach the screen over /ws like the user's own edits. A run on a
+cloud model never sees or touches a private space: lists leave them out and any id inside
+one is refused."""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from argos import services
+from argos.models import Event, Space, Task
+from argos.runtime import ToolSpec
+from argos.schemas import EventIn, EventOut, EventPatch, SpaceOut, TaskIn, TaskOut, TaskPatch
+from argos.ws import Hub
+
+ToolKind = Literal["read", "write", "destructive"]
+
+
+@dataclass
+class ToolContext:
+    sessionmaker: async_sessionmaker[AsyncSession]
+    hub: Hub
+    actor: str  # agent:<name>
+    space_id: str  # the space the run belongs to; the default for new items
+    cloud: bool = False  # the run's model runs in the cloud: private spaces are off limits
+
+
+@dataclass
+class ToolDef:
+    name: str
+    description: str
+    kind: ToolKind
+    params: type[BaseModel]
+    fn: Callable[[ToolContext, Any], Awaitable[Any]]
+
+    def spec(self) -> ToolSpec:
+        return ToolSpec(self.name, self.description, self.params.model_json_schema())
+
+
+class ToolRegistry:
+    def __init__(self, tools: list[ToolDef]) -> None:
+        self.tools = {t.name: t for t in tools}
+
+    def get(self, name: str) -> ToolDef | None:
+        return self.tools.get(name)
+
+    def specs(self) -> list[ToolSpec]:
+        return [t.spec() for t in self.tools.values()]
+
+
+class NoArgs(BaseModel):
+    pass
+
+
+class ListTasksArgs(BaseModel):
+    space_id: str | None = Field(default=None, description="Only this space")
+    status: Literal["todo", "in_progress", "review", "done"] | None = None
+
+
+class CreateTaskArgs(TaskIn):
+    space_id: str | None = Field(default=None, description="Defaults to the current space")  # type: ignore[assignment]
+
+
+class UpdateTaskArgs(TaskPatch):
+    task_id: str
+
+
+class IdArgs(BaseModel):
+    id: str
+
+
+class ListEventsArgs(BaseModel):
+    space_id: str | None = None
+    start: date | None = Field(default=None, description="First day (inclusive)")
+    end: date | None = Field(default=None, description="Last day (inclusive)")
+
+
+class CreateEventArgs(EventIn):
+    space_id: str | None = Field(default=None, description="Defaults to the current space")  # type: ignore[assignment]
+
+
+class UpdateEventArgs(EventPatch):
+    event_id: str
+
+
+async def _private_ids(session: AsyncSession) -> list[str]:
+    return list(await session.scalars(select(Space.id).where(Space.private.is_(True))))
+
+
+async def _guard(session: AsyncSession, ctx: ToolContext, *space_ids: str | None) -> None:
+    if not ctx.cloud:
+        return
+    private = set(await _private_ids(session))
+    if any(s in private for s in space_ids if s):
+        raise services.ForbiddenError(
+            "a cloud model cannot read or change a private space", "private_space"
+        )
+
+
+async def _guard_item(
+    session: AsyncSession, ctx: ToolContext, model: type[Task] | type[Event], item_id: str
+) -> None:
+    if ctx.cloud:
+        item = await session.get(model, item_id, populate_existing=True)
+        await _guard(session, ctx, item.space_id if item else None)
+
+
+# Writes check the guard and write under one write lock (services.write_lock nests): a
+# space made private in between cannot let a cloud run's write through.
+
+
+async def list_spaces(ctx: ToolContext, _: NoArgs) -> list[dict[str, Any]]:
+    query = select(Space).order_by(Space.position)
+    if ctx.cloud:
+        query = query.where(Space.private.is_(False))
+    async with ctx.sessionmaker() as session:
+        rows = await session.scalars(query)
+        return [SpaceOut.model_validate(r).model_dump(mode="json") for r in rows]
+
+
+async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, Any]]:
+    query = select(Task).order_by(Task.position, Task.created_at).limit(200)
+    if args.space_id:
+        query = query.where(Task.space_id == args.space_id)
+    if args.status:
+        query = query.where(Task.status == args.status)
+    if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
+        query = query.join(Space, Space.id == Task.space_id).where(Space.private.is_(False))
+    async with ctx.sessionmaker() as session:
+        await _guard(session, ctx, args.space_id)
+        return [
+            TaskOut.model_validate(r).model_dump(mode="json") for r in await session.scalars(query)
+        ]
+
+
+async def create_task(ctx: ToolContext, args: CreateTaskArgs) -> dict[str, Any]:
+    data = args.model_dump()
+    data["space_id"] = data["space_id"] or ctx.space_id
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard(session, ctx, data["space_id"])
+        task = await services.create(session, ctx.hub, Task, data, ctx.actor)
+        return TaskOut.model_validate(task).model_dump(mode="json")
+
+
+async def update_task(ctx: ToolContext, args: UpdateTaskArgs) -> dict[str, Any]:
+    changes = args.model_dump(exclude_unset=True, exclude={"task_id"})
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard_item(session, ctx, Task, args.task_id)
+        await _guard(session, ctx, changes.get("space_id"))
+        task = await services.update(session, ctx.hub, Task, args.task_id, changes, ctx.actor)
+        return TaskOut.model_validate(task).model_dump(mode="json")
+
+
+async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard_item(session, ctx, Task, args.id)
+        await services.delete(session, ctx.hub, Task, args.id, ctx.actor)
+    return {"deleted": args.id}
+
+
+async def list_events(ctx: ToolContext, args: ListEventsArgs) -> list[dict[str, Any]]:
+    query = select(Event).order_by(Event.start_date, Event.starts_at).limit(200)
+    if args.space_id:
+        query = query.where(Event.space_id == args.space_id)
+    if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
+        query = query.join(Space, Space.id == Event.space_id).where(Space.private.is_(False))
+    async with ctx.sessionmaker() as session:
+        await _guard(session, ctx, args.space_id)
+        events = [EventOut.model_validate(r) for r in await session.scalars(query)]
+
+    # shortcut: day filter in Python by start day (UTC for timed events); recurring series
+    # are not expanded. Fine for 200 rows; move to SQL with the calendar view.
+    def day(e: EventOut) -> date | None:
+        return e.start_date or (e.starts_at.date() if e.starts_at else None)
+
+    if args.start:
+        events = [e for e in events if e.rrule or (day(e) or args.start) >= args.start]
+    if args.end:
+        events = [e for e in events if (day(e) or args.end) <= args.end]
+    return [e.model_dump(mode="json") for e in events]
+
+
+async def create_event(ctx: ToolContext, args: CreateEventArgs) -> dict[str, Any]:
+    data = args.model_dump()
+    data["space_id"] = data["space_id"] or ctx.space_id
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard(session, ctx, data["space_id"])
+        event = await services.create(session, ctx.hub, Event, data, ctx.actor)
+        return EventOut.model_validate(event).model_dump(mode="json")
+
+
+async def update_event(ctx: ToolContext, args: UpdateEventArgs) -> dict[str, Any]:
+    changes = args.model_dump(exclude_unset=True, exclude={"event_id"})
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard_item(session, ctx, Event, args.event_id)
+        await _guard(session, ctx, changes.get("space_id"))
+        event = await services.update(session, ctx.hub, Event, args.event_id, changes, ctx.actor)
+        return EventOut.model_validate(event).model_dump(mode="json")
+
+
+async def delete_event(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard_item(session, ctx, Event, args.id)
+        await services.delete(session, ctx.hub, Event, args.id, ctx.actor)
+    return {"deleted": args.id}
+
+
+def core_tools() -> ToolRegistry:
+    return ToolRegistry(
+        [
+            ToolDef(
+                "list_spaces",
+                "List the user's spaces (courses, projects, areas).",
+                "read",
+                NoArgs,
+                list_spaces,
+            ),
+            ToolDef(
+                "list_tasks",
+                "List tasks, optionally by space and status.",
+                "read",
+                ListTasksArgs,
+                list_tasks,
+            ),
+            ToolDef(
+                "create_task",
+                "Create a task. Times need a timezone offset.",
+                "write",
+                CreateTaskArgs,
+                create_task,
+            ),
+            ToolDef(
+                "update_task",
+                "Change a task's fields (status, title, due_at …).",
+                "write",
+                UpdateTaskArgs,
+                update_task,
+            ),
+            ToolDef(
+                "delete_task",
+                "Delete a task (asks the user first).",
+                "destructive",
+                IdArgs,
+                delete_task,
+            ),
+            ToolDef(
+                "list_events",
+                "List calendar events, optionally by space and day range.",
+                "read",
+                ListEventsArgs,
+                list_events,
+            ),
+            ToolDef(
+                "create_event",
+                "Create an event: timed (starts_at, ends_at with offsets) or all day "
+                "(start_date, end_date exclusive).",
+                "write",
+                CreateEventArgs,
+                create_event,
+            ),
+            ToolDef(
+                "update_event", "Change an event's fields.", "write", UpdateEventArgs, update_event
+            ),
+            ToolDef(
+                "delete_event",
+                "Delete an event (asks the user first).",
+                "destructive",
+                IdArgs,
+                delete_event,
+            ),
+        ]
+    )

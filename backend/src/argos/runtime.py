@@ -1,0 +1,638 @@
+"""Model runtimes behind one streaming interface. Every adapter turns a list of `Msg` (and
+optional tool specs) into `TextDelta`s followed by one `Completion` (final text, tool calls,
+token usage). Network clients, the MLX library and the agent CLIs are all injected, so
+tests run with fakes and never touch the network, MLX or a real CLI."""
+
+import asyncio
+import importlib
+import json
+import logging
+import os
+import re
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+
+if TYPE_CHECKING:
+    from anthropic import AsyncAnthropic
+    from openai import AsyncOpenAI, AsyncStream
+    from openai.types.chat import ChatCompletionChunk
+
+log = logging.getLogger(__name__)
+
+
+class LLMError(Exception):
+    """A model call failed; the message is safe to show (no secrets)."""
+
+
+@dataclass
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict[str, Any]  # JSON schema
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    # Arguments that were not valid JSON (the model sees the error and can retry).
+    error: str | None = None
+
+
+@dataclass
+class Msg:
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
+    tool_call_id: str | None = None
+    # The provider's own form of this assistant turn, sent back as is within a tool loop.
+    raw: Any = None
+
+
+@dataclass
+class TextDelta:
+    text: str
+
+
+@dataclass
+class Completion:
+    text: str
+    tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
+    input_tokens: int = 0
+    output_tokens: int = 0
+    # Set when the backend reports its own cost (Claude Code); else priced from the table.
+    cost_usd: float | None = None
+    raw: Any = None
+
+
+Event = TextDelta | Completion
+
+
+class LLM(Protocol):
+    def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]: ...
+
+
+async def complete(llm: LLM, messages: list[Msg]) -> Completion:
+    """The final completion of a tool-less call (router, short answers)."""
+    async for event in llm.stream(messages, []):
+        if isinstance(event, Completion):
+            return event
+    raise LLMError("the model returned nothing")
+
+
+def _parse_args(raw: str) -> tuple[dict[str, Any], str | None]:
+    if not raw.strip():
+        return {}, None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return {}, f"invalid JSON arguments: {exc}"
+    if not isinstance(value, dict):
+        return {}, "arguments must be a JSON object"
+    return value, None  # type: ignore[return-value]
+
+
+# OpenAI-compatible (OpenAI, Ollama, vLLM, Forge, LM Studio …) -----------------------------
+
+
+def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        if m.role == "tool":
+            out.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.content})
+        elif m.role == "assistant" and m.tool_calls:
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": m.content or None,
+                    "tool_calls": [
+                        {
+                            "id": c.id,
+                            "type": "function",
+                            "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                        }
+                        for c in m.tool_calls
+                    ],
+                }
+            )
+        else:
+            out.append({"role": m.role, "content": m.content})
+    return out
+
+
+class OpenAIChatLLM:
+    """chat.completions streaming with tool calls and usage."""
+
+    def __init__(self, client: "AsyncOpenAI", model: str, max_tokens: int | None = None) -> None:
+        self.client = client
+        self.model = model
+        self.max_tokens = max_tokens
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        import openai
+
+        params: dict[str, Any] = {
+            "model": self.model,
+            "messages": openai_messages(messages),
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            params["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    },
+                }
+                for t in tools
+            ]
+        if self.max_tokens:
+            params["max_tokens"] = self.max_tokens
+        text: list[str] = []
+        slots: dict[int, dict[str, str]] = {}
+        usage = (0, 0)
+        try:
+            stream = cast(
+                "AsyncStream[ChatCompletionChunk]",
+                await self.client.chat.completions.create(**params),
+            )
+            async for chunk in stream:
+                if chunk.usage is not None:
+                    usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
+                for choice in chunk.choices:
+                    delta = choice.delta
+                    if delta.content:
+                        text.append(delta.content)
+                        yield TextDelta(delta.content)
+                    for call in delta.tool_calls or []:
+                        slot = slots.setdefault(call.index, {"id": "", "name": "", "args": ""})
+                        if call.id:
+                            slot["id"] = call.id
+                        if call.function is not None:
+                            slot["name"] += call.function.name or ""
+                            slot["args"] += call.function.arguments or ""
+        except openai.APIError as exc:
+            raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
+        calls: list[ToolCall] = []
+        for index in sorted(slots):
+            slot = slots[index]
+            args, error = _parse_args(slot["args"])
+            calls.append(ToolCall(slot["id"] or f"call_{index}", slot["name"], args, error))
+        yield Completion("".join(text), calls, usage[0], usage[1])
+
+
+# Anthropic Messages API -----------------------------------------------------------------
+
+
+def anthropic_messages(messages: list[Msg]) -> tuple[str, list[dict[str, Any]]]:
+    """System text and Messages API turns. Tool results that follow one assistant turn go
+    back together in one user message."""
+    system = "\n\n".join(m.content for m in messages if m.role == "system")
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        if m.role == "system":
+            continue
+        if m.role == "tool":
+            block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.content}
+            last = out[-1] if out else None
+            if last and last["role"] == "user" and isinstance(last["content"], list):
+                cast(list[dict[str, Any]], last["content"]).append(block)
+            else:
+                out.append({"role": "user", "content": [block]})
+        elif m.role == "assistant" and m.raw is not None:
+            out.append({"role": "assistant", "content": m.raw})
+        elif m.role == "assistant" and m.tool_calls:
+            blocks: list[dict[str, Any]] = (
+                [{"type": "text", "text": m.content}] if m.content else []
+            )
+            blocks += [
+                {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
+                for c in m.tool_calls
+            ]
+            out.append({"role": "assistant", "content": blocks})
+        else:
+            out.append({"role": m.role, "content": m.content})
+    return system, out
+
+
+class AnthropicLLM:
+    def __init__(self, client: "AsyncAnthropic", model: str, max_tokens: int = 16000) -> None:
+        self.client = client
+        self.model = model
+        self.max_tokens = max_tokens
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        import anthropic
+
+        system, turns = anthropic_messages(messages)
+        params: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": turns,
+        }
+        if system:
+            params["system"] = system
+        if tools:
+            params["tools"] = [
+                {"name": t.name, "description": t.description, "input_schema": t.parameters}
+                for t in tools
+            ]
+        try:
+            async with self.client.messages.stream(**params) as stream:
+                async for text in stream.text_stream:
+                    yield TextDelta(text)
+                final = await stream.get_final_message()
+        except anthropic.APIError as exc:
+            raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
+        if final.stop_reason == "refusal":
+            raise LLMError("the model declined this request")
+        text = "".join(b.text for b in final.content if b.type == "text")
+        calls = [
+            ToolCall(b.id, b.name, cast(dict[str, Any], b.input))
+            for b in final.content
+            if b.type == "tool_use"
+        ]
+        raw = [b.model_dump(exclude_none=True) for b in final.content]
+        usage = final.usage
+        yield Completion(text, calls, usage.input_tokens, usage.output_tokens, raw=raw)
+
+
+# In-app MLX ------------------------------------------------------------------------------
+
+
+class MlxModel(Protocol):
+    def generate(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> Iterator[str]: ...
+
+
+def _mlx_load(model_id: str) -> MlxModel:
+    """mlx-lm is optional: imported only when a model actually loads."""
+    try:
+        mlx_lm: Any = importlib.import_module("mlx_lm")
+    except ImportError as exc:
+        raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
+    loaded: tuple[Any, Any] = mlx_lm.load(model_id)
+    model, tokenizer = loaded
+
+    class _Loaded:
+        def generate(
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        ) -> Iterator[str]:
+            options = {"tools": tools} if tools else {}
+            prompt = tokenizer.apply_chat_template(
+                messages, add_generation_prompt=True, tokenize=False, **options
+            )
+            for response in mlx_lm.stream_generate(model, tokenizer, prompt, max_tokens=4096):
+                yield str(response.text)
+
+    return _Loaded()
+
+
+class _Skipped(Exception):
+    """A queued MLX call whose caller went away before its turn."""
+
+
+class MlxLocalRuntime:
+    """Keeps at most one MLX model in memory. Loading another unloads the first; a model
+    idle longer than the budget's idle_unload_minutes is unloaded by the idle timer."""
+
+    def __init__(
+        self,
+        loader: Callable[[str], MlxModel] = _mlx_load,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.loader = loader
+        self.clock = clock
+        self.model_id: str | None = None
+        self._model: MlxModel | None = None
+        self.last_used = 0.0
+        self.lock = asyncio.Lock()  # held for each load + generation
+
+    async def run[T](
+        self,
+        model_id: str,
+        work: Callable[[MlxModel], T],
+        cancelled: threading.Event | None = None,
+    ) -> T:
+        """Loads `model_id` if needed and runs `work` on it in a worker thread, one call
+        at a time: at most one model is ever in memory, and it is never swapped or
+        unloaded during a call. A cancelled caller leaves the runtime held until the
+        thread actually ends (a thread cannot be stopped). `cancelled` set while the call
+        waits its turn (checked before and right after taking the lock, and again in the
+        thread) ends it without loading anything."""
+        stop = cancelled or threading.Event()
+        if stop.is_set():
+            raise asyncio.CancelledError
+        await self.lock.acquire()
+        if stop.is_set():
+            self.lock.release()
+            raise asyncio.CancelledError
+
+        def job() -> T:
+            if stop.is_set():
+                raise _Skipped
+            if self._model is None or self.model_id != model_id:
+                self.unload()
+                self._model = self.loader(model_id)
+                self.model_id = model_id
+            return work(self._model)
+
+        task = asyncio.ensure_future(asyncio.to_thread(job))
+
+        def done(finished: asyncio.Future[T]) -> None:
+            self.last_used = self.clock()
+            self.lock.release()
+            if not finished.cancelled():
+                finished.exception()  # retrieved: the caller may be gone
+
+        task.add_done_callback(done)
+        try:
+            return await asyncio.shield(task)
+        except _Skipped:
+            raise asyncio.CancelledError from None
+
+    def unload(self) -> None:
+        if self._model is not None:
+            log.info("unloading MLX model %s", self.model_id)
+        self._model = None
+        self.model_id = None
+
+    def unload_if_idle(self, idle_seconds: float) -> bool:
+        if (
+            self._model is None
+            or self.lock.locked()
+            or self.clock() - self.last_used < idle_seconds
+        ):
+            return False
+        self.unload()
+        return True
+
+    async def idle_loop(self, interval: float, idle_seconds: Callable[[], Awaitable[float]]):
+        """The JobSupervisor timer: checks every `interval` seconds."""
+        while True:
+            await asyncio.sleep(interval)
+            self.unload_if_idle(await idle_seconds())
+
+
+TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
+
+
+class MlxChatLLM:
+    """Chat through the in-app runtime. Tool calls come back the Qwen/Hermes way, as
+    <tool_call>{"name": …, "arguments": …}</tool_call> in the text."""
+
+    def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
+        self.runtime = runtime
+        self.model = model
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        specs = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.parameters,
+                },
+            }
+            for t in tools
+        ]
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+        stop = threading.Event()
+
+        def produce(loaded: MlxModel) -> None:
+            for piece in loaded.generate(openai_messages(messages), specs):
+                if stop.is_set():  # the caller went away: end the thread early
+                    break
+                loop.call_soon_threadsafe(queue.put_nowait, piece)
+
+        worker = asyncio.ensure_future(self.runtime.run(self.model, produce, stop))
+
+        def finished(task: asyncio.Future[None]) -> None:
+            queue.put_nowait(None)  # ends the loop below, also when loading failed
+            if not task.cancelled():
+                task.exception()  # retrieved even if this stream was abandoned
+
+        worker.add_done_callback(finished)
+        parts: list[str] = []
+        shown = 0
+        try:
+            while (piece := await queue.get()) is not None:
+                parts.append(piece)
+                text = "".join(parts)
+                # Show text up to a tool call; hold back what may be the start of one.
+                cut = text.find("<tool_call>")
+                safe = len(text) if cut < 0 else cut
+                if cut < 0:
+                    tail = next(
+                        (
+                            k
+                            for k in range(len("<tool_call>") - 1, 0, -1)
+                            if text.endswith("<tool_call>"[:k])
+                        ),
+                        0,
+                    )
+                    safe -= tail
+                if safe > shown:
+                    yield TextDelta(text[shown:safe])
+                    shown = safe
+            await worker
+        finally:
+            stop.set()  # a call still queued for the runtime ends without loading
+            worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
+        text = "".join(parts)
+        calls: list[ToolCall] = []
+        for index, match in enumerate(TOOL_CALL.finditer(text)):
+            body, error = _parse_args(match.group(1))
+            args = body.get("arguments", {})
+            calls.append(
+                ToolCall(
+                    f"call_{index}",
+                    str(body.get("name", "")),
+                    _obj(args),
+                    error,
+                )
+            )
+        answer = TOOL_CALL.sub("", text).strip()
+        if shown < len(answer):
+            yield TextDelta(answer[shown:])
+        yield Completion(answer, calls)
+
+
+# Agent CLIs (Claude Code, Codex): text only in this phase --------------------------------
+
+# Async lines of a CLI's stdout, given argv and stdin text.
+CliRunner = Callable[[list[str], str], AsyncIterator[str]]
+
+# Ambient API keys never reach a CLI: it uses its own sign-in, never a key Argos did not save.
+_STRIPPED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")
+
+
+async def subprocess_runner(argv: list[str], stdin: str) -> AsyncIterator[str]:
+    env = {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+            limit=16 * 1024 * 1024,
+        )
+    except FileNotFoundError as exc:
+        raise LLMError(f"{argv[0]} is not installed") from exc
+    assert proc.stdin and proc.stdout and proc.stderr
+    proc.stdin.write(stdin.encode())
+    await proc.stdin.drain()
+    proc.stdin.close()
+    try:
+        async for line in proc.stdout:
+            yield line.decode(errors="replace")
+        code = await proc.wait()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if code != 0:
+        err = (await proc.stderr.read()).decode(errors="replace").strip()[-300:]
+        raise LLMError(f"{argv[0]} exited with {code}: {err}")
+
+
+def transcript_prompt(messages: list[Msg]) -> tuple[str, str]:
+    """System text and the conversation as one prompt (the CLIs take a single prompt)."""
+    system = "\n\n".join(m.content for m in messages if m.role == "system")
+    turns = [m for m in messages if m.role in ("user", "assistant")]
+    if len(turns) == 1:
+        return system, turns[0].content
+    lines = [f"{'User' if m.role == 'user' else 'Assistant'}: {m.content}" for m in turns]
+    return system, "Conversation so far:\n\n" + "\n\n".join(
+        lines
+    ) + "\n\nReply to the last user message."
+
+
+class ClaudeCodeAdapter:
+    """`claude -p` with stream-json output; no tools, no saved session."""
+
+    def __init__(self, model: str, runner: CliRunner = subprocess_runner) -> None:
+        self.model = model
+        self.runner = runner
+
+    def argv(self, system: str) -> list[str]:
+        argv = [
+            "claude",
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+            "--no-session-persistence",
+            "--tools",
+            "",
+            "--model",
+            self.model,
+        ]
+        return argv + (["--system-prompt", system] if system else [])
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        system, prompt = transcript_prompt(messages)
+        text: list[str] = []
+        async for line in self.runner(self.argv(system), prompt):
+            event = _json_line(line)
+            if event is None:
+                continue
+            if event.get("type") == "stream_event":
+                inner = _obj(event.get("event"))
+                delta = _obj(inner.get("delta"))
+                if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                    text.append(delta.get("text", ""))
+                    yield TextDelta(delta.get("text", ""))
+            elif event.get("type") == "result":
+                if event.get("is_error") or event.get("subtype") != "success":
+                    raise LLMError(f"claude failed: {str(event.get('result', ''))[:300]}")
+                usage = _obj(event.get("usage"))
+                yield Completion(
+                    "".join(text) or str(event.get("result", "")),
+                    input_tokens=int(usage.get("input_tokens", 0))
+                    + int(usage.get("cache_creation_input_tokens", 0))
+                    + int(usage.get("cache_read_input_tokens", 0)),
+                    output_tokens=int(usage.get("output_tokens", 0)),
+                    cost_usd=event.get("total_cost_usd"),
+                )
+                return
+        raise LLMError("claude ended without a result")
+
+
+class CodexAdapter:
+    """`codex exec --json`, read-only sandbox, no saved session, user config ignored."""
+
+    def __init__(self, model: str, runner: CliRunner = subprocess_runner) -> None:
+        self.model = model
+        self.runner = runner
+
+    def argv(self) -> list[str]:
+        return [
+            "codex",
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--sandbox",
+            "read-only",
+            "-m",
+            self.model,
+            "-",
+        ]
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        system, prompt = transcript_prompt(messages)
+        if system:
+            prompt = f"{system}\n\n{prompt}"
+        parts: list[str] = []
+        async for line in self.runner(self.argv(), prompt):
+            event = _json_line(line)
+            if event is None:
+                continue
+            kind = event.get("type")
+            item = _obj(event.get("item"))
+            if kind == "item.completed" and item.get("type") == "agent_message":
+                piece = str(item.get("text", ""))
+                piece = ("\n\n" if parts else "") + piece
+                parts.append(piece)
+                yield TextDelta(piece)
+            elif kind == "turn.completed":
+                usage = _obj(event.get("usage"))
+                yield Completion(
+                    "".join(parts),
+                    input_tokens=int(usage.get("input_tokens", 0)),
+                    output_tokens=int(usage.get("output_tokens", 0)),
+                )
+                return
+            elif kind in ("turn.failed", "error"):
+                message = _obj(event.get("error")).get("message") or event.get("message")
+                raise LLMError(f"codex failed: {str(message or kind)[:300]}")
+        raise LLMError("codex ended without a result")
+
+
+def _obj(value: Any) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _json_line(line: str) -> dict[str, Any] | None:
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        value = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return _obj(value) if isinstance(value, dict) else None
