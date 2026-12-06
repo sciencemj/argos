@@ -93,6 +93,22 @@
 - 폰에서 열기는 Tailscale serve(tailnet 전용) + 허용한 Tailscale 계정 목록. funnel은 쓰지 않는다.
 - 소개 사이트는 `site/`, `.github/workflows/pages.yml`이 GitHub Pages로 배포한다.
 
+## AI OS 커널 (단계 0: 커널과 얇은 셸, `feat/ai-os-renewal`)
+
+- 모든 쓰기는 `services._create/_update/_delete`를 거쳐 같은 트랜잭션에 `event_log`(before/after 스냅샷, 시각은 UTC ISO)를 남기고, 커밋 뒤 `/ws`로 `object.*`를 보낸다. `event_log.seq`는 `AUTOINCREMENT`라 재사용되지 않고, `GET /api/v1/events-log?after_seq=N`이 놓친 이벤트를 오래된 순으로 다시 준다.
+- 되돌리기(`POST /api/v1/events-log/{id}/undo`)는 새 `event_log` 줄로 기록되고(되돌리기도 되돌릴 수 있음), 그 뒤 객체가 바뀌었으면(`updated_at` 제외 비교) 409로 거절한다.
+- 영역(`space`) 삭제는 할 일·일정·메시지가 남아 있으면 409(외래 키 RESTRICT, 연쇄 삭제는 되돌릴 수 없어서). `system` 영역(#today)은 삭제 불가(422).
+- 백그라운드 작업은 모두 `JobSupervisor`로 시작하고, 종료 때 취소·대기한 뒤 `engine.dispose()`.
+- 쓰기(`services.create/update/delete/undo`)는 읽기 전에 `write_lock`(SQLite `BEGIN IMMEDIATE`)을 잡고 행을 새로 읽는다(`populate_existing`). 그래서 before 스냅샷과 되돌리기 검사가 다른 세션의 커밋을 놓치지 않는다.
+- API 오류는 `{"detail", "code"}`. 화면은 `code`(없으면 상태 코드)로 한국어 문구를 고르고 영어 `detail`은 보여 주지 않는다(`frontend/src/api.ts`의 `errorText`).
+- 일정은 시간 일정(`starts_at`/`ends_at`)과 종일 일정(`start_date`/`end_date`) 필드를 섞을 수 없다. `exdates`는 ISO 날짜·시각 또는 iCal `YYYYMMDD`/`YYYYMMDDTHHMMSSZ`를 받아 v0.3 형식(종일은 날짜, 시간 일정은 UTC 시각)으로 저장하고, 종류가 안 맞으면 422.
+- `/ws`는 Origin이 없거나(브라우저가 아닌 클라이언트) 루프백(`localhost`·`127.0.0.1`·`[::1]`)이거나 `ARGOS_WS_ALLOWED_ORIGINS`에 있을 때만 연결(그 밖은 1008로 거절). Host 헤더는 믿지 않는다(DNS 리바인딩). 폰에서 tailscale serve로 열려면 그 주소(`https://<기기>.<tailnet>.ts.net`)를 설정에 넣는다.
+- 기본 DB는 `data/argos-os.db`(v0.3의 `argos.db`와 다른 파일). 앱 시작과 `alembic upgrade` 모두 v0.3 스키마(`channel` 테이블)가 보이면 아무것도 쓰지 않고 멈춘다. 검사는 `make_engine`이 엔진을 만들기 전에 읽기 전용(`immutable=1`)으로 한다. 경로는 심볼릭 링크를 풀어서 본다(SQLite는 `-wal`을 링크 대상 옆에 둠). 본 파일만으로 판단이 안 되면(표가 아직 `-wal`에만 있음) 임시 복사본을 연다. 거부할 때 본 파일·`-wal`·`-shm`은 한 바이트도 바뀌지 않는다(`db.refuse_legacy_database`, `LegacyDatabaseError`).
+- `JobSupervisor`는 작업마다 한 번만 취소한다(`cancel()`과 `stop()`이 같은 기록을 씀). `stop()`은 끝날 때까지 기다리고 정리 코드를 다시 끊지 않는다(`grace`초마다 경고).
+- 화면은 `/ws`가 처음 연결될 때도 모든 쿼리를 오래된 것으로 표시하고, 진행 중인 요청을 취소(`cancelQueries`)한 뒤 보이는 쿼리를 다시 받는다(첫 HTTP 로드와 연결 사이의 쓰기를 놓치지 않게).
+- `make app`/`make release`는 데스크톱 셸을 다시 만들 때까지 안내 문구와 함께 실패한다.
+- 프런트엔드 라우터는 React Router v7(`react-router@7`), 테스트 HTTP 클라이언트는 `httpx2`(Starlette가 `httpx` 사용을 경고).
+
 ## 문서
 
 - `docs/`에는 지금 유효한 결정·구조·안내만, 이유·실험·검증 기록·옛 설계안은 `experiments/`에 둔다([`README.md`](README.md)).

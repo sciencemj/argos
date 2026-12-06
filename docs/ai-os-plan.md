@@ -37,7 +37,7 @@
 - **데이터 커널**: SQLite(WAL) + Alembic, 범용 `space` + 타입별 핵심 테이블(`task`, `event`, `memory`, `message`, `bot`, `approval`).
 - **통합 `event_log`**: 모든 쓰기 경로가 `before`/`after`를 남기며 **감사 로그 · Undo 원장 · 영속 Event Bus · 실시간 WebSocket**의 단일 원천으로 동작.
 - **Job Supervisor**: 모든 백그라운드 태스크·봇·동기화의 생명주기·취소·종료 정리(`engine.dispose()` 전 완전 대기)를 일원화.
-- **얇은 셸**: React 19 + Vite + Tailwind v4 + [`docs/design-system.md`](design-system.md) 토큰/컴포넌트 + Tauri v2 데스크톱 셸 + 일일 백업.
+- **얇은 셸**: React 19 + Vite + Tailwind v4 + [`docs/design-system.md`](design-system.md) 토큰/컴포넌트(레일·사이드바·상태 표시줄, 활동/프로세스 화면). 데스크톱 셸과 백업은 단계 4.
 
 ### 단계 1: 런타임 · LLM 라우터 · 예산 · 권한 (Runtime, Router & Budgets)
 - **통합 모델 연결 & 인앱 MLX**: URL 프로바이더 + Claude Code SDK + Codex + 인앱 MLX(`Qwen3.5-2B`, `LFM3-1.7B`, `Tev1-0.8B`/`4B` 다운로드·60초 idle 언로드).
@@ -60,6 +60,7 @@
 - **외부 커넥터 모듈**: iCloud CalDAV, 학교 LMS(Canvas/LearningX), GitHub 등을 설정에서 켜고 끄는 모듈로 제공.
 - **Trigger / Automation 엔진**: 크론·파일 변경·커넥터 이벤트 → 자연어 규칙 → 봇 초안 작성 + 승인 게이트.
 - **Web Push**: Tailscale PWA 및 macOS 네이티브 알림으로 브리핑·승인 요청 직접 전송.
+- **데스크톱 앱·백업**: Tauri v2 데스크톱 셸(PyInstaller 서버 사이드카, 메뉴 막대 상주, `make app`/`make release` 복원)과 일일 DB 백업.
 - **컷오버**: `v0.3.0`에서 새 AI OS로 전환(데스크톱 앱 서명·자동 업데이트 검증).
 
 ### 단계 5: 컷오버 이후 — 선택적 OS 맥락 감지 & 동적 캔버스 (Ambient & Dynamic Apps)

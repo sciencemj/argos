@@ -1,0 +1,204 @@
+import sqlite3
+from pathlib import Path
+
+import pytest
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from alembic import command
+from argos import config as config_module
+from argos.config import Settings
+from argos.db import LegacyDatabaseError, refuse_legacy_database
+from argos.main import create_app
+from argos.ws import origin_allowed
+
+BACKEND = Path(__file__).parents[1]
+
+
+def test_default_database_is_not_the_v03_one() -> None:
+    config = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert config.db_file == Path("data/argos-os.db")
+
+
+def _legacy_db(tmp_path: Path) -> tuple[Path, bytes]:
+    """A v0.3-shaped database in rollback-journal mode, and its bytes."""
+    db = tmp_path / "argos.db"
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE channel (id TEXT PRIMARY KEY)")
+    return db, db.read_bytes()
+
+
+def _assert_untouched(db: Path, original: bytes) -> None:
+    # journal_mode=WAL would rewrite the header and leave -wal/-shm files next to it.
+    assert db.read_bytes() == original
+    assert not db.with_name(db.name + "-wal").exists()
+    assert not db.with_name(db.name + "-shm").exists()
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    assert _tables(db) == {"channel"}  # nothing was seeded or created
+
+
+def test_a_v03_database_is_refused_untouched(tmp_path: Path) -> None:
+    db, original = _legacy_db(tmp_path)
+    config = Settings(_env_file=None, data_dir=tmp_path, db_path=db)  # type: ignore[call-arg]
+    with pytest.raises(LegacyDatabaseError, match="v0.3"), TestClient(create_app(config)):
+        pass
+    _assert_untouched(db, original)
+
+
+def _alembic(monkeypatch: pytest.MonkeyPatch, db: Path) -> Config:
+    # env.py reads argos.config.settings; no ini file, so logging is left alone.
+    config = Settings(_env_file=None, db_path=db)  # type: ignore[call-arg]
+    monkeypatch.setattr(config_module, "settings", config)
+    alembic_config = Config()
+    alembic_config.set_main_option("script_location", str(BACKEND / "alembic"))
+    return alembic_config
+
+
+def test_alembic_upgrade_creates_and_records_the_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "argos-os.db"
+    command.upgrade(_alembic(monkeypatch, db), "head")
+    with sqlite3.connect(db) as connection:
+        version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+    assert version == [("a18d48a5b65f",)]
+    assert {"space", "task", "event_log"} <= _tables(db)
+
+
+def test_alembic_refuses_a_v03_database_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, original = _legacy_db(tmp_path)
+    with pytest.raises(LegacyDatabaseError, match="v0.3"):
+        command.upgrade(_alembic(monkeypatch, db), "head")
+    _assert_untouched(db, original)
+
+
+def _tables(db: Path) -> set[str]:
+    with sqlite3.connect(db) as connection:
+        rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {r[0] for r in rows}
+
+
+@pytest.mark.parametrize(
+    ("origin", "allowed"),
+    [
+        (None, True),
+        ("http://127.0.0.1:5273", True),
+        ("http://localhost:5273", True),
+        ("http://[::1]:5273", True),
+        ("https://evil.example", False),
+        ("http://localhost.evil.example", False),
+        # tailscale serve only when configured; a matching Host header proves nothing
+        # (DNS rebinding sends Host and Origin of the attacker's name).
+        ("https://mac.tail1234.ts.net", False),
+        ("null", False),
+        ("file://", False),
+    ],
+)
+def test_origin_allowed(origin: str | None, allowed: bool) -> None:
+    assert origin_allowed(origin, []) is allowed
+
+
+def test_configured_origin_is_allowed() -> None:
+    ts = "https://mac.tail1234.ts.net"
+    assert origin_allowed(ts, [ts])
+    assert not origin_allowed("https://other.tail1234.ts.net", [ts])
+
+
+def test_websocket_ignores_a_matching_host_header(client: TestClient) -> None:
+    headers = {"origin": "http://rebind.example:8000", "host": "rebind.example:8000"}
+    with (
+        pytest.raises(WebSocketDisconnect) as error,
+        client.websocket_connect("/ws", headers=headers) as ws,
+    ):
+        ws.receive_json()
+    assert error.value.code == 1008
+
+
+def test_websocket_rejects_foreign_origin(client: TestClient) -> None:
+    with (
+        pytest.raises(WebSocketDisconnect) as error,
+        client.websocket_connect("/ws", headers={"origin": "https://evil.example"}) as ws,
+    ):
+        ws.receive_json()
+    assert error.value.code == 1008
+    with client.websocket_connect("/ws", headers={"origin": "http://127.0.0.1:5273"}):
+        pass
+
+
+def _crashed_wal_db(tmp_path: Path, *, checkpointed: bool, table: str = "channel") -> Path:
+    """A v0.3 database as a crash leaves it: WAL mode, with -wal/-shm sidecars holding
+    commits not yet checkpointed into the main file. With checkpointed=False even the
+    channel table exists only in the WAL."""
+    live = tmp_path / "live"
+    live.mkdir()
+    writer = sqlite3.connect(live / "argos.db")
+    writer.execute("PRAGMA journal_mode=WAL")
+    if checkpointed:
+        writer.execute(f"CREATE TABLE {table} (id TEXT PRIMARY KEY)")
+        writer.commit()
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute(f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY)")
+    writer.executemany(f"INSERT INTO {table} VALUES (?)", [(str(i),) for i in range(50)])
+    writer.commit()
+    crashed = tmp_path / "crashed"
+    crashed.mkdir()
+    for name in ("argos.db", "argos.db-wal", "argos.db-shm"):  # copied while still open
+        (crashed / name).write_bytes((live / name).read_bytes())
+    writer.close()
+    assert (crashed / "argos.db-wal").stat().st_size > 0
+    return crashed / "argos.db"
+
+
+def _files(db: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(db.parent.iterdir())}
+
+
+@pytest.mark.parametrize("checkpointed", [True, False])
+def test_a_crashed_wal_v03_database_keeps_its_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkpointed: bool
+) -> None:
+    db = _crashed_wal_db(tmp_path, checkpointed=checkpointed)
+    before = _files(db)
+    assert set(before) == {"argos.db", "argos.db-wal", "argos.db-shm"}
+
+    config = Settings(_env_file=None, data_dir=db.parent, db_path=db)  # type: ignore[call-arg]
+    with pytest.raises(LegacyDatabaseError, match="v0.3"), TestClient(create_app(config)):
+        pass
+    assert _files(db) == before
+
+    with pytest.raises(LegacyDatabaseError, match="v0.3"):
+        command.upgrade(_alembic(monkeypatch, db), "head")
+    assert _files(db) == before  # main file, pending WAL frames and -shm, byte for byte
+
+
+def test_a_crashed_ai_os_database_is_accepted_untouched(tmp_path: Path) -> None:
+    db = _crashed_wal_db(tmp_path, checkpointed=False, table="space")
+    before = _files(db)
+    refuse_legacy_database(db)  # no error; the WAL was read from a copy
+    assert _files(db) == before
+
+
+@pytest.mark.parametrize("checkpointed", [True, False])
+def test_a_symlinked_crashed_wal_v03_database_is_refused_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkpointed: bool
+) -> None:
+    db = _crashed_wal_db(tmp_path, checkpointed=checkpointed)
+    links = tmp_path / "links"
+    links.mkdir()
+    link = links / "argos-os.db"
+    link.symlink_to(db)
+    before = _files(db)
+
+    config = Settings(_env_file=None, data_dir=links, db_path=link)  # type: ignore[call-arg]
+    with pytest.raises(LegacyDatabaseError, match="v0.3"), TestClient(create_app(config)):
+        pass
+    with pytest.raises(LegacyDatabaseError, match="v0.3"):
+        command.upgrade(_alembic(monkeypatch, link), "head")
+
+    assert _files(db) == before  # target's main file, -wal and -shm, byte for byte
+    assert sorted(p.name for p in links.iterdir()) == ["argos-os.db"]  # no sidecars by the link

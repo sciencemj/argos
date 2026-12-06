@@ -1,0 +1,20 @@
+import { Navigate, type RouteObject } from "react-router";
+import { Shell } from "./layout/Shell";
+import { ActivityPage } from "./pages/ActivityPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { SpacePage } from "./pages/SpacePage";
+import { TodayPage } from "./pages/TodayPage";
+
+export const routes: RouteObject[] = [
+  {
+    element: <Shell />,
+    children: [
+      { index: true, element: <Navigate to="/today" replace /> },
+      { path: "today", element: <TodayPage /> },
+      { path: "s/:spaceId", element: <SpacePage /> },
+      { path: "activity", element: <ActivityPage /> },
+      { path: "settings", element: <SettingsPage /> },
+      { path: "*", element: <Navigate to="/today" replace /> },
+    ],
+  },
+];

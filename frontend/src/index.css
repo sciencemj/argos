@@ -1,0 +1,287 @@
+@import "tailwindcss";
+
+/* Design tokens from docs/design-system.md. Light is the default; index.html
+   resolves the saved preference (or the OS setting) to data-theme before first paint. */
+:root {
+  --page: #f7f7f7;
+  --rail: #efefee;
+  --sidebar: #ffffff;
+  --card: #ffffff;
+  --inset: #f2f2f1;
+  --line: #d6d6d5;
+  --line-soft: #e7e7e6;
+  --ink: #000000;
+  --text: #181825;
+  --text-2: #484758;
+  --text-3: #636363;
+  --meta: #6b6b6b;
+  --hash: #949494;
+  --step-1: #d6d6d5;
+  --step-2: #b2b2b2;
+  --step-3: #8b8b8b;
+  --step-4: #484758;
+  --step-5: #181825;
+  --on-dark: #ffffff;
+  --cta: #f69251;
+  --on-cta: #000000;
+  --danger: #a4545f;
+  --danger-bg: #f7ecee;
+  --danger-line: #ebcfd3;
+  --warn: #8a5f14;
+  --hermes: #6e5fa8;
+  --hermes-text: #5e4f98;
+  --claude: #a45d46;
+  --claude-text: #9a553f;
+  --codex: #3f6fa6;
+  --codex-text: #355f91;
+  --tutor: #477a4a;
+  --shadow-sm: 0 2px 3px -2px rgba(24, 24, 37, 0.12);
+  --shadow-raised:
+    0 1px 2px 0 rgba(0, 0, 0, 0.04), 0 2px 4px 0 rgba(0, 0, 0, 0.02),
+    0 4px 8px 0 rgba(0, 0, 0, 0.02);
+  --shadow-lift: 0 12px 28px -8px rgba(24, 24, 37, 0.16);
+  /* Private chat is always darker than the app: the dark palette over a light app. */
+  --private-page: #1c1c27;
+  --private-card: #242433;
+  --private-inset: #1f1f2c;
+  --private-line: #3c3c4f;
+  --private-line-soft: #2f2f40;
+  --private-ink: #ffffff;
+  --private-text: #ececf1;
+  --private-text-2: #c6c6d0;
+  --private-text-3: #a6a6b2;
+  --private-meta: #9494a2;
+  --private-danger: #e2a0a8;
+  --private-danger-bg: #2e2330;
+  --private-danger-line: #4a3440;
+  --private-shadow-sm: 0 2px 3px -2px rgba(0, 0, 0, 0.35);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --page: #1c1c27;
+  --rail: #111118;
+  --sidebar: #17171f;
+  --card: #242433;
+  --inset: #2a2a3a; /* lighter than --page so dark columns and selected rows show */
+  --line: #3c3c4f;
+  --line-soft: #2f2f40;
+  --ink: #ffffff;
+  --text: #ececf1;
+  --text-2: #c6c6d0;
+  --text-3: #a6a6b2;
+  --meta: #9494a2;
+  --hash: #6f6f7e;
+  --step-1: #3c3c4f;
+  --step-2: #5a5a6e;
+  --step-3: #8a8a9a;
+  --step-4: #c6c6d0;
+  --step-5: #ececf1;
+  --on-dark: #181825;
+  --danger: #e2a0a8;
+  --danger-bg: #2e2330;
+  --danger-line: #4a3440;
+  --warn: #ddb36a;
+  --hermes: #a99ce0;
+  --hermes-text: #bcb2ea;
+  --claude: #de9c84;
+  --claude-text: #e8b39f;
+  --codex: #86aee0;
+  --codex-text: #a3c2ea;
+  --tutor: #94c497;
+  --shadow-sm: 0 2px 3px -2px rgba(0, 0, 0, 0.35);
+  --shadow-raised:
+    0 1px 2px 0 rgba(0, 0, 0, 0.25), 0 2px 4px 0 rgba(0, 0, 0, 0.15),
+    0 4px 8px 0 rgba(0, 0, 0, 0.15);
+  --shadow-lift: 0 12px 28px -8px rgba(0, 0, 0, 0.5);
+  /* …and a deeper black over a dark app. */
+  --private-page: #07070b;
+  --private-card: #0e0e14;
+  --private-inset: #0b0b10;
+  --private-line: #26262f;
+  --private-line-soft: #191920;
+  --private-ink: #ffffff;
+  --private-text: #e6e6ee;
+  --private-text-2: #b4b4c2;
+  --private-text-3: #9d9daf;
+  --private-meta: #85859a;
+  --private-danger: #e2a0a8;
+  --private-danger-bg: #1f161c;
+  --private-danger-line: #3a2830;
+  --private-shadow-sm: 0 2px 3px -2px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+/* Inside the private layer the usual utilities (bg-card, text-text…) take the private
+   palette. */
+.private-scope {
+  --page: var(--private-page);
+  --card: var(--private-card);
+  --inset: var(--private-inset);
+  --line: var(--private-line);
+  --line-soft: var(--private-line-soft);
+  --ink: var(--private-ink);
+  --text: var(--private-text);
+  --text-2: var(--private-text-2);
+  --text-3: var(--private-text-3);
+  --meta: var(--private-meta);
+  --danger: var(--private-danger);
+  --danger-bg: var(--private-danger-bg);
+  --danger-line: var(--private-danger-line);
+  --shadow-sm: var(--private-shadow-sm);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans KR", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-page: var(--page);
+  --color-rail: var(--rail);
+  --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
+  --color-inset: var(--inset);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-ink: var(--ink);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-meta: var(--meta);
+  --color-hash: var(--hash);
+  --color-step-1: var(--step-1);
+  --color-step-2: var(--step-2);
+  --color-step-3: var(--step-3);
+  --color-step-4: var(--step-4);
+  --color-step-5: var(--step-5);
+  --color-on-dark: var(--on-dark);
+  --color-cta: var(--cta);
+  --color-on-cta: var(--on-cta);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-line: var(--danger-line);
+  --color-warn: var(--warn);
+
+  --shadow-sm: var(--shadow-sm);
+  --shadow-raised: var(--shadow-raised);
+  --shadow-lift: var(--shadow-lift);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Element defaults live in the base layer so utilities on a component (a link's
+   text-danger, the composer's focus-visible:outline-none) can override them. */
+@layer base {
+  /* Only chat content (messages, agent answers) can be drag-selected; the rest of the
+     UI behaves like an app. Fields stay editable and selectable. */
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  textarea,
+  [contenteditable] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* One disclosure chevron everywhere: the browser marker differs by engine. Summaries
+     that draw their own chevron (list-none) are left alone. */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(.list-none)::before {
+    content: "›";
+    display: inline-block;
+    width: 1em;
+    color: var(--meta);
+    transition: transform 0.15s;
+  }
+  details[open] > summary:not(.list-none)::before {
+    transform: rotate(90deg);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cta);
+    outline-offset: 2px;
+  }
+
+  /* Vertical panes (sidebar, pages, panels) scroll without a visible bar: with a mouse
+     macOS shows bars always, a grey stripe beside every column. Wheel, trackpad and
+     keyboard still scroll; horizontal strips (timeline, board) keep theirs. */
+  .overflow-y-auto {
+    scrollbar-width: none;
+  }
+  .overflow-y-auto::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Motion (docs/design-system.md 5.9) ------------------------------------------------ */
+
+/* The main column when the route changes. */
+@keyframes view-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+.view-in {
+  animation: view-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Rail: the selection marker slides to the picked button. */
+.rail-pill {
+  transition: top 0.32s cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+/* Phone drawer slides in from the left. */
+@keyframes drawer-in {
+  from {
+    translate: -100% 0;
+  }
+}
+.drawer-in {
+  animation: drawer-in 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-in,
+  .drawer-in {
+    animation: none;
+  }
+  .rail-pill {
+    transition: none;
+  }
+}
+
+/* Phones: iOS zooms into any field under 16px when it gets focus. */
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px; /* unlayered: beats the text-[..] utilities */
+  }
+}

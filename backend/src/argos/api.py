@@ -1,0 +1,190 @@
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from argos import __version__, services
+from argos.models import Event, EventLog, Space, Task
+from argos.schemas import (
+    EventIn,
+    EventLogOut,
+    EventOut,
+    EventPatch,
+    Health,
+    JobOut,
+    SpaceIn,
+    SpaceOut,
+    SpacePatch,
+    TaskIn,
+    TaskOut,
+    TaskPatch,
+)
+from argos.supervisor import JobSupervisor
+from argos.ws import Hub
+
+router = APIRouter(prefix="/api/v1")
+
+USER = "user"
+
+
+async def _session(request: Request) -> AsyncIterator[AsyncSession]:
+    async with request.app.state.sessionmaker() as session:
+        yield session
+
+
+def _hub(request: Request) -> Hub:
+    return request.app.state.hub
+
+
+def _supervisor(request: Request) -> JobSupervisor:
+    return request.app.state.supervisor
+
+
+Session = Annotated[AsyncSession, Depends(_session)]
+HubDep = Annotated[Hub, Depends(_hub)]
+Supervisor = Annotated[JobSupervisor, Depends(_supervisor)]
+
+
+@router.get("/health")
+async def health() -> Health:
+    return Health(version=__version__)
+
+
+# Spaces ------------------------------------------------------------------------------
+
+
+@router.get("/spaces")
+async def list_spaces(session: Session) -> list[SpaceOut]:
+    rows = await session.scalars(select(Space).order_by(Space.position, Space.created_at))
+    return [SpaceOut.model_validate(r) for r in rows]
+
+
+@router.post("/spaces", status_code=201)
+async def create_space(body: SpaceIn, session: Session, hub: HubDep) -> SpaceOut:
+    data = body.model_dump()
+    if data["position"] is None:
+        data["position"] = (await session.scalar(select(func.max(Space.position)))) or 0
+        data["position"] += 1
+    space = await services.create(session, hub, Space, data, USER)
+    return SpaceOut.model_validate(space)
+
+
+@router.patch("/spaces/{space_id}")
+async def update_space(space_id: str, body: SpacePatch, session: Session, hub: HubDep) -> SpaceOut:
+    changes = body.model_dump(exclude_unset=True)
+    space = await services.update(session, hub, Space, space_id, changes, USER)
+    return SpaceOut.model_validate(space)
+
+
+@router.delete("/spaces/{space_id}", status_code=204)
+async def delete_space(space_id: str, session: Session, hub: HubDep) -> Response:
+    await services.delete(session, hub, Space, space_id, USER)
+    return Response(status_code=204)
+
+
+# Tasks -------------------------------------------------------------------------------
+
+
+@router.get("/tasks")
+async def list_tasks(session: Session, space_id: str | None = None) -> list[TaskOut]:
+    query = select(Task).order_by(Task.position, Task.created_at)
+    if space_id is not None:
+        query = query.where(Task.space_id == space_id)
+    return [TaskOut.model_validate(r) for r in await session.scalars(query)]
+
+
+@router.post("/tasks", status_code=201)
+async def create_task(body: TaskIn, session: Session, hub: HubDep) -> TaskOut:
+    task = await services.create(session, hub, Task, body.model_dump(), USER)
+    return TaskOut.model_validate(task)
+
+
+@router.patch("/tasks/{task_id}")
+async def update_task(task_id: str, body: TaskPatch, session: Session, hub: HubDep) -> TaskOut:
+    changes = body.model_dump(exclude_unset=True)
+    task = await services.update(session, hub, Task, task_id, changes, USER)
+    return TaskOut.model_validate(task)
+
+
+@router.delete("/tasks/{task_id}", status_code=204)
+async def delete_task(task_id: str, session: Session, hub: HubDep) -> Response:
+    await services.delete(session, hub, Task, task_id, USER)
+    return Response(status_code=204)
+
+
+# Events ------------------------------------------------------------------------------
+
+
+@router.get("/events")
+async def list_events(session: Session, space_id: str | None = None) -> list[EventOut]:
+    query = select(Event).order_by(Event.start_date, Event.starts_at)
+    if space_id is not None:
+        query = query.where(Event.space_id == space_id)
+    return [EventOut.model_validate(r) for r in await session.scalars(query)]
+
+
+@router.post("/events", status_code=201)
+async def create_event(body: EventIn, session: Session, hub: HubDep) -> EventOut:
+    event = await services.create(session, hub, Event, body.model_dump(), USER)
+    return EventOut.model_validate(event)
+
+
+@router.patch("/events/{event_id}")
+async def update_event(event_id: str, body: EventPatch, session: Session, hub: HubDep) -> EventOut:
+    changes = body.model_dump(exclude_unset=True)
+    event = await services.update(session, hub, Event, event_id, changes, USER)
+    return EventOut.model_validate(event)
+
+
+@router.delete("/events/{event_id}", status_code=204)
+async def delete_event(event_id: str, session: Session, hub: HubDep) -> Response:
+    await services.delete(session, hub, Event, event_id, USER)
+    return Response(status_code=204)
+
+
+# Event log (audit, undo, replay) -----------------------------------------------------
+
+
+@router.get("/events-log")
+async def list_event_log(
+    session: Session,
+    after_seq: int | None = None,
+    object_type: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[EventLogOut]:
+    """Newest first. With `after_seq`, oldest first from there: a client replays what it
+    missed (durable event bus)."""
+    query = select(EventLog).limit(limit)
+    if object_type is not None:
+        query = query.where(EventLog.object_type == object_type)
+    if after_seq is None:
+        query = query.order_by(EventLog.seq.desc())
+    else:
+        query = query.where(EventLog.seq > after_seq).order_by(EventLog.seq)
+    return [EventLogOut.model_validate(r) for r in await session.scalars(query)]
+
+
+@router.post("/events-log/{entry_id}/undo")
+async def undo_event(entry_id: str, session: Session, hub: HubDep) -> EventLogOut:
+    """Reverts the entry; returns it with `undone_at` set."""
+    return EventLogOut.model_validate(await services.undo(session, hub, entry_id, USER))
+
+
+# Jobs --------------------------------------------------------------------------------
+
+
+@router.get("/jobs")
+async def list_jobs(supervisor: Supervisor) -> list[JobOut]:
+    return [JobOut.model_validate(j) for j in supervisor.list()]
+
+
+@router.post("/jobs/{job_id}/cancel", status_code=202)
+async def cancel_job(job_id: str, supervisor: Supervisor) -> JobOut:
+    job = supervisor.get(job_id)
+    if job is None:
+        raise HTTPException(404, "job not found")
+    if not supervisor.cancel(job_id):
+        raise HTTPException(409, "job is not running")
+    return JobOut.model_validate(job)

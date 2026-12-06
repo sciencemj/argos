@@ -1,0 +1,106 @@
+import type { ReactNode } from "react";
+import { NavLink } from "react-router";
+import { useJobs, useSpaces } from "../api";
+import { ChartIcon, PlusIcon, ShieldIcon, SunIcon } from "../icons";
+
+const row =
+  "flex h-[34px] items-center gap-2 rounded-lg px-2.5 text-[13.5px] break-keep";
+
+function Item({
+  to,
+  icon,
+  children,
+}: {
+  to: string;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <NavLink
+      to={to}
+      className={({ isActive }) =>
+        `${row} ${isActive ? "bg-inset font-medium text-ink" : "text-text-2 hover:bg-inset"}`
+      }
+    >
+      {icon}
+      {children}
+    </NavLink>
+  );
+}
+
+function Group({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col">
+      <h2 className="m-0 flex h-7 items-center justify-between px-2.5 text-[11px] font-normal text-meta">
+        {title}
+        {action}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** 256px sidebar: system views, spaces, bots. */
+export function Sidebar() {
+  const { data: spaces = [] } = useSpaces();
+  const { data: jobs = [] } = useJobs();
+  const running = jobs.filter((j) => j.status === "running").length;
+  return (
+    <nav
+      aria-label="사이드바"
+      className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-line-soft bg-sidebar px-2.5 py-3.5"
+    >
+      <div className="flex flex-col">
+        <Item to="/today" icon={<SunIcon />}>
+          오늘
+        </Item>
+        <Item to="/activity" icon={<ChartIcon />}>
+          <span className="flex-1">활동/프로세스</span>
+          {running > 0 && (
+            <span className="font-mono text-[11.5px] text-meta">{running}</span>
+          )}
+        </Item>
+        {/* Approvals arrive with the agent runtime (Phase 1). */}
+        <span className={`${row} text-meta`} aria-disabled="true">
+          <ShieldIcon />
+          승인 대기
+        </span>
+      </div>
+      <Group title="스페이스">
+        {/* System spaces (#today) open from 오늘 above. */}
+        {spaces
+          .filter((space) => space.kind !== "system")
+          .map((space) => (
+            <Item key={space.id} to={`/s/${space.id}`}>
+              <span className="text-hash">#</span>
+              <span className="truncate">{space.name}</span>
+            </Item>
+          ))}
+      </Group>
+      <Group
+        title="봇"
+        action={
+          <button
+            type="button"
+            aria-label="봇 추가"
+            title="봇은 다음 단계에서 추가할 수 있어요"
+            disabled
+            className="inline-flex size-6 items-center justify-center rounded-full text-text-3 disabled:opacity-50"
+          >
+            <PlusIcon size={14} />
+          </button>
+        }
+      >
+        <p className="m-0 px-2.5 text-[12.5px] text-meta">아직 봇이 없어요.</p>
+      </Group>
+    </nav>
+  );
+}

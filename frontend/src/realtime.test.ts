@@ -1,0 +1,89 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { expect, test, vi } from "vitest";
+import { connectRealtime, handleMessage } from "./realtime";
+
+test("object events invalidate that type's queries and the event log", () => {
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  handleMessage(queryClient, { type: "object.updated", object_type: "task" });
+  expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+    ["tasks"],
+    ["events-log"],
+  ]);
+});
+
+test("job events invalidate the job list", () => {
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  handleMessage(queryClient, { type: "job.updated" });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["jobs"] });
+});
+
+test("the first connection cancels in-flight loads, then refetches", async () => {
+  const sockets: { onopen?: () => void; close: () => void }[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      onopen?: () => void;
+      constructor() {
+        sockets.push(this);
+      }
+      close() {}
+    },
+  );
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  const cancel = vi.spyOn(queryClient, "cancelQueries");
+  const refetch = vi.spyOn(queryClient, "refetchQueries");
+  const stop = connectRealtime(queryClient);
+  sockets[0]?.onopen?.();
+  expect(invalidate).toHaveBeenCalledWith({ refetchType: "none" });
+  expect(cancel).toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(refetch).toHaveBeenCalledWith({ type: "active" }),
+  );
+  expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(
+    refetch.mock.invocationCallOrder[0] ?? 0,
+  );
+  stop();
+  vi.unstubAllGlobals();
+});
+
+test("an initial load in flight when the socket opens is cancelled and loaded again", async () => {
+  const sockets: { onopen?: () => void }[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      onopen?: () => void;
+      constructor() {
+        sockets.push(this);
+      }
+      close() {}
+    },
+  );
+  const queryClient = new QueryClient();
+  let calls = 0;
+  const answers: ((value: string) => void)[] = [];
+  const observer = new QueryObserver(queryClient, {
+    queryKey: ["spaces"],
+    queryFn: ({ signal }) =>
+      new Promise<string>((resolve, reject) => {
+        calls += 1;
+        answers.push(resolve);
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  expect(calls).toBe(1); // the pre-socket load, still pending
+  const stop = connectRealtime(queryClient);
+  sockets[0]?.onopen?.();
+  await vi.waitFor(() => expect(calls).toBe(2));
+  answers[0]?.("stale");
+  answers[1]?.("fresh");
+  await vi.waitFor(() =>
+    expect(queryClient.getQueryData(["spaces"])).toBe("fresh"),
+  );
+  unsubscribe();
+  stop();
+  vi.unstubAllGlobals();
+});
