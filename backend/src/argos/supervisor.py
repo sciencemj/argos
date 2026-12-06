@@ -22,6 +22,12 @@ class Job:
     started_at: datetime = field(default_factory=utcnow)
     finished_at: datetime | None = None
     error: str | None = None
+    ref: str | None = None  # what it works on, e.g. an agent run id
+    log: list[str] = field(default_factory=list[str])
+
+    def note(self, line: str, keep: int = 20) -> None:
+        """A log line the Process Manager shows (the latest `keep` are kept)."""
+        self.log = [*self.log, line][-keep:]
 
 
 class JobSupervisor:
@@ -37,11 +43,19 @@ class JobSupervisor:
         # their cleanup (finally) is not interrupted. Emptied as tasks finish.
         self._cancelled: set[asyncio.Task[Any]] = set()
 
-    def start(self, name: str, coro: Coroutine[Any, Any, Any], *, kind: str = "task") -> Job:
+    def start(
+        self,
+        name: str,
+        coro: Coroutine[Any, Any, Any],
+        *,
+        kind: str = "task",
+        ref: str | None = None,
+    ) -> Job:
         if self._closed:
             coro.close()
             raise RuntimeError("supervisor is shut down")
-        job = Job(id=new_id(), name=name, kind=kind, task=asyncio.create_task(coro, name=name))
+        task = asyncio.create_task(coro, name=name)
+        job = Job(id=new_id(), name=name, kind=kind, task=task, ref=ref)
         self._jobs[job.id] = job
         job.task.add_done_callback(lambda _t: self._finished(job))
         self._notify(job)
@@ -50,9 +64,18 @@ class JobSupervisor:
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
-    def list(self) -> list[Job]:
+    def list(self, status: str | None = None, kind: str | None = None) -> list[Job]:
         """Newest first."""
-        return sorted(self._jobs.values(), key=lambda j: j.started_at, reverse=True)
+        jobs = [
+            j
+            for j in self._jobs.values()
+            if (status is None or j.status == status) and (kind is None or j.kind == kind)
+        ]
+        return sorted(jobs, key=lambda j: j.started_at, reverse=True)
+
+    def note(self, job: Job, line: str) -> None:
+        job.note(line)
+        self._notify(job)
 
     def cancel(self, job_id: str) -> bool:
         """False when the job is unknown, finished or already cancelled."""

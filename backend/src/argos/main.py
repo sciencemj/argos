@@ -1,13 +1,16 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from argos import __version__, api, api_agents, budgets, services, ws
+from argos import __version__, api, api_agents, api_os, budgets, services, ws
 from argos.config import Settings, settings
 from argos.db import make_engine, make_sessionmaker
+from argos.dreaming import Dreamer
 from argos.keychain import KeyringStore, MemoryStore, SecretStore
+from argos.mcp_server import build_mcp
 from argos.providers import LocalityProbe, make_llm_factory
 from argos.runner import Runner
 from argos.runtime import MlxLocalRuntime
@@ -57,6 +60,17 @@ def create_app(config: Settings | None = None) -> FastAPI:
             where=locality,
         )
         app.state.runner = runner
+        dreamer = Dreamer(
+            sessionmaker,
+            hub,
+            supervisor,
+            config,
+            lambda p, m: app.state.llm_factory(p, m),
+            locality,
+        )
+        app.state.dreamer = dreamer
+        approval_work: set[asyncio.Future[None]] = set()  # approved MCP calls running
+        app.state.approval_work = approval_work
 
         async def idle_seconds() -> float:
             async with sessionmaker() as session:
@@ -74,9 +88,12 @@ def create_app(config: Settings | None = None) -> FastAPI:
                 mlx.idle_loop(config.idle_check_interval, idle_seconds),
                 kind="timer",
             )
-            yield
+            supervisor.start("제안 주기 확인", dreamer.loop(), kind="timer")
+            async with mcp.session_manager.run():
+                yield
         finally:
             # Background work first: it may still write through the engine.
+            await api_agents.drain(approval_work, config.shutdown_grace)
             await supervisor.stop(config.shutdown_grace)
             hub.close()
             await engine.dispose()
@@ -84,7 +101,15 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Argos", version=__version__, lifespan=lifespan)
     app.include_router(api.router)
     app.include_router(api_agents.router)
+    app.include_router(api_os.router)
     app.include_router(ws.router)
+    # MCP over Streamable HTTP at /mcp (stateless JSON; DNS-rebinding protection on).
+    mcp = build_mcp(app)
+    app.router.routes.extend(
+        mcp.streamable_http_app(
+            streamable_http_path="/mcp", stateless_http=True, json_response=True, host=config.host
+        ).routes
+    )
 
     @app.exception_handler(services.KernelError)
     async def kernel_error(_request: Request, exc: services.KernelError) -> JSONResponse:

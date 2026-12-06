@@ -14,6 +14,7 @@ from argos.schemas import (
     EventPatch,
     Health,
     JobOut,
+    JobStatus,
     SpaceIn,
     SpaceOut,
     SpacePatch,
@@ -151,14 +152,23 @@ async def delete_event(event_id: str, session: Session, hub: HubDep) -> Response
 async def list_event_log(
     session: Session,
     after_seq: int | None = None,
+    before_seq: int | None = None,
     object_type: str | None = None,
+    actor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[EventLogOut]:
-    """Newest first. With `after_seq`, oldest first from there: a client replays what it
-    missed (durable event bus)."""
+    """Newest first; `before_seq` pages back (pass the last seq you got). With
+    `after_seq`, oldest first from there: a client replays what it missed (durable event
+    bus). `actor`: user, system, agent (any agent) or an exact agent:<name>."""
     query = select(EventLog).limit(limit)
     if object_type is not None:
         query = query.where(EventLog.object_type == object_type)
+    if actor == "agent":
+        query = query.where(EventLog.actor.startswith("agent:"))
+    elif actor is not None:
+        query = query.where(EventLog.actor == actor)
+    if before_seq is not None:
+        query = query.where(EventLog.seq < before_seq)
     if after_seq is None:
         query = query.order_by(EventLog.seq.desc())
     else:
@@ -176,8 +186,11 @@ async def undo_event(entry_id: str, session: Session, hub: HubDep) -> EventLogOu
 
 
 @router.get("/jobs")
-async def list_jobs(supervisor: Supervisor) -> list[JobOut]:
-    return [JobOut.model_validate(j) for j in supervisor.list()]
+async def list_jobs(
+    supervisor: Supervisor, status: JobStatus | None = None, kind: str | None = None
+) -> list[JobOut]:
+    """Running and recent jobs, newest first, with their latest log lines."""
+    return [JobOut.model_validate(j) for j in supervisor.list(status, kind)]
 
 
 @router.post("/jobs/{job_id}/cancel", status_code=202)

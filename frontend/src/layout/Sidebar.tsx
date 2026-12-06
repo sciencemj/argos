@@ -1,6 +1,8 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { NavLink } from "react-router";
-import { useApprovals, useJobs, useSpaces } from "../api";
+import { type Bot, useApprovals, useBots, useJobs, useSpaces } from "../api";
+import { BotDialog } from "../botDialog";
+import { setCommandBar } from "../commandBar";
 import { ChartIcon, PlusIcon, ShieldIcon, SunIcon } from "../icons";
 
 const row =
@@ -53,6 +55,9 @@ export function Sidebar() {
   const { data: spaces = [] } = useSpaces();
   const { data: jobs = [] } = useJobs();
   const { data: approvals = [] } = useApprovals();
+  const { data: bots = [] } = useBots();
+  // undefined: closed; null: a new bot; a bot: edit it.
+  const [editing, setEditing] = useState<Bot | null | undefined>(undefined);
   // Timers (e.g. the MLX idle unload) always run; they are not work in progress.
   const running = jobs.filter(
     (j) => j.status === "running" && j.kind !== "timer",
@@ -63,6 +68,14 @@ export function Sidebar() {
       aria-label="사이드바"
       className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-line-soft bg-sidebar px-2.5 py-3.5"
     >
+      <button
+        type="button"
+        onClick={() => setCommandBar(true)}
+        className="flex h-9 cursor-pointer items-center gap-2 rounded-full border border-line bg-card px-3 text-left text-[13px] text-meta hover:text-ink"
+      >
+        <span className="flex-1">검색·명령</span>
+        <kbd className="font-mono text-[11px]">⌘K</kbd>
+      </button>
       <div className="flex flex-col">
         <Item to="/today" icon={<SunIcon />}>
           오늘
@@ -99,16 +112,37 @@ export function Sidebar() {
           <button
             type="button"
             aria-label="봇 추가"
-            title="봇은 다음 단계에서 추가할 수 있어요"
-            disabled
-            className="inline-flex size-6 items-center justify-center rounded-full text-text-3 disabled:opacity-50"
+            onClick={() => setEditing(null)}
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-text-3 hover:bg-inset hover:text-ink"
           >
             <PlusIcon size={14} />
           </button>
         }
       >
-        <p className="m-0 px-2.5 text-[12.5px] text-meta">아직 봇이 없어요.</p>
+        {bots.length === 0 ? (
+          <p className="m-0 px-2.5 text-[12.5px] text-meta">
+            아직 봇이 없어요.
+          </p>
+        ) : (
+          bots.map((bot) => (
+            <button
+              key={bot.id}
+              type="button"
+              title={`@${bot.name} 고치기`}
+              onClick={() => setEditing(bot)}
+              className={`${row} cursor-pointer border-0 bg-transparent text-left text-text-2 hover:bg-inset`}
+            >
+              <span className="text-hash">@</span>
+              <span className="truncate">{bot.display_name}</span>
+            </button>
+          ))
+        )}
       </Group>
+      <BotDialog
+        open={editing !== undefined}
+        bot={editing ?? undefined}
+        onClose={() => setEditing(undefined)}
+      />
     </nav>
   );
 }

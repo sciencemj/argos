@@ -1,5 +1,6 @@
 import {
   type QueryClient,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -24,6 +25,19 @@ export type ChatMessage = Schemas["MessageOut"];
 export type Run = Schemas["RunOut"];
 export type RunStep = Schemas["StepOut"];
 export type Approval = Schemas["ApprovalOut"];
+export type Bot = Schemas["BotOut"];
+export type BotInput = Schemas["BotIn"];
+export type BotPatch = Schemas["BotPatch"];
+export type Memory = Schemas["MemoryOut"];
+export type Today = Schemas["TodayOut"];
+export type Dream = Schemas["DreamOut"];
+export type DreamRun = Schemas["DreamRunOut"];
+export type SearchHit = Schemas["SearchHit"];
+export type CommandResult = Schemas["CommandOut"];
+export type TaskInput = Schemas["TaskIn"];
+export type TaskPatch = Schemas["TaskPatch"];
+export type EventInput = Schemas["EventIn"];
+export type PermissionMode = "ask" | "auto_edit" | "full_auto";
 export type Tier = "fast_local" | "balanced" | "strong_cloud";
 
 // Under /argos/ in development (Vite base), at the root in builds.
@@ -66,6 +80,16 @@ const ERROR_TEXT: Record<string, string> = {
   router_provider: "라우터로 쓸 모델 연결을 골라 주세요.",
   approval_resolved: "이미 처리된 승인 요청이에요.",
   run_inactive: "이미 끝난 실행이에요.",
+  dream_running: "이미 제안을 만드는 중이에요. 끝나면 다시 해 주세요.",
+  dream_cancelled: "제안 만들기를 취소했어요.",
+  dream_resolved: "이미 처리했거나 기한이 지난 제안이에요.",
+  no_today: "#today 공간을 찾을 수 없어요.",
+  unknown_command:
+    "모르는 명령이에요. /task, /event, /note, /space를 쓸 수 있어요.",
+  command_empty: "명령 뒤에 내용을 적어 주세요.",
+  command_date: "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
+  command_time: "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
+  approval_tool: "승인된 도구를 실행할 수 없어요.",
 };
 
 const STATUS_CODE: Record<number, string> = {
@@ -99,7 +123,15 @@ export const keys = {
   tasks: (spaceId?: string) => ["tasks", spaceId ?? "all"] as const,
   events: (spaceId?: string) => ["events", spaceId ?? "all"] as const,
   log: ["events-log"] as const,
+  logFiltered: (objectType?: string, actor?: string) =>
+    ["events-log", objectType ?? "all", actor ?? "all"] as const,
   jobs: ["jobs"] as const,
+  bots: ["bots"] as const,
+  memories: (spaceId?: string) => ["memories", spaceId ?? "all"] as const,
+  today: ["today"] as const,
+  dreamConfig: ["today", "dream-config"] as const,
+  command: (text: string, spaceId?: string) =>
+    ["command", text, spaceId ?? ""] as const,
   providers: ["providers"] as const,
   router: ["router"] as const,
   budgets: ["budgets"] as const,
@@ -110,22 +142,26 @@ export const keys = {
 };
 
 // The single place mapping a written object type to the queries that show it.
-const objectQueries: Record<string, readonly string[]> = {
-  space: keys.spaces,
-  task: ["tasks"],
-  event: ["events"],
-  model_provider: keys.providers,
-  app_setting: keys.router,
-  budget_policy: keys.budgets,
-  message: ["messages"],
-  approval: keys.approvals,
+const objectQueries: Record<string, readonly (readonly string[])[]> = {
+  space: [keys.spaces],
+  task: [["tasks"], keys.today],
+  event: [["events"], keys.today],
+  memory: [["memories"], keys.today],
+  bot: [keys.bots],
+  model_provider: [keys.providers],
+  app_setting: [keys.router, keys.dreamConfig],
+  budget_policy: [keys.budgets],
+  message: [["messages"]],
+  approval: [keys.approvals, keys.today],
+  dream_suggestion: [keys.today],
 };
 
 export function invalidateFor(queryClient: QueryClient, objectType: string) {
-  const key = objectQueries[objectType];
-  if (key) queryClient.invalidateQueries({ queryKey: key });
-  // Every write is an event_log entry.
+  for (const queryKey of objectQueries[objectType] ?? [])
+    queryClient.invalidateQueries({ queryKey });
+  // Every write is an event_log entry; search results may have changed too.
   queryClient.invalidateQueries({ queryKey: keys.log });
+  queryClient.invalidateQueries({ queryKey: ["command"] });
 }
 
 export const useHealth = () =>
@@ -162,13 +198,28 @@ export const useEvents = (spaceId?: string) =>
       ),
   });
 
-export const useEventLog = () =>
-  useQuery({
-    queryKey: keys.log,
-    queryFn: () =>
+const LOG_PAGE = 50;
+
+/** The ledger, newest first, a page at a time (before_seq). */
+export const useEventLog = (objectType?: string, actor?: string) =>
+  useInfiniteQuery({
+    queryKey: keys.logFiltered(objectType, actor),
+    initialPageParam: undefined as number | undefined,
+    queryFn: ({ pageParam }) =>
       data(
-        api.GET("/api/v1/events-log", { params: { query: { limit: 100 } } }),
+        api.GET("/api/v1/events-log", {
+          params: {
+            query: {
+              limit: LOG_PAGE,
+              before_seq: pageParam,
+              object_type: objectType,
+              actor,
+            },
+          },
+        }),
       ),
+    getNextPageParam: (page) =>
+      page.length < LOG_PAGE ? undefined : page[page.length - 1].seq,
   });
 
 export const useJobs = () =>
@@ -321,11 +372,11 @@ export const useRuns = (spaceId?: string) =>
 export function useSendMessage(spaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: string) =>
+    mutationFn: ({ body, botId }: { body: string; botId?: string }) =>
       data(
         api.POST("/api/v1/spaces/{space_id}/messages", {
           params: { path: { space_id: spaceId } },
-          body: { body },
+          body: { body, bot_id: botId ?? null },
         }),
       ),
     onSuccess: () => {
@@ -368,3 +419,198 @@ export const useResolveApproval = () =>
       ),
     keys.approvals,
   );
+
+// Tasks & events ----------------------------------------------------------------------
+
+export const useCreateTask = () =>
+  useWrite(
+    (body: TaskInput) => data(api.POST("/api/v1/tasks", { body })),
+    ["tasks"],
+  );
+
+export const useUpdateTask = () =>
+  useWrite(
+    ({ id, ...body }: TaskPatch & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/tasks/{task_id}", {
+          params: { path: { task_id: id } },
+          body,
+        }),
+      ),
+    ["tasks"],
+  );
+
+export const useDeleteTask = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/tasks/{task_id}", {
+          params: { path: { task_id: id } },
+        }),
+      ),
+    ["tasks"],
+  );
+
+export const useCreateEvent = () =>
+  useWrite(
+    (body: EventInput) => data(api.POST("/api/v1/events", { body })),
+    ["events"],
+  );
+
+export const useDeleteEvent = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/events/{event_id}", {
+          params: { path: { event_id: id } },
+        }),
+      ),
+    ["events"],
+  );
+
+// Bots & memories ---------------------------------------------------------------------
+
+export const useBots = () =>
+  useQuery({
+    queryKey: keys.bots,
+    queryFn: () => data(api.GET("/api/v1/bots")),
+  });
+
+export const useCreateBot = () =>
+  useWrite(
+    (body: BotInput) => data(api.POST("/api/v1/bots", { body })),
+    keys.bots,
+  );
+
+export const useUpdateBot = () =>
+  useWrite(
+    ({ id, ...body }: BotPatch & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/bots/{bot_id}", {
+          params: { path: { bot_id: id } },
+          body,
+        }),
+      ),
+    keys.bots,
+  );
+
+export const useDeleteBot = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/bots/{bot_id}", {
+          params: { path: { bot_id: id } },
+        }),
+      ),
+    keys.bots,
+  );
+
+export const useMemories = (spaceId?: string) =>
+  useQuery({
+    queryKey: keys.memories(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/memories", {
+          params: { query: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+export const useCreateMemory = () =>
+  useWrite(
+    (body: { content: string; space_id?: string | null }) =>
+      data(api.POST("/api/v1/memories", { body })),
+    ["memories"],
+  );
+
+export const useDeleteMemory = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/memories/{memory_id}", {
+          params: { path: { memory_id: id } },
+        }),
+      ),
+    ["memories"],
+  );
+
+// Today & Dreaming --------------------------------------------------------------------
+
+export const useToday = () =>
+  useQuery({
+    queryKey: keys.today,
+    queryFn: () => data(api.GET("/api/v1/today")),
+  });
+
+export const useDreamNow = () =>
+  useWrite(() => data(api.POST("/api/v1/today/dream")), keys.today);
+
+export const useAcceptDream = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/today/dream/{dream_id}/accept", {
+          params: { path: { dream_id: id } },
+        }),
+      ),
+    keys.today, // the new #today message and run arrive over the socket
+  );
+
+export const useDismissDream = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/today/dream/{dream_id}/dismiss", {
+          params: { path: { dream_id: id } },
+        }),
+      ),
+    keys.today,
+  );
+
+export const useDreamConfig = () =>
+  useQuery({
+    queryKey: keys.dreamConfig,
+    queryFn: () => data(api.GET("/api/v1/today/dream/config")),
+  });
+
+export const useSaveDreamConfig = () =>
+  useWrite(
+    (interval_hours: number) =>
+      data(api.PUT("/api/v1/today/dream/config", { body: { interval_hours } })),
+    keys.dreamConfig,
+  );
+
+// Command bar -------------------------------------------------------------------------
+
+/** Search hits and what Enter would do; no writes. */
+export const useCommandPreview = (text: string, spaceId?: string) =>
+  useQuery({
+    queryKey: keys.command(text, spaceId),
+    queryFn: () =>
+      data(
+        api.POST("/api/v1/command", {
+          body: { text, space_id: spaceId ?? null, run: false },
+        }),
+      ),
+    enabled: text.trim().length > 0,
+    retry: false,
+    placeholderData: (previous) => previous,
+  });
+
+export function useRunCommand() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ text, spaceId }: { text: string; spaceId?: string }) =>
+      data(
+        api.POST("/api/v1/command", {
+          body: { text, space_id: spaceId ?? null, run: true },
+        }),
+      ),
+    onSuccess: (result) => {
+      if (result.kind === "agent") {
+        queryClient.invalidateQueries({ queryKey: ["messages"] });
+        queryClient.invalidateQueries({ queryKey: ["runs"] });
+      }
+    },
+  });
+}

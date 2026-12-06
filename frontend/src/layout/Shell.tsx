@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router";
+import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
 import { MenuIcon } from "../icons";
 import { btn } from "../ui";
 import { Rail } from "./Rail";
@@ -11,6 +12,7 @@ import { StatusBar } from "./StatusBar";
 export function Shell() {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
+  useCommandShortcut();
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation
   useEffect(() => setDrawer(false), [pathname]);
 
@@ -30,6 +32,13 @@ export function Shell() {
           <MenuIcon />
         </button>
         <span className="text-[15px] font-medium text-ink">Argos</span>
+        <button
+          type="button"
+          className={`${btn.ghost} ml-auto`}
+          onClick={() => setCommandBar(true)}
+        >
+          검색·명령
+        </button>
       </header>
       <main className="min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         <div key={pathname} className="view-in">
@@ -37,6 +46,7 @@ export function Shell() {
         </div>
       </main>
       <StatusBar className="col-span-3 max-md:hidden" />
+      <CommandBar />
       {drawer && (
         <div className="fixed inset-0 z-40 md:hidden">
           <button

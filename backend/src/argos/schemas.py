@@ -163,14 +163,20 @@ class EventLogOut(Out):
     created_at: datetime
 
 
+JobStatus = Literal["running", "done", "failed", "cancelled"]
+
+
 class JobOut(Out):
     id: str
     name: str
     kind: str
-    status: Literal["running", "done", "failed", "cancelled"]
+    status: JobStatus
     started_at: datetime
     finished_at: datetime | None
     error: str | None
+    # What it works on (an agent run id), and its latest log lines, oldest first.
+    ref: str | None = None
+    log: list[str] = []
 
 
 # Runtime: providers, router, budgets ---------------------------------------------------
@@ -306,7 +312,8 @@ class ApprovalOut(Out):
     id: str
     action: str
     payload_json: dict[str, Any]
-    status: Literal["pending", "approved", "denied", "expired"]
+    # failed: approved, but the deferred action could not be carried out.
+    status: Literal["pending", "approved", "denied", "expired", "failed"]
     run_id: str | None
     created_at: datetime
     resolved_at: datetime | None
@@ -314,3 +321,137 @@ class ApprovalOut(Out):
 
 class ApprovalResolve(BaseModel):
     approve: bool
+
+
+# OS shell: bots, memories, Today, Dreaming, command bar --------------------------------
+
+BotName = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[a-z0-9_-]+$")]
+
+
+class BotIn(BaseModel):
+    name: BotName
+    display_name: str = Field(min_length=1, max_length=200)
+    avatar: str | None = Field(default=None, max_length=200)
+    system_prompt: str = Field(default="", max_length=20_000)
+    provider_id: str | None = None
+    model: str | None = Field(default=None, max_length=200)
+    permission_mode: PermissionMode | None = None
+
+
+class BotPatch(BaseModel):
+    name: BotName | None = None
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    avatar: str | None = Field(default=None, max_length=200)
+    system_prompt: str | None = Field(default=None, max_length=20_000)
+    provider_id: str | None = None
+    model: str | None = Field(default=None, max_length=200)
+    permission_mode: PermissionMode | None = None
+
+
+class BotOut(Out):
+    id: str
+    name: str
+    display_name: str
+    avatar: str | None
+    system_prompt: str
+    provider_id: str | None
+    model: str | None
+    permission_mode: PermissionMode | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemoryIn(BaseModel):
+    content: str = Field(min_length=1, max_length=10_000)
+    # None: a main memory (everywhere); else this space's.
+    space_id: str | None = None
+
+
+class MemoryOut(Out):
+    id: str
+    scope: str
+    content: str
+    created_at: datetime
+
+
+DreamStatus = Literal["pending", "accepted", "dismissed", "expired"]
+
+
+class DreamOut(Out):
+    id: str
+    title: str
+    body: str
+    prompt: str
+    status: DreamStatus
+    expires_at: datetime
+    created_at: datetime
+
+
+class DreamConfig(BaseModel):
+    # 0 = off.
+    interval_hours: float = Field(ge=0, le=168)
+
+
+class DreamRunOut(BaseModel):
+    created: list[DreamOut]
+    # Why nothing was made: no_local_provider | model_error | none_new.
+    skipped: str | None = None
+
+
+class AcceptedDream(BaseModel):
+    suggestion: DreamOut
+    # The #today space the prompt went to, and the turn it started there.
+    space_id: str
+    posted: PostedOut
+
+
+class TodayOut(BaseModel):
+    day: date
+    timezone: str
+    today_space_id: str | None
+    events: list[EventOut]
+    # Not done, due by the end of today; overdue ones first (they sort earliest).
+    due_tasks: list[TaskOut]
+    # Done in the last 24 hours ("먼저 해 둔 일").
+    done_tasks: list[TaskOut]
+    approvals: list[ApprovalOut]
+    suggestions: list[DreamOut]
+    memories: list[MemoryOut]
+
+
+SearchKind = Literal["space", "task", "event", "memory", "bot"]
+
+
+class SearchHit(BaseModel):
+    kind: SearchKind
+    id: str
+    title: str
+    subtitle: str | None = None
+    space_id: str | None = None
+
+
+class CommandIn(BaseModel):
+    text: str = Field(min_length=1, max_length=10_000)
+    # The space the user is in; slash commands and agent turns default to it, else #today.
+    space_id: str | None = None
+    # False: only search and describe what running would do (no writes).
+    run: bool = False
+
+
+class CreatedRef(BaseModel):
+    object_type: Literal["task", "event", "memory", "space"]
+    id: str
+    title: str
+    space_id: str | None = None
+
+
+class CommandOut(BaseModel):
+    # preview: search results only; created: a slash command wrote something;
+    # agent: an agent turn started in `space_id`.
+    kind: Literal["preview", "created", "agent"]
+    hits: list[SearchHit] = []
+    # What Enter would do (preview) or did (created/agent), in Korean.
+    action: str | None = None
+    created: CreatedRef | None = None
+    space_id: str | None = None
+    posted: PostedOut | None = None

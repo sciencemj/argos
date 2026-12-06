@@ -53,9 +53,13 @@ test("space route shows the space", async () => {
     "GET /api/v1/tasks": [],
     "GET /api/v1/events": [],
   });
-  renderApp("/s/s-algo");
+  renderApp("/s/s-algo?tab=tasks");
   expect(
     await screen.findByRole("heading", { name: "# 알고리즘" }),
   ).toBeInTheDocument();
-  expect(screen.getByText("아직 할 일이 없어요.")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "할 일" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(await screen.findByText("아직 할 일이 없어요.")).toBeInTheDocument();
 });

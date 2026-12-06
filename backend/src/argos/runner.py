@@ -25,6 +25,7 @@ from argos.models import (
     Message,
     ModelProvider,
     Space,
+    new_id,
     utcnow,
 )
 from argos.providers import LLMFactory, LocalityProbe, price
@@ -92,6 +93,23 @@ class Gate:
         await self._leave(slot)
         yield
         await self._enter(slot)
+
+
+STATUS_NOTE = {
+    "queued": "대기 중",
+    "running": "실행 중",
+    "waiting_approval": "승인 기다리는 중",
+    "done": "완료",
+    "error": "오류",
+    "cancelled": "취소됨",
+}
+STRICTNESS = {"ask": 0, "auto_edit": 1, "full_auto": 2}
+
+
+def stricter(*modes: str | None) -> str | None:
+    """The strictest of the modes that are set (a bot never loosens its space's mode)."""
+    set_modes = [m for m in modes if m]
+    return min(set_modes, key=lambda m: STRICTNESS.get(m, 0)) if set_modes else None
 
 
 def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
@@ -174,8 +192,10 @@ class Runner:
         decision: RouteDecision,
         bot: Bot | None,
     ) -> AgentRun:
-        mode = space.permission_mode or self.settings.permission_mode
+        inherited = space.permission_mode or self.settings.permission_mode
+        mode = stricter(bot.permission_mode if bot else None, inherited) or inherited
         run = AgentRun(
+            id=new_id(),  # known before the commit, to clean up after a cancelled one
             space_id=space.id,
             message_id=message.id,
             bot_id=bot.id if bot else None,
@@ -185,12 +205,32 @@ class Runner:
             status="queued",
             permission_mode=mode,
         )
-        session.add(run)
-        await session.commit()
-        self._status(run)
-        job = self.supervisor.start(f"agent run {run.id[:8]}", self.execute(run.id), kind="agent")
+        work = self.execute(run.id)
+        try:
+            session.add(run)
+            await session.commit()
+            self._status(run)
+            name = f"{bot.display_name if bot else 'Argos'} · {space.name}"
+            job = self.supervisor.start(name, work, kind="agent", ref=run.id)
+        except BaseException as exc:  # no job will ever pick it up: not left "queued"
+            work.close()
+            error = exc if isinstance(exc, Exception) else None
+            await asyncio.shield(self._abandon(session, run.id, error))
+            raise
         self.jobs[run.id] = job.id
+        self.supervisor.note(job, f"{decision.provider_name} · {decision.model_id}")
         return run
+
+    async def _abandon(self, session: AsyncSession, run_id: str, exc: Exception | None) -> None:
+        """A start that failed or was cancelled at any point, even mid-commit: once the
+        request's connection settles (rollback waits for an in-flight commit), a run that
+        made it into the database is marked error."""
+        await session.rollback()
+        async with self.sessionmaker() as fresh:
+            run = await fresh.get(AgentRun, run_id)
+            queued = run is not None and run.status == "queued"
+        if queued:
+            await self._finish_error(run_id, "error", exc)
 
     def cancel(self, run_id: str) -> bool:
         job_id = self.jobs.get(run_id)
@@ -199,6 +239,9 @@ class Runner:
     # Execution -------------------------------------------------------------------------
 
     def _status(self, run: AgentRun) -> None:
+        job = self.supervisor.get(self.jobs.get(run.id, ""))
+        if job is not None:
+            self.supervisor.note(job, STATUS_NOTE.get(run.status, run.status))
         self.hub.publish(
             {
                 "type": "agent.status",

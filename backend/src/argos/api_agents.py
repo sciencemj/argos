@@ -1,14 +1,18 @@
 """Runtime API: model connections, the router, budgets, chat turns, runs and approvals."""
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, services
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
+from argos.mcp_server import MCP_ACTION, run_approved
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -37,6 +41,8 @@ from argos.schemas import (
     RunOut,
     StepOut,
 )
+from argos.tools import ToolRegistry
+from argos.ws import Hub
 
 router = APIRouter(prefix="/api/v1")
 
@@ -226,8 +232,31 @@ async def post_message(
     hub: HubDep,
     runner: RunnerDep,
 ) -> PostedOut:
+    return await start_turn(request, session, hub, runner, space_id, body)
+
+
+async def fresh_write(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    write: Callable[[AsyncSession], Awaitable[None]],
+) -> None:
+    """Cleanup after a failed or cancelled request: drops the request's transaction and
+    writes on a new session. Run it under asyncio.shield so a cancellation can't stop it."""
+    await session.rollback()
+    async with sessionmaker() as fresh:
+        await write(fresh)
+
+
+async def start_turn(
+    request: Request,
+    session: AsyncSession,
+    hub: Hub,
+    runner: Runner,
+    space_id: str,
+    body: MessageIn,
+) -> PostedOut:
     """Routes the message (before saving it, so a refused turn leaves nothing behind),
-    saves it and starts the agent run that answers it."""
+    saves it and starts the agent run that answers it. Also the command bar's agent turn."""
     space = await session.get(Space, space_id)
     if space is None:
         raise services.NotFoundError(f"space {space_id} not found")
@@ -256,7 +285,18 @@ async def post_message(
     message = await services.create(
         session, hub, Message, {"space_id": space.id, "role": "user", "body": body.body}, USER
     )
-    run = await runner.start(session, space=space, message=message, decision=decision, bot=bot)
+    try:
+        run = await runner.start(session, space=space, message=message, decision=decision, bot=bot)
+    except BaseException:
+        # No run to answer it (an error or a cancelled request): take the message back so
+        # a retry doesn't post it twice.
+        sessionmaker = request.app.state.sessionmaker
+
+        async def take_back(fresh: AsyncSession) -> None:
+            await services.delete(fresh, hub, Message, message.id, "system")
+
+        await asyncio.shield(fresh_write(session, sessionmaker, take_back))
+        raise
     return PostedOut(message=MessageOut.model_validate(message), run=RunOut.model_validate(run))
 
 
@@ -307,7 +347,8 @@ async def cancel_run(run_id: str, session: Session, runner: RunnerDep) -> RunOut
 
 @router.get("/approvals")
 async def list_approvals(
-    session: Session, status: Literal["pending", "approved", "denied", "expired"] | None = None
+    session: Session,
+    status: Literal["pending", "approved", "denied", "expired", "failed"] | None = None,
 ) -> list[ApprovalOut]:
     query = select(Approval).order_by(Approval.created_at.desc()).limit(200)
     if status is not None:
@@ -315,11 +356,74 @@ async def list_approvals(
     return [ApprovalOut.model_validate(a) for a in await session.scalars(query)]
 
 
+async def _mark_failed(
+    sessionmaker: async_sessionmaker[AsyncSession], hub: Hub, approval_id: str
+) -> None:
+    """Unless this approval's own delete committed after all (the tool stamps `executed`
+    in the delete's transaction): a cut-off await is not a failed delete."""
+    async with sessionmaker() as session, services.write_lock(session):
+        approval = await session.get(Approval, approval_id, populate_existing=True)
+        if approval is None or approval.status != "approved":
+            return
+        if not approval.payload_json.get("executed"):
+            changes = {"status": "failed"}
+            await services.update(session, hub, Approval, approval_id, changes, "system")
+
+
+async def carry_out(
+    approval: Approval,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    hub: Hub,
+    registry: ToolRegistry,
+    tracked: set[asyncio.Future[None]],
+) -> None:
+    """Runs an approved MCP call to its end even if the request is cancelled, and marks
+    the approval failed only when the call itself did not succeed (target gone, now
+    private, a crash): a cancellation after the delete committed leaves it approved."""
+    work = asyncio.ensure_future(run_approved(approval, sessionmaker, hub, registry))
+
+    async def settle() -> None:
+        try:
+            await work
+        except BaseException:
+            await _mark_failed(sessionmaker, hub, approval.id)
+
+    settling = asyncio.ensure_future(settle())
+    tracked.add(settling)  # the app drains these at shutdown (`drain`)
+    settling.add_done_callback(tracked.discard)
+    try:
+        await asyncio.shield(work)
+    except BaseException:
+        if work.done():  # the call failed: answer only after the approval says so
+            await asyncio.shield(settling)
+        raise
+
+
+async def drain(tracked: set[asyncio.Future[None]], grace: float) -> None:
+    """Shutdown: lets approved calls finish for `grace` seconds, then cancels the rest
+    (their approval turns failed) and waits, all while the engine is still open."""
+    if pending := set(tracked):
+        _, late = await asyncio.wait(pending, timeout=grace)
+        for task in late:
+            task.cancel()
+        await asyncio.gather(*late, return_exceptions=True)
+
+
 @router.post("/approvals/{approval_id}/resolve")
 async def resolve_approval(
-    approval_id: str, body: ApprovalResolve, session: Session, hub: HubDep, runner: RunnerDep
+    approval_id: str,
+    body: ApprovalResolve,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
 ) -> ApprovalOut:
     status = "approved" if body.approve else "denied"
     approval = await services.resolve_approval(session, hub, approval_id, status, USER)
     runner.waits.notify(approval_id, status)
+    if approval.action == MCP_ACTION and status == "approved":
+        # An MCP agent's destructive call runs now, as that agent, under the same guards.
+        sessionmaker = request.app.state.sessionmaker
+        tracked = request.app.state.approval_work
+        await carry_out(approval, sessionmaker, hub, runner.registry, tracked)
     return ApprovalOut.model_validate(approval)

@@ -107,7 +107,7 @@ class Event(Record):
 
 
 class Memory(Record):
-    """scope: main | bot:<id>."""
+    """scope: main (everywhere) | space:<id> | bot:<id>."""
 
     __tablename__ = "memory"
 
@@ -139,10 +139,12 @@ class Bot(Record):
     provider_id: Mapped[str | None] = mapped_column(String(36))
     model: Mapped[str | None] = mapped_column(String(200))
     tools_json: Mapped[list[str] | None] = mapped_column(JSON)
+    # None: the space's (or app's) mode. When both are set, the stricter one applies.
+    permission_mode: Mapped[str | None] = mapped_column(String(20))
 
 
 class Approval(Base):
-    """status: pending | approved | denied | expired."""
+    """status: pending | approved | denied | expired | failed (approved, not carried out)."""
 
     __tablename__ = "approval"
 
@@ -245,6 +247,22 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
+class DreamSuggestion(Record):
+    """A suggestion the background Dreamer made for Today. status: pending | accepted |
+    dismissed | expired. fingerprint: the normalised title, so the same idea is never
+    offered twice (dismissed ones included)."""
+
+    __tablename__ = "dream_suggestion"
+
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    # What the #today chat sends when the user accepts it.
+    prompt: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+
+
 class EventLog(Base):
     """Every write: audit trail, undo ledger, durable event bus (replay by seq) and the
     source of the realtime WebSocket events. kind: object.created|updated|deleted."""
@@ -280,5 +298,6 @@ MODELS: dict[str, type[Base]] = {
         AppSetting,
         ModelProvider,
         BudgetPolicy,
+        DreamSuggestion,
     )
 }

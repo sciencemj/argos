@@ -138,8 +138,9 @@ export interface paths {
         };
         /**
          * List Event Log
-         * @description Newest first. With `after_seq`, oldest first from there: a client replays what it
-         *     missed (durable event bus).
+         * @description Newest first; `before_seq` pages back (pass the last seq you got). With
+         *     `after_seq`, oldest first from there: a client replays what it missed (durable event
+         *     bus). `actor`: user, system, agent (any agent) or an exact agent:<name>.
          */
         get: operations["list_event_log_api_v1_events_log_get"];
         put?: never;
@@ -177,7 +178,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Jobs */
+        /**
+         * List Jobs
+         * @description Running and recent jobs, newest first, with their latest log lines.
+         */
         get: operations["list_jobs_api_v1_jobs_get"];
         put?: never;
         post?: never;
@@ -309,11 +313,7 @@ export interface paths {
          */
         get: operations["list_messages_api_v1_spaces__space_id__messages_get"];
         put?: never;
-        /**
-         * Post Message
-         * @description Routes the message (before saving it, so a refused turn leaves nothing behind),
-         *     saves it and starts the agent run that answers it.
-         */
+        /** Post Message */
         post: operations["post_message_api_v1_spaces__space_id__messages_post"];
         delete?: never;
         options?: never;
@@ -389,10 +389,205 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bots */
+        get: operations["list_bots_api_v1_bots_get"];
+        put?: never;
+        /** Create Bot */
+        post: operations["create_bot_api_v1_bots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{bot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Bot */
+        delete: operations["delete_bot_api_v1_bots__bot_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Bot */
+        patch: operations["update_bot_api_v1_bots__bot_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memories
+         * @description Newest first. With space_id: that space's memories only.
+         */
+        get: operations["list_memories_api_v1_memories_get"];
+        put?: never;
+        /** Create Memory */
+        post: operations["create_memory_api_v1_memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Memory */
+        delete: operations["delete_memory_api_v1_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Today */
+        get: operations["get_today_api_v1_today_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/dream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dream Now
+         * @description Runs Dreaming now (local models only); 409 dream_running while one runs.
+         */
+        post: operations["dream_now_api_v1_today_dream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/dream/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dream Config */
+        get: operations["get_dream_config_api_v1_today_dream_config_get"];
+        /** Put Dream Config */
+        put: operations["put_dream_config_api_v1_today_dream_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/dream/{dream_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Dream
+         * @description Sends its prompt as a #today turn. Claimed first (so two clicks start one turn),
+         *     back to pending if the turn is refused (budget, no model, ...).
+         */
+        post: operations["accept_dream_api_v1_today_dream__dream_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/dream/{dream_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Dream */
+        post: operations["dismiss_dream_api_v1_today_dream__dream_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Command
+         * @description run=false: search hits and what Enter would do (no writes). run=true: a slash command
+         *     creates its item; any other text starts an agent turn in the given space or #today.
+         */
+        post: operations["run_command_api_v1_command_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptedDream */
+        AcceptedDream: {
+            suggestion: components["schemas"]["DreamOut"];
+            /** Space Id */
+            space_id: string;
+            posted: components["schemas"]["PostedOut"];
+        };
         /** ApprovalOut */
         ApprovalOut: {
             /** Id */
@@ -407,7 +602,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "approved" | "denied" | "expired";
+            status: "pending" | "approved" | "denied" | "expired" | "failed";
             /** Run Id */
             run_id: string | null;
             /**
@@ -422,6 +617,72 @@ export interface components {
         ApprovalResolve: {
             /** Approve */
             approve: boolean;
+        };
+        /** BotIn */
+        BotIn: {
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /** Avatar */
+            avatar?: string | null;
+            /**
+             * System Prompt
+             * @default
+             */
+            system_prompt?: string;
+            /** Provider Id */
+            provider_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Permission Mode */
+            permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+        };
+        /** BotOut */
+        BotOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /** Avatar */
+            avatar: string | null;
+            /** System Prompt */
+            system_prompt: string;
+            /** Provider Id */
+            provider_id: string | null;
+            /** Model */
+            model: string | null;
+            /** Permission Mode */
+            permission_mode: ("ask" | "auto_edit" | "full_auto") | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** BotPatch */
+        BotPatch: {
+            /** Name */
+            name?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Avatar */
+            avatar?: string | null;
+            /** System Prompt */
+            system_prompt?: string | null;
+            /** Provider Id */
+            provider_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Permission Mode */
+            permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
         };
         /** BudgetOut */
         BudgetOut: {
@@ -484,6 +745,89 @@ export interface components {
             daily_token_limit: number | null;
             /** Monthly Cost Usd Limit */
             monthly_cost_usd_limit: number | null;
+        };
+        /** CommandIn */
+        CommandIn: {
+            /** Text */
+            text: string;
+            /** Space Id */
+            space_id?: string | null;
+            /**
+             * Run
+             * @default false
+             */
+            run?: boolean;
+        };
+        /** CommandOut */
+        CommandOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "preview" | "created" | "agent";
+            /**
+             * Hits
+             * @default []
+             */
+            hits?: components["schemas"]["SearchHit"][];
+            /** Action */
+            action?: string | null;
+            created?: components["schemas"]["CreatedRef"] | null;
+            /** Space Id */
+            space_id?: string | null;
+            posted?: components["schemas"]["PostedOut"] | null;
+        };
+        /** CreatedRef */
+        CreatedRef: {
+            /**
+             * Object Type
+             * @enum {string}
+             */
+            object_type: "task" | "event" | "memory" | "space";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** DreamConfig */
+        DreamConfig: {
+            /** Interval Hours */
+            interval_hours: number;
+        };
+        /** DreamOut */
+        DreamOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Body */
+            body: string;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "dismissed" | "expired";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** DreamRunOut */
+        DreamRunOut: {
+            /** Created */
+            created: components["schemas"]["DreamOut"][];
+            /** Skipped */
+            skipped?: string | null;
         };
         /**
          * EventIn
@@ -637,6 +981,34 @@ export interface components {
             finished_at: string | null;
             /** Error */
             error: string | null;
+            /** Ref */
+            ref?: string | null;
+            /**
+             * Log
+             * @default []
+             */
+            log?: string[];
+        };
+        /** MemoryIn */
+        MemoryIn: {
+            /** Content */
+            content: string;
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** MemoryOut */
+        MemoryOut: {
+            /** Id */
+            id: string;
+            /** Scope */
+            scope: string;
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** MessageIn */
         MessageIn: {
@@ -833,6 +1205,22 @@ export interface components {
              */
             steps?: components["schemas"]["StepOut"][];
         };
+        /** SearchHit */
+        SearchHit: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "space" | "task" | "event" | "memory" | "bot";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Space Id */
+            space_id?: string | null;
+        };
         /** SpaceIn */
         SpaceIn: {
             /** Name */
@@ -1014,6 +1402,30 @@ export interface components {
             provider_id: string;
             /** Model Id */
             model_id?: string | null;
+        };
+        /** TodayOut */
+        TodayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Timezone */
+            timezone: string;
+            /** Today Space Id */
+            today_space_id: string | null;
+            /** Events */
+            events: components["schemas"]["EventOut"][];
+            /** Due Tasks */
+            due_tasks: components["schemas"]["TaskOut"][];
+            /** Done Tasks */
+            done_tasks: components["schemas"]["TaskOut"][];
+            /** Approvals */
+            approvals: components["schemas"]["ApprovalOut"][];
+            /** Suggestions */
+            suggestions: components["schemas"]["DreamOut"][];
+            /** Memories */
+            memories: components["schemas"]["MemoryOut"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -1434,7 +1846,9 @@ export interface operations {
         parameters: {
             query?: {
                 after_seq?: number | null;
+                before_seq?: number | null;
                 object_type?: string | null;
+                actor?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -1496,7 +1910,10 @@ export interface operations {
     };
     list_jobs_api_v1_jobs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: ("running" | "done" | "failed" | "cancelled") | null;
+                kind?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1510,6 +1927,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1934,7 +2360,7 @@ export interface operations {
     list_approvals_api_v1_approvals_get: {
         parameters: {
             query?: {
-                status?: ("pending" | "approved" | "denied" | "expired") | null;
+                status?: ("pending" | "approved" | "denied" | "expired" | "failed") | null;
             };
             header?: never;
             path?: never;
@@ -1984,6 +2410,406 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApprovalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bots_api_v1_bots_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotOut"][];
+                };
+            };
+        };
+    };
+    create_bot_api_v1_bots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bot_api_v1_bots__bot_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_bot_api_v1_bots__bot_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memories_api_v1_memories_get: {
+        parameters: {
+            query?: {
+                space_id?: string | null;
+                q?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_memory_api_v1_memories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_api_v1_memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_today_api_v1_today_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayOut"];
+                };
+            };
+        };
+    };
+    dream_now_api_v1_today_dream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamRunOut"];
+                };
+            };
+        };
+    };
+    get_dream_config_api_v1_today_dream_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamConfig"];
+                };
+            };
+        };
+    };
+    put_dream_config_api_v1_today_dream_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DreamConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_dream_api_v1_today_dream__dream_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedDream"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_dream_api_v1_today_dream__dream_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_command_api_v1_command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandOut"];
                 };
             };
             /** @description Validation Error */

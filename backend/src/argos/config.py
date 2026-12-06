@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     idle_check_interval: float = 15.0
     # Tool rounds per agent turn.
     max_tool_steps: int = 8
+    # Hours between background Dreaming runs (local models only); 0 = off. The app's
+    # setting (Today) overrides it.
+    dream_interval_hours: float = 0.0
+    # Seconds between checks whether a Dreaming run is due.
+    dream_check_interval: float = 60.0
 
     @field_validator("host")
     @classmethod

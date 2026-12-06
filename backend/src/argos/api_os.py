@@ -1,0 +1,239 @@
+"""OS shell API: bots, memories, the Today companion (briefing, Dreaming) and the
+command bar."""
+
+import asyncio
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from argos import command, dreaming, services, today
+from argos.api import USER, HubDep, Session
+from argos.api_agents import RunnerDep, fresh_write, start_turn
+from argos.dreaming import Dreamer
+from argos.models import Bot, DreamSuggestion, Event, Memory, ModelProvider, Space, Task, utcnow
+from argos.schemas import (
+    AcceptedDream,
+    BotIn,
+    BotOut,
+    BotPatch,
+    CommandIn,
+    CommandOut,
+    CreatedRef,
+    DreamConfig,
+    DreamOut,
+    DreamRunOut,
+    MemoryIn,
+    MemoryOut,
+    MessageIn,
+    TodayOut,
+)
+from argos.tools import memory_scope
+
+router = APIRouter(prefix="/api/v1")
+
+
+def _dreamer(request: Request) -> Dreamer:
+    return request.app.state.dreamer
+
+
+DreamerDep = Annotated[Dreamer, Depends(_dreamer)]
+
+
+# Bots ------------------------------------------------------------------------------------
+
+
+async def _check_provider(session: Session, provider_id: str | None) -> None:
+    if provider_id and await session.get(ModelProvider, provider_id) is None:
+        raise services.NotFoundError("model connection not found", "no_provider")
+
+
+@router.get("/bots")
+async def list_bots(session: Session) -> list[BotOut]:
+    rows = await session.scalars(select(Bot).order_by(Bot.created_at))
+    return [BotOut.model_validate(b) for b in rows]
+
+
+@router.post("/bots", status_code=201)
+async def create_bot(body: BotIn, session: Session, hub: HubDep) -> BotOut:
+    await _check_provider(session, body.provider_id)
+    bot = await services.create(session, hub, Bot, body.model_dump(), USER)
+    return BotOut.model_validate(bot)
+
+
+@router.patch("/bots/{bot_id}")
+async def update_bot(bot_id: str, body: BotPatch, session: Session, hub: HubDep) -> BotOut:
+    changes = body.model_dump(exclude_unset=True)
+    await _check_provider(session, changes.get("provider_id"))
+    bot = await services.update(session, hub, Bot, bot_id, changes, USER)
+    return BotOut.model_validate(bot)
+
+
+@router.delete("/bots/{bot_id}", status_code=204)
+async def delete_bot(bot_id: str, session: Session, hub: HubDep) -> Response:
+    await services.delete(session, hub, Bot, bot_id, USER)
+    return Response(status_code=204)
+
+
+# Memories --------------------------------------------------------------------------------
+
+
+@router.get("/memories")
+async def list_memories(
+    session: Session,
+    space_id: str | None = None,
+    q: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[MemoryOut]:
+    """Newest first. With space_id: that space's memories only."""
+    query = select(Memory).order_by(Memory.created_at.desc()).limit(limit)
+    if space_id is not None:
+        query = query.where(Memory.scope == memory_scope(space_id))
+    if q:
+        query = query.where(Memory.content.icontains(q, autoescape=True))
+    return [MemoryOut.model_validate(m) for m in await session.scalars(query)]
+
+
+@router.post("/memories", status_code=201)
+async def create_memory(body: MemoryIn, session: Session, hub: HubDep) -> MemoryOut:
+    if body.space_id and await session.get(Space, body.space_id) is None:
+        raise services.NotFoundError(f"space {body.space_id} not found")
+    data = {"scope": memory_scope(body.space_id), "content": body.content}
+    return MemoryOut.model_validate(await services.create(session, hub, Memory, data, USER))
+
+
+@router.delete("/memories/{memory_id}", status_code=204)
+async def delete_memory(memory_id: str, session: Session, hub: HubDep) -> Response:
+    await services.delete(session, hub, Memory, memory_id, USER)
+    return Response(status_code=204)
+
+
+# Today & Dreaming ------------------------------------------------------------------------
+
+
+@router.get("/today")
+async def get_today(request: Request, session: Session) -> TodayOut:
+    return await today.briefing(session, request.app.state.settings.timezone)
+
+
+@router.post("/today/dream")
+async def dream_now(dreamer: DreamerDep) -> DreamRunOut:
+    """Runs Dreaming now (local models only); 409 dream_running while one runs."""
+    job = dreamer.start()
+    try:
+        return await asyncio.shield(job.task)
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise  # the request itself was cancelled; the run goes on in the background
+        raise services.ConflictError("the Dreaming run was cancelled", "dream_cancelled") from None
+
+
+@router.get("/today/dream/config")
+async def get_dream_config(request: Request, session: Session) -> DreamConfig:
+    hours = await dreaming.interval_hours(session, request.app.state.settings)
+    return DreamConfig(interval_hours=hours)
+
+
+@router.put("/today/dream/config")
+async def put_dream_config(body: DreamConfig, session: Session, hub: HubDep) -> DreamConfig:
+    await services.set_setting(session, hub, dreaming.SETTING, body.model_dump(), USER)
+    return body
+
+
+async def _resolve_dream(session: Session, hub: HubDep, dream_id: str, status: str) -> DreamOut:
+    """pending -> accepted | dismissed, once (check and write under one lock)."""
+    async with services.write_lock(session):
+        row = await session.get(DreamSuggestion, dream_id, populate_existing=True)
+        if row is None:
+            raise services.NotFoundError(f"dream_suggestion {dream_id} not found")
+        if row.status != "pending" or row.expires_at <= utcnow():
+            raise services.ConflictError(f"suggestion is {row.status}", "dream_resolved")
+        await services.update(session, hub, DreamSuggestion, dream_id, {"status": status}, USER)
+    return DreamOut.model_validate(row)
+
+
+@router.post("/today/dream/{dream_id}/accept")
+async def accept_dream(
+    dream_id: str, request: Request, session: Session, hub: HubDep, runner: RunnerDep
+) -> AcceptedDream:
+    """Sends its prompt as a #today turn. Claimed first (so two clicks start one turn),
+    back to pending if the turn is refused (budget, no model, ...)."""
+    space_id = await today.today_space_id(session)
+    if space_id is None:
+        raise services.NotFoundError("the #today space is gone", "no_today")
+    suggestion = await _resolve_dream(session, hub, dream_id, "accepted")
+    try:
+        posted = await start_turn(
+            request, session, hub, runner, space_id, MessageIn(body=suggestion.prompt)
+        )
+    except BaseException:  # refused or cancelled: the suggestion can be accepted again
+
+        async def reopen(fresh: AsyncSession) -> None:
+            changes = {"status": "pending"}
+            await services.update(fresh, hub, DreamSuggestion, dream_id, changes, "system")
+
+        sessionmaker = request.app.state.sessionmaker
+        await asyncio.shield(fresh_write(session, sessionmaker, reopen))
+        raise
+    return AcceptedDream(suggestion=suggestion, space_id=space_id, posted=posted)
+
+
+@router.post("/today/dream/{dream_id}/dismiss")
+async def dismiss_dream(dream_id: str, session: Session, hub: HubDep) -> DreamOut:
+    return await _resolve_dream(session, hub, dream_id, "dismissed")
+
+
+# Command bar -----------------------------------------------------------------------------
+
+
+@router.post("/command")
+async def run_command(
+    body: CommandIn, request: Request, session: Session, hub: HubDep, runner: RunnerDep
+) -> CommandOut:
+    """run=false: search hits and what Enter would do (no writes). run=true: a slash command
+    creates its item; any other text starts an agent turn in the given space or #today."""
+    settings = request.app.state.settings
+    space_id = body.space_id or await today.today_space_id(session)
+    if space_id is None or await session.get(Space, space_id) is None:
+        raise services.NotFoundError("space not found")
+    slash = command.parse_slash(body.text, space_id, settings.timezone, utcnow())
+    if not body.run:
+        if slash is not None:
+            return CommandOut(kind="preview", action=command.describe(slash, settings.timezone))
+        return CommandOut(kind="preview", hits=await command.search(session, body.text))
+    if slash is None:
+        posted = await start_turn(
+            request, session, hub, runner, space_id, MessageIn(body=body.text)
+        )
+        return CommandOut(kind="agent", space_id=space_id, posted=posted, action="Argos에게 보냄")
+    created: Any
+    if slash.command == "task":
+        created = await services.create(session, hub, Task, slash.data, USER)
+    elif slash.command == "event":
+        created = await services.create(session, hub, Event, slash.data, USER)
+    elif slash.command == "note":
+        space = await session.get(Space, space_id)
+        scoped = space is not None and space.kind != "system"
+        data = {"scope": memory_scope(space_id if scoped else None), **slash.data}
+        created = await services.create(session, hub, Memory, data, USER)
+    else:
+        data = {**slash.data, "slug": await command.unique_slug(session, slash.data["slug"])}
+        data["position"] = (
+            (await session.scalar(select(Space.position).order_by(Space.position.desc()).limit(1)))
+            or 0
+        ) + 1
+        created = await services.create(session, hub, Space, data, USER)
+    ref = CreatedRef(
+        object_type=slash.command if slash.command != "note" else "memory",
+        id=created.id,
+        title=slash.title,
+        space_id=created.id if slash.command == "space" else getattr(created, "space_id", None),
+    )
+    return CommandOut(
+        kind="created",
+        created=ref,
+        space_id=ref.space_id,
+        action=command.describe(slash, settings.timezone),
+    )

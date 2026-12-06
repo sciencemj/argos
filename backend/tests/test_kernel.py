@@ -64,7 +64,7 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("8d1aca84cc9c",)]
+    assert version == [("c454744e0702",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
 
 
@@ -267,3 +267,34 @@ def test_a_migration_breaking_foreign_keys_is_rolled_back_whole(
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
         columns = {r[1] for r in connection.execute("PRAGMA table_info(agent_run)")}
     assert version == [("4813575aff00",)] and "kind" not in columns  # nothing applied
+
+
+def test_bot_and_dream_migration_round_trips_a_populated_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """c454744e0702 rebuilds bot (batch add column) and adds dream_suggestion."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "8d1aca84cc9c")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO bot (id, name, display_name, system_prompt, created_at, updated_at) "
+            "VALUES ('b1', 'tutor', '튜터', 'be brief', ?, ?)",
+            (now, now),
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(db) as connection:
+        bots = connection.execute("SELECT id, name, permission_mode FROM bot").fetchall()
+        connection.execute(
+            "INSERT INTO dream_suggestion (id, fingerprint, title, body, prompt, status, "
+            "expires_at, created_at, updated_at) VALUES ('d1', 'f', 't', '', 'p', 'pending', "
+            "?, ?, ?)",
+            (now, now, now),
+        )
+    assert bots == [("b1", "tutor", None)]
+    command.downgrade(config, "8d1aca84cc9c")
+    with sqlite3.connect(db) as connection:
+        bots = connection.execute("SELECT id, name, system_prompt FROM bot").fetchall()
+        tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master")}
+    assert bots == [("b1", "tutor", "be brief")] and "dream_suggestion" not in tables

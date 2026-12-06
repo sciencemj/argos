@@ -99,7 +99,7 @@
 - 되돌리기(`POST /api/v1/events-log/{id}/undo`)는 새 `event_log` 줄로 기록되고(되돌리기도 되돌릴 수 있음), 그 뒤 객체가 바뀌었으면(`updated_at` 제외 비교) 409로 거절한다.
 - 영역(`space`) 삭제는 할 일·일정·메시지가 남아 있으면 409(외래 키 RESTRICT, 연쇄 삭제는 되돌릴 수 없어서). `system` 영역(#today)은 삭제 불가(422).
 - 백그라운드 작업은 모두 `JobSupervisor`로 시작하고, 종료 때 취소·대기한 뒤 `engine.dispose()`.
-- 쓰기(`services.create/update/delete/undo`)는 읽기 전에 `write_lock`(SQLite `BEGIN IMMEDIATE`)을 잡고 행을 새로 읽는다(`populate_existing`). 그래서 before 스냅샷과 되돌리기 검사가 다른 세션의 커밋을 놓치지 않는다.
+- 쓰기(`services.create/update/delete/undo`)는 읽기 전에 `write_lock`(SQLite `BEGIN IMMEDIATE`)을 잡고 행을 새로 읽는다(`populate_existing`). 그래서 before 스냅샷과 되돌리기 검사가 다른 세션의 커밋을 놓치지 않는다. 잠금은 중첩되고, 가장 바깥 잠금이 끝날 때 그 안의 모든 쓰기를 한 번에 커밋한 뒤에야 WS 이벤트를 보낸다(실패하면 전부 롤백, 이벤트 없음). 예: 승인된 MCP 삭제와 승인의 `executed` 표시는 한 트랜잭션.
 - API 오류는 `{"detail", "code"}`. 화면은 `code`(없으면 상태 코드)로 한국어 문구를 고르고 영어 `detail`은 보여 주지 않는다(`frontend/src/api.ts`의 `errorText`).
 - 일정은 시간 일정(`starts_at`/`ends_at`)과 종일 일정(`start_date`/`end_date`) 필드를 섞을 수 없다. `exdates`는 ISO 날짜·시각 또는 iCal `YYYYMMDD`/`YYYYMMDDTHHMMSSZ`를 받아 v0.3 형식(종일은 날짜, 시간 일정은 UTC 시각)으로 저장하고, 종류가 안 맞으면 422.
 - `/ws`는 Origin이 없거나(브라우저가 아닌 클라이언트) 루프백(`localhost`·`127.0.0.1`·`[::1]`)이거나 `ARGOS_WS_ALLOWED_ORIGINS`에 있을 때만 연결(그 밖은 1008로 거절). Host 헤더는 믿지 않는다(DNS 리바인딩). 폰에서 tailscale serve로 열려면 그 주소(`https://<기기>.<tailnet>.ts.net`)를 설정에 넣는다.
@@ -124,6 +124,20 @@
 - Alembic(SQLite)은 마이그레이션 동안 외래 키를 끄고(batch 모드가 다른 행이 가리키는 표를 다시 만들 수 있게) 커밋 전에 `PRAGMA foreign_key_check`로 전체를 검사한다. 드라이버 자동 트랜잭션 대신 명시적 `BEGIN` + `transactional_ddl`이라 실패한 실행은 DDL까지 통째로 되돌아간다(`alembic/env.py`).
 - `SelectMenu`는 항상 아래로 열린다(화면 아래쪽에서 잘릴 수 있음, 필요해지면 위치 계산 추가).
 - UI는 [`design-system.md`](design-system.md)의 모든 배치·부품을 그대로 따르지 않고 핵심 요소와 메인 컬러 토큰만 따른다. 3D 모델(마스코트)은 지금 넣지 않는다.
+
+## AI OS 셸·오늘 컴패니언·기본 뷰 (단계 2: OS 셸과 오늘 컴패니언, `feat/ai-os-renewal`)
+
+- 명령 창(`⌘K`·`Ctrl+K`·`⌘⇧Space`, 사이드바·휴대폰 상단 버튼)은 `POST /api/v1/command` 하나를 쓴다. `run: false`는 쓰기 없이 검색 결과(스페이스·봇·할 일·일정·기억, 종류마다 5개, 대소문자 무시 부분 일치)와 Enter가 할 일 설명만, `run: true`는 슬래시 명령(`/task /event /note /space`, 모델 없이 날짜 `오늘·내일·모레·2026-12-24·12/24`와 시각 `14:00`, `9:30-10:00`만 해석)을 실행하고 그 밖의 글은 지금 스페이스(없으면 #today)의 에이전트 턴으로 보낸다. 이동·테마 같은 빠른 동작은 화면에서 처리한다.
+- `/task`는 날짜만 있으면 그날 23:59 마감, `/event`는 날짜가 꼭 필요하고 시각이 없으면 종일, 끝 시각이 없으면 1시간. `/note`는 #today에서는 전체 기억, 다른 스페이스에서는 그 스페이스 기억. `/space`의 주소가 겹치면 `-2`, `-3`을 붙인다. 없는 날짜(`2026-02-30`, `2/30`)와 시각(`24:61`)은 미리 보기·실행 모두 422(`command_date`·`command_time`).
+- 오늘 브리핑(`GET /api/v1/today`)은 모델을 부르지 않고 DB만 읽는다: 오늘(설정 시간대) 일정(종일 먼저, 반복 일정은 DAILY·WEEKLY만 그날로 옮겨 보여 줌, COUNT와 다른 주기, 읽을 수 없는 규칙은 첫날만), 오늘 밤까지 마감인 안 끝난 할 일(지난 것 먼저), 지난 24시간에 끝낸 할 일, 대기 중 승인과 기한 안 지난 제안, 최근 기억 5개.
+- Dreaming(`dreaming.py`)은 수동("지금 제안 생성")이든 주기든 **항상 이 기기·내 네트워크 모델만** 쓴다(실행 때 `LocalityProbe`, 라우터의 `fast_local` 단계를 `local_only`로). 스냅샷에는 비공개 스페이스의 할 일·일정·기억을 넣지 않는다: 수락한 제안은 #today 대화로 가고 그 턴은 클라우드로 갈 수 있기 때문이다. 로컬 모델이 없으면 아무것도 보내지 않고 `no_local_provider`로 건너뛴다. 한 번에 제안 3개까지, 제목 지문(소문자·공백·문장부호 무시 SHA-256)이 한 번이라도 나온 제안은 다시 만들지 않고, 48시간이 지나면 `expired`. 한 번에 하나만 돈다(두 번째 요청은 409 `dream_running`).
+- Dreaming 주기는 `app_setting`의 `dream` 키(`{"interval_hours"}`, 설정 → 오늘 컴패니언)가 `ARGOS_DREAM_INTERVAL_HOURS`(기본 0 = 끔)를 덮는다. 타이머는 `ARGOS_DREAM_CHECK_INTERVAL`초(기본 60)마다 보고, 첫 실행은 서버 시작 후 한 주기 뒤.
+- 제안 수락(`POST /today/dream/{id}/accept`)은 서버가 `accepted`로 잡은 뒤 그 프롬프트로 #today 턴을 바로 시작하고(응답에 `posted`), 턴이 거절되면(모델 없음·예산 등) 다시 `pending`으로 돌려 오류를 그대로 낸다. 넘기기는 `dismissed`. 둘 다 `pending`이고 기한 안일 때 한 번만(409 `dream_resolved`).
+- 봇(`/api/v1/bots`): 이름(아이디 `[a-z0-9_-]`, 행위자 `agent:<이름>`), 지침, 모델 연결(비우면 라우터), 권한 모드. 봇과 스페이스 모두 권한 모드가 있으면 **더 엄격한 쪽**(`ask` > `auto_edit` > `full_auto`)을 쓴다. 스페이스 모드가 없으면 앱 전체 모드(`ARGOS_PERMISSION_MODE`)와 비교한다. 봇이 스페이스 설정을 느슨하게 만들지 못하게.
+- 기억(`memory.scope`): `main`(어디서나) 또는 `space:<id>`. 네이티브 하네스·MCP 도구 `remember`·`recall`. 클라우드 run·MCP는 `main`과 **지금 있는 공개 스페이스**의 기억만 읽는다(허용 목록, 읽는 쿼리 안의 하위 쿼리). 지운 스페이스의 기억은 사용자 화면에만 남는다. 비공개 스페이스 기억은 쓰지도 못한다.
+- MCP 서버(`/mcp`, Streamable HTTP, 같은 프로세스, stateless JSON 응답)는 네이티브 하네스의 도구 목록(`core_tools`)을 그대로 내보낸다. 호출자는 `?agent=` 또는 `X-Argos-Agent`(모르면 `agent:mcp`). 바깥 에이전트는 클라우드 모델로 보고(`cloud=True`) 비공개 스페이스를 보여 주지 않는다. 스페이스 없이 만든 항목은 personal 스페이스로. 삭제 도구는 대상을 확인한 뒤 `approval`(`action="mcp_tool"`, 요청한 에이전트와 항목 제목 포함)만 만들고, 사용자가 승인하면 그 에이전트 이름으로 같은 검사를 거쳐 실행한다(서버 재시작에도 남음). 그사이 대상이 사라졌거나 비공개가 되어 실행하지 못하면 승인은 `failed`. 새 삭제 도구는 `mcp_server.TARGETS`에 대상을 적지 않으면 서버가 뜨지 않는다.
+- 프로세스 관리자: 작업은 `ref`(에이전트 run id)와 최근 기록 20줄(`log`)을 갖고 `GET /jobs?status=&kind=`로 거른다. 감사·되돌리기 원장: `GET /events-log?object_type=&actor=user|system|agent|agent:<이름>&before_seq=`(최신부터 50개씩).
+- 스페이스 화면은 탭(채팅 기본·할 일·일정·기억, `?tab=`), #today는 오늘 화면에 메인 채팅으로 들어간다.
 
 ## 문서
 

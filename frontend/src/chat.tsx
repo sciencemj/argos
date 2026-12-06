@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useStreamText } from "./agentStream";
 import {
   type Approval,
@@ -14,13 +14,22 @@ import {
   type RunStep,
   type Space,
   useApprovals,
+  useBots,
   useCancelRun,
   useMessages,
   useResolveApproval,
   useRuns,
   useSendMessage,
 } from "./api";
-import { btn, Chip, card, Empty, ErrorText, localityLabel } from "./ui";
+import {
+  btn,
+  Chip,
+  card,
+  Empty,
+  ErrorText,
+  localityLabel,
+  SelectMenu,
+} from "./ui";
 
 export const TOOL_LABEL: Record<string, string> = {
   list_spaces: "스페이스 보기",
@@ -32,6 +41,8 @@ export const TOOL_LABEL: Record<string, string> = {
   create_event: "일정 추가",
   update_event: "일정 수정",
   delete_event: "일정 삭제",
+  remember: "기억하기",
+  recall: "기억 찾기",
 };
 
 const toolLabel = (name?: string | null) =>
@@ -127,17 +138,25 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
     tool?: string;
     kind?: string;
     args?: unknown;
+    title?: string; // MCP requests name the item
+    actor?: string;
   };
   const destructive = payload.kind === "destructive";
+  const who = payload.actor?.replace(/^agent:/, "");
   return (
     <div className="flex flex-col gap-2 rounded-2xl bg-inset p-3">
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="font-medium text-danger">승인 대기</span>
         <span className="text-ink">{toolLabel(payload.tool)}</span>
+        {who && <Chip>{who} 요청</Chip>}
       </div>
-      <code className="font-mono text-[11.5px] break-all text-text-2">
-        {JSON.stringify(payload.args)}
-      </code>
+      {payload.title ? (
+        <p className="m-0 text-[13.5px] text-text">{payload.title}</p>
+      ) : (
+        <code className="font-mono text-[11.5px] break-all text-text-2">
+          {JSON.stringify(payload.args)}
+        </code>
+      )}
       <ErrorText error={resolve.error} />
       <div className="flex justify-end gap-2">
         <button
@@ -223,14 +242,23 @@ function Failed({ run }: { run: Run }) {
   );
 }
 
+const AUTO = "auto";
+
 function Composer({ space }: { space: Space }) {
   const send = useSendMessage(space.id);
+  const { data: bots = [] } = useBots();
+  const [params] = useSearchParams();
+  // ?bot=<id> (from the command bar) starts with that bot.
+  const [botId, setBotId] = useState(params.get("bot") ?? AUTO);
   const [body, setBody] = useState("");
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const text = body.trim();
     if (!text || send.isPending) return;
-    send.mutate(text, { onSuccess: () => setBody("") });
+    send.mutate(
+      { body: text, botId: botId === AUTO ? undefined : botId },
+      { onSuccess: () => setBody("") },
+    );
   };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -261,7 +289,21 @@ function Composer({ space }: { space: Space }) {
         <Chip>{MODE_LABEL[space.permission_mode ?? "auto_edit"]}</Chip>
         {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
         {space.private && <Chip>비공개 · 클라우드 안 씀</Chip>}
-        <span className="ml-auto text-[12px] text-meta">모델 자동 선택</span>
+        <div className="ml-auto w-[150px]">
+          <SelectMenu
+            label="답할 봇"
+            value={bots.some((b) => b.id === botId) ? botId : AUTO}
+            onChange={setBotId}
+            options={[
+              { value: AUTO, label: "Argos", hint: "모델 자동 선택" },
+              ...bots.map((b) => ({
+                value: b.id,
+                label: b.display_name,
+                hint: `@${b.name}`,
+              })),
+            ]}
+          />
+        </div>
         <button
           type="submit"
           className={btn.cta}

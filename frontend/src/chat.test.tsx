@@ -32,7 +32,10 @@ test("shows replies with the router badge and tool steps, and sends a message", 
   fireEvent.keyDown(box, { key: "Enter" });
   await vi.waitFor(async () => {
     const sent = requests.find((r) => r.method === "POST");
-    expect(await sent?.clone().json()).toEqual({ body: "내일 일정 알려줘" });
+    expect(await sent?.clone().json()).toEqual({
+      body: "내일 일정 알려줘",
+      bot_id: null,
+    });
   });
 });
 

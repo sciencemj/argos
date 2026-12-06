@@ -9,13 +9,22 @@ from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
-from argos.models import Event, Space, Task
+from argos.models import Approval, Event, Memory, Space, Task
 from argos.runtime import ToolSpec
-from argos.schemas import EventIn, EventOut, EventPatch, SpaceOut, TaskIn, TaskOut, TaskPatch
+from argos.schemas import (
+    EventIn,
+    EventOut,
+    EventPatch,
+    MemoryOut,
+    SpaceOut,
+    TaskIn,
+    TaskOut,
+    TaskPatch,
+)
 from argos.ws import Hub
 
 ToolKind = Literal["read", "write", "destructive"]
@@ -28,6 +37,7 @@ class ToolContext:
     actor: str  # agent:<name>
     space_id: str  # the space the run belongs to; the default for new items
     cloud: bool = False  # the run's model runs in the cloud: private spaces are off limits
+    approval_id: str | None = None  # an approved MCP delete: stamped with the delete
 
 
 @dataclass
@@ -86,6 +96,32 @@ class CreateEventArgs(EventIn):
 
 class UpdateEventArgs(EventPatch):
     event_id: str
+
+
+class RememberArgs(BaseModel):
+    content: str = Field(min_length=1, max_length=10_000, description="One fact, in a sentence")
+    space_id: str | None = Field(
+        default=None, description="Keep it with this space; omit for a memory used everywhere"
+    )
+
+
+class RecallArgs(BaseModel):
+    query: str | None = Field(default=None, description="Words the memory contains")
+    space_id: str | None = Field(
+        default=None, description="Only main memories and this space's; omit for all"
+    )
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+def memory_scope(space_id: str | None) -> str:
+    return f"space:{space_id}" if space_id else "main"
+
+
+def shareable_memory() -> ColumnElement[bool]:
+    """Memories a cloud model may see: main ones and those of existing non-private
+    spaces. An allow-list: a deleted space's (or a bot's) memories never qualify."""
+    public = select(literal("space:") + Space.id).where(Space.private.is_(False))
+    return or_(Memory.scope == "main", Memory.scope.in_(public))
 
 
 async def _private_ids(session: AsyncSession) -> list[str]:
@@ -156,10 +192,25 @@ async def update_task(ctx: ToolContext, args: UpdateTaskArgs) -> dict[str, Any]:
         return TaskOut.model_validate(task).model_dump(mode="json")
 
 
+async def _stamp_approval(session: AsyncSession, ctx: ToolContext) -> None:
+    """Marks the approval this delete carries out as executed, in the delete's own
+    transaction: its outcome can't be told apart from another approval's otherwise."""
+    if ctx.approval_id is None:
+        return
+    approval = await session.get(Approval, ctx.approval_id, populate_existing=True)
+    if approval is None:
+        raise services.NotFoundError(f"approval {ctx.approval_id} not found")
+    payload = {**approval.payload_json, "executed": True}
+    await services.update(
+        session, ctx.hub, Approval, approval.id, {"payload_json": payload}, "system"
+    )
+
+
 async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard_item(session, ctx, Task, args.id)
         await services.delete(session, ctx.hub, Task, args.id, ctx.actor)
+        await _stamp_approval(session, ctx)
     return {"deleted": args.id}
 
 
@@ -207,7 +258,32 @@ async def delete_event(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard_item(session, ctx, Event, args.id)
         await services.delete(session, ctx.hub, Event, args.id, ctx.actor)
+        await _stamp_approval(session, ctx)
     return {"deleted": args.id}
+
+
+async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard(session, ctx, args.space_id)
+        if args.space_id and await session.get(Space, args.space_id) is None:
+            raise services.NotFoundError(f"space {args.space_id} not found")
+        data = {"scope": memory_scope(args.space_id), "content": args.content}
+        memory = await services.create(session, ctx.hub, Memory, data, ctx.actor)
+        return MemoryOut.model_validate(memory).model_dump(mode="json")
+
+
+async def recall(ctx: ToolContext, args: RecallArgs) -> list[dict[str, Any]]:
+    query = select(Memory).order_by(Memory.created_at.desc()).limit(args.limit)
+    if args.space_id:
+        query = query.where(Memory.scope.in_(("main", memory_scope(args.space_id))))
+    if args.query:
+        query = query.where(Memory.content.icontains(args.query, autoescape=True))
+    async with ctx.sessionmaker() as session:
+        await _guard(session, ctx, args.space_id)
+        if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
+            query = query.where(shareable_memory())
+        rows = await session.scalars(query)
+        return [MemoryOut.model_validate(m).model_dump(mode="json") for m in rows]
 
 
 def core_tools() -> ToolRegistry:
@@ -272,6 +348,21 @@ def core_tools() -> ToolRegistry:
                 "destructive",
                 IdArgs,
                 delete_event,
+            ),
+            ToolDef(
+                "remember",
+                "Save a lasting fact about the user or their work (a preference, a decision, "
+                "a name) so later conversations can use it.",
+                "write",
+                RememberArgs,
+                remember,
+            ),
+            ToolDef(
+                "recall",
+                "Look up saved memories, newest first, optionally by words or space.",
+                "read",
+                RecallArgs,
+                recall,
             ),
         ]
     )

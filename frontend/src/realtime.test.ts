@@ -2,13 +2,15 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
 import { connectRealtime, handleMessage } from "./realtime";
 
-test("object events invalidate that type's queries and the event log", () => {
+test("object events invalidate that type's queries, Today, the log and search", () => {
   const queryClient = new QueryClient();
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   handleMessage(queryClient, { type: "object.updated", object_type: "task" });
   expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
     ["tasks"],
+    ["today"],
     ["events-log"],
+    ["command"],
   ]);
 });
 

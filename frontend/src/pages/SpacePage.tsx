@@ -1,7 +1,24 @@
-import { useParams } from "react-router";
-import { useEvents, useSpaces, useTasks } from "../api";
+import { type FormEvent, useState } from "react";
+import { useParams, useSearchParams } from "react-router";
+import {
+  type CalendarEvent,
+  type Space,
+  type Task,
+  useCreateEvent,
+  useCreateMemory,
+  useCreateTask,
+  useDeleteEvent,
+  useDeleteMemory,
+  useDeleteTask,
+  useEvents,
+  useMemories,
+  useSpaces,
+  useTasks,
+  useUpdateTask,
+} from "../api";
 import { SpaceChat } from "../chat";
-import { Chip, card, Empty, formatTime } from "../ui";
+import { CloseIcon } from "../icons";
+import { btn, Chip, card, Empty, ErrorText, field, formatTime } from "../ui";
 
 const STATUS_LABEL = {
   todo: "대기",
@@ -9,13 +26,397 @@ const STATUS_LABEL = {
   review: "검토",
   done: "완료",
 } as const;
+const NEXT_STATUS = {
+  todo: "in_progress",
+  in_progress: "review",
+  review: "done",
+  done: "todo",
+} as const;
+
+const TABS = [
+  ["chat", "채팅"],
+  ["tasks", "할 일"],
+  ["events", "일정"],
+  ["memories", "기억"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+const panel = `${card} flex flex-col gap-3 p-5`;
+// Form fields sized by the row (the shared field class is full width).
+const inline = field.replace("w-full ", "");
+
+/** "2026-12-07" + "14:00" in the viewer's timezone, as an ISO time with offset. */
+function localIso(day: string, time: string): string {
+  return new Date(`${day}T${time}`).toISOString();
+}
+
+function nextDay(day: string): string {
+  const d = new Date(`${day}T12:00:00`);
+  d.setDate(d.getDate() + 1);
+  return d.toLocaleDateString("sv-SE"); // YYYY-MM-DD
+}
+
+function DeleteButton({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className={btn.icon}
+      onClick={onClick}
+    >
+      <CloseIcon size={14} />
+    </button>
+  );
+}
+
+function TaskItem({ task }: { task: Task }) {
+  const update = useUpdateTask();
+  const remove = useDeleteTask();
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(task.title);
+  const save = () => {
+    setEditing(false);
+    if (title.trim() && title.trim() !== task.title)
+      update.mutate({ id: task.id, title: title.trim() });
+    else setTitle(task.title);
+  };
+  return (
+    <li className="flex min-h-10 flex-wrap items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0">
+      <input
+        type="checkbox"
+        aria-label={`${task.title} 끝냄`}
+        className="size-4 shrink-0 accent-[var(--cta)]"
+        checked={task.status === "done"}
+        onChange={() =>
+          update.mutate({
+            id: task.id,
+            status: task.status === "done" ? "todo" : "done",
+          })
+        }
+      />
+      <button
+        type="button"
+        title="눌러서 상태 바꾸기"
+        className="cursor-pointer border-0 bg-transparent p-0"
+        onClick={() =>
+          update.mutate({ id: task.id, status: NEXT_STATUS[task.status] })
+        }
+      >
+        <Chip>{STATUS_LABEL[task.status]}</Chip>
+      </button>
+      {editing ? (
+        <input
+          aria-label="할 일 제목"
+          className={`${inline} h-8 min-w-0 flex-1`}
+          value={title}
+          // biome-ignore lint/a11y/noAutofocus: editing starts on the user's click
+          autoFocus
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") {
+              setTitle(task.title);
+              setEditing(false);
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className={`min-w-0 flex-1 cursor-text truncate border-0 bg-transparent p-0 text-left text-[13.5px] ${
+            task.status === "done" ? "text-meta line-through" : "text-text"
+          }`}
+          onClick={() => setEditing(true)}
+        >
+          {task.title}
+        </button>
+      )}
+      {task.due_at && (
+        <span className="font-mono text-[11.5px] text-meta">
+          {formatTime(task.due_at)}
+        </span>
+      )}
+      <DeleteButton
+        label={`${task.title} 지우기`}
+        onClick={() => remove.mutate(task.id)}
+      />
+      <ErrorText error={update.error ?? remove.error} />
+    </li>
+  );
+}
+
+function TasksTab({ space }: { space: Space }) {
+  const { data: tasks = [], isPending } = useTasks(space.id);
+  const create = useCreateTask();
+  const [title, setTitle] = useState("");
+  const [day, setDay] = useState("");
+  const [time, setTime] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!title.trim()) return;
+    const due = day ? localIso(day, time || "23:59") : null;
+    create.mutate(
+      { space_id: space.id, title: title.trim(), due_at: due },
+      {
+        onSuccess: () => {
+          setTitle("");
+          setDay("");
+          setTime("");
+        },
+      },
+    );
+  };
+  const open = tasks.filter((t) => t.status !== "done");
+  const done = tasks.filter((t) => t.status === "done");
+  return (
+    <section aria-label="할 일" className={panel}>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+        <input
+          aria-label="새 할 일"
+          className={`${inline} min-w-[200px] flex-1`}
+          placeholder="새 할 일"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <input
+          type="date"
+          aria-label="마감 날짜"
+          className={`${inline} w-[150px]`}
+          value={day}
+          onChange={(e) => setDay(e.target.value)}
+        />
+        <input
+          type="time"
+          aria-label="마감 시각"
+          className={`${inline} w-[110px]`}
+          value={time}
+          onChange={(e) => setTime(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={btn.cta}
+          disabled={!title.trim() || create.isPending}
+        >
+          추가
+        </button>
+      </form>
+      <ErrorText error={create.error} />
+      {tasks.length === 0 ? (
+        <Empty>{isPending ? "불러오는 중…" : "아직 할 일이 없어요."}</Empty>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {[...open, ...done].map((t) => (
+            <TaskItem key={t.id} task={t} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function eventWhen(e: CalendarEvent): string {
+  if (e.starts_at) return formatTime(e.starts_at);
+  return `${e.start_date} 종일`;
+}
+
+function EventsTab({ space }: { space: Space }) {
+  const { data: events = [], isPending } = useEvents(space.id);
+  const create = useCreateEvent();
+  const remove = useDeleteEvent();
+  const [title, setTitle] = useState("");
+  const [day, setDay] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!title.trim() || !day) return;
+    const base = { space_id: space.id, title: title.trim() };
+    const body = start
+      ? {
+          ...base,
+          starts_at: localIso(day, start),
+          ends_at: end ? localIso(day, end) : null,
+        }
+      : { ...base, start_date: day, end_date: nextDay(day) };
+    create.mutate(body, {
+      onSuccess: () => {
+        setTitle("");
+        setStart("");
+        setEnd("");
+      },
+    });
+  };
+  const today = new Date().toLocaleDateString("sv-SE");
+  const dayOf = (e: CalendarEvent) =>
+    e.start_date ??
+    (e.starts_at ? new Date(e.starts_at).toLocaleDateString("sv-SE") : "");
+  const upcoming = events.filter((e) => e.rrule || dayOf(e) >= today);
+  const past = events.filter((e) => !upcoming.includes(e)).reverse();
+  const row = (e: CalendarEvent) => (
+    <li
+      key={e.id}
+      className="flex min-h-10 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0"
+    >
+      <span className="w-[120px] shrink-0 font-mono text-[11.5px] text-meta">
+        {eventWhen(e)}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{e.title}</span>
+      {e.rrule && <Chip>반복</Chip>}
+      {!e.starts_at && <Chip>종일</Chip>}
+      <DeleteButton
+        label={`${e.title} 지우기`}
+        onClick={() => remove.mutate(e.id)}
+      />
+    </li>
+  );
+  return (
+    <section aria-label="일정" className={panel}>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+        <input
+          aria-label="새 일정"
+          className={`${inline} min-w-[200px] flex-1`}
+          placeholder="새 일정"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <input
+          type="date"
+          aria-label="일정 날짜"
+          className={`${inline} w-[150px]`}
+          value={day}
+          onChange={(e) => setDay(e.target.value)}
+          required
+        />
+        <input
+          type="time"
+          aria-label="시작 시각"
+          className={`${inline} w-[110px]`}
+          value={start}
+          onChange={(e) => setStart(e.target.value)}
+        />
+        <input
+          type="time"
+          aria-label="끝 시각"
+          className={`${inline} w-[110px]`}
+          value={end}
+          disabled={!start}
+          onChange={(e) => setEnd(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={btn.cta}
+          disabled={!title.trim() || !day || create.isPending}
+        >
+          추가
+        </button>
+      </form>
+      <p className="m-0 text-[12px] text-meta">
+        시각을 비우면 종일 일정이에요.
+      </p>
+      <ErrorText error={create.error ?? remove.error} />
+      {events.length === 0 ? (
+        <Empty>{isPending ? "불러오는 중…" : "아직 일정이 없어요."}</Empty>
+      ) : (
+        <>
+          {upcoming.length === 0 ? (
+            <Empty>다가오는 일정이 없어요.</Empty>
+          ) : (
+            <ul className="m-0 flex list-none flex-col p-0">
+              {upcoming.map(row)}
+            </ul>
+          )}
+          {past.length > 0 && (
+            <details className="text-[13px] text-text-2">
+              <summary className="cursor-pointer text-meta">
+                지난 일정 {past.length}개
+              </summary>
+              <ul className="m-0 mt-2 flex list-none flex-col p-0">
+                {past.map(row)}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function MemoriesTab({ space }: { space: Space }) {
+  const { data: memories = [], isPending } = useMemories(space.id);
+  const create = useCreateMemory();
+  const remove = useDeleteMemory();
+  const [content, setContent] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!content.trim()) return;
+    create.mutate(
+      { content: content.trim(), space_id: space.id },
+      { onSuccess: () => setContent("") },
+    );
+  };
+  return (
+    <section aria-label="기억" className={panel}>
+      <form onSubmit={submit} className="flex items-end gap-3">
+        <input
+          aria-label="새 기억"
+          className={`${inline} min-w-0 flex-1`}
+          placeholder="이 스페이스에서 기억할 것"
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={btn.cta}
+          disabled={!content.trim() || create.isPending}
+        >
+          저장
+        </button>
+      </form>
+      <ErrorText error={create.error ?? remove.error} />
+      {memories.length === 0 ? (
+        <Empty>
+          {isPending
+            ? "불러오는 중…"
+            : "아직 기억이 없어요. 에이전트도 대화 중에 여기 기억을 남겨요."}
+        </Empty>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {memories.map((m) => (
+            <li
+              key={m.id}
+              className="flex min-h-10 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0"
+            >
+              <span className="min-w-0 flex-1 select-text">{m.content}</span>
+              <span className="shrink-0 font-mono text-[11.5px] text-meta">
+                {formatTime(m.created_at)}
+              </span>
+              <DeleteButton
+                label="기억 지우기"
+                onClick={() => remove.mutate(m.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 export function SpacePage() {
   const { spaceId = "" } = useParams();
+  const [params, setParams] = useSearchParams();
   const { data: spaces, isPending } = useSpaces();
-  const { data: tasks = [] } = useTasks(spaceId);
-  const { data: events = [] } = useEvents(spaceId);
   const space = spaces?.find((s) => s.id === spaceId);
+  const tab = (TABS.find(([id]) => id === params.get("tab"))?.[0] ??
+    "chat") as Tab;
 
   if (!space)
     return (
@@ -31,52 +432,32 @@ export function SpacePage() {
       <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
         <span className="text-hash">#</span> {space.name}
       </h1>
-      <SpaceChat space={space} />
-      <section className={`${card} flex flex-col gap-3 p-5`}>
-        <h2 className="m-0 text-[15px] font-medium text-ink">할 일</h2>
-        {tasks.length === 0 ? (
-          <Empty>아직 할 일이 없어요.</Empty>
-        ) : (
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {tasks.map((task) => (
-              <li
-                key={task.id}
-                className="flex items-center gap-2 text-[13.5px]"
-              >
-                <Chip>{STATUS_LABEL[task.status]}</Chip>
-                <span className="truncate">{task.title}</span>
-                {task.due_at && (
-                  <span className="ml-auto font-mono text-[11.5px] text-meta">
-                    {formatTime(task.due_at)}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section className={`${card} flex flex-col gap-3 p-5`}>
-        <h2 className="m-0 text-[15px] font-medium text-ink">일정</h2>
-        {events.length === 0 ? (
-          <Empty>아직 일정이 없어요.</Empty>
-        ) : (
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {events.map((event) => (
-              <li
-                key={event.id}
-                className="flex items-center gap-2 text-[13.5px]"
-              >
-                <span className="truncate">{event.title}</span>
-                <span className="ml-auto font-mono text-[11.5px] text-meta">
-                  {event.starts_at
-                    ? formatTime(event.starts_at)
-                    : event.start_date}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <div
+        role="tablist"
+        aria-label="스페이스 보기"
+        className="flex gap-1 overflow-x-auto"
+      >
+        {TABS.map(([id, name]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={
+              tab === id ? `${btn.outline} bg-inset text-ink` : btn.ghost
+            }
+            onClick={() =>
+              setParams(id === "chat" ? {} : { tab: id }, { replace: true })
+            }
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {tab === "chat" && <SpaceChat space={space} />}
+      {tab === "tasks" && <TasksTab space={space} />}
+      {tab === "events" && <EventsTab space={space} />}
+      {tab === "memories" && <MemoriesTab space={space} />}
     </div>
   );
 }

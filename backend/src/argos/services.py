@@ -115,23 +115,42 @@ async def _integrity(session: AsyncSession) -> AsyncGenerator[None]:
         raise ConflictError(message, code) from exc
 
 
+_DEPTH = "argos_write_depth"
+_EVENTS = "argos_pending_events"
+
+
 @asynccontextmanager
 async def write_lock(session: AsyncSession) -> AsyncGenerator[None]:
     """Takes SQLite's write lock (BEGIN IMMEDIATE) before the reads a write depends on, so
     no other writer can commit between reading the row (before snapshot, undo check) and
-    writing it. Rolls back on any error. The write helpers commit, which releases it."""
-    connection = await session.connection()
-    raw = await connection.get_raw_connection()
-    driver: Any = raw.driver_connection
-    if not getattr(driver, "in_transaction", False):
-        await connection.exec_driver_sql("BEGIN IMMEDIATE")
+    writing it. Re-entrant: every write inside the outermost lock on this session lands in
+    one COMMIT when it exits (all or nothing), and their WS events go out only after it.
+    Rolls back on any error, events unsent."""
+    depth: int = session.info.get(_DEPTH, 0)
+    if depth == 0:
+        session.info[_EVENTS] = []
+        connection = await session.connection()
+        raw = await connection.get_raw_connection()
+        driver: Any = raw.driver_connection
+        if not getattr(driver, "in_transaction", False):
+            await connection.exec_driver_sql("BEGIN IMMEDIATE")
+    session.info[_DEPTH] = depth + 1
     try:
         yield
     except BaseException:
+        session.info[_EVENTS] = []
         await session.rollback()
         raise
+    finally:
+        session.info[_DEPTH] = depth
+    if depth > 0:
+        return
+    events: list[tuple[Hub, EventLog]] = session.info.pop(_EVENTS, [])
     if session.in_transaction():
-        await session.commit()  # a no-op update wrote nothing; release the lock
+        async with _integrity(session):
+            await session.commit()
+    for hub, entry in events:
+        hub.publish(event_message(entry))
 
 
 def _check(obj: Base) -> None:
@@ -195,8 +214,10 @@ async def _log(
     )
     session.add(entry)
     async with _integrity(session):
-        await session.commit()
-    hub.publish(event_message(entry))
+        await session.flush()
+    # Committed and published by the outermost write_lock (every caller holds one).
+    assert session.info.get(_DEPTH), "write helpers run under write_lock"
+    session.info.setdefault(_EVENTS, []).append((hub, entry))
     return entry
 
 
@@ -307,7 +328,7 @@ async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> Ev
             raise ConflictError(
                 "the object changed since; undo the later changes first", "undo_stale"
             )
-        # Committed together with the reverting write below (it commits the session).
+        # Committed together with the reverting write below (one write_lock).
         entry.undone_at = utcnow()
         if entry.kind == "object.created" and current is not None:
             await _delete(session, hub, current, actor)

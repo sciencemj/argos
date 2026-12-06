@@ -1,0 +1,961 @@
+"""OS shell: bots, memories, Today, Dreaming, the command bar, jobs/ledger filters, MCP."""
+
+import asyncio
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from anyio.from_thread import BlockingPortal
+from fakes import Factory, FakeLLM, answer, call
+from fastapi.testclient import TestClient
+from test_agents import post, provider, set_router, space, wait_run
+
+from argos import api_agents, services, tools
+from argos.command import parse_slash
+from argos.config import Settings
+from argos.dreaming import fingerprint
+from argos.main import create_app
+from argos.models import Approval, DreamSuggestion
+from argos.services import ConflictError, InvalidError
+from argos.today import events_on
+from argos.tools import RecallArgs, ToolContext, recall
+
+API = "/api/v1"
+SEOUL = ZoneInfo("Asia/Seoul")
+
+
+@pytest.fixture
+def app_client(settings: Settings) -> Iterator[tuple[Any, TestClient]]:
+    app = create_app(settings)
+    # MCP's DNS-rebinding guard only lets loopback hosts in.
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        yield app, client
+
+
+def portal(client: TestClient) -> BlockingPortal:
+    assert client.portal is not None
+    return client.portal
+
+
+def spaces_by_slug(client: TestClient) -> dict[str, dict[str, Any]]:
+    return {s["slug"]: s for s in client.get(f"{API}/spaces").json()}
+
+
+# Bots --------------------------------------------------------------------------------------
+
+
+def test_bots_crud_and_the_stricter_permission_mode(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    local = provider(client, "ollama", "qwen3")
+    body = {"name": "tutor", "display_name": "튜터", "provider_id": local["id"]}
+    created = client.post(f"{API}/bots", json={**body, "permission_mode": "full_auto"})
+    assert created.status_code == 201, created.text
+    bot = created.json()
+    assert client.post(f"{API}/bots", json=body).json()["code"] == "duplicate"
+    missing = client.post(f"{API}/bots", json={**body, "name": "x", "provider_id": "nope"})
+    assert missing.status_code == 404
+    assert client.post(f"{API}/bots", json={**body, "name": "Bad Name"}).status_code == 422
+
+    # The bot asks for full_auto, but its space says ask: the stricter one wins.
+    strict = space(client, "strict", permission_mode="ask")
+    app.state.llm_factory = Factory(FakeLLM(answer("네")))
+    run = post(client, strict["id"], "안녕", bot_id=bot["id"]).json()["run"]
+    assert run["permission_mode"] == "ask" and run["bot_id"] == bot["id"]
+    wait_run(client, run["id"])
+
+    patched = client.patch(f"{API}/bots/{bot['id']}", json={"display_name": "선생님"}).json()
+    assert patched["display_name"] == "선생님"
+    assert [b["name"] for b in client.get(f"{API}/bots").json()] == ["tutor"]
+    assert client.delete(f"{API}/bots/{bot['id']}").status_code == 204
+    assert client.get(f"{API}/bots").json() == []
+
+
+# Memories ----------------------------------------------------------------------------------
+
+
+def test_memories_crud_and_the_remember_recall_tools(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    secret = space(client, "secret", private=True)
+    open_space = space(client, "open")
+    client.post(f"{API}/memories", json={"content": "커피는 디카페인"})
+    client.post(
+        f"{API}/memories", json={"content": "비밀 프로젝트 코드명", "space_id": secret["id"]}
+    )
+    assert (
+        client.post(f"{API}/memories", json={"content": "x", "space_id": "no"}).status_code == 404
+    )
+    scoped = client.get(f"{API}/memories", params={"space_id": secret["id"]}).json()
+    assert [m["content"] for m in scoped] == ["비밀 프로젝트 코드명"]
+
+    # A turn's model saves a memory with the remember tool (logged as the agent).
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    llm = FakeLLM(
+        call("remember", {"content": "시험은 금요일", "space_id": open_space["id"]}),
+        answer("기억할게요"),
+    )
+    app.state.llm_factory = Factory(llm)
+    run = wait_run(client, post(client, open_space["id"], "시험은 금요일이야").json()["run"]["id"])
+    assert run["status"] == "done", run["error_text"]
+    log = client.get(f"{API}/events-log", params={"object_type": "memory"}).json()
+    assert log[0]["actor"] == "agent:argos"
+
+    async def recalled(cloud: bool, **args: Any) -> list[str]:
+        ctx = ToolContext(app.state.sessionmaker, app.state.hub, "agent:t", open_space["id"], cloud)
+        return [m["content"] for m in await recall(ctx, RecallArgs(**args))]
+
+    assert portal(client).call(lambda: recalled(False, query="코드명")) == ["비밀 프로젝트 코드명"]
+    # A cloud model never recalls a private space's memories.
+    assert portal(client).call(lambda: recalled(True, query="코드명")) == []
+    scoped_open = portal(client).call(lambda: recalled(False, space_id=open_space["id"]))
+    assert scoped_open == ["시험은 금요일", "커피는 디카페인"]
+
+    memory_id = scoped[0]["id"]
+    assert client.delete(f"{API}/memories/{memory_id}").status_code == 204
+    assert client.get(f"{API}/memories", params={"q": "코드명"}).json() == []
+
+
+# Today -------------------------------------------------------------------------------------
+
+
+def test_today_briefing_reads_the_day_from_the_database(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    target = space(client, "class")
+    now = datetime.now(SEOUL)
+    today = now.date()
+
+    def at(days: int, hour: int) -> str:
+        midnight = datetime.combine(today + timedelta(days=days), datetime.min.time(), SEOUL)
+        return (midnight + timedelta(hours=hour)).isoformat()
+
+    def event(title: str, **fields: Any) -> None:
+        r = client.post(f"{API}/events", json={"space_id": target["id"], "title": title, **fields})
+        assert r.status_code == 201, r.text
+
+    event("오후 회의", starts_at=at(0, 15), ends_at=at(0, 16))
+    event("아침 수업", starts_at=at(0, 9), ends_at=at(0, 10))
+    event("종일 행사", start_date=today.isoformat(), end_date=(today + timedelta(1)).isoformat())
+    event("내일 일정", starts_at=at(1, 9))
+    weekday = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][today.weekday()]
+    event(
+        "매주 세미나",
+        starts_at=at(-7, 13),
+        ends_at=at(-7, 14),
+        rrule=f"FREQ=WEEKLY;BYDAY={weekday}",
+    )
+    event(
+        "지난 주기",
+        starts_at=at(-14, 11),
+        rrule=f"FREQ=WEEKLY;UNTIL={(today - timedelta(3)):%Y%m%d}",
+    )
+
+    def task(title: str, **fields: Any) -> dict[str, Any]:
+        r = client.post(f"{API}/tasks", json={"space_id": target["id"], "title": title, **fields})
+        return r.json()
+
+    task("지난 마감", due_at=at(-1, 10))
+    task("오늘 마감", due_at=at(0, 20))
+    task("다음 주", due_at=at(7, 9))
+    task("마감 없음")
+    task("끝낸 일", status="done")
+
+    brief = client.get(f"{API}/today").json()
+    assert brief["day"] == today.isoformat()
+    assert [e["title"] for e in brief["events"]] == [
+        "종일 행사",
+        "아침 수업",
+        "매주 세미나",
+        "오후 회의",
+    ]
+    seminar = next(e for e in brief["events"] if e["title"] == "매주 세미나")
+    assert datetime.fromisoformat(seminar["starts_at"]).astimezone(SEOUL).date() == today
+    assert [t["title"] for t in brief["due_tasks"]] == ["지난 마감", "오늘 마감"]
+    assert [t["title"] for t in brief["done_tasks"]] == ["끝낸 일"]
+    assert brief["today_space_id"] == spaces_by_slug(client)["today"]["id"]
+
+
+# Dreaming ----------------------------------------------------------------------------------
+
+IDEAS = {
+    "suggestions": [
+        {"title": f"제안 {n}", "body": "이유", "prompt": f"제안 {n}을 해줘"} for n in range(4)
+    ]
+}
+
+
+def test_dreaming_is_local_only(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    provider(client, "ollama", "gpt-oss:120b-cloud")  # runs on ollama.com
+    factory = Factory(FakeLLM(answer(json.dumps(IDEAS))))
+    app.state.llm_factory = factory
+    out = client.post(f"{API}/today/dream").json()
+    assert out == {"created": [], "skipped": "no_local_provider"}
+    assert factory.built == []  # nothing was sent anywhere
+
+
+def test_dreaming_caps_dedupes_expires_and_resolves(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    local = provider(client, "ollama", "qwen3")
+    provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    llm = FakeLLM(answer(json.dumps(IDEAS)), answer("```json\n" + json.dumps(IDEAS) + "\n```"))
+    factory = Factory(llm)
+    app.state.llm_factory = factory
+    client.post(
+        f"{API}/tasks",
+        json={"space_id": spaces_by_slug(client)["personal"]["id"], "title": "보고서 초안"},
+    )
+
+    first = client.post(f"{API}/today/dream").json()
+    assert [s["title"] for s in first["created"]] == ["제안 0", "제안 1", "제안 2"]
+    assert factory.built == [(local["id"], "qwen3")]
+    assert "보고서 초안" in llm.calls[0][1].content  # the snapshot
+    second = client.post(f"{API}/today/dream").json()
+    assert [s["title"] for s in second["created"]] == ["제안 3"]  # the other three are known
+    assert fingerprint("제안  0!") == fingerprint("제안 0")
+
+    jobs = client.get(f"{API}/jobs", params={"kind": "dreaming"}).json()
+    assert len(jobs) == 2 and jobs[0]["status"] == "done" and "제안 1개" in jobs[0]["log"]
+
+    pending = client.get(f"{API}/today").json()["suggestions"]
+    accepted = client.post(f"{API}/today/dream/{pending[0]['id']}/accept").json()
+    assert accepted["suggestion"]["status"] == "accepted"
+    assert accepted["suggestion"]["prompt"] == pending[0]["prompt"]
+    assert accepted["space_id"] == spaces_by_slug(client)["today"]["id"]
+    again = client.post(f"{API}/today/dream/{pending[0]['id']}/accept")
+    assert again.status_code == 409 and again.json()["code"] == "dream_resolved"
+    dismissed = client.post(f"{API}/today/dream/{pending[1]['id']}/dismiss").json()
+    assert dismissed["status"] == "dismissed"
+
+    async def age(suggestion_id: str) -> None:
+        async with app.state.sessionmaker() as session:
+            row = await session.get(DreamSuggestion, suggestion_id)
+            row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+            await session.commit()
+        async with app.state.sessionmaker() as session:
+            await app.state.dreamer.expire(session)
+
+    portal(client).call(age, pending[2]["id"])
+    left = client.get(f"{API}/today").json()["suggestions"]
+    assert [s["id"] for s in left] == [pending[3]["id"]]
+    expired = client.post(f"{API}/today/dream/{pending[2]['id']}/dismiss")
+    assert expired.json()["code"] == "dream_resolved"
+
+
+def test_dreaming_interval_setting_and_tick(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    app.state.llm_factory = Factory(FakeLLM(answer(json.dumps(IDEAS))))
+    assert client.get(f"{API}/today/dream/config").json() == {"interval_hours": 0}
+    dreamer = app.state.dreamer
+    assert portal(client).call(dreamer.tick, -1e9) == -1e9  # off: never runs
+    assert client.put(f"{API}/today/dream/config", json={"interval_hours": 6}).status_code == 200
+    now = dreamer.clock()
+    assert portal(client).call(dreamer.tick, now) == now  # not due yet
+    ran = portal(client).call(dreamer.tick, now - 6 * 3600)
+    assert ran > now and len(client.get(f"{API}/today").json()["suggestions"]) == 3
+
+
+# Command bar -------------------------------------------------------------------------------
+
+
+def test_slash_commands_parse_without_a_model() -> None:
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=SEOUL)
+    task = parse_slash("/task 보고서 내일 14:00", "s", "Asia/Seoul", now)
+    assert task is not None and task.title == "보고서"
+    assert task.data["due_at"] == datetime(2026, 12, 7, 14, 0, tzinfo=SEOUL)
+    event = parse_slash("/event 1/5 면담 9:30-10:00", "s", "Asia/Seoul", now)
+    assert event is not None and event.data["starts_at"].date().isoformat() == "2027-01-05"
+    all_day = parse_slash("/event 2026-12-24 파티", "s", "Asia/Seoul", now)
+    assert all_day is not None and all_day.data["end_date"].isoformat() == "2026-12-25"
+    assert parse_slash("그냥 말", "s", "Asia/Seoul", now) is None
+    for bad, code in [
+        ("/event 날짜 없음", "command_date"),
+        ("/nope x", "unknown_command"),
+        ("/task", "command_empty"),
+        ("/task x 25:00", "command_time"),
+    ]:
+        with pytest.raises(InvalidError) as caught:
+            parse_slash(bad, "s", "Asia/Seoul", now)
+        assert caught.value.code == code
+
+
+def test_command_bar_searches_creates_and_starts_turns(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    target = space(client, "algo", name="알고리즘")
+    client.post(f"{API}/tasks", json={"space_id": target["id"], "title": "알고리즘 과제"})
+    client.post(f"{API}/bots", json={"name": "algo-bot", "display_name": "알고 봇"})
+
+    preview = client.post(f"{API}/command", json={"text": "알고"}).json()
+    assert preview["kind"] == "preview"
+    assert [h["kind"] for h in preview["hits"]] == ["space", "bot", "task"]
+    described = client.post(f"{API}/command", json={"text": "/task 숙제 내일"}).json()
+    assert described["action"].startswith("할 일 만들기 · 숙제")
+    assert (
+        client.get(f"{API}/tasks", params={"space_id": target["id"]}).json()[0]["title"]
+        == "알고리즘 과제"
+    )
+
+    made = client.post(
+        f"{API}/command", json={"text": "/task 숙제 내일", "space_id": target["id"], "run": True}
+    ).json()
+    assert made["kind"] == "created" and made["created"]["object_type"] == "task"
+    assert made["space_id"] == target["id"]
+    note = client.post(f"{API}/command", json={"text": "/note 메모", "run": True}).json()
+    assert note["created"]["object_type"] == "memory"
+    assert client.get(f"{API}/memories").json()[0]["scope"] == "main"  # #today: main memory
+    new_space = client.post(f"{API}/command", json={"text": "/space 알고리즘", "run": True}).json()
+    assert spaces_by_slug(client)["알고리즘"]["id"] == new_space["space_id"]
+    assert (
+        client.post(f"{API}/command", json={"text": "/space 알고리즘", "run": True}).status_code
+        == 200
+    )
+    assert "알고리즘-2" in spaces_by_slug(client)
+    bad = client.post(f"{API}/command", json={"text": "/event 무엇", "run": True})
+    assert bad.status_code == 422 and bad.json()["code"] == "command_date"
+
+    # Plain text: an agent turn in #today.
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    app.state.llm_factory = Factory(FakeLLM(answer("좋아요")))
+    turn = client.post(f"{API}/command", json={"text": "오늘 뭐 해야 해?", "run": True}).json()
+    today_id = spaces_by_slug(client)["today"]["id"]
+    assert turn["kind"] == "agent" and turn["space_id"] == today_id
+    assert wait_run(client, turn["posted"]["run"]["id"])["status"] == "done"
+
+
+# Process manager & ledger filters ----------------------------------------------------------
+
+
+def test_jobs_and_event_log_filters(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "jobs")
+    app.state.llm_factory = Factory(FakeLLM(call("create_task", {"title": "a"}), answer("ok")))
+    run_id = post(client, target["id"], "할 일 a").json()["run"]["id"]
+    wait_run(client, run_id)
+    agents = client.get(f"{API}/jobs", params={"kind": "agent"}).json()
+    assert [j["ref"] for j in agents] == [run_id]
+    assert agents[0]["log"][0].startswith("ollama qwen3") and agents[0]["log"][-1] == "완료"
+    assert client.get(f"{API}/jobs", params={"status": "running", "kind": "agent"}).json() == []
+    assert {j["kind"] for j in client.get(f"{API}/jobs", params={"status": "running"}).json()} == {
+        "timer"
+    }
+
+    by_agent = client.get(f"{API}/events-log", params={"actor": "agent"}).json()
+    assert {e["actor"] for e in by_agent} == {"agent:argos"}
+    by_user = client.get(f"{API}/events-log", params={"actor": "user"}).json()
+    assert by_user and {e["actor"] for e in by_user} == {"user"}
+    page = client.get(f"{API}/events-log", params={"limit": 2}).json()
+    older = client.get(f"{API}/events-log", params={"limit": 2, "before_seq": page[-1]["seq"]})
+    assert [e["seq"] for e in older.json()] == [page[-1]["seq"] - 1, page[-1]["seq"] - 2]
+
+
+# MCP ---------------------------------------------------------------------------------------
+
+MCP_HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+
+
+def rpc(client: TestClient, method: str, params: dict[str, Any], agent: str = "claude") -> Any:
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    response = client.post(f"/mcp?agent={agent}", headers=MCP_HEADERS, json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def tool(client: TestClient, name: str, args: dict[str, Any], agent: str = "claude") -> Any:
+    result = rpc(client, "tools/call", {"name": name, "arguments": args}, agent)["result"]
+    text = result["content"][0]["text"] if result["content"] else "null"
+    return result.get("isError", False), (text if result.get("isError") else json.loads(text))
+
+
+def test_mcp_serves_the_domain_tools_as_the_calling_agent(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    _, client = app_client
+    secret = space(client, "secret", private=True)
+    rpc(
+        client,
+        "initialize",
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "t", "version": "1"},
+        },
+    )
+    names = {t["name"] for t in rpc(client, "tools/list", {})["result"]["tools"]}
+    assert {"list_spaces", "create_task", "delete_task", "remember", "recall"} <= names
+    schema = next(
+        t for t in rpc(client, "tools/list", {})["result"]["tools"] if t["name"] == "create_task"
+    )["inputSchema"]
+    assert "title" in schema["required"] and "ctx" not in schema["properties"]
+
+    error, spaces = tool(client, "list_spaces", {})
+    assert not error and "secret" not in {s["slug"] for s in spaces}  # private: hidden
+    error, created = tool(client, "create_task", {"title": "MCP 할 일"})
+    assert not error and created["space_id"] == spaces_by_slug(client)["personal"]["id"]
+    log = client.get(f"{API}/events-log", params={"object_type": "task"}).json()
+    assert log[0]["actor"] == "agent:claude"
+    error, _ = tool(client, "create_task", {"title": "x", "space_id": secret["id"]})
+    assert error
+    error, _ = tool(client, "create_task", {"title": ""})
+    assert error  # argument validation reaches the agent as a tool error
+
+
+def test_mcp_deletes_only_after_the_users_approval(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    _, created = tool(client, "create_task", {"title": "지울 일"}, agent="codex")
+    error, asked = tool(client, "delete_task", {"id": created["id"]}, agent="codex")
+    assert not error and asked["status"] == "pending"
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["지울 일"]  # still there
+    error, _ = tool(client, "delete_task", {"id": "nope"}, agent="codex")
+    assert error  # no approval for something that does not exist
+
+    pending = client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    assert len(pending) == 1 and pending[0]["payload_json"]["actor"] == "agent:codex"
+    resolved = client.post(
+        f"{API}/approvals/{asked['approval_id']}/resolve", json={"approve": True}
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert client.get(f"{API}/tasks").json() == []
+    log = client.get(f"{API}/events-log", params={"object_type": "task"}).json()
+    assert (log[0]["kind"], log[0]["actor"]) == ("object.deleted", "agent:codex")
+
+    _, kept = tool(client, "create_task", {"title": "남길 일"})
+    _, asked = tool(client, "delete_task", {"id": kept["id"]})
+    client.post(f"{API}/approvals/{asked['approval_id']}/resolve", json={"approve": False})
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["남길 일"]
+
+
+# Review fixes ------------------------------------------------------------------------------
+
+
+def test_dreaming_snapshot_never_holds_private_space_content(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    """An accepted suggestion becomes a #today turn the router may send to the cloud, so
+    nothing of a private space may reach the Dreaming model's snapshot."""
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    secret = space(client, "secret", private=True)
+    public = spaces_by_slug(client)["personal"]
+    now = datetime.now(SEOUL)
+    for target, title in [(secret, "비밀 과제"), (public, "공개 과제")]:
+        client.post(f"{API}/tasks", json={"space_id": target["id"], "title": title})
+        client.post(
+            f"{API}/events",
+            json={
+                "space_id": target["id"],
+                "title": f"{title} 회의",
+                "starts_at": (now + timedelta(hours=1)).isoformat(),
+            },
+        )
+    client.post(f"{API}/memories", json={"content": "비밀 메모", "space_id": secret["id"]})
+    client.post(f"{API}/memories", json={"content": "공개 메모"})
+    llm = FakeLLM(answer(json.dumps(IDEAS)))
+    app.state.llm_factory = Factory(llm)
+
+    created = client.post(f"{API}/today/dream").json()["created"]
+    snapshot = llm.calls[0][1].content
+    assert "공개 과제" in snapshot and "공개 과제 회의" in snapshot and "공개 메모" in snapshot
+    assert "비밀" not in snapshot and "secret" not in snapshot
+    accepted = client.post(f"{API}/today/dream/{created[0]['id']}/accept").json()
+    assert "비밀" not in accepted["suggestion"]["prompt"]
+
+
+def test_cloud_recall_never_sees_memories_of_deleted_or_private_spaces(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    _, client = app_client
+    secret = space(client, "secret", private=True)
+    client.post(f"{API}/memories", json={"content": "비밀 메모", "space_id": secret["id"]})
+    client.post(f"{API}/memories", json={"content": "공개 메모"})
+    _, recalled = tool(client, "recall", {})
+    assert [m["content"] for m in recalled] == ["공개 메모"]
+    # Deleting the private space leaves its memory behind with a dangling scope.
+    assert client.delete(f"{API}/spaces/{secret['id']}").status_code == 204
+    _, recalled = tool(client, "recall", {"query": "메모"})
+    assert [m["content"] for m in recalled] == ["공개 메모"]
+    assert len(client.get(f"{API}/memories").json()) == 2  # the user still sees it
+
+
+def test_an_mcp_approval_that_cannot_be_carried_out_is_marked_failed(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    _, client = app_client
+    _, gone = tool(client, "create_task", {"title": "먼저 지워질 일"})
+    _, asked = tool(client, "delete_task", {"id": gone["id"]})
+    client.delete(f"{API}/tasks/{gone['id']}")
+    resolved = client.post(
+        f"{API}/approvals/{asked['approval_id']}/resolve", json={"approve": True}
+    )
+    assert resolved.status_code == 404
+
+    target = space(client, "later-private")
+    _, kept = tool(client, "create_task", {"title": "비공개가 될 일", "space_id": target["id"]})
+    _, asked2 = tool(client, "delete_task", {"id": kept["id"]})
+    client.patch(f"{API}/spaces/{target['id']}", json={"private": True})
+    refused = client.post(
+        f"{API}/approvals/{asked2['approval_id']}/resolve", json={"approve": True}
+    )
+    assert refused.status_code == 403 and refused.json()["code"] == "private_space"
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["비공개가 될 일"]
+
+    statuses = {a["id"]: a["status"] for a in client.get(f"{API}/approvals").json()}
+    assert statuses[asked["approval_id"]] == "failed"
+    assert statuses[asked2["approval_id"]] == "failed"
+
+
+def test_a_bot_never_loosens_the_app_wide_permission_mode(settings: Settings) -> None:
+    settings.permission_mode = "ask"
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        local = provider(client, "ollama", "qwen3")
+        body = {"name": "loose", "display_name": "느슨", "provider_id": local["id"]}
+        bot = client.post(f"{API}/bots", json={**body, "permission_mode": "full_auto"}).json()
+        target = space(client, "inherits")  # no mode of its own: the app's "ask"
+        app.state.llm_factory = Factory(FakeLLM(answer("네")))
+        run = post(client, target["id"], "안녕", bot_id=bot["id"]).json()["run"]
+        assert run["permission_mode"] == "ask"
+        wait_run(client, run["id"])
+
+
+def test_malformed_slash_dates_are_422_not_500(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    for text, code in [
+        ("/task 숙제 2026-02-30", "command_date"),
+        ("/event 회의 2026-13-01 10:00", "command_date"),
+        ("/event 회의 2/30", "command_date"),
+        ("/event 회의 내일 24:61", "command_time"),
+    ]:
+        for run in (False, True):
+            response = client.post(f"{API}/command", json={"text": text, "run": run})
+            assert response.status_code == 422, (text, response.text)
+            assert response.json()["code"] == code
+
+
+def test_a_malformed_stored_rrule_never_breaks_today(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    target = space(client, "rules")
+    start = datetime.now(SEOUL).replace(microsecond=0)
+    for title, rule in [
+        ("깨진 간격", "FREQ=WEEKLY;INTERVAL=abc"),
+        ("깨진 끝", "FREQ=DAILY;UNTIL=nonsense"),
+        ("엉뚱한 규칙", "garbage"),
+    ]:
+        created = client.post(
+            f"{API}/events",
+            json={
+                "space_id": target["id"],
+                "title": title,
+                "starts_at": start.isoformat(),
+                "rrule": rule,
+            },
+        )
+        assert created.status_code == 201
+    response = client.get(f"{API}/today")
+    assert response.status_code == 200
+    # Unreadable rules fall back to the series' first day (today here).
+    titles = {e["title"] for e in response.json()["events"]}
+    assert {"깨진 간격", "깨진 끝", "엉뚱한 규칙"} <= titles
+
+
+def test_private_events_are_filtered_inside_the_reading_query(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    """Dreaming reads events with the privacy filter in the same SELECT, so a space turning
+    private between two reads cannot slip its events in."""
+    app, client = app_client
+    secret = space(client, "secret-events", private=True)
+    public = spaces_by_slug(client)["personal"]
+    start = datetime.now(SEOUL).replace(microsecond=0)
+    for target, title in [(secret, "비밀 일정"), (public, "공개 일정")]:
+        body = {"space_id": target["id"], "title": title, "starts_at": start.isoformat()}
+        client.post(f"{API}/events", json=body)
+
+    async def titles(public_only: bool) -> set[str]:
+        async with app.state.sessionmaker() as session:
+            found = await events_on(session, start.date(), "Asia/Seoul", public_only=public_only)
+            return {e.title for e in found}
+
+    assert portal(client).call(titles, False) >= {"비밀 일정", "공개 일정"}
+    shown = portal(client).call(titles, True)
+    assert "공개 일정" in shown and "비밀 일정" not in shown
+
+
+def test_a_refused_turn_leaves_the_suggestion_pending(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+
+    async def suggest() -> str:
+        async with app.state.sessionmaker() as session:
+            row = DreamSuggestion(
+                title="정리",
+                body="",
+                prompt="할 일을 정리해 줘",
+                fingerprint=fingerprint("정리"),
+                status="pending",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+            session.add(row)
+            await session.commit()
+            return row.id
+
+    dream_id = portal(client).call(suggest)
+    today_id = spaces_by_slug(client)["today"]["id"]
+    refused = client.post(f"{API}/today/dream/{dream_id}/accept")  # no model connection
+    assert refused.status_code == 422 and refused.json()["code"] == "no_provider"
+    assert [s["id"] for s in client.get(f"{API}/today").json()["suggestions"]] == [dream_id]
+    assert client.get(f"{API}/spaces/{today_id}/messages").json() == []
+
+    provider(client, "ollama", "qwen3")
+    app.state.llm_factory = Factory(FakeLLM(answer("정리했어요")))
+    accepted = client.post(f"{API}/today/dream/{dream_id}/accept").json()
+    assert accepted["suggestion"]["status"] == "accepted"
+    assert accepted["posted"]["message"]["body"] == "할 일을 정리해 줘"
+    wait_run(client, accepted["posted"]["run"]["id"])
+    assert client.get(f"{API}/today").json()["suggestions"] == []
+
+
+def test_a_crash_while_carrying_out_an_mcp_approval_marks_it_failed(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, client = app_client
+    _, task = tool(client, "create_task", {"title": "지울 일"})
+    _, asked = tool(client, "delete_task", {"id": task["id"]})
+
+    async def crash(*_: Any) -> None:
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(api_agents, "run_approved", crash)
+    with pytest.raises(RuntimeError):
+        client.post(f"{API}/approvals/{asked['approval_id']}/resolve", json={"approve": True})
+    failed = client.get(f"{API}/approvals", params={"status": "failed"}).json()
+    assert [a["id"] for a in failed] == [asked["approval_id"]]
+
+
+def test_retrying_accept_after_a_failed_run_start_posts_one_message(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    app.state.llm_factory = Factory(FakeLLM(answer("정리했어요")))
+
+    async def suggest() -> str:
+        async with app.state.sessionmaker() as session:
+            row = DreamSuggestion(
+                title="정리",
+                body="",
+                prompt="할 일을 정리해 줘",
+                fingerprint=fingerprint("정리"),
+                status="pending",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+            session.add(row)
+            await session.commit()
+            return row.id
+
+    dream_id = portal(client).call(suggest)
+    runner = app.state.runner
+    real_start = runner.start
+
+    async def refuse(*_: Any, **__: Any) -> Any:
+        raise ConflictError("too busy", "busy")
+
+    monkeypatch.setattr(runner, "start", refuse)
+    failed = client.post(f"{API}/today/dream/{dream_id}/accept")
+    assert failed.status_code == 409
+    today_id = spaces_by_slug(client)["today"]["id"]
+    assert client.get(f"{API}/spaces/{today_id}/messages").json() == []
+
+    monkeypatch.setattr(runner, "start", real_start)
+    accepted = client.post(f"{API}/today/dream/{dream_id}/accept").json()
+    wait_run(client, accepted["posted"]["run"]["id"])
+    messages = client.get(f"{API}/spaces/{today_id}/messages").json()
+    assert [m["body"] for m in messages if m["role"] == "user"] == ["할 일을 정리해 줘"]
+
+
+def test_a_cancelled_mcp_approval_is_marked_failed(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, client = app_client
+    _, task = tool(client, "create_task", {"title": "지울 일"})
+    _, asked = tool(client, "delete_task", {"id": task["id"]})
+
+    async def cancelled(*_: Any) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(api_agents, "run_approved", cancelled)
+    with pytest.raises(BaseException):  # noqa: B017 - the cancellation reaches the client
+        client.post(f"{API}/approvals/{asked['approval_id']}/resolve", json={"approve": True})
+    failed = client.get(f"{API}/approvals", params={"status": "failed"}).json()
+    assert [a["id"] for a in failed] == [asked["approval_id"]]
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["지울 일"]
+
+
+def test_a_run_no_job_picked_up_is_marked_error_not_left_queued(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    app.state.llm_factory = Factory(FakeLLM(answer("네")))
+    target = space(client, "jobless")
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("supervisor is down")
+
+    monkeypatch.setattr(app.state.runner.supervisor, "start", broken)
+    with pytest.raises(RuntimeError):
+        post(client, target["id"], "안녕")
+    runs = client.get(f"{API}/runs", params={"space_id": target["id"]}).json()
+    assert [r["status"] for r in runs if r["space_id"] == target["id"]] == ["error"]
+    assert client.get(f"{API}/spaces/{target['id']}/messages").json() == []
+
+
+def test_a_cancelled_accept_reopens_the_suggestion_and_takes_the_message_back(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    app.state.llm_factory = Factory(FakeLLM(answer("정리했어요")))
+
+    async def suggest() -> str:
+        async with app.state.sessionmaker() as session:
+            row = DreamSuggestion(
+                title="정리",
+                body="",
+                prompt="할 일을 정리해 줘",
+                fingerprint=fingerprint("정리"),
+                status="pending",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+            session.add(row)
+            await session.commit()
+            return row.id
+
+    dream_id = portal(client).call(suggest)
+    runner = app.state.runner
+    real_start = runner.start
+
+    async def cancelled(*_: Any, **__: Any) -> Any:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(runner, "start", cancelled)
+    with pytest.raises(BaseException):  # noqa: B017 - the cancellation reaches the client
+        client.post(f"{API}/today/dream/{dream_id}/accept")
+    today_id = spaces_by_slug(client)["today"]["id"]
+    assert client.get(f"{API}/spaces/{today_id}/messages").json() == []
+    assert [s["id"] for s in client.get(f"{API}/today").json()["suggestions"]] == [dream_id]
+
+    monkeypatch.setattr(runner, "start", real_start)
+    accepted = client.post(f"{API}/today/dream/{dream_id}/accept").json()
+    wait_run(client, accepted["posted"]["run"]["id"])
+    messages = client.get(f"{API}/spaces/{today_id}/messages").json()
+    assert [m["body"] for m in messages if m["role"] == "user"] == ["할 일을 정리해 줘"]
+
+
+@pytest.mark.parametrize("commits", [True, False])
+def test_cancelling_an_approval_request_marks_failed_only_if_the_delete_did_not_commit(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch, commits: bool
+) -> None:
+    app, client = app_client
+    _, task = tool(client, "create_task", {"title": "지울 일"})
+    _, asked = tool(client, "delete_task", {"id": task["id"]})
+    real = api_agents.run_approved
+
+    async def scenario() -> None:
+        reached, gate = asyncio.Event(), asyncio.Event()
+
+        async def slow(*args: Any) -> None:
+            if commits:
+                await real(*args)  # the delete is in the database...
+            reached.set()
+            await gate.wait()  # ...when the request gets cancelled
+            if not commits:
+                raise services.NotFoundError("task is gone")
+
+        monkeypatch.setattr(api_agents, "run_approved", slow)
+        async with app.state.sessionmaker() as session:
+            approval = await services.resolve_approval(
+                session, app.state.hub, asked["approval_id"], "approved", "user"
+            )
+        request = asyncio.ensure_future(
+            api_agents.carry_out(
+                approval,
+                app.state.sessionmaker,
+                app.state.hub,
+                app.state.runner.registry,
+                app.state.approval_work,
+            )
+        )
+        await reached.wait()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        gate.set()
+        await asyncio.gather(*app.state.approval_work)
+
+    portal(client).call(scenario)
+    status = {a["id"]: a["status"] for a in client.get(f"{API}/approvals").json()}
+    assert status[asked["approval_id"]] == ("approved" if commits else "failed")
+    titles = [t["title"] for t in client.get(f"{API}/tasks").json()]
+    assert titles == ([] if commits else ["지울 일"])
+
+
+def test_a_run_committed_before_a_cancelled_start_is_marked_error(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelled right after the run's commit (before a job exists): not left queued."""
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    app.state.llm_factory = Factory(FakeLLM(answer("네")))
+    target = space(client, "cut-off")
+    runner = app.state.runner
+    real_status = runner._status  # pyright: ignore[reportPrivateUsage]
+    calls = 0
+
+    def cancel_once(run: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:  # the first call follows the commit
+            raise asyncio.CancelledError
+        real_status(run)
+
+    monkeypatch.setattr(runner, "_status", cancel_once)
+    with pytest.raises(BaseException):  # noqa: B017 - the cancellation reaches the client
+        post(client, target["id"], "안녕")
+    runs = [r for r in client.get(f"{API}/runs").json() if r["space_id"] == target["id"]]
+    assert [r["status"] for r in runs] == ["error"]
+    assert client.get(f"{API}/spaces/{target['id']}/messages").json() == []
+
+
+@pytest.mark.parametrize("when", ["finishes", "never", "after_commit"])
+def test_shutdown_drains_approved_mcp_calls_before_closing_the_engine(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """An approved delete outliving its (cancelled) request: shutdown lets it finish
+    within the grace period, else cancels it and marks the approval failed, before the
+    engine closes. Cut off after its delete committed, it stays approved."""
+    settings.shutdown_grace = 0.5
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        _, task = tool(client, "create_task", {"title": "지울 일"})
+        _, asked = tool(client, "delete_task", {"id": task["id"]})
+        real = api_agents.run_approved
+
+        async def slow(*args: Any) -> None:
+            if when == "after_commit":
+                await real(*args)  # committed; the await returns after the grace period
+                await asyncio.sleep(60)
+            await asyncio.sleep(0.1 if when == "finishes" else 60)
+            await real(*args)
+
+        monkeypatch.setattr(api_agents, "run_approved", slow)
+
+        async def cancelled_request() -> None:
+            async with app.state.sessionmaker() as session:
+                approval = await services.resolve_approval(
+                    session, app.state.hub, asked["approval_id"], "approved", "user"
+                )
+            request = asyncio.ensure_future(
+                api_agents.carry_out(
+                    approval,
+                    app.state.sessionmaker,
+                    app.state.hub,
+                    app.state.runner.registry,
+                    app.state.approval_work,
+                )
+            )
+            await asyncio.sleep(0)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+
+        portal(client).call(cancelled_request)
+        assert len(app.state.approval_work) == 1  # still running when shutdown starts
+    # Shutdown is over; read what it left behind through a fresh app.
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8000") as client:
+        status = {a["id"]: a["status"] for a in client.get(f"{API}/approvals").json()}
+        titles = [t["title"] for t in client.get(f"{API}/tasks").json()]
+    deleted = when != "never"
+    assert status[asked["approval_id"]] == ("approved" if deleted else "failed")
+    assert titles == ([] if deleted else ["지울 일"])
+
+
+def test_two_approvals_for_one_target_only_the_one_that_deleted_stays_approved(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    """Both approved before either runs: the second finds the target gone and is failed,
+    even though the ledger holds a delete of that target by the same agent after it."""
+    app, client = app_client
+    _, task = tool(client, "create_task", {"title": "두 번 지울 일"})
+    _, first = tool(client, "delete_task", {"id": task["id"]})
+    _, second = tool(client, "delete_task", {"id": task["id"]})
+
+    async def both() -> None:
+        approvals: list[Approval] = []
+        async with app.state.sessionmaker() as session:
+            for asked in (first, second):
+                approvals.append(
+                    await services.resolve_approval(
+                        session, app.state.hub, asked["approval_id"], "approved", "user"
+                    )
+                )
+        args = (app.state.sessionmaker, app.state.hub, app.state.runner.registry)
+        await api_agents.carry_out(approvals[0], *args, app.state.approval_work)
+        with pytest.raises(services.NotFoundError):
+            await api_agents.carry_out(approvals[1], *args, app.state.approval_work)
+
+    portal(client).call(both)
+    status = {a["id"]: a["status"] for a in client.get(f"{API}/approvals").json()}
+    assert status[first["approval_id"]] == "approved"
+    assert status[second["approval_id"]] == "failed"
+    assert client.get(f"{API}/tasks").json() == []
+
+
+@pytest.mark.parametrize("cut", ["between_delete_and_stamp", "after_commit"])
+def test_an_approved_delete_and_its_stamp_commit_together(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """Cancelled between the delete and the approval stamp: neither commits (target kept,
+    approval failed). Cancelled right after the one COMMIT: both stand (approved, gone)."""
+    app, client = app_client
+    _, task = tool(client, "create_task", {"title": "지울 일"})
+    _, asked = tool(client, "delete_task", {"id": task["id"]})
+    registry = app.state.runner.registry
+    if cut == "between_delete_and_stamp":
+
+        async def cancelled(*_: Any) -> None:
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(tools, "_stamp_approval", cancelled)
+    else:
+        delete = registry.get("delete_task")
+        real = delete.fn
+
+        async def then_cancelled(*args: Any) -> Any:
+            await real(*args)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(delete, "fn", then_cancelled)
+
+    async def scenario() -> None:
+        async with app.state.sessionmaker() as session:
+            approval = await services.resolve_approval(
+                session, app.state.hub, asked["approval_id"], "approved", "user"
+            )
+        with pytest.raises(asyncio.CancelledError):
+            await api_agents.carry_out(
+                approval, app.state.sessionmaker, app.state.hub, registry, app.state.approval_work
+            )
+
+    portal(client).call(scenario)
+    status = {a["id"]: a["status"] for a in client.get(f"{API}/approvals").json()}
+    titles = [t["title"] for t in client.get(f"{API}/tasks").json()]
+    if cut == "after_commit":
+        assert (status[asked["approval_id"]], titles) == ("approved", [])
+    else:
+        assert (status[asked["approval_id"]], titles) == ("failed", ["지울 일"])

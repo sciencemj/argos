@@ -15,8 +15,9 @@ export function stubApi(handlers: Record<string, Handler | unknown>) {
     const key = `${request.method} ${pathname}`;
     if (!(key in handlers)) return new Response("not found", { status: 404 });
     const handler = handlers[key];
-    const body =
-      typeof handler === "function" ? (handler as Handler)(request) : handler;
+    const body = await (typeof handler === "function"
+      ? (handler as Handler)(request)
+      : handler);
     return body instanceof Response ? body : Response.json(body);
   });
   return requests;
