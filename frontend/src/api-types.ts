@@ -577,6 +577,221 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/spaces/{space_id}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Space Knowledge */
+        get: operations["space_knowledge_api_v1_spaces__space_id__knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload File
+         * @description The raw file is the request body, its name the `name` query (a plain file name).
+         */
+        post: operations["upload_file_api_v1_spaces__space_id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/docs/{doc_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Doc
+         * @description Uploads only: a linked folder's files are the user's, unlink the folder instead.
+         */
+        delete: operations["delete_doc_api_v1_knowledge_docs__doc_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link Folder */
+        post: operations["link_folder_api_v1_spaces__space_id__folders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink Source
+         * @description The folder's documents leave the index; the files stay where they are.
+         */
+        delete: operations["unlink_source_api_v1_knowledge_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Knowledge Settings */
+        get: operations["get_knowledge_settings_api_v1_knowledge_settings_get"];
+        /**
+         * Put Knowledge Settings
+         * @description The embedding model must run on this Mac or my network (fail closed). Another
+         *     model (or none) re-indexes every document: vectors of two models are never compared.
+         */
+        put: operations["put_knowledge_settings_api_v1_knowledge_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/obsidian": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Obsidian
+         * @description Links the vault (read only) to a space (default: the personal one); an empty path
+         *     unlinks it.
+         */
+        put: operations["put_obsidian_api_v1_knowledge_obsidian_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/mlx-models/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Mlx Model
+         * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
+         */
+        post: operations["download_mlx_model_api_v1_knowledge_mlx_models__key__download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/mlx-models/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Mlx Model */
+        delete: operations["delete_mlx_model_api_v1_knowledge_mlx_models__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Index Now
+         * @description Scans every source and indexes what changed, now (waits for the "지식 색인" job).
+         *     `force` re-indexes unchanged documents too (of `space_id`, or all).
+         */
+        post: operations["index_now_api_v1_knowledge_index_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Knowledge
+         * @description The user's own search: every space, private ones included.
+         */
+        get: operations["search_knowledge_api_v1_knowledge_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -745,6 +960,34 @@ export interface components {
             daily_token_limit: number | null;
             /** Monthly Cost Usd Limit */
             monthly_cost_usd_limit: number | null;
+        };
+        /** Citation */
+        Citation: {
+            /** Doc Id */
+            doc_id: string;
+            /** Chunk Id */
+            chunk_id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Rel Path */
+            rel_path: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "upload" | "linked_folder" | "obsidian";
+            /** Page */
+            page: number | null;
+            /** Section */
+            section: string | null;
+            /** Snippet */
+            snippet: string;
+            /** Score */
+            score: number;
+            /** Matched */
+            matched: ("lexical" | "semantic")[];
         };
         /** CommandIn */
         CommandIn: {
@@ -943,6 +1186,11 @@ export interface components {
             /** Exdates */
             exdates?: string[] | null;
         };
+        /** FolderIn */
+        FolderIn: {
+            /** Path */
+            path: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -958,6 +1206,34 @@ export interface components {
             status?: "ok";
             /** Version */
             version: string;
+        };
+        /** IndexReport */
+        IndexReport: {
+            /**
+             * Added
+             * @default 0
+             */
+            added?: number;
+            /**
+             * Changed
+             * @default 0
+             */
+            changed?: number;
+            /**
+             * Removed
+             * @default 0
+             */
+            removed?: number;
+            /**
+             * Indexed
+             * @default 0
+             */
+            indexed?: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed?: number;
         };
         /** JobOut */
         JobOut: {
@@ -988,6 +1264,114 @@ export interface components {
              * @default []
              */
             log?: string[];
+        };
+        /**
+         * KnowledgeConfig
+         * @description app_setting "knowledge". The embedding model must run on this Mac or my network:
+         *     every document, private ones included, is embedded with it. source: off (lexical
+         *     search only), mlx (an in-app catalog model, `mlx_model`) or provider (an Ollama or
+         *     OpenAI-compatible connection and its model).
+         */
+        KnowledgeConfig: {
+            /**
+             * Source
+             * @default off
+             * @enum {string}
+             */
+            source?: "off" | "mlx" | "provider";
+            /** Mlx Model */
+            mlx_model?: string | null;
+            /** Embedding Provider Id */
+            embedding_provider_id?: string | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
+        };
+        /** KnowledgeDocOut */
+        KnowledgeDocOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "upload" | "linked_folder" | "obsidian";
+            /** Source Id */
+            source_id: string | null;
+            /** Rel Path */
+            rel_path: string;
+            /** Title */
+            title: string;
+            /** Size */
+            size: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "indexing" | "ready" | "error";
+            /** Error */
+            error: string | null;
+            /** Parser */
+            parser: string | null;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Page Count */
+            page_count: number | null;
+            /** Embed Model */
+            embed_model: string | null;
+            /** Indexed At */
+            indexed_at: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** KnowledgeSettingsOut */
+        KnowledgeSettingsOut: {
+            config: components["schemas"]["KnowledgeConfig"];
+            obsidian: components["schemas"]["KnowledgeSourceOut"] | null;
+            status: components["schemas"]["KnowledgeStatus"];
+            mlx: components["schemas"]["MlxEmbeddingsOut"];
+        };
+        /** KnowledgeSourceOut */
+        KnowledgeSourceOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "folder" | "obsidian";
+            /** Path */
+            path: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** KnowledgeStatus */
+        KnowledgeStatus: {
+            /** Docling */
+            docling: boolean;
+            /**
+             * Vector Backend
+             * @enum {string}
+             */
+            vector_backend: "sqlite-vec" | "python";
+            /**
+             * Embedder
+             * @enum {string}
+             */
+            embedder: "ready" | "off" | "unavailable";
+            /** Docs */
+            docs: {
+                [key: string]: number;
+            };
         };
         /** MemoryIn */
         MemoryIn: {
@@ -1043,6 +1427,44 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** MlxEmbeddingModelOut */
+        MlxEmbeddingModelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Repo */
+            repo: string;
+            /** Size */
+            size: number;
+            /** Dim */
+            dim: number;
+            /** License */
+            license: string;
+            /** Note */
+            note: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "downloading" | "ready";
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** MlxEmbeddingsOut */
+        MlxEmbeddingsOut: {
+            /** Unavailable */
+            unavailable: ("mlx_platform" | "mlx_missing") | null;
+            /** Models */
+            models: components["schemas"]["MlxEmbeddingModelOut"][];
+        };
+        /** ObsidianIn */
+        ObsidianIn: {
+            /** Path */
+            path?: string | null;
+            /** Space Id */
+            space_id?: string | null;
         };
         /** PostedOut */
         PostedOut: {
@@ -1246,6 +1668,13 @@ export interface components {
              * @default false
              */
             private?: boolean;
+        };
+        /** SpaceKnowledgeOut */
+        SpaceKnowledgeOut: {
+            /** Docs */
+            docs: components["schemas"]["KnowledgeDocOut"][];
+            /** Sources */
+            sources: components["schemas"]["KnowledgeSourceOut"][];
         };
         /** SpaceOut */
         SpaceOut: {
@@ -2810,6 +3239,380 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommandOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    space_knowledge_api_v1_spaces__space_id__knowledge_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceKnowledgeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_file_api_v1_spaces__space_id__files_post: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeDocOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_doc_api_v1_knowledge_docs__doc_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_folder_api_v1_spaces__space_id__folders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_source_api_v1_knowledge_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_knowledge_settings_api_v1_knowledge_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+        };
+    };
+    put_knowledge_settings_api_v1_knowledge_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_obsidian_api_v1_knowledge_obsidian_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObsidianIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_mlx_model_api_v1_knowledge_mlx_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mlx_model_api_v1_knowledge_mlx_models__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    index_now_api_v1_knowledge_index_post: {
+        parameters: {
+            query?: {
+                force?: boolean;
+                space_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_knowledge_api_v1_knowledge_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                space_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Citation"][];
                 };
             };
             /** @description Validation Error */

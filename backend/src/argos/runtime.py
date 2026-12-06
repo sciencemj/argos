@@ -312,22 +312,25 @@ class MlxLocalRuntime:
         self.loader = loader
         self.clock = clock
         self.model_id: str | None = None
-        self._model: MlxModel | None = None
+        self._model: Any = None  # a chat model, or an embedding model (mlx_embed.py)
         self.last_used = 0.0
         self.lock = asyncio.Lock()  # held for each load + generation
 
-    async def run[T](
+    async def run[M, T](
         self,
         model_id: str,
-        work: Callable[[MlxModel], T],
+        work: Callable[[M], T],
         cancelled: threading.Event | None = None,
+        loader: Callable[[str], M] | None = None,
     ) -> T:
         """Loads `model_id` if needed and runs `work` on it in a worker thread, one call
         at a time: at most one model is ever in memory, and it is never swapped or
         unloaded during a call. A cancelled caller leaves the runtime held until the
         thread actually ends (a thread cannot be stopped). `cancelled` set while the call
         waits its turn (checked before and right after taking the lock, and again in the
-        thread) ends it without loading anything."""
+        thread) ends it without loading anything. `loader` loads other kinds of models
+        (embeddings) under the same lock and memory rule; `model_id` must name the kind
+        too, so a chat model and an embedding model are never mistaken for each other."""
         stop = cancelled or threading.Event()
         if stop.is_set():
             raise asyncio.CancelledError
@@ -341,7 +344,7 @@ class MlxLocalRuntime:
                 raise _Skipped
             if self._model is None or self.model_id != model_id:
                 self.unload()
-                self._model = self.loader(model_id)
+                self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
             return work(self._model)
 

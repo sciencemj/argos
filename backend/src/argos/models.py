@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
+    DDL,
     JSON,
     Boolean,
     Date,
@@ -11,8 +12,11 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
+    UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -263,6 +267,78 @@ class DreamSuggestion(Record):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
 
 
+class KnowledgeSource(Record):
+    """A folder a space indexes read-only. kind: folder (linked by the user per space) |
+    obsidian (the vault from Settings; one at most). Uploads need no row: every space's
+    uploads folder is a source of its own."""
+
+    __tablename__ = "knowledge_source"
+    __table_args__ = (UniqueConstraint("space_id", "path"),)
+
+    space_id: Mapped[str] = mapped_column(ForeignKey("space.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    path: Mapped[str] = mapped_column(Text)  # absolute, resolved
+
+
+class KnowledgeDoc(Record):
+    """One indexed file. source_type: upload | linked_folder | obsidian. status: pending
+    (new or changed, waits for the indexer) | indexing | ready | error. content_hash
+    (SHA-256) decides whether a file whose mtime or size moved really changed."""
+
+    __tablename__ = "knowledge_doc"
+    __table_args__ = (UniqueConstraint("space_id", "path"),)
+
+    space_id: Mapped[str] = mapped_column(ForeignKey("space.id"), index=True)
+    source_type: Mapped[str] = mapped_column(String(20))
+    source_id: Mapped[str | None] = mapped_column(ForeignKey("knowledge_source.id"), index=True)
+    path: Mapped[str] = mapped_column(Text)  # absolute, under its source's resolved root
+    # Relative to the source (uploads folder, linked folder, vault): what citations show,
+    # so no absolute path of the user's disk reaches a model.
+    rel_path: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(500))
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    mtime: Mapped[float] = mapped_column(Float, default=0.0)
+    content_hash: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    parser: Mapped[str | None] = mapped_column(String(20))  # docling | pypdf | ooxml | text
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    # The embedding model its chunks' vectors come from (None: lexical search only).
+    embed_model: Mapped[str | None] = mapped_column(String(200))
+    indexed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class KnowledgeChunk(Base):
+    """A piece of a document, with where it came from (page, section). Derived data:
+    written by the indexer without event_log entries (the document's status changes are
+    logged). embedding: float32 little-endian, read by sqlite-vec or numpy-free Python."""
+
+    __tablename__ = "knowledge_chunk"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    doc_id: Mapped[str] = mapped_column(
+        ForeignKey("knowledge_doc.id", ondelete="CASCADE"), index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text)
+    page: Mapped[int | None] = mapped_column(Integer)
+    section: Mapped[str | None] = mapped_column(String(500))
+    token_count: Mapped[int] = mapped_column(Integer, default=0)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary)
+    embed_dim: Mapped[int | None] = mapped_column(Integer)
+
+
+# Lexical index of knowledge_chunk.content (trigram: substrings of 3+ characters, so
+# Korean words match without a tokenizer). Kept in step by the indexer; the migration
+# creates the same table.
+KNOWLEDGE_FTS = (
+    "CREATE VIRTUAL TABLE knowledge_fts USING fts5(content, chunk_id UNINDEXED, tokenize='trigram')"
+)
+event.listen(KnowledgeChunk.__table__, "after_create", DDL(KNOWLEDGE_FTS))
+event.listen(KnowledgeChunk.__table__, "before_drop", DDL("DROP TABLE IF EXISTS knowledge_fts"))
+
+
 class EventLog(Base):
     """Every write: audit trail, undo ledger, durable event bus (replay by seq) and the
     source of the realtime WebSocket events. kind: object.created|updated|deleted."""
@@ -284,7 +360,7 @@ class EventLog(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
-# Object types the kernel writes, by table name (event_log.object_type).
+# Object types undo can restore, by table name (event_log.object_type).
 MODELS: dict[str, type[Base]] = {
     m.__tablename__: m
     for m in (
@@ -299,5 +375,7 @@ MODELS: dict[str, type[Base]] = {
         ModelProvider,
         BudgetPolicy,
         DreamSuggestion,
+        # Not knowledge_doc: the index is derived from the files; a rescan restores it.
+        KnowledgeSource,
     )
 }

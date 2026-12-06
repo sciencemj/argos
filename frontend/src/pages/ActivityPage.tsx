@@ -37,6 +37,8 @@ const OBJECT = {
   model_provider: "모델 연결",
   budget_policy: "예산",
   dream_suggestion: "제안",
+  knowledge_doc: "자료",
+  knowledge_source: "자료 폴더",
 } as Record<string, string>;
 
 const JOB_STATUS = {
@@ -50,6 +52,7 @@ const JOB_KIND = {
   agent: "에이전트",
   timer: "타이머",
   dreaming: "제안 만들기",
+  indexing: "지식 색인",
 } as Record<string, string>;
 
 // Fields that change on every write and say nothing to the reader.

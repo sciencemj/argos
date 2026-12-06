@@ -40,6 +40,17 @@ class Settings(BaseSettings):
     dream_interval_hours: float = 0.0
     # Seconds between checks whether a Dreaming run is due.
     dream_check_interval: float = 60.0
+    # Seconds between scans of uploads, linked folders and the Obsidian vault for changes
+    # (uploads and "지금 색인" index right away); 0 = only then.
+    knowledge_scan_interval: float = 300.0
+    # Folders a space may link (and the vault) must lie under one of these; empty = the
+    # user's home folder.
+    knowledge_roots: list[Path] = []
+    knowledge_max_upload_mb: int = 100
+    # Files per linked folder or vault beyond this are not indexed (a runaway guard).
+    knowledge_max_files: int = 5000
+    # Where in-app MLX embedding models are downloaded from (a mirror can stand in).
+    hf_endpoint: str = "https://huggingface.co"
 
     @field_validator("host")
     @classmethod

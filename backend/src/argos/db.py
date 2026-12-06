@@ -1,3 +1,4 @@
+import logging
 import shutil
 import sqlite3
 import tempfile
@@ -12,6 +13,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase
+
+log = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -63,6 +66,28 @@ def _set_sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA busy_timeout=5000")
     cursor.close()
+    _load_sqlite_vec(dbapi_conn)
+
+
+def _load_sqlite_vec(dbapi_conn: Any) -> None:
+    """sqlite-vec's vector functions (vec_distance_cosine) for knowledge search. Optional:
+    without it (no wheel, a Python built without extension loading) search computes the
+    distances in Python instead (knowledge.vector_backend)."""
+    try:
+        import sqlite_vec  # pyright: ignore[reportMissingTypeStubs]
+
+        path: str = sqlite_vec.loadable_path()
+
+        async def load(conn: Any) -> None:
+            await conn.enable_load_extension(True)
+            try:
+                await conn.load_extension(path)
+            finally:
+                await conn.enable_load_extension(False)
+
+        dbapi_conn.run_async(load)
+    except Exception as exc:
+        log.info("sqlite-vec not loaded (%s); vector search runs in Python", exc)
 
 
 def make_engine(url: str) -> AsyncEngine:

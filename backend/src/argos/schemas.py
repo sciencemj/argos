@@ -2,7 +2,14 @@ import re
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -455,3 +462,129 @@ class CommandOut(BaseModel):
     created: CreatedRef | None = None
     space_id: str | None = None
     posted: PostedOut | None = None
+
+
+# Knowledge ----------------------------------------------------------------------------------
+
+SourceType = Literal["upload", "linked_folder", "obsidian"]
+DocStatus = Literal["pending", "indexing", "ready", "error"]
+
+
+class KnowledgeDocOut(Out):
+    id: str
+    space_id: str
+    source_type: SourceType
+    source_id: str | None
+    rel_path: str
+    title: str
+    size: int
+    status: DocStatus
+    error: str | None
+    parser: str | None
+    chunk_count: int
+    page_count: int | None
+    embed_model: str | None
+    indexed_at: datetime | None
+    updated_at: datetime
+
+
+class KnowledgeSourceOut(Out):
+    id: str
+    space_id: str
+    kind: Literal["folder", "obsidian"]
+    path: str
+    created_at: datetime
+
+
+class SpaceKnowledgeOut(BaseModel):
+    docs: list[KnowledgeDocOut]
+    sources: list[KnowledgeSourceOut]
+
+
+class FolderIn(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class KnowledgeConfig(BaseModel):
+    """app_setting "knowledge". The embedding model must run on this Mac or my network:
+    every document, private ones included, is embedded with it. source: off (lexical
+    search only), mlx (an in-app catalog model, `mlx_model`) or provider (an Ollama or
+    OpenAI-compatible connection and its model)."""
+
+    source: Literal["off", "mlx", "provider"] = "off"
+    mlx_model: str | None = Field(default=None, max_length=100)
+    embedding_provider_id: str | None = None
+    embedding_model: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _source_of_older_settings(cls, data: Any) -> Any:
+        # Saved before the in-app models: a provider meant source "provider".
+        if isinstance(data, dict) and "source" not in data:
+            chosen: dict[str, Any] = data  # pyright: ignore[reportUnknownVariableType]
+            if chosen.get("embedding_provider_id"):
+                return {**chosen, "source": "provider"}
+        return data  # pyright: ignore[reportUnknownVariableType]
+
+
+class ObsidianIn(BaseModel):
+    # None or "" unlinks the vault.
+    path: str | None = Field(default=None, max_length=4096)
+    space_id: str | None = None
+
+
+class KnowledgeStatus(BaseModel):
+    docling: bool
+    vector_backend: Literal["sqlite-vec", "python"]
+    # ready: vectors are made; off: no model chosen; unavailable: the model is off,
+    # missing or not local (search is lexical only).
+    embedder: Literal["ready", "off", "unavailable"]
+    docs: dict[str, int]  # by status
+
+
+class MlxEmbeddingModelOut(BaseModel):
+    key: str
+    label: str
+    repo: str
+    size: int  # bytes
+    dim: int
+    license: str
+    note: str
+    state: Literal["absent", "downloading", "ready"]
+    job_id: str | None  # the running download (progress in its log)
+
+
+class MlxEmbeddingsOut(BaseModel):
+    # Why in-app models cannot run here (not an Apple Silicon Mac; mlx-embeddings missing).
+    unavailable: Literal["mlx_platform", "mlx_missing"] | None
+    models: list[MlxEmbeddingModelOut]
+
+
+class KnowledgeSettingsOut(BaseModel):
+    config: KnowledgeConfig
+    obsidian: KnowledgeSourceOut | None
+    status: KnowledgeStatus
+    mlx: MlxEmbeddingsOut
+
+
+class IndexReport(BaseModel):
+    added: int = 0
+    changed: int = 0
+    removed: int = 0
+    indexed: int = 0
+    failed: int = 0
+
+
+class Citation(BaseModel):
+    doc_id: str
+    chunk_id: str
+    space_id: str
+    title: str
+    rel_path: str
+    source_type: SourceType
+    page: int | None
+    section: str | None
+    snippet: str
+    score: float
+    # Which searches found it: lexical (FTS5 trigram), semantic (embeddings).
+    matched: list[Literal["lexical", "semantic"]]

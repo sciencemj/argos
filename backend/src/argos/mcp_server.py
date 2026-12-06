@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
+from argos.knowledge import QueryEmbed
 from argos.models import Approval, Event, Space, Task
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
 from argos.ws import Hub
@@ -54,11 +55,14 @@ async def default_space(session: AsyncSession) -> str:
 
 
 async def _context(
-    sessionmaker: async_sessionmaker[AsyncSession], hub: Hub, actor: str
+    sessionmaker: async_sessionmaker[AsyncSession],
+    hub: Hub,
+    actor: str,
+    embed_query: QueryEmbed | None = None,
 ) -> ToolContext:
     async with sessionmaker() as session:
         space_id = await default_space(session)
-    return ToolContext(sessionmaker, hub, actor, space_id, cloud=True)
+    return ToolContext(sessionmaker, hub, actor, space_id, cloud=True, embed_query=embed_query)
 
 
 async def run_approved(
@@ -138,7 +142,12 @@ def build_mcp(app: FastAPI) -> MCPServer:
         async def call(ctx: Context, **kwargs: Any) -> Any:
             try:
                 args = tool.params.model_validate(kwargs)
-                tool_ctx = await _context(app.state.sessionmaker, app.state.hub, caller(ctx))
+                tool_ctx = await _context(
+                    app.state.sessionmaker,
+                    app.state.hub,
+                    caller(ctx),
+                    app.state.knowledge.embed_query,
+                )
                 if tool.kind == "destructive":
                     result = await ask(tool, tool_ctx, args)
                 else:

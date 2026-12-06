@@ -18,7 +18,17 @@ test("job events invalidate the job list", () => {
   const queryClient = new QueryClient();
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   handleMessage(queryClient, { type: "job.updated" });
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["jobs"] });
+  expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+    ["jobs"],
+  ]);
+  // A model download's progress also refreshes the model list in Settings.
+  handleMessage(queryClient, {
+    type: "job.updated",
+    job: { kind: "download" },
+  });
+  expect(invalidate).toHaveBeenLastCalledWith({
+    queryKey: ["knowledge", "settings"],
+  });
 });
 
 test("the first connection cancels in-flight loads, then refetches", async () => {

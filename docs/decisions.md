@@ -139,6 +139,20 @@
 - 프로세스 관리자: 작업은 `ref`(에이전트 run id)와 최근 기록 20줄(`log`)을 갖고 `GET /jobs?status=&kind=`로 거른다. 감사·되돌리기 원장: `GET /events-log?object_type=&actor=user|system|agent|agent:<이름>&before_seq=`(최신부터 50개씩).
 - 스페이스 화면은 탭(채팅 기본·할 일·일정·기억, `?tab=`), #today는 오늘 화면에 메인 채팅으로 들어간다.
 
+## AI OS 지식 엔진 (단계 3: 문서 해석과 하이브리드 검색, `feat/ai-os-renewal`)
+
+- 자료 출처는 세 가지: 스페이스 업로드(`data_dir/workspaces/<스페이스 id>/uploads`), 연결 폴더(읽기 전용), 옵시디언 볼트(설정에서 경로를 직접 입력, 하나만, 기본은 personal 스페이스). 연결 폴더·볼트는 `ARGOS_KNOWLEDGE_ROOTS`(비우면 홈 폴더) 안이어야 하고 Argos 데이터 폴더와 겹칠 수 없다. 숨김 파일·폴더(`.obsidian` 포함), `node_modules`, `__pycache__`는 건너뛰고, 심링크는 따라가지 않으며, 폴더당 `ARGOS_KNOWLEDGE_MAX_FILES`(기본 5000)개까지.
+- 업로드는 multipart 없이 요청 본문이 파일, `?name=`이 파일 이름(`POST /spaces/{id}/files`). 이름은 경로 구분자·`..`·숨김 이름을 거부하고 확장자는 `.pdf .docx .pptx .xlsx .md .markdown .txt`만, 크기는 `ARGOS_KNOWLEDGE_MAX_UPLOAD_MB`(기본 100). 같은 이름은 덮어쓰지 않고 `이름 (2)`. 업로드 폴더가 심링크면 403. 지우기(`DELETE /knowledge/docs/{id}`)는 업로드만, 연결 폴더 파일은 폴더 연결 해제로 색인에서만 뺀다.
+- 변경 감지: "지식 감시" 타이머 작업이 `ARGOS_KNOWLEDGE_SCAN_INTERVAL`초(기본 300)마다, 그리고 업로드·연결 직후 모든 출처를 훑는다. 크기·수정 시각이 바뀌면 SHA-256을 비교해 내용이 바뀐 것만 다시 색인. 해석할 문서가 있을 때만 "지식 색인" 작업(`kind="indexing"`)을 만들어 `/activity`에 진행 기록을 남긴다. 출처 폴더가 잠시 사라져도 색인은 지우지 않는다.
+- 문서 해석: Docling이 설치돼 있으면 PDF·DOCX·PPTX·XLSX에 쓰고, 없거나 실패하면 내장 해석기(PDF는 `pypdf`, Office 파일은 표준 라이브러리 zip+XML, Markdown·TXT는 직접). 쪽(PDF 쪽·슬라이드 번호)과 절(제목) 정보를 조각마다 남긴다. 조각은 약 900자, 150자 겹침, 절을 넘지 않는다. 해석 실패는 문서 상태 `error`와 메시지.
+- 검색은 FTS5 trigram(글자) + 벡터(의미)를 RRF(k=60)로 합친다. 벡터는 sqlite-vec의 `vec_distance_cosine`을 `knowledge_chunk.embedding`(float32 BLOB)에 쓰고, 확장을 불러올 수 없으면 Python으로 같은 계산. 결과(`Citation`)에는 절대 경로 없이 출처 기준 상대 경로·쪽·절·발췌만.
+- 임베딩 모델은 설정 → 자료와 지식(`app_setting`의 `knowledge` 키, `source`: `off`·`mlx`·`provider`)에서 고른다. 기본 추천은 **앱 안 MLX 모델**(Ollama 없이): 카탈로그는 `mlx_embed.CATALOG`의 Qwen3-Embedding-0.6B(4bit DWQ, 1024차원)와 multilingual-e5-small(384차원), 둘 다 한국어 포함 다국어. 그 밖에 Ollama·OpenAI 호환 연결 중 **이 기기·내 네트워크 모델만**(저장 때와 실행 때 모두 `LocalityProbe`, 클라우드면 403 `embed_cloud`). 비공개 자료도 임베딩하기 때문. 모델이 없으면 글자 검색만.
+- 앱 안 임베딩 모델은 고정한 리비전만 "모델 받기" 작업(`kind="download"`, `/activity`에서 진행·취소)으로 `data_dir/models/mlx-embeddings/<key>`에 받는다: 가중치는 공개된 SHA-256과 맞아야 하고, 숨은 임시 폴더에 모은 뒤 매니페스트를 마지막에 써서 통째로 옮긴다. 실패·취소하면 아무것도 남지 않는다. 받을 곳은 `ARGOS_HF_ENDPOINT`(기본 Hugging Face). 실행은 채팅과 같은 `MlxLocalRuntime`(모델 하나만 메모리에, 한 번에 한 호출, 유휴 시 내림). 질문·문서 앞에 모델 카드의 접두어(Qwen3 지시문, e5 `query: `·`passage: `)를 붙인다. `mlx-embeddings`는 선택 설치(`uv sync --extra mlx`, Apple Silicon만)이고 없거나 다른 기기면 설정 화면이 이유를 보여 주고 받기·사용을 막는다. 쓰는 중인 모델은 지울 수 없다(409 `mlx_in_use`). 모델 고르기·받기 시작·지우기는 잠금 하나로 하나씩 돈다. 받은 바이트는 목록 크기가 없어도 실제로 받은 양으로 모델 크기의 1.25배까지. 취소된 받기는 파일 작업 스레드가 끝날 때까지 "받는 중"으로 남는다.
+- 모델이 바뀌면 모든 문서를 다시 색인한다. 문서마다 만든 모델 이름(앱 안 모델은 `mlx:<저장소>`)과 차원을 남기고, 의미 검색은 질문과 같은 모델·차원의 조각만 비교한다. 색인 중에 설정이 바뀌면 그 패스는 멈추고 하던 문서는 다시 대기로 돌아가 새 모델로 색인된다. 모델을 불러오지 못하면(라이브러리 없음 등) 한 번 시험해 보고 그 패스는 글자 검색만 색인한다.
+- `search_knowledge` 도구(네이티브 하네스·MCP 공용)는 클라우드 run·MCP 호출에서 비공개 스페이스 문서를 SQL 조건으로 빼고, 비공개 스페이스를 직접 지정하면 거부한다. 사용자 화면 검색(`GET /knowledge/search`)은 전부 본다.
+- 폴더·파일 권한은 쓰는 시점마다 다시 본다: 훑기와 색인 직전에 출처 폴더가 허용 루트 안인지, 연결 뒤 심링크로 바뀌지 않았는지(바뀌면 403 `folder_link`, 문서는 `error`). 색인할 파일은 `/`부터 경로 조각마다 링크를 따르지 않고(`O_NOFOLLOW`) 열어 일반 파일·크기를 확인한 뒤, 그 바이트를 `data_dir/tmp`(링크가 아닌 내 폴더, 0700)의 사본(0600, umask와 무관)으로 복사해 해석기는 사본만 읽는다(검사와 읽기 사이에 바꿔치기해도 밖을 읽지 못함). 감시의 변경 확인 해시도 같은 방식으로 연다. 그 자리에 링크가 생겼으면 "그대로"로 넘기지 않고 다시 색인해 `error`로 남긴다. 검색 결과를 읽는 마지막 쿼리에도 비공개 조건을 다시 건다. 색인 결과는 쓰기 잠금 안에서 문서가 아직 `indexing`일 때만 저장한다(그사이 바뀌어 `pending`이 되면 버리고 새 버전을 다시 색인). Office 파일(zip)은 실제로 푼 크기로 부분당 64MB·파일당 256MB까지. 업로드 지우기는 파일을 먼저 지우고, 실패하면 문서를 남긴 채 409 `file_delete`.
+- 지식 문서·출처 쓰기는 `services`를 거쳐 감사 원장에 남지만 조각·FTS 행은 문서에서 다시 만들 수 있는 파생 데이터라 원장에 남기지 않는다. 같은 이유로 문서(`knowledge_doc`)는 되돌리기 대상이 아니다(422 `undo_unsupported`).
+
 ## 문서
 
 - `docs/`에는 지금 유효한 결정·구조·안내만, 이유·실험·검증 기록·옛 설계안은 `experiments/`에 둔다([`README.md`](README.md)).

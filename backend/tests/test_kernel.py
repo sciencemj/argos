@@ -64,7 +64,7 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("c454744e0702",)]
+    assert version == [("2b1ca803da7e",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
 
 
@@ -298,3 +298,45 @@ def test_bot_and_dream_migration_round_trips_a_populated_database(
         bots = connection.execute("SELECT id, name, system_prompt FROM bot").fetchall()
         tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master")}
     assert bots == [("b1", "tutor", "be brief")] and "dream_suggestion" not in tables
+
+
+def test_knowledge_migration_round_trips_a_populated_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2b1ca803da7e adds knowledge_source/doc/chunk and the FTS5 trigram table, and drops
+    them again without touching the rest."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "c454744e0702")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, private, created_at, "
+            "updated_at) VALUES ('s1', '강의', 'class', 'workspace', 0, 0, ?, ?)",
+            (now, now),
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO knowledge_doc (id, space_id, source_type, path, rel_path, title, "
+            "size, mtime, status, chunk_count, created_at, updated_at) VALUES ('d1', 's1', "
+            "'upload', '/x/notes.md', 'notes.md', 'notes.md', 10, 0, 'ready', 1, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO knowledge_chunk (id, doc_id, chunk_index, content, token_count) "
+            "VALUES ('c1', 'd1', 0, '운영체제 스케줄링', 2)"
+        )
+        connection.execute(
+            "INSERT INTO knowledge_fts (content, chunk_id) VALUES ('운영체제 스케줄링', 'c1')"
+        )
+        hits = connection.execute(
+            "SELECT chunk_id FROM knowledge_fts WHERE knowledge_fts MATCH '\"스케줄\"'"
+        ).fetchall()
+    assert hits == [("c1",)]
+    command.downgrade(config, "c454744e0702")
+    with sqlite3.connect(db) as connection:
+        tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master")}
+        spaces = connection.execute("SELECT id, name FROM space").fetchall()
+    assert spaces == [("s1", "강의")]
+    assert not {t for t in tables if t.startswith("knowledge")}

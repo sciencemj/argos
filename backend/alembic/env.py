@@ -25,6 +25,13 @@ def render_item(type_: str, obj: Any, autogen_context: Any) -> str | Literal[Fal
     return False
 
 
+def include_object(
+    obj: Any, name: str | None, type_: str, reflected: bool, compare_to: Any
+) -> bool:
+    # FTS5 virtual tables and their shadow tables are made by hand (models.KNOWLEDGE_FTS).
+    return not (type_ == "table" and (name or "").startswith("knowledge_fts"))
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=settings.db_url,
@@ -33,6 +40,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         render_as_batch=True,
         render_item=render_item,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -50,6 +58,7 @@ def do_run_migrations(connection: Connection) -> None:
         target_metadata=target_metadata,
         render_as_batch=True,
         render_item=render_item,
+        include_object=include_object,
         transactional_ddl=True,  # with the BEGIN below, a failed run leaves no trace
     )
     with context.begin_transaction():

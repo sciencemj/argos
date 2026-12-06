@@ -35,6 +35,13 @@ export type DreamRun = Schemas["DreamRunOut"];
 export type SearchHit = Schemas["SearchHit"];
 export type CommandResult = Schemas["CommandOut"];
 export type TaskInput = Schemas["TaskIn"];
+export type KnowledgeDoc = Schemas["KnowledgeDocOut"];
+export type KnowledgeSource = Schemas["KnowledgeSourceOut"];
+export type KnowledgeConfig = Schemas["KnowledgeConfig"];
+export type KnowledgeSettings = Schemas["KnowledgeSettingsOut"];
+export type MlxEmbeddingModel = Schemas["MlxEmbeddingModelOut"];
+export type Citation = Schemas["Citation"];
+export type IndexReport = Schemas["IndexReport"];
 export type TaskPatch = Schemas["TaskPatch"];
 export type EventInput = Schemas["EventIn"];
 export type PermissionMode = "ask" | "auto_edit" | "full_auto";
@@ -90,6 +97,32 @@ const ERROR_TEXT: Record<string, string> = {
   command_date: "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
   command_time: "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
   approval_tool: "승인된 도구를 실행할 수 없어요.",
+  undo_unsupported:
+    "이 기록은 되돌릴 수 없어요. 자료 색인은 파일에서 다시 만들어져요.",
+  file_name: "파일 이름에 폴더나 숨김 표시(/, \\, 맨 앞 .)를 쓸 수 없어요.",
+  file_type: "PDF, DOCX, PPTX, XLSX, Markdown, TXT 파일만 올릴 수 있어요.",
+  file_too_large: "파일이 너무 커요.",
+  file_path: "이 스페이스의 업로드 폴더가 Argos 데이터 밖을 가리켜요.",
+  folder_path: "폴더의 전체 경로를 적어 주세요. 예: /Users/나/Documents/강의",
+  folder_missing: "그 경로에 폴더가 없어요.",
+  folder_root: "허용된 위치(기본: 홈 폴더) 밖의 폴더는 연결할 수 없어요.",
+  folder_data: "Argos 데이터 폴더는 연결할 수 없어요.",
+  folder_link:
+    "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
+  mlx_model: "카탈로그에 없는 모델이에요.",
+  mlx_not_downloaded: "먼저 모델을 받아 주세요.",
+  mlx_in_use: "지금 쓰는 모델이에요. 다른 모델로 바꾼 뒤 지워 주세요.",
+  mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
+  mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
+  mlx_missing: "이 설치에는 MLX 임베딩 라이브러리(mlx-embeddings)가 없어요.",
+  disk_full: "디스크 공간이 부족해요.",
+  file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
+  not_upload:
+    "연결한 폴더의 파일은 여기서 지울 수 없어요. 폴더 연결을 해제해 주세요.",
+  embed_provider: "임베딩에는 Ollama나 OpenAI 호환 연결만 쓸 수 있어요.",
+  embed_model: "임베딩 모델 이름을 적어 주세요.",
+  embed_cloud:
+    "임베딩 모델은 이 Mac이나 내 네트워크에서 돌아야 해요. 비공개 자료도 임베딩하기 때문이에요.",
 };
 
 const STATUS_CODE: Record<number, string> = {
@@ -139,6 +172,10 @@ export const keys = {
   messages: (spaceId: string) => ["messages", spaceId] as const,
   runs: (spaceId?: string) => ["runs", spaceId ?? "all"] as const,
   approvals: ["approvals"] as const,
+  knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
+  knowledgeSettings: ["knowledge", "settings"] as const,
+  knowledgeSearch: (q: string, spaceId?: string) =>
+    ["knowledge", "search", q, spaceId ?? ""] as const,
 };
 
 // The single place mapping a written object type to the queries that show it.
@@ -149,11 +186,13 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   memory: [["memories"], keys.today],
   bot: [keys.bots],
   model_provider: [keys.providers],
-  app_setting: [keys.router, keys.dreamConfig],
+  app_setting: [keys.router, keys.dreamConfig, keys.knowledgeSettings],
   budget_policy: [keys.budgets],
   message: [["messages"]],
   approval: [keys.approvals, keys.today],
   dream_suggestion: [keys.today],
+  knowledge_doc: [["knowledge"]],
+  knowledge_source: [["knowledge"]],
 };
 
 export function invalidateFor(queryClient: QueryClient, objectType: string) {
@@ -614,3 +653,144 @@ export function useRunCommand() {
     },
   });
 }
+
+// Knowledge ---------------------------------------------------------------------------
+
+export const useSpaceKnowledge = (spaceId: string) =>
+  useQuery({
+    queryKey: keys.knowledge(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/knowledge", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+/** Uploads files one by one (the raw file is the body, its name a query). */
+export const useUploadFiles = (spaceId: string) =>
+  useWrite(
+    async (files: File[]) => {
+      const out: KnowledgeDoc[] = [];
+      for (const file of files)
+        out.push(
+          await data(
+            api.POST("/api/v1/spaces/{space_id}/files", {
+              params: {
+                path: { space_id: spaceId },
+                query: { name: file.name },
+              },
+              body: file as unknown as string,
+              bodySerializer: (body: unknown) => body as BodyInit,
+              headers: { "Content-Type": "application/octet-stream" },
+            }),
+          ),
+        );
+      return out;
+    },
+    ["knowledge"],
+  );
+
+export const useDeleteDoc = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/knowledge/docs/{doc_id}", {
+          params: { path: { doc_id: id } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useLinkFolder = (spaceId: string) =>
+  useWrite(
+    (path: string) =>
+      data(
+        api.POST("/api/v1/spaces/{space_id}/folders", {
+          params: { path: { space_id: spaceId } },
+          body: { path },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useUnlinkSource = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/knowledge/sources/{source_id}", {
+          params: { path: { source_id: id } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useIndexNow = () =>
+  useWrite(
+    (args: { force?: boolean; spaceId?: string } = {}) =>
+      data(
+        api.POST("/api/v1/knowledge/index", {
+          params: {
+            query: {
+              force: args.force ?? false,
+              space_id: args.spaceId ?? null,
+            },
+          },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useKnowledgeSearch = (q: string, spaceId?: string) =>
+  useQuery({
+    queryKey: keys.knowledgeSearch(q, spaceId),
+    enabled: q.trim().length > 0,
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/knowledge/search", {
+          params: { query: { q, space_id: spaceId ?? null } },
+        }),
+      ),
+  });
+
+export const useKnowledgeSettings = () =>
+  useQuery({
+    queryKey: keys.knowledgeSettings,
+    queryFn: () => data(api.GET("/api/v1/knowledge/settings")),
+  });
+
+export const useSaveKnowledgeConfig = () =>
+  useWrite(
+    (config: KnowledgeConfig) =>
+      data(api.PUT("/api/v1/knowledge/settings", { body: config })),
+    ["knowledge"],
+  );
+
+export const useDownloadMlxModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/knowledge/mlx-models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useDeleteMlxModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.DELETE("/api/v1/knowledge/mlx-models/{key}", {
+          params: { path: { key } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useSaveObsidian = () =>
+  useWrite(
+    (body: { path: string | null; space_id?: string | null }) =>
+      data(api.PUT("/api/v1/knowledge/obsidian", { body })),
+    ["knowledge"],
+  );

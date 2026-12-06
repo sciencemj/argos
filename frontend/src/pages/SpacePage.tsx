@@ -19,6 +19,7 @@ import {
 import { SpaceChat } from "../chat";
 import { CloseIcon } from "../icons";
 import { btn, Chip, card, Empty, ErrorText, field, formatTime } from "../ui";
+import { KnowledgeTab } from "./KnowledgeTab";
 
 const STATUS_LABEL = {
   todo: "대기",
@@ -38,6 +39,7 @@ const TABS = [
   ["tasks", "할 일"],
   ["events", "일정"],
   ["memories", "기억"],
+  ["knowledge", "자료"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -458,6 +460,7 @@ export function SpacePage() {
       {tab === "tasks" && <TasksTab space={space} />}
       {tab === "events" && <EventsTab space={space} />}
       {tab === "memories" && <MemoriesTab space={space} />}
+      {tab === "knowledge" && <KnowledgeTab space={space} />}
     </div>
   );
 }

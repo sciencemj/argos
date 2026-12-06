@@ -321,7 +321,7 @@ async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> Ev
             raise ConflictError("already undone", "undo_done")
         model = MODELS.get(entry.object_type)
         if model is None:
-            raise InvalidError(f"cannot undo {entry.object_type}")
+            raise InvalidError(f"cannot undo {entry.object_type}", "undo_unsupported")
         current = await session.get(model, entry.object_id, populate_existing=True)
         # updated_at is left out: an update that was itself undone leaves only that behind.
         if _content(current) != _content(entry.after_json):

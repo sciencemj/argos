@@ -1,10 +1,16 @@
-"""Fake models for runtime tests: scripted turns, no network."""
+"""Fake models for runtime tests: scripted turns, no network; fake embeddings and parser
+for the knowledge engine."""
 
 import asyncio
+import hashlib
+import re
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
+from argos.mlx_embed import EmbeddingModel
 from argos.models import ModelProvider
+from argos.parsers import Parsed, Section
 from argos.runtime import LLM, Completion, Event, Msg, TextDelta, ToolCall, ToolSpec
 
 
@@ -50,3 +56,55 @@ class Factory:
         llm = self.by_model.get(model_id.replace("-", "_").replace(".", "_"), self.default)
         assert llm is not None, f"no fake for {model_id}"
         return llm
+
+
+class FakeEmbedder:
+    """Deterministic bag-of-words vectors: texts sharing words are close (cosine)."""
+
+    def __init__(self, model: str = "qwen3", dim: int = 64) -> None:
+        self.model = model
+        self.dim = dim
+        self.calls: list[list[str]] = []
+        self.queries: list[str] = []
+
+    async def embed(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
+        self.calls.append(list(texts))
+        if query:
+            self.queries += texts
+        out: list[list[float]] = []
+        for text in texts:
+            vector = [0.0] * self.dim
+            for word in re.findall(r"\w+", text.lower()):
+                vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % self.dim] += 1.0
+            out.append(vector)
+        return out
+
+
+class FakeMlxEmbedder(FakeEmbedder):
+    """Stands in for mlx_embed.MlxEmbedder: the catalog model's name and dimension, no
+    MLX and no download."""
+
+    def __init__(self, model: EmbeddingModel, path: Path) -> None:
+        super().__init__(f"mlx:{model.repo}", model.dim // 16)  # 64 or 24: small, distinct
+        self.entry = model
+        self.path = path
+
+
+class EmbedderFactory:
+    def __init__(self, embedder: FakeEmbedder | None = None) -> None:
+        self.embedder = embedder or FakeEmbedder()
+        self.built: list[tuple[str, str]] = []
+
+    async def __call__(self, provider: Any, model: str) -> FakeEmbedder:
+        self.built.append((provider.id, model))
+        self.embedder.model = model
+        return self.embedder
+
+
+class FakeParser:
+    """No real parsing: each line of the file is a section on its own page."""
+
+    def parse(self, path: Path) -> Parsed:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        sections = [Section(line, page=i + 1) for i, line in enumerate(lines) if line.strip()]
+        return Parsed("fake", sections, path.stem, len(lines))

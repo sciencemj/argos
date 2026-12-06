@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import knowledge, services
 from argos.models import Approval, Event, Memory, Space, Task
 from argos.runtime import ToolSpec
 from argos.schemas import (
@@ -38,6 +38,8 @@ class ToolContext:
     space_id: str  # the space the run belongs to; the default for new items
     cloud: bool = False  # the run's model runs in the cloud: private spaces are off limits
     approval_id: str | None = None  # an approved MCP delete: stamped with the delete
+    # Embeds a search query with the local embedding model (None: lexical search only).
+    embed_query: knowledge.QueryEmbed | None = None
 
 
 @dataclass
@@ -111,6 +113,12 @@ class RecallArgs(BaseModel):
         default=None, description="Only main memories and this space's; omit for all"
     )
     limit: int = Field(default=20, ge=1, le=100)
+
+
+class SearchKnowledgeArgs(BaseModel):
+    query: str = Field(min_length=1, max_length=500, description="What to look for")
+    space_id: str | None = Field(default=None, description="Only this space's documents")
+    limit: int = Field(default=8, ge=1, le=20)
 
 
 def memory_scope(space_id: str | None) -> str:
@@ -204,6 +212,22 @@ async def _stamp_approval(session: AsyncSession, ctx: ToolContext) -> None:
     await services.update(
         session, ctx.hub, Approval, approval.id, {"payload_json": payload}, "system"
     )
+
+
+async def search_knowledge(ctx: ToolContext, args: SearchKnowledgeArgs) -> list[dict[str, Any]]:
+    # The query is embedded locally first (no session held over the model call).
+    vector = await ctx.embed_query(args.query) if ctx.embed_query else None
+    async with ctx.sessionmaker() as session:
+        await _guard(session, ctx, args.space_id)
+        hits = await knowledge.search(
+            session,
+            args.query,
+            space_id=args.space_id,
+            cloud=ctx.cloud,  # private spaces filtered inside the reading query
+            vector=vector,
+            limit=args.limit,
+        )
+    return [h.model_dump(mode="json") for h in hits]
 
 
 async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
@@ -363,6 +387,15 @@ def core_tools() -> ToolRegistry:
                 "read",
                 RecallArgs,
                 recall,
+            ),
+            ToolDef(
+                "search_knowledge",
+                "Search the user's documents (uploaded files, linked folders, Obsidian notes) "
+                "by words and meaning. Returns passages with their file and page/section: "
+                "cite them as (file · page) when you use them.",
+                "read",
+                SearchKnowledgeArgs,
+                search_knowledge,
             ),
         ]
     )

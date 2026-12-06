@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from argos import budgets, services
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
+from argos.knowledge import QueryEmbed
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -139,8 +140,10 @@ class Runner:
         llm_factory: LLMFactory,
         registry: ToolRegistry | None = None,
         where: LocalityProbe | None = None,
+        embed_query: QueryEmbed | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
+        self.embed_query = embed_query
         self.hub = hub
         self.supervisor = supervisor
         self.settings = settings
@@ -332,7 +335,14 @@ class Runner:
         messages = [Msg("system", system_prompt(space, bot, self.settings.timezone))]
         messages += [Msg("user" if m.role == "user" else "assistant", m.body) for m in history]
         llm = await self.llm_factory(provider, model_id)
-        ctx = ToolContext(self.sessionmaker, self.hub, actor, space.id, cloud=cloud)
+        ctx = ToolContext(
+            self.sessionmaker,
+            self.hub,
+            actor,
+            space.id,
+            cloud=cloud,
+            embed_query=self.embed_query,
+        )
         hooks = _Hooks(self, run, provider, model_id, cloud, slot)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
         result = await run_loop(

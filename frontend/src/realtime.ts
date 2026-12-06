@@ -7,7 +7,7 @@ export type RealtimeStatus = "connecting" | "open" | "closed";
 
 type Message =
   | { type: `object.${string}`; object_type: string }
-  | { type: "job.updated" }
+  | { type: "job.updated"; job?: { kind?: string } }
   | { type: "agent.token"; run_id: string; text: string }
   | {
       type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
@@ -37,6 +37,9 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
   switch (message.type) {
     case "job.updated":
       queryClient.invalidateQueries({ queryKey: keys.jobs });
+      // A model download started, finished or failed: its state in Settings.
+      if (message.job?.kind === "download")
+        queryClient.invalidateQueries({ queryKey: keys.knowledgeSettings });
       return;
     case "agent.token":
       appendToken(message.run_id, message.text);
