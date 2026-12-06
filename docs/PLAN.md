@@ -8,8 +8,8 @@
 ## 0. 코딩 에이전트 작업 규칙
 
 1. **한 번에 한 Phase만 진행한다.** 6장의 순서를 지키고, 각 Phase의 "완료 기준"을 모두 만족하면 멈추고 사용자에게 결과를 보고한 뒤 승인을 받는다.
-2. **Phase 범위 밖의 기능을 미리 구현하지 않는다.** 필요해 보이면 `docs/decisions.md`에 메모만 남긴다.
-3. **설계 결정은 기록한다.** 이 문서와 다른 선택을 했거나, 문서에 없는 결정을 내렸다면 `docs/decisions.md`에 날짜·결정·이유를 한 줄씩 남긴다.
+2. **Phase 범위 밖의 기능을 미리 구현하지 않는다.** 필요해 보이면 `docs/backlog.md`에 메모만 남긴다.
+3. **설계 결정은 기록한다.** 이 문서와 다른 선택을 했거나, 문서에 없는 결정을 내렸다면 확정된 결정은 `docs/decisions.md`에 한 줄로, 이유·버린 대안·실험 기록은 `experiments/decision-log.md`에 남긴다.
 4. **외부 시스템(캘린더, 옵시디언 볼트, 에이전트 CLI)을 건드리는 코드는 반드시 테스트용 가짜(fake) 구현과 함께 작성한다.** 개발 중 실제 개인 데이터를 수정하지 않는다.
 5. **CLI·SDK 옵션은 추측하지 말고 현재 설치된 버전의 `--help`나 공식 문서로 확인한다.** Hermes, Claude Code, Codex는 업데이트가 잦다.
 6. **8장 "확인 필요 사항"에 해당하는 값은 임의로 정하지 말고 설정 파일로 빼거나 사용자에게 묻는다.**
@@ -38,6 +38,7 @@
 
 - v0.3의 궁극적 목표는 Argos를 사용자가 시킬 때만 답하는 대시보드에서 넘어, **Dot처럼 사용자의 일상·학업·프로젝트 맥락을 지속적으로 파악해 관리하고, 필요한 순간에 직접 먼저 제안·브리핑·다음 행동을 권하는 개인 AI 동반자**로 진화시키는 것이다.
 - 모델 연결 통합, 에이전트→봇 단순화, 로컬 MLX 경량 상시 처리, 과목별 LMS 자동 요약 등은 모두 사용자가 설정에 신경 쓰지 않고 일상 관리와 능동적 제안에 집중할 수 있게 만드는 v0.3 기반 작업이다.
+- 이후 **Personal AI OS 리뉴얼** 마스터 플랜(9개 핵심 기능 및 4단계 로드맵)은 [docs/ai-os-plan.md](ai-os-plan.md)에 확정되어 있다.
 4. **잊지 않게 하는 능동 알림**: 마감 임박, 방치된 인박스, 주간 리뷰를 앱이 먼저 알려준다.
 
 ### 1.3 하지 않을 것 (Non-goals)
@@ -117,7 +118,7 @@ Claude Code·Codex 사용량 파일, CLI 출력 포맷처럼 공식 계약이 �
 argos/
 ├── docs/
 │   ├── PLAN.md              # 이 문서
-│   └── decisions.md         # 설계 결정 로그
+│   └── decisions.md         # 확정된 결정 (이유·기록은 experiments/)
 ├── backend/
 │   ├── pyproject.toml
 │   ├── alembic/
@@ -148,7 +149,7 @@ argos/
 
 - macOS에서 상시 실행하는 **로컬 우선** 앱. 옵시디언 볼트가 로컬 파일이기 때문이다.
 - 서버는 기본적으로 `127.0.0.1`에만 바인딩한다. 외부(폰 등) 접속은 Tailscale 같은 사설망을 통해서만 연다.
-- 상시 실행은 추후 `launchd` 서비스로 등록한다(Phase 11).
+- 상시 실행은 추후 `launchd` 서비스로 등록한다(Phase 11: 능동 알림·리뷰·운영).
 
 ---
 
@@ -209,14 +210,14 @@ flowchart LR
 | `event` | channel_id, title, starts_at, ends_at, start_date, end_date, location, rrule, calendar_id | 일정. 시간 일정은 starts_at/ends_at, 종일 일정은 start_date/end_date(끝 날짜 미포함). all_day는 파생값 |
 | `inbox_item` | raw_text, captured_via, status(`new`/`suggested`/`accepted`/`dismissed`), suggestion_json, confidence | 원본 입력과 AI 분류 제안 |
 | `note_ref` | vault_path, title, channel_id, tags, content_hash, indexed_at | 옵시디언 노트 색인 (본문 저장 안 함, 검색용 텍스트 인덱스는 FTS5 별도 테이블) |
-| `source_link` | object_type, object_id, source, external_id, etag, content_hash, last_synced_at | 외부 출처 추적 (P3) |
+| `source_link` | object_type, object_id, source, external_id, etag, content_hash, last_synced_at | 외부 출처 추적 (원칙 P3: 출처 추적) |
 | `activity_log` | object_type, object_id, action, before_json, after_json, actor | 모든 변경 이력. 칸반 상태 변화 분석에 사용 |
 | `agent` | name, display_name, avatar, backend, model, system_prompt, tools_json, is_builtin | 내장·커스텀 에이전트 정의 |
 | `agent_run` | agent_id, channel_id, thread_root_id, kind(`chat`/`job`/`debate`), status, started_at, finished_at, task_id | 에이전트 실행 단위 |
 | `debate` | channel_id, topic, mode, participants_json, max_rounds, status, summary_task_id | 토론 세션 |
-| `approval` | requested_by_run_id, action, payload_json, status | 파괴적 작업 승인 요청 (P5) |
+| `approval` | requested_by_run_id, action, payload_json, status | 파괴적 작업 승인 요청 (원칙 P5: 파괴적 작업은 승인) |
 | `usage_snapshot` | provider, window, used_percent, resets_at, observed_at | 사용량 기록 |
-| `routine` | title, weekdays, sort_order | 데일리 루틴 (Phase 3a) |
+| `routine` | title, weekdays, sort_order | 데일리 루틴 (Phase 3a: 일상 채널과 데일리 루틴) |
 | `routine_check` | routine_id, day | 루틴을 체크한 날 (routine_id+day 유일) |
 | `app_setting` | key, value | 앱에서 바꾼 설정(.env보다 우선) |
 
@@ -259,7 +260,7 @@ flowchart LR
 **목표**: Slack/Discord형 레이아웃에서 기본 기능을 쓸 수 있다.
 
 - 레이아웃: 왼쪽 레일(영역) / 사이드바(채널, DM 섹션 자리) / 메인(채널 피드 + 상단 탭) / 오른쪽 패널(스레드·카드 상세) / 하단 상태 표시줄 자리
-- 채널 상단 탭: `피드 | 칸반 | 캘린더` (노트·자료 탭은 Phase 8)
+- 채널 상단 탭: `피드 | 칸반 | 캘린더` (노트·자료 탭은 Phase 8(옵시디언 연동))
 - **Today 화면**: 오늘 일정, 임박 마감, 인박스 배지
 - **칸반**: dnd-kit 드래그앤드롭, 과목별 스윔레인(Home 화면), In Progress WIP 제한(기본 3, 설정 가능, 초과 시 경고만)
 - **캘린더 뷰**: 주간·월간 기본 뷰
@@ -280,7 +281,7 @@ flowchart LR
   - 확신도가 임계값 이상이고 사용자가 해당 유형의 자동 반영을 켰으면 바로 객체 생성, 아니면 "이렇게 정리할까요?" 제안 카드
 - **리액션 = 빠른 액션**: ✅ 완료, 📅 일정으로, 🗂 칸반으로, 📌 고정
 - 스레드: 모든 메시지·카드에 스레드 열기
-- 분류용 LLM 호출은 `agents/` 어댑터를 쓰지 말고 우선 단순 클라이언트로 구현하되, Phase 5에서 기본 에이전트 설정으로 교체 가능하게 인터페이스를 둔다
+- 분류용 LLM 호출은 `agents/` 어댑터를 쓰지 말고 우선 단순 클라이언트로 구현하되, Phase 5(에이전트 어댑터와 채팅 라우팅)에서 기본 에이전트 설정으로 교체 가능하게 인터페이스를 둔다
   - 설정: `classifier.provider`(`ollama` | `hermes`), `model`, `base_url`, `api_key`(hermes만). 두 provider 모두 `openai` SDK의 OpenAI 호환 API로 호출
   - 구조화 출력: JSON 스키마 `response_format`을 우선 사용하고, 지원하지 않으면 프롬프트로 JSON 요청 후 Pydantic으로 검증. 검증 실패 시 원본은 인박스에 남긴다
   - 클라우드 API(Claude 등) 직접 호출 provider는 **아직 만들지 않는다**. 설정값만 확장 가능하게 둔다
@@ -299,9 +300,9 @@ flowchart LR
 **목표**: 외부 에이전트가 앱의 공통 인터페이스로 데이터를 읽고 쓴다.
 
 - 도구 목록 (최소):
-  - 읽기: `get_today`, `get_schedule(range)`, `list_tasks(filter)`, `list_inbox`, `search_notes`(Phase 8 이후 활성), `get_course_progress`
+  - 읽기: `get_today`, `get_schedule(range)`, `list_tasks(filter)`, `list_inbox`, `search_notes`(Phase 8: 옵시디언 연동 이후 활성), `get_course_progress`
   - 쓰기: `add_task`, `update_task`, `move_task`, `create_event`, `update_event`, `capture_note`
-  - 파괴적: `delete_task`, `delete_event` → **즉시 실행하지 않고 approval 생성** (P5)
+  - 파괴적: `delete_task`, `delete_event` → **즉시 실행하지 않고 approval 생성** (원칙 P5: 파괴적 작업은 승인)
 - 모든 도구는 `domain/` 서비스를 호출 (DB 직접 접근 금지)
 - 호출자 식별: MCP 연결별로 에이전트 ID를 붙여 activity_log의 actor에 기록
 - stdio와 HTTP 전송 중 Hermes·Claude Code·Codex가 각각 지원하는 방식을 확인해 제공
@@ -383,7 +384,7 @@ flowchart LR
 
 **목표**: 화면 하단에서 Claude Code·Codex의 남은 사용량을 본다.
 
-- `UsageProvider` 인터페이스, 프로바이더별 모듈로 격리 (P6)
+- `UsageProvider` 인터페이스, 프로바이더별 모듈로 격리 (원칙 P6: 비공식 인터페이스 격리)
 - **Claude Code**: statusLine 스크립트가 stdin JSON의 `rate_limits.five_hour` / `seven_day`(`used_percentage`, `resets_at`)를 받아 상태 파일(예: `~/.claude/argos-usage.json`)에 **원자적으로** 기록. 앱은 이 파일을 감시. 필드가 없는 경우(플랜·버전 문제, 세션 첫 응답 전)를 정상 상황으로 처리. 설치용 스크립트와 설정 안내 제공
 - **Codex**: `~/.codex/sessions/**/rollout-*.jsonl`에서 가장 최근 `token_count` 이벤트의 `rate_limits`를 읽음. **primary/secondary 이름이 아니라 `window_minutes`로 5시간·주간 창을 구분**
 - 표시: `● 현재 에이전트(모델) │ Claude 5h 42% ⏱2h13m · 7d 15% │ Codex 5h 30% · 7d 19% │ 동기화 ✓ 1분 전`
@@ -420,7 +421,7 @@ flowchart LR
   - 안전장치: 최대 라운드, 토큰·시간 예산, 사용자 개입·중단
   - 종료 시 사회자가 요약 + 결론을 작성하고, 원하면 task나 노트로 보낸다
   - Claude Code·Codex는 토론에서 **도구 없는 대화 모드**로 호출하는 옵션 (비용·속도)
-  - 시작 전 참가자 사용량 확인 (Phase 9 연동)
+  - 시작 전 참가자 사용량 확인 (Phase 9: 사용량 상태 표시줄 연동)
 - 토론은 하나의 스레드로 표시, 각 턴은 `debate.turn` 이벤트
 
 **완료 기준**: 커스텀 에이전트를 만들어 멘션으로 호출 / 허용되지 않은 도구 호출이 차단됨 / 3자 토론이 라운드 제한 내에서 끝나고 요약 카드 생성.
@@ -455,7 +456,7 @@ flowchart LR
 ### Phase 13. 첨부 파일 (추가 범위, 2026-10-08 사용자 요청)
 
 **목표**: 채팅에 파일과 이미지를 붙이고, 에이전트가 그 내용을 읽는다. 설계는
-`docs/superpowers/specs/2026-10-08-chat-attachments-design.md`.
+`experiments/superpowers/specs/2026-10-08-chat-attachments-design.md`.
 
 - 넣기: ⌘V 붙여넣기, Finder 드래그 앤 드롭, 📎 버튼. 채널·스레드·DM·빠른 입력 창
 - 저장: `data_dir/attachments/<id>`, 파일당 `attachment_max_mb`(기본 25), 메시지당 10개
@@ -486,19 +487,19 @@ backlog "다른 기기(아이패드) 접속"을 대신한다.
 
 ### Phase 15. AI 요약: LMS 알림 카드와 아침 요약 (추가 범위, 2026-10-12 사용자 요청)
 
-**15a. LMS 알림 요약** (설계: `docs/superpowers/specs/2026-10-12-lms-summary-design.md`)
+**15a. LMS 알림 요약** (설계: `experiments/superpowers/specs/2026-10-12-lms-summary-design.md`)
 
 - LMS 알림(과제 외)을 `lms_notice`로 구조화해 저장하고 피드에서 카드(종류·제목·요약·원문 보기·LMS에서 열기)로 표시
 - 원문이 `lms_summary_min_chars`(기본 300) 이상이면 분류기 설정의 채팅 모델이 백그라운드로 2~4줄 요약, 실패·미설정이면 원문
 
-**15b. 아침 요약** (설계: `docs/superpowers/specs/2026-10-12-morning-digest-design.md`)
+**15b. 아침 요약** (설계: `experiments/superpowers/specs/2026-10-12-morning-digest-design.md`)
 
 - 매일 설정 시각(기본 7시, 기본 꺼짐) 이후 첫 확인 때 오늘 일정·마감·루틴, 지난 24시간 LMS 소식, 챙길 것을 모아
   고른 에이전트(`no_tools`)가 #today 스레드에 브리핑을 쓰고, 메신저 대상이 있으면 `hermes send`로 보냄
 - 에이전트를 쓸 수 없거나 실패하면 규칙 기반 목록으로 대신. 하루 한 번, 정오 이후엔 보내지 않음
 
-**완료 기준**: 긴 LMS 알림이 가져온 뒤 요약 카드로 바뀌고 원문 보기가 되며, 분류기가 없으면 원문 카드로 보인다(15a).
-아침 요약을 켜면 정해진 시각 뒤 #today와 메신저에 브리핑이 오고, 에이전트가 실패하면 목록이 대신 온다(15b).
+**완료 기준**: 긴 LMS 알림이 가져온 뒤 요약 카드로 바뀌고 원문 보기가 되며, 분류기가 없으면 원문 카드로 보인다(LMS 알림 요약).
+아침 요약을 켜면 정해진 시각 뒤 #today와 메신저에 브리핑이 오고, 에이전트가 실패하면 목록이 대신 온다(아침 요약).
 
 ### Phase 16. 사이드바 정리와 과목 자료 활용 (추가 범위, 2026-10-13 사용자 요청)
 
@@ -546,7 +547,7 @@ backlog "다른 기기(아이패드) 접속"을 대신한다.
 ### Phase 20. 모델 연결 여러 개 (추가 범위, 2026-10-31 사용자 요청)
 
 **목표**: 작은 분류 모델은 이 Mac의 Ollama에 두고, 큰 모델은 다른 서버(예: Tailscale로 연결된 GPU 서버의 Ollama)나
-OpenAI 호환 서버에서 에이전트로 쓴다. 설계: `docs/superpowers/specs/2026-10-31-model-providers-design.md`
+OpenAI 호환 서버에서 에이전트로 쓴다. 설계: `experiments/superpowers/specs/2026-10-31-model-providers-design.md`
 
 - 설정의 "모델 연결": 이름·종류(Ollama / OpenAI 호환)·주소·API 키(키체인). 연결 시험과 모델 목록
 - 커스텀 에이전트는 연결 + 모델을 고름. 분류기·LMS 요약도 Ollama 연결을 고를 수 있음(기본은 이 Mac)
@@ -558,7 +559,7 @@ OpenAI 호환 서버에서 에이전트로 쓴다. 설계: `docs/superpowers/spe
 ### Phase 21. 비공개 대화 (추가 범위, 2026-11-01 사용자 요청)
 
 **목표**: 밖으로 새면 안 되는 업무 정보(글·파일)를 로컬 모델에게 묻는 일회성 대화. 클라우드로 나가지 않고, Argos는
-어디에도 기록하지 않는다. 설계: `docs/superpowers/specs/2026-11-01-private-chat-design.md`
+어디에도 기록하지 않는다. 설계: `experiments/superpowers/specs/2026-11-01-private-chat-design.md`
 
 - 로컬 모델 에이전트 DM 오른쪽 위 유령 버튼 → 누른 지점에서 퍼지는 원으로 비공개 화면 전환(지금보다 어두운 팔레트)
 - 대화·파일은 화면 메모리에만(앱이 켜져 있는 동안 유지), 서버는 DB·파일·로그 없이 중계, 파일은 메모리에서 처리
@@ -612,7 +613,7 @@ OpenAI 호환 서버에서 에이전트로 쓴다. 설계: `docs/superpowers/spe
 - 모든 동기화는 멱등. 같은 입력으로 두 번 실행해도 결과가 같아야 한다 (테스트 필수)
 - 외부 쓰기 전 로컬 상태를 먼저 커밋하고, 외부 쓰기 실패 시 재시도 큐에 넣는다
 - 시간대: 저장은 UTC, 표시는 `Asia/Seoul`. 종일 일정은 날짜로만 다룬다 (시간대 변환으로 하루 밀리는 버그 주의)
-- 반복 일정은 Phase 7에서 읽기 전용
+- 반복 일정은 Phase 7(애플 캘린더 연동)에서 읽기 전용
 
 ### 8.3 옵시디언 볼트 안전
 
@@ -647,15 +648,15 @@ OpenAI 호환 서버에서 에이전트로 쓴다. 설계: `docs/superpowers/spe
 
 | 항목 | 필요한 시점 |
 |---|---|
-| 초기 영역·과목 채널 목록 | Phase 1 |
-| 인박스 분류 모델 이름 (provider는 `ollama`/`hermes` 중 설정으로 선택. 결정됨) | Phase 3 |
-| 기본 에이전트에 쓸 모델·공급자 | Phase 5 |
-| 인박스 자동 반영 확신도 임계값 | Phase 3 |
-| Hermes 설치 위치, API 서버 포트·키 | Phase 5 |
-| 코딩 에이전트 잡 허용 작업 디렉터리 | Phase 6 |
-| 동기화할 애플 캘린더 목록, Dashboard 캘린더 이름 | Phase 7 |
-| 옵시디언 볼트 경로, 과목별 폴더 구조, 할 일 표기 형식(Tasks 플러그인 사용 여부) | Phase 8 |
-| 알림을 받을 메신저 채널 | Phase 11 |
+| 초기 영역·과목 채널 목록 | Phase 1(코어 도메인과 REST API) |
+| 인박스 분류 모델 이름 (provider는 `ollama`/`hermes` 중 설정으로 선택. 결정됨) | Phase 3(채팅 입력과 인박스 AI 분류) |
+| 기본 에이전트에 쓸 모델·공급자 | Phase 5(에이전트 어댑터와 채팅 라우팅) |
+| 인박스 자동 반영 확신도 임계값 | Phase 3(채팅 입력과 인박스 AI 분류) |
+| Hermes 설치 위치, API 서버 포트·키 | Phase 5(에이전트 어댑터와 채팅 라우팅) |
+| 코딩 에이전트 잡 허용 작업 디렉터리 | Phase 6(코딩 에이전트 잡) |
+| 동기화할 애플 캘린더 목록, Dashboard 캘린더 이름 | Phase 7(애플 캘린더 연동) |
+| 옵시디언 볼트 경로, 과목별 폴더 구조, 할 일 표기 형식(Tasks 플러그인 사용 여부) | Phase 8(옵시디언 연동) |
+| 알림을 받을 메신저 채널 | Phase 11(능동 알림·리뷰·운영) |
 
 ---
 

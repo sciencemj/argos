@@ -4,20 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Argos: 개인용 학업·프로젝트 대시보드. 채널(과목·프로젝트)별 채팅 피드·칸반·캘린더, 인박스 AI 분류,
 에이전트(Argos 네이티브 하네스·Hermes·Claude·Codex·로컬 모델) 대화와 코딩 잡, 에이전트용 MCP 서버.
-v0.2(`feat/v0.2-agent-harness`)부터 채널 첫 화면은 채팅 우선(가안 A)이고, 툴콜 모델 SFT 파이프라인(`training/`)이 있다.
+v0.2(`feat/v0.2-agent-harness`)부터 과목·프로젝트 채널 첫 화면은 채팅 탭(채팅 우선 화면)이고, 툴콜 모델 SFT 파이프라인(`training/`)이 있다.
 이 Mac에서만 돌고 외부 접근은 Tailscale serve(tailnet 전용)로만.
 
-## 작업 규칙 (docs/PLAN.md §0 요약)
+## 작업 규칙 (docs/PLAN.md 0장 "코딩 에이전트 작업 규칙" 요약)
 
 - `docs/PLAN.md`의 Phase를 순서대로 하나씩. Phase가 끝나면 멈추고 보고한 뒤 승인받는다.
   Phase 범위 밖 기능은 미리 만들지 않는다. 미룬 개선은 `docs/backlog.md`.
 - 커밋은 Phase 끝까지 모으지 말고 기능 단위(테스트가 통과하는 한 덩어리)를 구현할 때마다 바로 한다(2026-10-12 사용자 요청).
   푸시·main 합치기는 따로 확인받는다.
-- PLAN과 다른 선택, PLAN에 없는 결정은 `docs/decisions.md` 표에 날짜·결정·이유 한 줄로 남긴다.
+- PLAN과 다른 선택, PLAN에 없는 결정은 확정된 내용을 `docs/decisions.md`에 한 줄로, 날짜·이유·버린 대안은
+  `experiments/decision-log.md` 표에 남긴다.
 - UI 문구와 문서는 한국어, 코드·식별자·커밋 메시지는 영어.
 - 외부 시스템(에이전트 CLI, 캘린더, 옵시디언 볼트)을 건드리는 코드는 테스트용 fake와 함께.
   CLI·SDK 옵션은 추측하지 말고 설치된 버전의 `--help`나 공식 문서로 확인.
-- PLAN §9 "확인 필요 사항"은 임의로 정하지 말고 설정으로 빼거나 사용자에게 묻는다.
+- PLAN 9장 "확인 필요 사항"은 임의로 정하지 말고 설정으로 빼거나 사용자에게 묻는다.
 - 사용자의 시스템 설정(`~/.hermes`, `~/.claude`, `~/.codex`)은 확인받고 수정. 서버는 `127.0.0.1`에만
   바인딩, funnel 금지. 프로세스는 PID로만 종료(패턴 `pkill`은 다른 프로젝트 서버까지 죽인다).
 - **다른 사람도 쓸 수 있게 만든다**(2026-09-25 사용자 요청). 볼트 경로, 폴더 구조, 캘린더 이름, 할 일
@@ -30,6 +31,17 @@ v0.2(`feat/v0.2-agent-harness`)부터 채널 첫 화면은 채팅 우선(가안 
   (lockfile은 `bun.lock`).
 - UI는 `docs/design/*.dc.html`(라이트/다크 쌍) 디자인 캔버스를 따른다. 색은 `frontend/src/index.css`의
   토큰(CSS 변수)만 쓴다.
+
+## 문서 규칙 (`docs/README.md`)
+
+- **`docs/` vs `experiments/`**: `docs/`에는 확정된 현재 결정, 아키텍처·설계, 사용자·개발자 안내만(지난 경과 없이
+  지금 기준으로 고쳐 쓴다). 실험 결과, 검증 기록, 벤치마크, 디자인 시안, 결정의 이유(왜 A를 고르고 B를 버렸는지,
+  득실, 날짜별 기록)는 `experiments/`에 둔다.
+- **코드 이름만 쓰지 않는다**: `P1`, `D3`, `Phase 15a`, `M3`, `H1`, `가안 A` 같은 약칭은 바로 알 수 있는 이름과
+  함께 쓴다(예: `Phase 15a: LMS 알림 요약`, `오늘 컴패니언 대시보드`, `로컬 MLX 인앱 실행`).
+- **깨진 링크 0개**: 문서를 옮기거나 이름을 바꾸면 `README.md`, `README.ko.md`, `CLAUDE.md`, `docs/*.md`,
+  `experiments/*.md`의 상대 링크를 함께 고친다. `docs/images/`, `docs/promo/`는 README와
+  `.github/workflows/pages.yml`이 직접 가리키므로 옮기지 않는다.
 
 ## 명령
 
@@ -82,22 +94,22 @@ vitest, build), api-types 최신 여부.
   WS로 스트리밍, 답 본문은 끝날 때 한 번 저장. 잡(`kind=job`)은 세마포어(`job_concurrency`)로
   대기(`queued`), 카드 이동(todo → in_progress → review), 도구 단계 로그를 남긴다. 취소는 asyncio 태스크
   취소. 서버 시작 시 남은 running/queued run은 error 처리.
-- **`attachments.py`**: 채팅 첨부(Phase 13). 파일은 `data_dir/attachments/<id>`(이름은 DB에만), 종류는 내용으로
+- **`attachments.py`**: 채팅 첨부. 파일은 `data_dir/attachments/<id>`(이름은 DB에만), 종류는 내용으로
   판별. `Turn.attachments` → `split_attachments`/`with_attachments`(agents.py)가 이미지·PDF 파트와 본문 텍스트로
   나누고 어댑터가 백엔드별 형식으로 보낸다. 미전송 업로드는 서버 시작 때 24시간 지나면 정리.
-- **`summarizer.py`**: LMS 알림 요약(Phase 15a). `import_lms`가 메시지마다 `lms_notice`(종류·원문·URL·요약 상태)를
+- **`summarizer.py`**: LMS 알림 요약. `import_lms`가 메시지마다 `lms_notice`(종류·원문·URL·요약 상태)를
   쓰고 요약할 id를 돌려주면 `LmsSummaries` 워커가 분류기의 채팅 모델(`classifier_title_model` 우선)로 하나씩
   요약해 `services.save_summary`로 저장. 처리 중 원문이 바뀐 요약은 버리고, 실패는 다음 동기화에 재시도(최대 5회).
   피드는 `ref.lms_notice`를 `lmsNotice.tsx` 카드로 그린다.
-- **`lms_canvas.py`**: LMS 기본 연결(Phase 17). Canvas 개인 액세스 토큰(키체인)으로 서버가 15분마다 확장의
+- **`lms_canvas.py`**: LMS 기본 연결(Canvas 액세스 토큰). Canvas 개인 액세스 토큰(키체인)으로 서버가 15분마다 확장의
   `collectLms`와 같은 API를 읽어(`collect`) `services.import_lms`에 넣고 자료 파일도 받음. 토큰은 설정한 주소의
   `/api/v1/`로만, GET만, 리다이렉트는 따르지 않음(저장소는 토큰 없이). `LmsSync`는 `lms.sync_lock`을 확장 수신
   API와 공유. 테스트는 httpx `MockTransport` 가짜 Canvas. 확장 프로그램(`lms_extension.py`, `integrations/
   learningx-extension`)은 설정에서 접힌 대안.
-- **`caldav_sync.py`**: iCloud CalDAV 양방향(Phase 7b) + 칸반 마감 단방향(Phase 18). 쓰기는 Argos 캘린더(`Argos`,
+- **`caldav_sync.py`**: iCloud CalDAV 양방향 일정 동기화 + 칸반 마감을 캘린더에 단방향으로 올리기. 쓰기는 Argos 캘린더(`Argos`,
   영역별 `Argos · 영역`, `Targets`)에만. 링크는 `source_link(source="icloud")`, 마감은 `object_type="task"`.
   테스트는 `tests/test_caldav.py`의 `FakeCalDAV`.
-- **`notify.py` 아침 요약**(Phase 15b): `Notifier.run()`이 잠금 안에서 `MorningDigest.start_if_due`를 불러 설정
+- **`notify.py` 아침 요약**: `Notifier.run()`이 잠금 안에서 `MorningDigest.start_if_due`를 불러 설정
   시각~정오 사이 하루 한 번(알림 키 `digest:날짜`) #today에 루트 메시지를 만들고, 별도 태스크에서 고른 에이전트를
   `run_turn(no_tools=True)`로 실행해 그 스레드에 쓰게 한 뒤 같은 글을 `hermes send`로 보낸다. 에이전트가 없거나
   실패·빈 답이면 `digest_markdown` 목록. "지금 보내기"는 `POST /notify/digest`(별도 키라 그날 자동 요약을 막지 않음).
@@ -115,7 +127,7 @@ vitest, build), api-types 최신 여부.
 - **`mcp_server.py`**: 같은 프로세스의 `/mcp`(Streamable HTTP). `?agent=` 또는 `X-Argos-Agent`로
   호출자 식별. 툴은 `argos_tools.py` 함수의 시그니처·docstring으로 동적 등록. 삭제 도구는 즉시 지우지 않고
   approval을 만든다(사용자 승인 후 실행).
-- **`providers.py`**: 모델 연결(Phase 20, `model_provider` 행, 키는 키체인). 종류는 `ollama`·`openai`(OpenAI 호환)·
+- **`providers.py`**: 여러 모델 연결(`model_provider` 행, 키는 키체인). 종류는 `ollama`·`openai`(OpenAI 호환)·
   `anthropic`. Anthropic `base_url`은 `/v1` 없는 루트(SDK가 붙임), OpenAI SDK를 쓰는 분류기·요약·비공개 대화는
   Anthropic의 OpenAI 호환 엔드포인트(`<base>/v1`)로. 키는 항상 명시(환경 변수 `ANTHROPIC_API_KEY` 안 읽음).
   위치(이 기기/내 네트워크/클라우드)는 주소로 계산, 비공개 대화(`private.py`, services를 안 타는 유일한 기능) 허용 판단에 씀.
@@ -147,7 +159,7 @@ vitest, build), api-types 최신 여부.
   `knowledge_fts`(trigram)에 색인, `search_knowledge`가 읽음. 경로는 `resolve_upload`로만.
 - **`sft_export.py`**: 끝난 run(스레드 대화 + `agent_run_step` 툴 단계 + 최종 답)을 OpenAI `{"messages","tools"}` JSONL로
   내보냄(비밀값 `[REDACTED]`, `run_id` 해시로 train/eval 고정 분할, `tool_specs()`가 툴 스키마). CLI `python -m argos.sft_export`.
-- **`remote.py`**: 폰에서 열기(Phase 14). Tailscale CLI 래퍼(`status`/`serve --set-path`, 테스트는 fake)와
+- **`remote.py`**: 폰에서 열기(Tailscale). Tailscale CLI 래퍼(`status`/`serve --set-path`, 테스트는 fake)와
   `RemoteGate` 미들웨어: serve로 온 요청은 `Tailscale-User-Login`이 `remote_allowed`에 있어야 하고, `/argos` 접두사를
   떼고 처리한다. 빌드된 화면은 그 경로로 열리면 `rewrite_index`가 자산 주소와 `<meta name="argos-base">`를 고친다.
 - **데이터 경로**: `data_dir`(기본 `backend/data`, 앱은 Application Support) 기준 상대 경로. 새 경로 설정도
@@ -178,7 +190,7 @@ vitest, build), api-types 최신 여부.
   시스템·내 공간 채널은 피드 그대로. `/settings`, `/approvals`, `/notifications`, `/review`, `/quick`, `/welcome`.
   우측 패널은 URL 쿼리(`?task=`, `?thread=`, `&wide=1`)로 열린다(`layout/Shell.tsx`). 사이드바 세션 목록은
   `GET /channels/{id}/threads`.
-- **Chat-first(가안 A, v0.2)**: `ChatTab.tsx`의 새 대화 첫 메시지는 `agent_session: true`로 보내 인박스 대신 채널 기본
+- **채팅 우선 화면(v0.2)**: `ChatTab.tsx`의 새 대화 첫 메시지는 `agent_session: true`로 보내 인박스 대신 채널 기본
   에이전트와 스레드 시작. `composerBar.tsx`(입력창 하단 막대: 첨부·권한 모드 왼쪽, 에이전트 선택·컨텍스트 링·전송 오른쪽),
   `workspacePanel.tsx`(채널 파일 업로드 `/files`·LMS 자료 색인 상태·연결 폴더, 열림 상태는 기기별 localStorage),
   `toolSteps.tsx`(툴 호출 단계·인라인 승인), `artifact.tsx`(`render_artifact`를 `sandbox` iframe + 네트워크 없는 CSP로,
@@ -226,8 +238,10 @@ UI를 바꾸면 테스트 통과로 끝내지 말고 실제 화면을 보고 확
 
 ## 관련 문서
 
-- `docs/PLAN.md`: 전체 설계, Phase별 범위와 완료 기준, 보안·동기화·볼트 안전 규칙(§8)
-- `docs/decisions.md`: PLAN과 달라진 결정 기록
+- `docs/README.md`: 문서 목록과 문서 규칙
+- `docs/PLAN.md`: 전체 설계, 단계(Phase)별 범위와 완료 기준, 보안·동기화·볼트 안전 규칙(8장)
+- `docs/decisions.md`: 지금 유효한 결정 요약
+- `experiments/`: 결정 이유·전체 결정 로그(`decision-log.md`), 실검증 기록, 디자인 시안, 지난 설계안·구현 계획(`experiments/README.md`)
 - `docs/hermes-setup.md`, `docs/mcp-setup.md`: Hermes 게이트웨이·MCP 연결 절차
 - `docs/sft-training.md`: SFT 데이터 추출·학습·평가 가이드
 - `integrations/hermes/skills/argos/SKILL.md`: Hermes가 Argos 도구를 쓰는 규칙(스킬로 등록)

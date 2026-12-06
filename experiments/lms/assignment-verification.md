@@ -1,6 +1,6 @@
 # LMS 과제 본문·과목 자료 컨텍스트 실검증 — 2026-10-13
 
-Phase 16c·16d를 실제 고려대 LMS(`mylms.korea.ac.kr`) 로그인 세션으로 확인했다.
+LMS 과제 본문 수집과 과목 LMS 자료를 에이전트 컨텍스트로 넣는 기능을 실제 고려대 LMS(`mylms.korea.ac.kr`) 로그인 세션으로 확인했다.
 
 ## 방법
 
@@ -30,5 +30,5 @@ Phase 16c·16d를 실제 고려대 LMS(`mylms.korea.ac.kr`) 로그인 세션으�
 ## 한계
 
 - 실제 에이전트 답변(모델이 출처를 밝히는지)은 이번 검증에 포함하지 않았다. 컨텍스트에 들어가는 내용까지만 확인했다.
-- 주차학습 자료(`materials`)는 이번에 수집하지 않았다(기존 검증: [자료 검증 기록](lms-materials-verification.md)).
+- 주차학습 자료(`materials`)는 이번에 수집하지 않았다(기존 검증: [자료 검증 기록](materials-verification.md)).
 - Chrome에 설치된 확장은 저장소 폴더를 직접 불러온 것이라 자동 갱신되지 않는다. 새 수집 코드를 쓰려면 `chrome://extensions`에서 새로고침해야 한다.

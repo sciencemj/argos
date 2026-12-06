@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI (UploadFile, python-multipart already installed), SQLAlchemy + Alembic, Pillow, pillow-heif, pypdf, claude-agent-sdk 0.2.159 streaming input, codex-cli 0.159 app-server, React 19 + TanStack Query + openapi-fetch, Tauri v2.
 
-**Spec:** `docs/superpowers/specs/2026-10-08-chat-attachments-design.md`
+**Spec:** `experiments/superpowers/specs/2026-10-08-chat-attachments-design.md`
 
 ## Global Constraints
 
@@ -131,7 +131,7 @@ Expected: "Red". If rejected, Task 6 uses `{"type":"localImage","path":…}` wit
 Append rows to `docs/decisions.md` (table format `| 날짜 | 결정 | 이유 |`):
 
 ```markdown
-| 2026-10-08 | 첨부 파일: 2단계 업로드(`POST /attachments` → 메시지에 `attachment_ids`), 파일은 `data_dir/attachments/<id>`, 에이전트에는 어댑터별 네이티브 입력(Claude content 블록, Codex 이미지 입력, Hermes `input_image`, Ollama `image_url`) | 사용자 결정(설계 `docs/superpowers/specs/2026-10-08-chat-attachments-design.md`). 붙이는 동안 업로드되고, MCP 도구 방식은 백엔드마다 지원이 달라서 제외 |
+| 2026-10-08 | 첨부 파일: 2단계 업로드(`POST /attachments` → 메시지에 `attachment_ids`), 파일은 `data_dir/attachments/<id>`, 에이전트에는 어댑터별 네이티브 입력(Claude content 블록, Codex 이미지 입력, Hermes `input_image`, Ollama `image_url`) | 사용자 결정(설계 `experiments/superpowers/specs/2026-10-08-chat-attachments-design.md`). 붙이는 동안 업로드되고, MCP 도구 방식은 백엔드마다 지원이 달라서 제외 |
 | 2026-10-08 | Pillow·pillow-heif·pypdf 추가 | 큰 이미지 축소와 아이폰 HEIC 변환, Claude 외 에이전트용 PDF 텍스트 추출 |
 | 2026-10-08 | 첨부 저장 위치는 설정이 아니라 `data_dir/attachments` 고정 | 데스크톱 앱이 파일을 열 때 같은 경로를 알아야 함(Tauri `open_attachment`). 설계의 `attachments_dir` 설정 대신 |
 | 2026-10-08 | <spike 결과: Claude PDF 문서 블록 지원 여부, Codex data URL 이미지 지원 여부> | 실측(claude-agent-sdk 0.2.159, codex-cli 0.159) |
@@ -2523,7 +2523,7 @@ git commit -m "feat(desktop): accept file drops and open chat attachments"
 ### Phase 13. 첨부 파일 (추가 범위, 2026-10-08 사용자 요청)
 
 **목표**: 채팅에 파일과 이미지를 붙이고, 에이전트가 그 내용을 읽는다. 설계는
-`docs/superpowers/specs/2026-10-08-chat-attachments-design.md`.
+`experiments/superpowers/specs/2026-10-08-chat-attachments-design.md`.
 
 - 넣기: ⌘V 붙여넣기, Finder 드래그 앤 드롭, 📎 버튼. 채널·스레드·DM·빠른 입력 창
 - 저장: `data_dir/attachments/<id>`, 파일당 `attachment_max_mb`(기본 25), 메시지당 10개

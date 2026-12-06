@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI, async SQLAlchemy(SQLite), Alembic, openai `AsyncOpenAI`(OpenAI 호환: Ollama/Hermes), React 19, TanStack Query, vitest + Testing Library.
 
-**Spec:** `docs/superpowers/specs/2026-10-12-lms-summary-design.md`
+**Spec:** `experiments/superpowers/specs/2026-10-12-lms-summary-design.md`
 
 ## Global Constraints
 
@@ -1354,7 +1354,7 @@ git commit -m "feat: show LMS notices as summary cards in the feed"
 - Modify: `frontend/src/pages/LmsSettings.tsx` (과목 이름 정리 블록 아래, 약 283행)
 - Modify: `frontend/src/pages/LmsSettings.test.tsx`
 - Create: `docs/design/lms-notice.dc.html`
-- Modify: `docs/superpowers/specs/2026-10-12-lms-summary-design.md`, `docs/decisions.md`, `CLAUDE.md`
+- Modify: `experiments/superpowers/specs/2026-10-12-lms-summary-design.md`, `docs/decisions.md`, `CLAUDE.md`
 
 **Interfaces:**
 - Consumes: `PUT /api/v1/lms/summary`, `LmsStatus.summary_min_chars/summary_available` (Task 5)
@@ -1445,6 +1445,6 @@ Expected: 모두 통과
 - [ ] **Step 6: Commit**
 
 ```bash
-git add frontend/src/api.ts frontend/src/pages/LmsSettings.tsx frontend/src/pages/LmsSettings.test.tsx docs/design/lms-notice.dc.html docs/superpowers/specs/2026-10-12-lms-summary-design.md docs/decisions.md CLAUDE.md
+git add frontend/src/api.ts frontend/src/pages/LmsSettings.tsx frontend/src/pages/LmsSettings.test.tsx docs/design/lms-notice.dc.html experiments/superpowers/specs/2026-10-12-lms-summary-design.md docs/decisions.md CLAUDE.md
 git commit -m "feat: LMS summary toggle in settings, design canvas and docs"
 ```

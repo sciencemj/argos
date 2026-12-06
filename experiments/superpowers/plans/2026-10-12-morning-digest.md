@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI, async SQLAlchemy(SQLite), asyncio, Argos Runner/에이전트 어댑터, `hermes send`, React 19 + TanStack Query, vitest.
 
-**Spec:** `docs/superpowers/specs/2026-10-12-morning-digest-design.md`
+**Spec:** `experiments/superpowers/specs/2026-10-12-morning-digest-design.md`
 
 ## Global Constraints
 
@@ -980,7 +980,7 @@ export const useSendDigest = () =>
 **Files:**
 - Modify: `CLAUDE.md` (백엔드 목록 `summarizer.py` 항목 아래)
 - Modify: `docs/decisions.md` (구현 중 생긴 결정이 있으면)
-- Modify: `docs/superpowers/specs/2026-10-12-morning-digest-design.md` (구현과 달라진 곳)
+- Modify: `experiments/superpowers/specs/2026-10-12-morning-digest-design.md` (구현과 달라진 곳)
 
 - [ ] **Step 1: CLAUDE.md** — 추가:
 
@@ -993,4 +993,4 @@ export const useSendDigest = () =>
 
 - [ ] **Step 2: 전체 확인** — `make lint && make test && cd backend && uv run alembic check` → 모두 통과 (모델 변경 없음: `alembic check`는 "No new upgrade operations detected")
 
-- [ ] **Step 3: Commit** — `git add CLAUDE.md docs/decisions.md docs/superpowers/specs/2026-10-12-morning-digest-design.md && git commit -m "docs: morning digest notes"`
+- [ ] **Step 3: Commit** — `git add CLAUDE.md docs/decisions.md experiments/superpowers/specs/2026-10-12-morning-digest-design.md && git commit -m "docs: morning digest notes"`

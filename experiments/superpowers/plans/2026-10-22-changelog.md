@@ -8,7 +8,7 @@
 
 **Tech Stack:** React 19, Vite(`?raw`), TanStack Query, vitest, FastAPI, GitHub Actions.
 
-**Spec:** `docs/superpowers/specs/2026-10-22-changelog-design.md`
+**Spec:** `experiments/superpowers/specs/2026-10-22-changelog-design.md`
 
 ## Global Constraints
 

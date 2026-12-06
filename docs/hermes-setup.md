@@ -34,7 +34,7 @@ Argos는 스레드마다 `conversation: "argos-thread-<id>"`, DM은 `"argos-dm-<
 Hermes가 디스코드 스레드처럼 대화별 세션(도구 호출 기록 포함)을 들고 있으므로, Argos는 Hermes가
 마지막으로 답한 뒤의 새 메시지만 보낸다.
 
-## 2. Hermes가 Argos에 기록하게 하기 (PLAN P2)
+## 2. Hermes가 Argos에 기록하게 하기 (PLAN 원칙 P2: 외부 도구는 채널)
 
 앱의 설정 → 에이전트 도구 → Hermes "Argos에 연결"이 아래 두 항목을 `hermes config set`으로 넣고
 게이트웨이를 다시 시작한다. 손으로 할 때는:

@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI, async SQLAlchemy, icalendar, httpx2, pytest(가짜 `FakeCalDAV`), React + TanStack Query, vitest.
 
-**Spec:** `docs/superpowers/specs/2026-10-22-calendar-deadlines-design.md`
+**Spec:** `experiments/superpowers/specs/2026-10-22-calendar-deadlines-design.md`
 
 ## Global Constraints
 

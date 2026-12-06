@@ -1,6 +1,6 @@
 # 비공개 대화 (Phase 21 설계)
 
-2026-11-01 사용자 요청. 모델 연결(Phase 20, `docs/superpowers/specs/2026-10-31-model-providers-design.md`)의
+2026-11-01 사용자 요청. 모델 연결(Phase 20, `experiments/superpowers/specs/2026-10-31-model-providers-design.md`)의
 위치 구분(`device`/`network`/`cloud`)을 쓴다.
 
 ## 목표

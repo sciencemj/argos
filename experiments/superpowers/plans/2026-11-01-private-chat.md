@@ -11,7 +11,7 @@
 **Tech Stack:** FastAPI(StreamingResponse), openai SDK, Pillow/pillow_heif/pypdf(BytesIO); React 19, useSyncExternalStore,
 fetch + ReadableStream, Tailwind v4 토큰; Tauri v2(Rust).
 
-**Spec:** `docs/superpowers/specs/2026-11-01-private-chat-design.md`
+**Spec:** `experiments/superpowers/specs/2026-11-01-private-chat-design.md`
 
 ## Global Constraints
 

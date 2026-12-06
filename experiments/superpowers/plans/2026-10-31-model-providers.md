@@ -12,7 +12,7 @@
 **Tech Stack:** FastAPI, async SQLAlchemy + Alembic(SQLite, `render_as_batch`), pydantic-settings, openai SDK, httpx2, keyring;
 React 19 + TanStack Query + openapi-fetch, vitest.
 
-**Spec:** `docs/superpowers/specs/2026-10-31-model-providers-design.md`
+**Spec:** `experiments/superpowers/specs/2026-10-31-model-providers-design.md`
 
 ## Global Constraints
 
