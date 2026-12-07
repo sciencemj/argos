@@ -1,3 +1,4 @@
+import { useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
 import { btn, card, label } from "../ui";
@@ -18,22 +19,76 @@ const THEMES: [ThemePref, string][] = [
   ["dark", "다크"],
 ];
 
+const TABS = [
+  ["models", "모델 · 라우터"],
+  ["knowledge", "지식 · 커넥터"],
+  ["automation", "자동화 · 알림"],
+  ["system", "시스템"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+/** Settings in four tabs (?tab=, 모델 · 라우터 first). */
 export function SettingsPage() {
-  const theme = useThemePref();
-  const { data: health } = useHealth();
+  const [params, setParams] = useSearchParams();
+  const tab: Tab =
+    TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "models";
   return (
     <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-10 py-10 max-md:px-4 max-md:py-6">
       <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
         설정
       </h1>
-      <ProvidersSection />
-      <RouterSection />
-      <BudgetSection />
-      <DreamSection />
-      <KnowledgeSection />
-      <ConnectorsSection />
-      <AutomationsSection />
-      <NotificationsSection />
+      <div
+        role="tablist"
+        aria-label="설정 분류"
+        className="-mx-1 flex gap-1 overflow-x-auto px-1"
+      >
+        {TABS.map(([id, name]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={
+              tab === id ? `${btn.outline} bg-inset text-ink` : btn.ghost
+            }
+            onClick={() =>
+              setParams(id === "models" ? {} : { tab: id }, { replace: true })
+            }
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {tab === "models" && (
+        <>
+          <ProvidersSection />
+          <RouterSection />
+          <BudgetSection />
+        </>
+      )}
+      {tab === "knowledge" && (
+        <>
+          <KnowledgeSection />
+          <ConnectorsSection />
+        </>
+      )}
+      {tab === "automation" && (
+        <>
+          <DreamSection />
+          <AutomationsSection />
+          <NotificationsSection />
+        </>
+      )}
+      {tab === "system" && <SystemTab />}
+    </div>
+  );
+}
+
+function SystemTab() {
+  const theme = useThemePref();
+  const { data: health } = useHealth();
+  return (
+    <>
       <PerceptionSection />
       <BackupSection />
       <fieldset
@@ -60,6 +115,6 @@ export function SettingsPage() {
           {health?.version ?? "…"}
         </span>
       </section>
-    </div>
+    </>
   );
 }

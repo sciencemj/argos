@@ -229,7 +229,7 @@ test("Settings downloads and selects an in-app MLX embedding model", async () =>
       return current;
     },
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=knowledge");
   const section = await screen.findByRole("region", { name: "자료와 지식" });
   expect(
     within(section).getByText("의미 검색 꺼짐 (글자 검색만)"),
@@ -275,7 +275,7 @@ test("Without MLX the catalog says why; a local provider can be used instead", a
     "PUT /api/v1/knowledge/settings": knowledgeSettings(),
     "PUT /api/v1/knowledge/obsidian": knowledgeSettings(),
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=knowledge");
   const section = await screen.findByRole("region", { name: "자료와 지식" });
   expect(
     within(section).getByText(/Apple Silicon Mac에서만 돌아요/),

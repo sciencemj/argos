@@ -65,7 +65,7 @@ test("connectors show their state, keep the token out of view and map courses", 
     "PATCH /api/v1/connectors/github": () => connector({ key: "github" }),
     "POST /api/v1/connectors/canvas/sync": { id: "j1" },
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=knowledge");
   const section = await screen.findByRole("region", { name: "외부 연결" });
   expect(await within(section).findByText("학생")).toBeInTheDocument();
   expect(
@@ -140,7 +140,7 @@ test("automations are created, toggled, run and deleted", async () => {
     },
     "DELETE /api/v1/automations/r1": () => new Response(null, { status: 204 }),
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=automation");
   const section = await screen.findByRole("region", { name: "자동화" });
   expect(await within(section).findByText("평일 아침 정리")).toBeVisible();
   expect(
@@ -217,7 +217,7 @@ test("notifications: no Web Push in this page, channels toggle, a test is sent",
     "PUT /api/v1/notifications": (r: Request) => r.clone().json(),
     "POST /api/v1/notifications/test": { push: 1, failed: 0, mac: false },
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=automation");
   const section = await screen.findByRole("region", { name: "알림" });
   // jsdom has no PushManager, like the desktop app's web view.
   expect(
@@ -251,7 +251,7 @@ test("backups are listed newest first and made on demand", async () => {
     "POST /api/v1/backups": listed,
     "PUT /api/v1/backups/config": { ...listed, keep: 7 },
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=system");
   const section = await screen.findByRole("region", { name: "백업" });
   const names = await within(section).findAllByText(/^argos-os-/);
   expect(names.map((n) => n.textContent)).toEqual([
@@ -309,7 +309,7 @@ test("OS perception starts off, shows the shortcut token once and clears capture
     "DELETE /api/v1/perception/recent": () =>
       new Response(null, { status: 204 }),
   });
-  renderApp("/settings");
+  renderApp("/settings?tab=system");
   const section = await screen.findByRole("region", { name: "맥락 감지" });
   expect(await within(section).findByLabelText(/클립보드/)).not.toBeChecked();
   expect(within(section).getByText("토큰 [REDACTED:api_key]")).toBeVisible();

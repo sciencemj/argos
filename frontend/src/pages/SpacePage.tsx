@@ -17,7 +17,8 @@ import {
   useUpdateTask,
 } from "../api";
 import { SpaceChat } from "../chat";
-import { CloseIcon } from "../icons";
+import { CloseIcon, SettingsIcon } from "../icons";
+import { SpaceSettingsDialog } from "../spaceDialogs";
 import { btn, Chip, card, Empty, ErrorText, field, formatTime } from "../ui";
 import { KnowledgeTab } from "./KnowledgeTab";
 
@@ -419,6 +420,7 @@ export function SpacePage() {
   const space = spaces?.find((s) => s.id === spaceId);
   const tab = (TABS.find(([id]) => id === params.get("tab"))?.[0] ??
     "chat") as Tab;
+  const [settings, setSettings] = useState(false);
 
   if (!space)
     return (
@@ -435,9 +437,26 @@ export function SpacePage() {
         tab === "chat" ? "" : "pb-10 max-md:pb-6" // the chat's composer sits on the bottom edge
       }`}
     >
-      <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
-        <span className="text-hash">#</span> {space.name}
-      </h1>
+      <div className="flex items-center gap-3">
+        <h1 className="m-0 min-w-0 truncate text-[28px] font-light tracking-[-0.02em] text-ink">
+          <span className="text-hash">#</span> {space.name}
+        </h1>
+        {space.private && <Chip>비공개</Chip>}
+        <button
+          type="button"
+          aria-label="스페이스 설정"
+          title="이름 바꾸기 · 비공개 · 삭제"
+          className={`${btn.icon} ml-auto`}
+          onClick={() => setSettings(true)}
+        >
+          <SettingsIcon />
+        </button>
+        <SpaceSettingsDialog
+          space={space}
+          open={settings}
+          onClose={() => setSettings(false)}
+        />
+      </div>
       <div
         role="tablist"
         aria-label="스페이스 보기"

@@ -1,55 +1,112 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { Bot } from "../api";
 import { runningJob, spaces } from "../fixtures";
 import { renderApp, stubApi } from "../test-utils";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
-test("shell shows rail, sidebar and status bar; / goes to /today", async () => {
-  stubApi({
-    "GET /api/v1/spaces": spaces,
-    "GET /api/v1/jobs": [runningJob],
-    "GET /api/v1/health": { status: "ok", version: "0.4.0.dev0" },
-  });
+const at = "2026-12-06T00:00:00+00:00";
+const bot: Bot = {
+  id: "b1",
+  name: "paper",
+  display_name: "논문 도우미",
+  avatar: null,
+  system_prompt: "",
+  provider_id: null,
+  model: null,
+  permission_mode: null,
+  created_at: at,
+  updated_at: at,
+};
+
+const base = {
+  "GET /api/v1/spaces": spaces,
+  "GET /api/v1/jobs": [runningJob],
+  "GET /api/v1/approvals": [],
+  "GET /api/v1/bots": [bot],
+  "GET /api/v1/health": { status: "ok", version: "0.4.0.dev0" },
+};
+
+test("one sidebar holds navigation, spaces, bots and settings; / goes to /today", async () => {
+  stubApi(base);
   const { router } = renderApp("/");
   expect(router.state.location.pathname).toBe("/today");
 
-  const rail = screen.getByRole("navigation", { name: "영역" });
-  expect(within(rail).getByRole("link", { name: "오늘" })).toHaveAttribute(
+  // The 68px rail and the always-on status bar are gone.
+  expect(screen.queryByRole("navigation", { name: "영역" })).toBeNull();
+  expect(screen.queryByText(/작업 \d개 실행 중/)).toBeNull();
+
+  const sidebar = screen.getByRole("navigation", { name: "사이드바" });
+  expect(within(sidebar).getByRole("link", { name: "오늘" })).toHaveAttribute(
     "href",
     "/today",
   );
-  // System spaces live behind the home button; the others get a rail button.
-  expect(
-    await within(rail).findByRole("link", { name: "알고리즘" }),
-  ).toHaveAttribute("href", "/s/s-algo");
-  expect(within(rail).queryByRole("link", { name: "today" })).toBeNull();
-  expect(
-    within(rail).getByRole("button", { name: "영역 추가" }),
-  ).toBeInTheDocument();
-  expect(within(rail).getByRole("link", { name: "설정" })).toHaveAttribute(
-    "href",
-    "/settings",
-  );
-
-  const sidebar = screen.getByRole("navigation", { name: "사이드바" });
   expect(
     within(sidebar).getByRole("link", { name: /활동\/프로세스/ }),
   ).toBeInTheDocument();
   expect(within(sidebar).getByText("승인 대기")).toBeInTheDocument();
+  // System spaces open from 오늘; the others are listed with the add button.
   expect(
-    await within(sidebar).findByRole("link", { name: /personal/ }),
+    await within(sidebar).findByRole("link", { name: /알고리즘/ }),
+  ).toHaveAttribute("href", "/s/s-algo");
+  expect(within(sidebar).queryByRole("link", { name: /# today/ })).toBeNull();
+  expect(
+    within(sidebar).getByRole("button", { name: "스페이스 추가" }),
   ).toBeInTheDocument();
+  expect(within(sidebar).getByRole("link", { name: "설정" })).toHaveAttribute(
+    "href",
+    "/settings",
+  );
 
-  expect(await screen.findByText("작업 1개 실행 중")).toBeInTheDocument();
-  expect(await screen.findByText("Argos 0.4.0.dev0")).toBeInTheDocument();
+  // A bot opens the chat with it; the pencil edits it.
+  fireEvent.click(await within(sidebar).findByText("논문 도우미"));
+  expect(router.state.location.search).toBe("?bot=b1");
+  fireEvent.click(
+    within(sidebar).getByRole("button", { name: "@paper 고치기" }),
+  );
+  expect(
+    await screen.findByRole("dialog", { name: "봇 고치기" }),
+  ).toBeInTheDocument();
 });
 
-test("space route shows the space", async () => {
+test("the sidebar folds away (button or ⌘\\) and remembers it", async () => {
+  stubApi(base);
+  renderApp("/today");
+  fireEvent.click(screen.getByRole("button", { name: "사이드바 접기" }));
+  expect(screen.queryByRole("navigation", { name: "사이드바" })).toBeNull();
+  expect(localStorage.getItem("argos.sidebarCollapsed")).toBe("1");
+
+  fireEvent.click(screen.getByRole("button", { name: "사이드바 펼치기" }));
+  expect(
+    screen.getByRole("navigation", { name: "사이드바" }),
+  ).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: "\\", metaKey: true });
+  expect(screen.queryByRole("navigation", { name: "사이드바" })).toBeNull();
+  fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
+  expect(
+    screen.getByRole("navigation", { name: "사이드바" }),
+  ).toBeInTheDocument();
+  expect(localStorage.getItem("argos.sidebarCollapsed")).toBe("0");
+});
+
+test("a folded sidebar stays folded on the next visit", () => {
+  localStorage.setItem("argos.sidebarCollapsed", "1");
+  stubApi(base);
+  renderApp("/today");
+  expect(screen.queryByRole("navigation", { name: "사이드바" })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "사이드바 펼치기" }),
+  ).toBeInTheDocument();
+});
+
+test("space route shows the space; the phone header names it", async () => {
   stubApi({
-    "GET /api/v1/spaces": spaces,
-    "GET /api/v1/jobs": [],
-    "GET /api/v1/health": { status: "ok", version: "x" },
+    ...base,
     "GET /api/v1/tasks": [],
     "GET /api/v1/events": [],
   });
@@ -57,9 +114,83 @@ test("space route shows the space", async () => {
   expect(
     await screen.findByRole("heading", { name: "# 알고리즘" }),
   ).toBeInTheDocument();
+  expect(within(screen.getByRole("banner")).getByText("# 알고리즘"));
   expect(screen.getByRole("tab", { name: "할 일" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   expect(await screen.findByText("아직 할 일이 없어요.")).toBeInTheDocument();
+});
+
+test("space settings rename, make private and delete a space", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+    "PATCH /api/v1/spaces/s-algo": async (r: Request) => ({
+      ...spaces[2],
+      ...(await r.clone().json()),
+    }),
+    "DELETE /api/v1/spaces/s-algo": () => new Response(null, { status: 204 }),
+  });
+  const { router } = renderApp("/s/s-algo");
+  fireEvent.click(await screen.findByRole("button", { name: "스페이스 설정" }));
+  const dialog = await screen.findByRole("dialog", { name: "스페이스 설정" });
+  const save = within(dialog).getByRole("button", { name: "저장" });
+  expect(save).toBeDisabled();
+  fireEvent.change(within(dialog).getByRole("textbox"), {
+    target: { value: "알고리즘 2" },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("checkbox", { name: /비공개 · 클라우드 안 씀/ }),
+  );
+  fireEvent.click(save);
+  await vi.waitFor(async () => {
+    const patched = requests.find((r) => r.method === "PATCH");
+    expect(await patched?.clone().json()).toEqual({
+      name: "알고리즘 2",
+      private: true,
+    });
+  });
+
+  // Saving closes the dialog; open it again to delete.
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "스페이스 설정" })).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "스페이스 설정" }));
+  const again = await screen.findByRole("dialog", { name: "스페이스 설정" });
+  fireEvent.click(within(again).getByRole("button", { name: "스페이스 삭제" }));
+  const confirm = await screen.findByRole("dialog", {
+    name: "스페이스를 지울까요?",
+  });
+  fireEvent.click(within(confirm).getByRole("button", { name: "지우기" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/today"));
+  expect(requests.some((r) => r.method === "DELETE")).toBe(true);
+});
+
+test("a new space can start private", async () => {
+  const requests = stubApi({
+    ...base,
+    "POST /api/v1/spaces": async (r: Request) =>
+      Response.json(
+        { ...spaces[2], id: "s-new", ...(await r.clone().json()) },
+        { status: 201 },
+      ),
+  });
+  renderApp("/today");
+  fireEvent.click(screen.getByRole("button", { name: "스페이스 추가" }));
+  const dialog = await screen.findByRole("dialog", { name: "스페이스 추가" });
+  fireEvent.change(within(dialog).getByPlaceholderText(/알고리즘/), {
+    target: { value: "일기" },
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "추가하기" }));
+  await vi.waitFor(async () => {
+    const posted = requests.find((r) => r.method === "POST");
+    expect(await posted?.clone().json()).toEqual({
+      name: "일기",
+      slug: "일기",
+      private: true,
+    });
+  });
 });

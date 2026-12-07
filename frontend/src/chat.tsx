@@ -18,13 +18,17 @@ import {
   useBots,
   useCancelRun,
   useMessages,
+  useProviders,
   useResolveApproval,
+  useRouterConfig,
   useRuns,
   useSendMessage,
   useUpdateSpace,
+  useUploadFiles,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
-import { ArrowUpIcon, StopIcon } from "./icons";
+import { ArrowUpIcon, PaperclipIcon, StopIcon } from "./icons";
+import { Markdown } from "./markdown";
 import { btn, Chip, card, ErrorText, localityLabel, SelectMenu } from "./ui";
 
 export const TOOL_LABEL: Record<string, string> = {
@@ -66,6 +70,8 @@ const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
 
 type Decision = {
   adapter?: string;
+  tier?: string;
+  private?: boolean;
   source?: string;
   locality?: string;
   provider_name?: string;
@@ -74,26 +80,56 @@ type Decision = {
   downgraded?: boolean;
 };
 
-/** "Tev1 → 이 기기": who routed the turn and where it ran. */
+/** Where the turn ran, as one quiet chip ("이 기기", "클라우드 · 대체"); who routed it,
+ * the provider, model and reason are in the tooltip. */
 export function RouterBadge({ run }: { run: Run }) {
   const d = (run.router_decision_json ?? {}) as Decision;
   const who = ADAPTER_LABEL[d.adapter ?? ""] ?? d.adapter ?? "라우터";
-  const fallback = d.source === "fallback" ? " (대체)" : "";
-  const title = [d.provider_name, d.model_id, d.reason]
+  const title = [
+    `${who}${d.source === "fallback" ? " (대체)" : ""}`,
+    d.provider_name,
+    d.model_id,
+    d.reason,
+  ]
     .filter(Boolean)
     .join(" · ");
+  const notes = [
+    d.source === "fallback" && "대체",
+    d.downgraded && "예산 한도로 로컬",
+  ].filter(Boolean);
   return (
-    <span className="flex flex-wrap items-center gap-1.5" title={title}>
-      <span
-        className={`rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
-          d.locality === "cloud" ? "text-warn" : "text-text-2"
-        }`}
-      >
-        {who}
-        {fallback} → {localityLabel(d.locality ?? "")}
-      </span>
-      {d.downgraded && <Chip>예산 한도로 로컬</Chip>}
-      <span className="font-mono text-[11.5px] text-meta">{d.model_id}</span>
+    <span
+      title={title}
+      className={`self-start rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
+        d.locality === "cloud" ? "text-warn" : "text-text-2"
+      }`}
+    >
+      {[localityLabel(d.locality ?? "") || "모델", ...notes].join(" · ")}
+    </span>
+  );
+}
+
+/** Tool arguments as short "key value" pairs instead of raw JSON. */
+function Args({ args }: { args: unknown }) {
+  if (args === null || args === undefined) return null;
+  const entries =
+    typeof args === "object" && !Array.isArray(args)
+      ? Object.entries(args as Record<string, unknown>)
+      : [["", args] as const];
+  const show = (value: unknown) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  };
+  return (
+    <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-0.5 text-[12px]">
+      {entries.map(([key, value]) => (
+        <span key={key} className="min-w-0 break-all">
+          {key && (
+            <span className="mr-1 font-mono text-[11px] text-meta">{key}</span>
+          )}
+          <span className="text-text-2">{show(value)}</span>
+        </span>
+      ))}
     </span>
   );
 }
@@ -158,9 +194,7 @@ function Steps({
             return (
               <li key={step.id} className="flex flex-wrap items-baseline gap-2">
                 <Chip>{toolLabel(step.tool_name)}</Chip>
-                <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-meta">
-                  {JSON.stringify(step.args_json)}
-                </code>
+                <Args args={step.args_json} />
                 <span className={result?.error ? "text-danger" : "text-meta"}>
                   {result === undefined
                     ? "실행 중…"
@@ -198,9 +232,7 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
       {payload.title ? (
         <p className="m-0 text-[13.5px] text-text">{payload.title}</p>
       ) : (
-        <code className="font-mono text-[11.5px] break-all text-text-2">
-          {JSON.stringify(payload.args)}
-        </code>
+        <Args args={payload.args} />
       )}
       <ErrorText error={resolve.error} />
       <div className="flex justify-end gap-2">
@@ -232,9 +264,7 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
     <div className="flex flex-col gap-2">
       <RouterBadge run={run} />
       {text ? (
-        <p className="m-0 text-[14px] whitespace-pre-wrap text-text select-text">
-          {text}
-        </p>
+        <Markdown text={text} />
       ) : (
         <p className="m-0 text-[13px] text-meta" aria-live="polite">
           {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
@@ -248,19 +278,44 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
   );
 }
 
-function Reply({ message, run }: { message: ChatMessage; run?: Run }) {
+type Escalate = { label: string; onClick: () => void; pending: boolean };
+
+/** "더 강한 모델로 다시 답하기": asks the same question again on the strong tier. */
+function EscalateButton({ escalate }: { escalate?: Escalate }) {
+  if (!escalate) return null;
+  return (
+    <button
+      type="button"
+      className={`${btn.ghost} h-8 self-start px-2 text-[12.5px]`}
+      title={`${escalate.label}로 다시 답해요`}
+      disabled={escalate.pending}
+      onClick={escalate.onClick}
+    >
+      더 강한 모델로 다시 답하기
+    </button>
+  );
+}
+
+function Reply({
+  message,
+  run,
+  escalate,
+}: {
+  message: ChatMessage;
+  run?: Run;
+  escalate?: Escalate;
+}) {
   return (
     <div className="flex flex-col gap-2">
       {run && <RouterBadge run={run} />}
-      <p className="m-0 text-[14px] whitespace-pre-wrap text-text select-text">
-        {message.body}
-      </p>
+      <Markdown text={message.body} />
       {run && <Steps steps={run.steps ?? []} spaceId={run.space_id} />}
+      <EscalateButton escalate={escalate} />
     </div>
   );
 }
 
-function Failed({ run }: { run: Run }) {
+function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
   return (
     <div className="flex flex-col gap-2">
       <RouterBadge run={run} />
@@ -272,6 +327,7 @@ function Failed({ run }: { run: Run }) {
           : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
       </p>
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
+      <EscalateButton escalate={escalate} />
     </div>
   );
 }
@@ -280,8 +336,10 @@ const AUTO = "auto";
 const pill =
   "inline-flex h-8 shrink-0 items-center rounded-full bg-inset px-3 text-[12px] font-medium whitespace-nowrap text-text-2";
 
-/** The chat composer: an elevated card with a growing textarea and a bottom bar (who
- * answers and how on the left; send, or stop while a reply is being written, on the right). */
+/** The chat composer: an elevated card with a growing textarea and a bottom bar (attach,
+ * who answers and how on the left; send, or stop while a reply is being written, on the
+ * right). Files attached or dropped go to the space's 자료 (knowledge), where the agent
+ * can search them. */
 function Composer({
   space,
   active,
@@ -294,11 +352,21 @@ function Composer({
   const send = useSendMessage(space.id);
   const cancel = useCancelRun();
   const updateSpace = useUpdateSpace();
+  const upload = useUploadFiles(space.id);
   const { data: bots = [] } = useBots();
   const [params] = useSearchParams();
-  // ?bot=<id> (from the command bar) starts with that bot.
-  const [botId, setBotId] = useState(params.get("bot") ?? AUTO);
+  // ?bot=<id> (the command bar, a bot in the sidebar) picks that bot.
+  const botParam = params.get("bot");
+  const [botId, setBotId] = useState(botParam ?? AUTO);
+  useEffect(() => {
+    if (botParam) setBotId(botParam);
+  }, [botParam]);
   const [body, setBody] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const attach = (files: File[]) => {
+    if (files.length && !upload.isPending) upload.mutate(files);
+  };
   const currentMode: PermissionMode =
     (space.permission_mode as PermissionMode | null) ?? "auto_edit";
   const cycleMode = () => {
@@ -331,8 +399,29 @@ function Composer({
   return (
     <form
       onSubmit={submit}
-      className={`${card} flex flex-col gap-2 px-4 pt-3.5 pb-2.5 shadow-lift transition-[border-color,box-shadow] focus-within:border-step-3 focus-within:ring-[3px] focus-within:ring-cta/25`}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          setDragging(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        attach([...event.dataTransfer.files]);
+      }}
+      className={`${card} relative flex flex-col gap-2 px-4 pt-3.5 pb-2.5 shadow-lift transition-[border-color,box-shadow] focus-within:border-step-3 focus-within:ring-[3px] focus-within:ring-cta/25 ${
+        dragging ? "border-cta ring-[3px] ring-cta/25" : ""
+      }`}
     >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-3xl bg-card/90 text-[13.5px] font-medium text-ink">
+          여기에 놓으면 #{space.name} 자료로 올려요
+        </div>
+      )}
       <textarea
         aria-label="메시지"
         rows={Math.min(8, Math.max(2, body.split("\n").length))}
@@ -342,9 +431,39 @@ function Composer({
         placeholder={placeholder}
         className="block w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
-      <ErrorText error={send.error ?? cancel.error ?? updateSpace.error} />
+      <ErrorText
+        error={send.error ?? cancel.error ?? updateSpace.error ?? upload.error}
+      />
+      {(upload.isPending || upload.data) && (
+        <p className="m-0 px-1 text-[12px] text-meta" aria-live="polite">
+          {upload.isPending
+            ? `파일 ${upload.variables?.length ?? ""}개를 자료로 올리는 중…`
+            : `파일 ${upload.data?.length}개를 자료에 올렸어요. 색인이 끝나면 대화에서 찾아 쓸 수 있어요.`}
+        </p>
+      )}
       <div className="flex items-center gap-1.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="파일 첨부"
+            title="파일을 자료로 올리기 (끌어다 놓아도 돼요)"
+            disabled={upload.isPending}
+            onClick={() => fileInput.current?.click()}
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 hover:bg-inset hover:text-ink disabled:opacity-50"
+          >
+            <PaperclipIcon />
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            data-testid="composer-files"
+            onChange={(event) => {
+              attach([...(event.target.files ?? [])]);
+              event.target.value = "";
+            }}
+          />
           <div className="max-w-[160px] min-w-0 shrink">
             <SelectMenu
               label="답할 봇"
@@ -379,9 +498,6 @@ function Composer({
             </span>
           )}
         </div>
-        <span className="shrink-0 text-[11.5px] text-meta max-md:hidden">
-          Shift+Enter 줄바꿈
-        </span>
         {stopping ? (
           <button
             type="button"
@@ -397,7 +513,7 @@ function Composer({
           <button
             type="submit"
             aria-label="보내기"
-            title="보내기 (Enter)"
+            title="보내기 (Enter, 줄바꿈은 Shift+Enter)"
             className={`${round} bg-cta text-on-cta`}
             disabled={!body.trim() || send.isPending}
           >
@@ -422,11 +538,40 @@ export function SpaceChat({
   const { data: messages = [], isPending } = useMessages(space.id);
   const { data: runs = [] } = useRuns(space.id);
   const { data: approvals = [] } = useApprovals();
+  const { data: providers } = useProviders();
+  const { data: router } = useRouterConfig();
+  const resend = useSendMessage(space.id);
   const end = useRef<HTMLDivElement>(null);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
   const active = runs.find((r) => !replied.has(r.id) && ACTIVE.has(r.status));
+  const noModel = providers !== undefined && !providers.some((p) => p.enabled);
+
+  // The strong tier from settings → 라우터. Not offered when the turn already ran there,
+  // or when it must stay off the cloud (private space or sensitive text).
+  const strong = router?.tiers?.strong_cloud;
+  const strongProvider = providers?.find((p) => p.id === strong?.provider_id);
+  const escalateFor = (run?: Run): Escalate | undefined => {
+    if (!run || !strong || !strongProvider?.enabled) return undefined;
+    const d = (run.router_decision_json ?? {}) as Decision;
+    const model = strong.model_id ?? strongProvider.model_id;
+    if (run.provider_id === strong.provider_id && run.model_id === model)
+      return undefined;
+    if (strongProvider.locality === "cloud" && (space.private || d.private))
+      return undefined;
+    const question = messages.find((m) => m.id === run.message_id)?.body;
+    if (!question) return undefined;
+    return {
+      label: `${strongProvider.name} · ${model}`,
+      pending: resend.isPending,
+      onClick: () =>
+        resend.mutate({
+          body: question,
+          pin: { provider_id: strong.provider_id, model_id: strong.model_id },
+        }),
+    };
+  };
 
   // Follow the conversation as messages and runs arrive.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the counts are the trigger
@@ -436,6 +581,20 @@ export function SpaceChat({
 
   return (
     <section aria-label="대화" className="flex grow flex-col gap-4">
+      {noModel && (
+        <div
+          role="note"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-line-soft bg-inset px-4 py-3 text-[13.5px]"
+        >
+          <span className="min-w-0 flex-1 text-text">
+            아직 연결된 모델이 없어요. 모델을 하나 연결하면 바로 대화할 수
+            있어요.
+          </span>
+          <Link to="/settings" className={`${btn.outline} h-8`}>
+            모델 연결하기
+          </Link>
+        </div>
+      )}
       {messages.length === 0 ? (
         <p className="m-0 py-6 text-center text-[13.5px] text-meta">
           {isPending ? "불러오는 중…" : empty}
@@ -449,6 +608,7 @@ export function SpaceChat({
                   <Reply
                     message={message}
                     run={byId.get(message.run_id ?? "")}
+                    escalate={escalateFor(byId.get(message.run_id ?? ""))}
                   />
                 </li>
               );
@@ -464,7 +624,12 @@ export function SpaceChat({
                 {run &&
                   !replied.has(run.id) &&
                   (run.status === "error" || run.status === "cancelled") && (
-                    <Failed run={run} />
+                    <Failed
+                      run={run}
+                      escalate={
+                        run.status === "error" ? escalateFor(run) : undefined
+                      }
+                    />
                   )}
               </li>
             );
@@ -474,11 +639,14 @@ export function SpaceChat({
       <div ref={end} />
       {/* Pinned to the bottom of the page's scroller, over the conversation. */}
       <div className="sticky bottom-0 z-10 -mx-2 mt-auto flex flex-col gap-1.5 bg-page px-2 pt-2 pb-4 max-md:pb-3">
+        <ErrorText error={resend.error} />
         <Composer space={space} active={active} placeholder={placeholder} />
-        <p className="m-0 px-2 text-[11.5px] text-meta">
-          승인이 필요한 요청은 <Link to="/approvals">승인 대기</Link>에도
-          모여요.
-        </p>
+        {approvals.length > 0 && (
+          <p className="m-0 px-2 text-[11.5px] text-meta">
+            승인을 기다리는 요청 {approvals.length}개 ·{" "}
+            <Link to="/approvals">승인 대기에서 보기</Link>
+          </p>
+        )}
       </div>
     </section>
   );

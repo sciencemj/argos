@@ -100,7 +100,13 @@ test("Today shows the briefing; accepting starts the #today turn on the server",
   });
   renderApp("/today");
   expect(await screen.findByText("알고리즘 수업")).toBeInTheDocument();
-  expect(screen.getByText("일정 1개 · 마감 1개 (지난 1개) · 같이 정할 일 2개"));
+  // The briefing bar sums the day up; its lists open below it.
+  expect(screen.getByRole("button", { name: /오늘 브리핑/ })).toHaveTextContent(
+    "마감 1개 (지난 1개)",
+  );
+  expect(screen.getByText("커피는 디카페인")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /오늘 브리핑/ }));
+  expect(screen.getByText("커피는 디카페인")).toBeVisible();
   expect(screen.getByText("지남")).toBeInTheDocument();
   expect(screen.getByText("커피는 디카페인")).toBeInTheDocument();
   const decide = screen.getByRole("region", { name: "같이 정할 일" });

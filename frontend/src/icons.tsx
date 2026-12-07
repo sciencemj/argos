@@ -123,3 +123,30 @@ export const StopIcon = ({ size = 14 }: P) => (
     <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" />
   </svg>
 );
+
+export const PaperclipIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7" />
+  </Stroke>
+);
+
+export const PencilIcon = ({ size = 14 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />
+  </Stroke>
+);
+
+/** Sidebar toggle: a panel with its left column marked. */
+export const PanelLeftIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M9 4v16" />
+  </Stroke>
+);
+
+export const CopyIcon = ({ size = 14 }: P) => (
+  <Stroke size={size}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+  </Stroke>
+);

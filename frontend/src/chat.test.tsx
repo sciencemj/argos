@@ -1,6 +1,19 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { chat, doneRun, pendingApproval, spaces } from "./fixtures";
+import {
+  chat,
+  cloudProvider,
+  doneRun,
+  localProvider,
+  pendingApproval,
+  spaces,
+} from "./fixtures";
 import { handleMessage } from "./realtime";
 import { renderApp, stubApi } from "./test-utils";
 
@@ -23,7 +36,11 @@ test("shows replies with the router badge and tool steps, and sends a message", 
   });
   renderApp("/s/s-algo");
   expect(await screen.findByText("추가했어요")).toBeInTheDocument();
-  expect(await screen.findByText("Tev1 → 이 기기")).toBeInTheDocument();
+  // One quiet locality chip; who routed and which model sit in its tooltip.
+  expect(await screen.findByText("이 기기")).toHaveAttribute(
+    "title",
+    "Tev1 · Ollama · qwen3",
+  );
   expect(screen.getByText("도구 1번 사용")).toBeInTheDocument();
   expect(screen.getByText("할 일 추가")).toBeInTheDocument();
 
@@ -59,9 +76,7 @@ test("streams a running reply and shows its approval inline", async () => {
     "GET /api/v1/runs": [running],
   });
   const { queryClient } = renderApp("/s/s-algo");
-  expect(await screen.findByText("규칙 (대체) → 클라우드")).toHaveClass(
-    "text-warn",
-  );
+  expect(await screen.findByText("클라우드 · 대체")).toHaveClass("text-warn");
   expect(screen.getByText("답을 쓰는 중…")).toBeInTheDocument();
   act(() => {
     handleMessage(queryClient, {
@@ -122,8 +137,11 @@ test("a private space on my network is not labelled as this Mac", async () => {
     "GET /api/v1/runs": [lanRun],
   });
   renderApp("/s/s-algo");
-  expect(await screen.findByText("Tev1 → 내 네트워크")).toBeInTheDocument();
-  expect(screen.getByText("비공개 · 클라우드 안 씀")).toBeInTheDocument();
+  expect(await screen.findByText("내 네트워크")).toBeInTheDocument();
+  // The composer's chip (the space settings dialog has the same words, closed).
+  expect(
+    screen.getByText("비공개 · 클라우드 안 씀", { selector: "span[title]" }),
+  ).toBeInTheDocument();
   expect(screen.queryByText("이 기기")).not.toBeInTheDocument();
 });
 
@@ -156,4 +174,198 @@ test("while a reply is being written the composer's send turns into stop", async
       ),
     ).toBe(true),
   );
+});
+
+test("tool arguments read as key and value, not raw JSON; the approval note shows only while one waits", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [doneRun],
+  });
+  renderApp("/s/s-algo");
+  const steps = (await screen.findByText("도구 1번 사용")).closest("details");
+  expect(steps).not.toBeNull();
+  expect(within(steps as HTMLElement).getByText("title")).toBeInTheDocument();
+  expect(within(steps as HTMLElement).getByText("과제")).toBeInTheDocument();
+  expect(steps).not.toHaveTextContent("{");
+  expect(screen.queryByText(/승인을 기다리는 요청/)).toBeNull();
+});
+
+test("a pending approval shows the note under the composer", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/approvals": [pendingApproval],
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [doneRun],
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByText(/승인을 기다리는 요청 1개/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "승인 대기에서 보기" }),
+  ).toHaveAttribute("href", "/approvals");
+});
+
+test("replies render as Markdown without raw HTML; code blocks copy", async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  const body = [
+    "## 정리",
+    "",
+    "- **굵게** 쓴 항목",
+    "- `inline()` 코드",
+    "",
+    "```python",
+    "print(1)",
+    "```",
+    "",
+    "| 과목 | 마감 |",
+    "| --- | --- |",
+    "| 알고리즘 | 금요일 |",
+    "",
+    '<img src="x" onerror="alert(1)"><script>alert(2)</script>',
+    "[나쁜 링크](javascript:alert(3)) [좋은 링크](https://example.com)",
+  ].join("\n");
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [chat[0], { ...chat[1], body }],
+    "GET /api/v1/runs": [doneRun],
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByRole("heading", { name: "정리" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("굵게").tagName).toBe("STRONG");
+  expect(screen.getByText("inline()").tagName).toBe("CODE");
+  expect(screen.getByRole("cell", { name: "알고리즘" })).toBeInTheDocument();
+  expect(document.querySelector("main script, main img, [onerror]")).toBeNull();
+  // An unsafe URL is dropped and the text stays plain.
+  expect(screen.queryByRole("link", { name: "나쁜 링크" })).toBeNull();
+  expect(screen.getByText("나쁜 링크")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "좋은 링크" })).toHaveAttribute(
+    "rel",
+    expect.stringContaining("noopener"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "코드 복사" }));
+  expect(writeText).toHaveBeenCalledWith("print(1)");
+  expect(
+    await screen.findByRole("button", { name: "복사했어요" }),
+  ).toBeInTheDocument();
+});
+
+test("one click asks the same question again on the strong tier", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/providers": [cloudProvider, localProvider],
+    "GET /api/v1/router": {
+      adapter: "tev",
+      tiers: { strong_cloud: { provider_id: "p-cloud", model_id: null } },
+    },
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [doneRun],
+    "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
+  });
+  renderApp("/s/s-algo");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "더 강한 모델로 다시 답하기" }),
+  );
+  await vi.waitFor(async () => {
+    const sent = requests.find((r) => r.method === "POST");
+    expect(await sent?.clone().json()).toEqual({
+      body: "과제 추가해줘",
+      bot_id: null,
+      provider_id: "p-cloud",
+      model_id: null,
+    });
+  });
+});
+
+test("no escalation when the turn already ran there or must stay off the cloud", async () => {
+  const strongRun = {
+    ...doneRun,
+    provider_id: "p-cloud",
+    model_id: "claude-opus-5-5",
+  };
+  const routes = {
+    ...base,
+    "GET /api/v1/providers": [cloudProvider, localProvider],
+    "GET /api/v1/router": {
+      adapter: "tev",
+      tiers: { strong_cloud: { provider_id: "p-cloud", model_id: null } },
+    },
+    "GET /api/v1/spaces/s-algo/messages": chat,
+  };
+  stubApi({ ...routes, "GET /api/v1/runs": [strongRun] });
+  renderApp("/s/s-algo");
+  await screen.findByText("추가했어요");
+  expect(
+    screen.queryByRole("button", { name: "더 강한 모델로 다시 답하기" }),
+  ).toBeNull();
+  cleanup();
+
+  stubApi({
+    ...routes,
+    "GET /api/v1/spaces": spaces.map((s) =>
+      s.id === "s-algo" ? { ...s, private: true } : s,
+    ),
+    "GET /api/v1/runs": [doneRun],
+  });
+  renderApp("/s/s-algo");
+  await screen.findByText("추가했어요");
+  expect(
+    screen.queryByRole("button", { name: "더 강한 모델로 다시 답하기" }),
+  ).toBeNull();
+});
+
+test("without a model connection the chat says so and links to settings", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/providers": [{ ...localProvider, enabled: false }],
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+  });
+  renderApp("/s/s-algo");
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("아직 연결된 모델이 없어요");
+  expect(
+    within(note).getByRole("link", { name: "모델 연결하기" }),
+  ).toHaveAttribute("href", "/settings");
+});
+
+test("attached or dropped files go to the space's knowledge with feedback", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+    "POST /api/v1/spaces/s-algo/files": (r: Request) =>
+      Response.json(
+        { id: new URL(r.url).searchParams.get("name") },
+        { status: 201 },
+      ),
+  });
+  renderApp("/s/s-algo");
+  const input = await screen.findByTestId("composer-files");
+  fireEvent.change(input, {
+    target: { files: [new File(["# 노트"], "notes.md")] },
+  });
+  expect(
+    await screen.findByText(/파일 1개를 자료에 올렸어요/),
+  ).toBeInTheDocument();
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  const form = box.closest("form") as HTMLFormElement;
+  const files = [new File(["a"], "a.pdf"), new File(["b"], "b.txt")];
+  fireEvent.dragOver(form, { dataTransfer: { types: ["Files"], files } });
+  expect(
+    screen.getByText(/여기에 놓으면 #알고리즘 자료로 올려요/),
+  ).toBeInTheDocument();
+  fireEvent.drop(form, { dataTransfer: { types: ["Files"], files } });
+  expect(
+    await screen.findByText(/파일 2개를 자료에 올렸어요/),
+  ).toBeInTheDocument();
+  const names = requests
+    .filter((r) => r.method === "POST")
+    .map((r) => new URL(r.url).searchParams.get("name"));
+  expect(names).toEqual(["notes.md", "a.pdf", "b.txt"]);
+  expect(await requests[requests.length - 1].clone().text()).toBe("b");
 });

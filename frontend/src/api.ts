@@ -78,8 +78,8 @@ const ERROR_TEXT: Record<string, string> = {
   conflict: "다른 변경과 겹쳐 처리하지 못했어요. 새로고침한 뒤 다시 해 주세요.",
   duplicate: "같은 이름(주소)이 이미 있어요.",
   foreign_key:
-    "연결된 항목 때문에 처리하지 못했어요. 안에 든 할 일·일정을 먼저 지워 주세요.",
-  system_space: "기본 영역은 지울 수 없어요.",
+    "연결된 항목 때문에 처리하지 못했어요. 안에 든 대화·할 일·일정을 먼저 지워 주세요.",
+  system_space: "기본 스페이스는 지울 수 없어요.",
   undo_done: "이미 되돌린 기록이에요.",
   undo_stale: "그 뒤에 바뀐 내용이 있어요. 나중 변경부터 되돌려 주세요.",
   event_mixed: "시간 일정과 종일 일정을 함께 지정할 수 없어요.",
@@ -346,10 +346,33 @@ export const useJobs = () =>
 export function useCreateSpace() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) =>
+    mutationFn: ({
+      name,
+      private: hidden,
+    }: {
+      name: string;
+      private: boolean;
+    }) =>
       data(
         api.POST("/api/v1/spaces", {
-          body: { name, slug: name.trim().toLowerCase().replace(/\s+/g, "-") },
+          body: {
+            name,
+            slug: name.trim().toLowerCase().replace(/\s+/g, "-"),
+            private: hidden,
+          },
+        }),
+      ),
+    onSuccess: () => invalidateFor(queryClient, "space"),
+  });
+}
+
+export function useDeleteSpace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (spaceId: string) =>
+      data(
+        api.DELETE("/api/v1/spaces/{space_id}", {
+          params: { path: { space_id: spaceId } },
         }),
       ),
     onSuccess: () => invalidateFor(queryClient, "space"),
@@ -487,11 +510,20 @@ export const useRuns = (spaceId?: string) =>
 export function useSendMessage(spaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ body, botId }: { body: string; botId?: string }) =>
+    mutationFn: ({
+      body,
+      botId,
+      pin,
+    }: {
+      body: string;
+      botId?: string;
+      // A model to answer with, bypassing the router (the escalation button).
+      pin?: { provider_id: string; model_id?: string | null };
+    }) =>
       data(
         api.POST("/api/v1/spaces/{space_id}/messages", {
           params: { path: { space_id: spaceId } },
-          body: { body, bot_id: botId ?? null },
+          body: { body, bot_id: botId ?? null, ...pin },
         }),
       ),
     onSuccess: () => {

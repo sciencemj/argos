@@ -252,11 +252,6 @@ body {
   animation: view-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Rail: the selection marker slides to the picked button. */
-.rail-pill {
-  transition: top 0.32s cubic-bezier(0.3, 1.3, 0.5, 1);
-}
-
 /* Phone drawer slides in from the left. */
 @keyframes drawer-in {
   from {
@@ -271,9 +266,6 @@ body {
   .view-in,
   .drawer-in {
     animation: none;
-  }
-  .rail-pill {
-    transition: none;
   }
 }
 

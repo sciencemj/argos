@@ -113,3 +113,25 @@ test("shows budget usage and saves limits", async () => {
     ]),
   );
 });
+
+test("settings come in four tabs; the tab lives in the address", async () => {
+  stubApi(base);
+  const { router } = renderApp("/settings");
+  const tabs = await screen.findAllByRole("tab");
+  expect(tabs.map((t) => t.textContent)).toEqual([
+    "모델 · 라우터",
+    "지식 · 커넥터",
+    "자동화 · 알림",
+    "시스템",
+  ]);
+  expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+  expect(
+    await screen.findByRole("region", { name: "모델 연결" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "화면 테마" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "시스템" }));
+  expect(router.state.location.search).toBe("?tab=system");
+  expect(screen.getByRole("group", { name: "화면 테마" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
+});
