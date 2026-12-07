@@ -271,6 +271,26 @@ export const useSpaces = () =>
     queryFn: () => data(api.GET("/api/v1/spaces")),
   });
 
+export function useUpdateSpace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      spaceId,
+      body,
+    }: {
+      spaceId: string;
+      body: components["schemas"]["SpacePatch"];
+    }) =>
+      data(
+        api.PATCH("/api/v1/spaces/{space_id}", {
+          params: { path: { space_id: spaceId } },
+          body,
+        }),
+      ),
+    onSuccess: () => invalidateFor(qc, "space"),
+  });
+}
+
 export const useTasks = (spaceId?: string) =>
   useQuery({
     queryKey: keys.tasks(spaceId),

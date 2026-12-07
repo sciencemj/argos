@@ -140,6 +140,8 @@ export function SelectMenu<T extends string>({
   label: name,
   placeholder = "선택",
   disabled,
+  pill = false,
+  up = false,
 }: {
   value: T | undefined;
   options: Option<T>[];
@@ -147,6 +149,10 @@ export function SelectMenu<T extends string>({
   label: string;
   placeholder?: string;
   disabled?: boolean;
+  /** A rounded chip-sized button (toolbars) instead of an underlined field. */
+  pill?: boolean;
+  /** Opens above the button (controls pinned to the bottom of the screen). */
+  up?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -193,7 +199,6 @@ export function SelectMenu<T extends string>({
     event.preventDefault();
   };
 
-  // shortcut: always opens downward; flip-up near the window edge comes with long lists.
   return (
     <div ref={root} className="relative">
       <button
@@ -205,7 +210,11 @@ export function SelectMenu<T extends string>({
         aria-label={name}
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : show())}
-        className={`${field} flex cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
+        className={`${
+          pill
+            ? "h-8 rounded-full border border-line-soft bg-inset px-3 text-[12.5px] font-medium text-text-2 hover:text-ink"
+            : field
+        } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
       >
         <span className={`truncate ${current ? "" : "text-meta"}`}>
           {current?.label ?? placeholder}
@@ -225,7 +234,7 @@ export function SelectMenu<T extends string>({
           aria-activedescendant={`${listId}-${active}`}
           tabIndex={-1}
           onKeyDown={onKey}
-          className={`${popover} absolute top-full left-0 z-30 mt-1 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+          className={`${popover} absolute ${up ? "bottom-full mb-1" : "top-full mt-1"} left-0 z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
         >
           {options.map((option, index) => {
             const selected = option.value === value;

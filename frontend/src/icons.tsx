@@ -111,3 +111,15 @@ export const ChevronDownIcon = ({ size = 12 }: P) => (
     <path d="m6 9 6 6 6-6" />
   </Stroke>
 );
+
+export const ArrowUpIcon = ({ size = 16 }: P) => (
+  <Stroke size={size} width={2}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </Stroke>
+);
+
+export const StopIcon = ({ size = 14 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" />
+  </svg>
+);

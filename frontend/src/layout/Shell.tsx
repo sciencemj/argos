@@ -45,7 +45,7 @@ export function Shell() {
         </button>
       </header>
       <main className="min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-        <div key={pathname} className="view-in">
+        <div key={pathname} className="view-in h-full">
           <Outlet />
         </div>
       </main>

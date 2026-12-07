@@ -430,7 +430,11 @@ export function SpacePage() {
     );
 
   return (
-    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-10 py-10 max-md:px-4 max-md:py-6">
+    <div
+      className={`mx-auto flex min-h-full w-full max-w-[960px] flex-col gap-6 px-10 pt-10 max-md:px-4 max-md:pt-6 ${
+        tab === "chat" ? "" : "pb-10 max-md:pb-6" // the chat's composer sits on the bottom edge
+      }`}
+    >
       <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
         <span className="text-hash">#</span> {space.name}
       </h1>

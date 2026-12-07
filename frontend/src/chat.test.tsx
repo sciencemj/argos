@@ -126,3 +126,34 @@ test("a private space on my network is not labelled as this Mac", async () => {
   expect(screen.getByText("비공개 · 클라우드 안 씀")).toBeInTheDocument();
   expect(screen.queryByText("이 기기")).not.toBeInTheDocument();
 });
+
+test("while a reply is being written the composer's send turns into stop", async () => {
+  const running = {
+    ...doneRun,
+    id: "r2",
+    status: "running" as const,
+    steps: [],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [chat[0]],
+    "GET /api/v1/runs": [running],
+    "POST /api/v1/runs/r2/cancel": { ...running, status: "cancelled" },
+  });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "중지" });
+  expect(screen.queryByRole("button", { name: "보내기" })).toBeNull();
+  // Typing brings send back: a new message can be queued behind the reply.
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "하나 더" } });
+  expect(screen.getByRole("button", { name: "보내기" })).toBeEnabled();
+  fireEvent.change(box, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "중지" }));
+  await vi.waitFor(() =>
+    expect(
+      requests.some(
+        (r) => r.method === "POST" && r.url.endsWith("/runs/r2/cancel"),
+      ),
+    ).toBe(true),
+  );
+});

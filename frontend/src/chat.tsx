@@ -10,6 +10,7 @@ import { useStreamText } from "./agentStream";
 import {
   type Approval,
   type ChatMessage,
+  type PermissionMode,
   type Run,
   type RunStep,
   type Space,
@@ -20,17 +21,11 @@ import {
   useResolveApproval,
   useRuns,
   useSendMessage,
+  useUpdateSpace,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
-import {
-  btn,
-  Chip,
-  card,
-  Empty,
-  ErrorText,
-  localityLabel,
-  SelectMenu,
-} from "./ui";
+import { ArrowUpIcon, StopIcon } from "./icons";
+import { btn, Chip, card, ErrorText, localityLabel, SelectMenu } from "./ui";
 
 export const TOOL_LABEL: Record<string, string> = {
   list_spaces: "스페이스 보기",
@@ -52,7 +47,9 @@ export const TOOL_LABEL: Record<string, string> = {
 const toolLabel = (name?: string | null) =>
   name ? (TOOL_LABEL[name] ?? name) : "도구";
 
-const MODE_LABEL: Record<string, string> = {
+const MODE_ORDER: readonly PermissionMode[] = ["auto_edit", "ask", "full_auto"];
+
+const MODE_LABEL: Record<PermissionMode, string> = {
   ask: "매번 묻기",
   auto_edit: "자동 편집",
   full_auto: "전부 자동",
@@ -230,7 +227,6 @@ export function ApprovalCard({ approval }: { approval: Approval }) {
 
 function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
   const text = useStreamText(run.id);
-  const cancel = useCancelRun();
   const waiting = approvals.filter((a) => a.run_id === run.id);
   return (
     <div className="flex flex-col gap-2">
@@ -248,16 +244,6 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
       {waiting.map((a) => (
         <ApprovalCard key={a.id} approval={a} />
       ))}
-      <div>
-        <button
-          type="button"
-          className={btn.ghost}
-          disabled={cancel.isPending}
-          onClick={() => cancel.mutate(run.id)}
-        >
-          중지
-        </button>
-      </div>
     </div>
   );
 }
@@ -291,14 +277,35 @@ function Failed({ run }: { run: Run }) {
 }
 
 const AUTO = "auto";
+const pill =
+  "inline-flex h-8 shrink-0 items-center rounded-full bg-inset px-3 text-[12px] font-medium whitespace-nowrap text-text-2";
 
-function Composer({ space }: { space: Space }) {
+/** The chat composer: an elevated card with a growing textarea and a bottom bar (who
+ * answers and how on the left; send, or stop while a reply is being written, on the right). */
+function Composer({
+  space,
+  active,
+  placeholder,
+}: {
+  space: Space;
+  active?: Run;
+  placeholder: string;
+}) {
   const send = useSendMessage(space.id);
+  const cancel = useCancelRun();
+  const updateSpace = useUpdateSpace();
   const { data: bots = [] } = useBots();
   const [params] = useSearchParams();
   // ?bot=<id> (from the command bar) starts with that bot.
   const [botId, setBotId] = useState(params.get("bot") ?? AUTO);
   const [body, setBody] = useState("");
+  const currentMode: PermissionMode =
+    (space.permission_mode as PermissionMode | null) ?? "auto_edit";
+  const cycleMode = () => {
+    const next =
+      MODE_ORDER[(MODE_ORDER.indexOf(currentMode) + 1) % MODE_ORDER.length];
+    updateSpace.mutate({ spaceId: space.id, body: { permission_mode: next } });
+  };
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const text = body.trim();
@@ -318,54 +325,100 @@ function Composer({ space }: { space: Space }) {
       submit();
     }
   };
+  const stopping = active && !body.trim();
+  const round =
+    "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-raised disabled:cursor-default disabled:opacity-40";
   return (
     <form
       onSubmit={submit}
-      className={`${card} flex flex-col gap-3 px-[18px] pt-4 pb-3`}
+      className={`${card} flex flex-col gap-2 px-4 pt-3.5 pb-2.5 shadow-lift transition-[border-color,box-shadow] focus-within:border-step-3 focus-within:ring-[3px] focus-within:ring-cta/25`}
     >
       <textarea
         aria-label="메시지"
-        rows={2}
+        rows={Math.min(8, Math.max(2, body.split("\n").length))}
         value={body}
         onChange={(e) => setBody(e.target.value)}
         onKeyDown={onKey}
-        placeholder={`#${space.name}에 메시지 보내기`}
-        className="w-full resize-none border-0 bg-transparent text-[14px] text-text outline-none select-text placeholder:text-meta"
+        placeholder={placeholder}
+        className="block w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
-      <ErrorText error={send.error} />
-      <div className="flex items-center gap-2">
-        <Chip>{MODE_LABEL[space.permission_mode ?? "auto_edit"]}</Chip>
-        {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
-        {space.private && <Chip>비공개 · 클라우드 안 씀</Chip>}
-        <div className="ml-auto w-[150px]">
-          <SelectMenu
-            label="답할 봇"
-            value={bots.some((b) => b.id === botId) ? botId : AUTO}
-            onChange={setBotId}
-            options={[
-              { value: AUTO, label: "Argos", hint: "모델 자동 선택" },
-              ...bots.map((b) => ({
-                value: b.id,
-                label: b.display_name,
-                hint: `@${b.name}`,
-              })),
-            ]}
-          />
+      <ErrorText error={send.error ?? cancel.error ?? updateSpace.error} />
+      <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <div className="max-w-[160px] min-w-0 shrink">
+            <SelectMenu
+              label="답할 봇"
+              pill
+              up
+              value={bots.some((b) => b.id === botId) ? botId : AUTO}
+              onChange={setBotId}
+              options={[
+                { value: AUTO, label: "Argos", hint: "모델 자동 선택" },
+                ...bots.map((b) => ({
+                  value: b.id,
+                  label: b.display_name,
+                  hint: `@${b.name}`,
+                })),
+              ]}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={cycleMode}
+            disabled={updateSpace.isPending}
+            className={`${pill} cursor-pointer border border-line-soft transition-colors hover:text-ink disabled:opacity-50`}
+            aria-label={`도구 실행 권한: ${MODE_LABEL[currentMode]} (눌러서 전환)`}
+            title="눌러서 도구 실행 권한 전환 (자동 편집 → 매번 묻기 → 전부 자동)"
+          >
+            {MODE_LABEL[currentMode]}
+          </button>
+          {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
+          {space.private && (
+            <span className={pill} title="이 Mac이나 내 네트워크의 모델만 써요">
+              비공개 · 클라우드 안 씀
+            </span>
+          )}
         </div>
-        <button
-          type="submit"
-          className={btn.cta}
-          disabled={!body.trim() || send.isPending}
-        >
-          보내기
-        </button>
+        <span className="shrink-0 text-[11.5px] text-meta max-md:hidden">
+          Shift+Enter 줄바꿈
+        </span>
+        {stopping ? (
+          <button
+            type="button"
+            aria-label="중지"
+            title="답 쓰기 멈추기"
+            className={`${round} bg-step-5 text-on-dark`}
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate(active.id)}
+          >
+            <StopIcon />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            aria-label="보내기"
+            title="보내기 (Enter)"
+            className={`${round} bg-cta text-on-cta`}
+            disabled={!body.trim() || send.isPending}
+          >
+            <ArrowUpIcon size={17} />
+          </button>
+        )}
       </div>
     </form>
   );
 }
 
 /** The space's conversation: messages, streaming replies, tool steps and approvals. */
-export function SpaceChat({ space }: { space: Space }) {
+export function SpaceChat({
+  space,
+  placeholder = `#${space.name}에서 Argos에게 물어보거나 부탁해 보세요`,
+  empty = "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
+}: {
+  space: Space;
+  placeholder?: string;
+  empty?: string;
+}) {
   const { data: messages = [], isPending } = useMessages(space.id);
   const { data: runs = [] } = useRuns(space.id);
   const { data: approvals = [] } = useApprovals();
@@ -373,6 +426,7 @@ export function SpaceChat({ space }: { space: Space }) {
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
+  const active = runs.find((r) => !replied.has(r.id) && ACTIVE.has(r.status));
 
   // Follow the conversation as messages and runs arrive.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the counts are the trigger
@@ -381,13 +435,11 @@ export function SpaceChat({ space }: { space: Space }) {
   }, [messages.length, runs.length]);
 
   return (
-    <section aria-label="대화" className="flex flex-col gap-4">
+    <section aria-label="대화" className="flex grow flex-col gap-4">
       {messages.length === 0 ? (
-        <Empty>
-          {isPending
-            ? "불러오는 중…"
-            : "아직 대화가 없어요. 아래에 물어보세요."}
-        </Empty>
+        <p className="m-0 py-6 text-center text-[13.5px] text-meta">
+          {isPending ? "불러오는 중…" : empty}
+        </p>
       ) : (
         <ol className="m-0 flex list-none flex-col gap-5 p-0">
           {messages.map((message) => {
@@ -420,10 +472,14 @@ export function SpaceChat({ space }: { space: Space }) {
         </ol>
       )}
       <div ref={end} />
-      <Composer space={space} />
-      <p className="m-0 text-[12px] text-meta">
-        승인이 필요한 요청은 <Link to="/approvals">승인 대기</Link>에도 모여요.
-      </p>
+      {/* Pinned to the bottom of the page's scroller, over the conversation. */}
+      <div className="sticky bottom-0 z-10 -mx-2 mt-auto flex flex-col gap-1.5 bg-page px-2 pt-2 pb-4 max-md:pb-3">
+        <Composer space={space} active={active} placeholder={placeholder} />
+        <p className="m-0 px-2 text-[11.5px] text-meta">
+          승인이 필요한 요청은 <Link to="/approvals">승인 대기</Link>에도
+          모여요.
+        </p>
+      </div>
     </section>
   );
 }

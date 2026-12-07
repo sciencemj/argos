@@ -12,7 +12,8 @@ import {
   useUpdateTask,
 } from "../api";
 import { ApprovalCard, SpaceChat } from "../chat";
-import { btn, Chip, card, Empty, ErrorText } from "../ui";
+import { ChevronDownIcon } from "../icons";
+import { btn, Chip, card, ErrorText } from "../ui";
 
 const dayFormat = new Intl.DateTimeFormat("ko-KR", {
   month: "long",
@@ -39,25 +40,24 @@ const SKIPPED: Record<string, string> = {
   none_new: "새로 제안할 일이 없어요.",
 };
 
-function Section({
+/** One list in the briefing strip. */
+function Block({
   title,
-  action,
+  empty,
   children,
 }: {
   title: string;
-  action?: ReactNode;
+  empty: string | false;
   children: ReactNode;
 }) {
   return (
-    <section
-      aria-label={title}
-      className={`${card} flex flex-col gap-3 rounded-[28px] px-6 pt-5 pb-5 max-md:rounded-3xl max-md:px-[18px]`}
-    >
-      <div className="flex min-h-9 items-center justify-between gap-2">
-        <h2 className="m-0 text-[15px] font-medium text-ink">{title}</h2>
-        {action}
-      </div>
-      {children}
+    <section aria-label={title} className="flex min-w-0 flex-col gap-1">
+      <h3 className="m-0 text-[12.5px] font-medium text-text-3">{title}</h3>
+      {empty ? (
+        <p className="m-0 py-1.5 text-[13px] text-meta">{empty}</p>
+      ) : (
+        children
+      )}
     </section>
   );
 }
@@ -147,8 +147,9 @@ function DreamCard({
   );
 }
 
-/** Today companion: a briefing read from the database, what waits for the user, and
- * the #today main chat. */
+/** Today companion, chat first: a one-line briefing strip that opens to the day's
+ * lists, what waits for a decision, then the #today conversation with its composer
+ * pinned to the bottom. */
 export function TodayPage() {
   const { data: today, error, isPending } = useToday();
   const { data: spaces = [] } = useSpaces();
@@ -173,28 +174,50 @@ export function TodayPage() {
         `같이 정할 일 ${decide}개`,
       ].join(" · ")
     : "";
+  const next = events.find(
+    (e) => e.starts_at && new Date(e.starts_at).getTime() > now,
+  );
   const lastRun = dream.data as DreamRun | undefined;
 
   return (
-    <div className="mx-auto flex w-full max-w-[920px] flex-col gap-6 px-10 py-10 max-md:px-4 max-md:py-6">
-      <header className="flex flex-col gap-1.5">
-        <span className="text-[13px] text-meta">
-          {today ? dayFormat.format(new Date(`${today.day}T12:00:00`)) : " "}
-        </span>
-        <h1 className="m-0 text-[clamp(27px,3.3vw,38px)] leading-[1.28] font-light tracking-[-0.03em] text-balance text-ink">
-          오늘
-        </h1>
-        <p className="m-0 text-[14px] text-text-2">
+    <div className="mx-auto flex min-h-full w-full max-w-[920px] flex-col gap-4 px-10 pt-8 max-md:gap-3 max-md:px-4 max-md:pt-5">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[13px] text-meta">
+            {today ? dayFormat.format(new Date(`${today.day}T12:00:00`)) : " "}
+          </span>
+          <h1 className="m-0 text-[clamp(24px,2.6vw,30px)] leading-[1.25] font-light tracking-[-0.03em] text-ink">
+            오늘
+          </h1>
+        </div>
+        <p className="m-0 text-[13px] text-text-2">
           {isPending ? "브리핑을 준비하는 중…" : summary}
         </p>
-        <ErrorText error={error} />
       </header>
+      <ErrorText error={error} />
 
-      <div className="grid grid-cols-2 gap-6 max-md:grid-cols-1">
-        <Section title="오늘 일정">
-          {events.length === 0 ? (
-            <Empty>오늘은 일정이 없어요.</Empty>
-          ) : (
+      <details className={`${card} group rounded-2xl`}>
+        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-2xl px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+          <span className="shrink-0 text-[13.5px] font-medium text-ink">
+            오늘 브리핑
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[13px] text-text-2">
+            {next?.starts_at
+              ? `다음 일정 ${clock.format(new Date(next.starts_at))} ${next.title}`
+              : events.length
+                ? "남은 시간 약속이 없어요"
+                : "오늘은 일정이 없어요"}
+            {lateCount ? ` · 지난 마감 ${lateCount}개` : ""}
+          </span>
+          <span className="shrink-0 text-text-3 transition-transform duration-150 group-open:rotate-180">
+            <ChevronDownIcon />
+          </span>
+        </summary>
+        <div className="grid grid-cols-2 gap-x-8 gap-y-5 border-t border-line-soft px-4 pt-3.5 pb-4 max-md:grid-cols-1">
+          <Block
+            title="오늘 일정"
+            empty={!events.length && "오늘은 일정이 없어요."}
+          >
             <ol className="m-0 flex list-none flex-col p-0">
               {events.map((e) => (
                 <EventRow
@@ -203,44 +226,76 @@ export function TodayPage() {
                 />
               ))}
             </ol>
-          )}
-        </Section>
-        <Section title="마감">
-          {tasks.length === 0 ? (
-            <Empty>오늘까지 마감인 할 일이 없어요.</Empty>
-          ) : (
+          </Block>
+          <Block
+            title="마감"
+            empty={!tasks.length && "오늘까지 마감인 할 일이 없어요."}
+          >
             <ul className="m-0 flex list-none flex-col p-0">
               {tasks.map((t) => (
                 <TaskRow key={t.id} task={t} overdue={overdue(t)} />
               ))}
             </ul>
-          )}
-        </Section>
-      </div>
+          </Block>
+          <Block
+            title="먼저 해 둔 일"
+            empty={
+              !today?.done_tasks.length && "지난 하루 동안 끝낸 일이 없어요."
+            }
+          >
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {today?.done_tasks.map((t) => (
+                <li key={t.id} className="truncate text-[13.5px] text-text-2">
+                  {t.title}
+                </li>
+              ))}
+            </ul>
+          </Block>
+          <Block
+            title="기억"
+            empty={!today?.memories.length && "아직 기억이 없어요."}
+          >
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {today?.memories.map((m) => (
+                <li key={m.id} className="text-[13.5px] text-text-2">
+                  {m.content}
+                </li>
+              ))}
+            </ul>
+          </Block>
+        </div>
+      </details>
 
-      <Section
-        title="같이 정할 일"
-        action={
+      <section
+        aria-label="같이 정할 일"
+        className={`${card} flex flex-col gap-2 rounded-2xl px-4 py-2`}
+      >
+        <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="m-0 text-[13.5px] font-medium text-ink">
+            같이 정할 일
+          </h2>
+          {decide === 0 && (
+            <span className="text-[13px] text-meta">
+              지금은 정할 일이 없어요.
+            </span>
+          )}
           <button
             type="button"
-            className={btn.ghost}
+            className={`${btn.ghost} ml-auto h-8`}
             disabled={dream.isPending}
             onClick={() => dream.mutate()}
           >
             {dream.isPending ? "제안 만드는 중…" : "지금 제안 생성"}
           </button>
-        }
-      >
+        </div>
         <ErrorText error={dream.error ?? accept.error} />
         {lastRun?.skipped && (
           <p className="m-0 text-[12.5px] text-meta" aria-live="polite">
             {SKIPPED[lastRun.skipped] ?? lastRun.skipped}
           </p>
         )}
-        {decide === 0 ? (
-          <Empty>지금은 정할 일이 없어요.</Empty>
-        ) : (
-          <div className="flex flex-col gap-2">
+        {decide > 0 && (
+          <div className="flex flex-col gap-2 pb-2">
             {today?.approvals.map((a) => (
               <ApprovalCard key={a.id} approval={a} />
             ))}
@@ -254,45 +309,23 @@ export function TodayPage() {
             ))}
           </div>
         )}
-      </Section>
+      </section>
 
       {todaySpace && (
-        <section aria-label="메인 채팅" className="flex flex-col gap-3">
+        <section
+          aria-label="메인 채팅"
+          className="flex grow flex-col gap-3 border-t border-line-soft pt-5"
+        >
           <h2 className="m-0 text-[15px] font-medium text-ink">
             <span className="text-hash">#</span> today
           </h2>
-          <SpaceChat space={todaySpace} />
+          <SpaceChat
+            space={todaySpace}
+            placeholder="Argos에게 말 걸기. 오늘 할 일을 묻거나 메모만 남겨도 정리해요"
+            empty="오늘 무엇이든 물어보세요. 일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
+          />
         </section>
       )}
-
-      <div className="grid grid-cols-2 gap-6 max-md:grid-cols-1">
-        <Section title="먼저 해 둔 일">
-          {today?.done_tasks.length ? (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
-              {today.done_tasks.map((t) => (
-                <li key={t.id} className="truncate text-[13.5px] text-text-2">
-                  {t.title}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Empty>지난 하루 동안 끝낸 일이 없어요.</Empty>
-          )}
-        </Section>
-        <Section title="기억">
-          {today?.memories.length ? (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
-              {today.memories.map((m) => (
-                <li key={m.id} className="text-[13.5px] text-text-2">
-                  {m.content}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Empty>아직 기억이 없어요.</Empty>
-          )}
-        </Section>
-      </div>
     </div>
   );
 }
