@@ -153,6 +153,23 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
+class FollowUp(Record):
+    """A one-shot question Argos promised to ask later ("발표는 어땠어?"). status:
+    scheduled | snoozed (due again later) | asked (posted, waiting for an answer) |
+    answered | dismissed. space_id is a plain id: a deleted space never blocks, its
+    follow-ups are dismissed when due."""
+
+    __tablename__ = "follow_up"
+
+    space_id: Mapped[str] = mapped_column(String(36), index=True)
+    prompt: Mapped[str] = mapped_column(Text)
+    due_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="scheduled", index=True)
+    # What it follows up on (a task, event or message id), for dedupe.
+    target_ref: Mapped[str | None] = mapped_column(String(100))
+    asked_message_id: Mapped[str | None] = mapped_column(String(36))
+
+
 class Bot(Record):
     __tablename__ = "bot"
 

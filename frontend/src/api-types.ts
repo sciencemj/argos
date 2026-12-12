@@ -566,6 +566,89 @@ export interface paths {
         patch: operations["update_memory_api_v1_memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/review/weekly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weekly Review
+         * @description The last 7 days from the database (no model).
+         */
+        get: operations["weekly_review_api_v1_review_weekly_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/weekly/summarize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Summarize Week
+         * @description A short narrative, only from a model on this Mac or the user's network.
+         */
+        post: operations["summarize_week_api_v1_review_weekly_summarize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Follow Ups
+         * @description open: scheduled, snoozed or asked (soonest first); all: every one.
+         */
+        get: operations["list_follow_ups_api_v1_follow_ups_get"];
+        put?: never;
+        /** Create Follow Up */
+        post: operations["create_follow_up_api_v1_follow_ups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/follow-ups/{follow_up_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Follow Up */
+        delete: operations["delete_follow_up_api_v1_follow_ups__follow_up_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Follow Up
+         * @description Once answered or dismissed it is closed (409 follow_up_closed): a second click
+         *     never posts the answer twice.
+         */
+        patch: operations["update_follow_up_api_v1_follow_ups__follow_up_id__patch"];
+        trace?: never;
+    };
     "/api/v1/today": {
         parameters: {
             query?: never;
@@ -1934,6 +2017,64 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** FollowUpIn */
+        FollowUpIn: {
+            /** Space Id */
+            space_id: string;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Target Ref */
+            target_ref?: string | null;
+        };
+        /** FollowUpOut */
+        FollowUpOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "snoozed" | "asked" | "answered" | "dismissed";
+            /** Target Ref */
+            target_ref: string | null;
+            /** Asked Message Id */
+            asked_message_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * FollowUpPatch
+         * @description answered (with `answer`: posted in its space, starting a turn), snoozed (asked
+         *     again at `due_at`, default a day from now) or dismissed (never asked).
+         */
+        FollowUpPatch: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "snoozed" | "dismissed";
+            /** Answer */
+            answer?: string | null;
+            /** Due At */
+            due_at?: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -2873,6 +3014,8 @@ export interface components {
             memories: components["schemas"]["MemoryOut"][];
             /** Pending Memories */
             pending_memories: components["schemas"]["MemoryOut"][];
+            /** Follow Ups */
+            follow_ups: components["schemas"]["FollowUpOut"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -2886,6 +3029,43 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WeeklyReviewOut
+         * @description The last 7 days from the database, newest first in each list.
+         */
+        WeeklyReviewOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+            /** Done Tasks */
+            done_tasks: components["schemas"]["TaskOut"][];
+            /** Decisions */
+            decisions: components["schemas"]["ApprovalOut"][];
+            /** Memories */
+            memories: components["schemas"]["MemoryOut"][];
+            /** Open Approvals */
+            open_approvals: components["schemas"]["ApprovalOut"][];
+            /** Overdue Tasks */
+            overdue_tasks: components["schemas"]["TaskOut"][];
+            /** Open Follow Ups */
+            open_follow_ups: components["schemas"]["FollowUpOut"][];
+        };
+        /** WeeklySummaryOut */
+        WeeklySummaryOut: {
+            /** Summary */
+            summary: string | null;
+            /** Skipped */
+            skipped?: ("no_local_provider" | "model_error" | "empty") | null;
+            /** Model */
+            model?: string | null;
         };
     };
     responses: never;
@@ -4284,6 +4464,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    weekly_review_api_v1_review_weekly_get: {
+        parameters: {
+            query?: {
+                space_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeklyReviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    summarize_week_api_v1_review_weekly_summarize_post: {
+        parameters: {
+            query?: {
+                space_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeklySummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_follow_ups_api_v1_follow_ups_get: {
+        parameters: {
+            query?: {
+                status?: "open" | "all";
+                space_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_follow_up_api_v1_follow_ups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_follow_up_api_v1_follow_ups__follow_up_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_follow_up_api_v1_follow_ups__follow_up_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
                 };
             };
             /** @description Validation Error */

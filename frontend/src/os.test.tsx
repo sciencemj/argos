@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Bot, Dream, Memory, Today } from "./api";
+import type { Bot, Dream, FollowUp, Memory, Today, WeeklyReview } from "./api";
 import { setCommandBar } from "./commandBar";
 import { pendingApproval, spaces } from "./fixtures";
 import { renderApp, stubApi } from "./test-utils";
@@ -96,6 +96,7 @@ const today: Today = {
   suggestions: [dream],
   memories: [memory({ id: "m1", content: "커피는 디카페인" })],
   pending_memories: [],
+  follow_ups: [],
 };
 
 test("Today shows the briefing; accepting starts the #today turn on the server", async () => {
@@ -641,4 +642,141 @@ test("tasks show who acts next and link back to the conversation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "보드" }));
   const board = await screen.findByRole("region", { name: "대기 열" });
   expect(within(board).getByText("내 결정 대기")).toBeInTheDocument();
+});
+
+function followUp(fields: Partial<FollowUp>): FollowUp {
+  return {
+    id: "f1",
+    space_id: "s-algo",
+    prompt: "발표는 어땠어?",
+    due_at: "2026-12-07T09:00:00+00:00",
+    status: "asked",
+    target_ref: null,
+    asked_message_id: "m9",
+    created_at: at,
+    ...fields,
+  };
+}
+
+test("an asked follow-up on Today is answered, snoozed or dismissed", async () => {
+  let status: FollowUp["status"] = "asked";
+  const sent: unknown[] = [];
+  stubApi({
+    ...base,
+    "GET /api/v1/today": () => ({
+      ...today,
+      approvals: [],
+      suggestions: [],
+      follow_ups: status === "asked" ? [followUp({})] : [],
+    }),
+    "PATCH /api/v1/follow-ups/f1": async (request: Request) => {
+      const body = await request.json();
+      sent.push(body);
+      status = body.status;
+      return followUp({ status });
+    },
+  });
+  renderApp("/today");
+  const card = await screen.findByRole("region", {
+    name: "후속 질문: 발표는 어땠어?",
+  });
+  expect(within(card).getByText("#알고리즘")).toBeInTheDocument();
+  expect(screen.getByText("같이 정할 일 1개")).toBeInTheDocument();
+  fireEvent.click(within(card).getByRole("button", { name: "답하기" }));
+  const input = within(card).getByRole("textbox", {
+    name: "후속 질문에 답하기",
+  });
+  fireEvent.change(input, { target: { value: "잘 끝났어" } });
+  fireEvent.click(within(card).getByRole("button", { name: "보내기" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: /후속 질문:/ })).toBeNull(),
+  );
+  expect(sent).toEqual([{ status: "answered", answer: "잘 끝났어" }]);
+});
+
+test("the weekly review shows the week, a local summary and promised follow-ups", async () => {
+  const week: WeeklyReview = {
+    since: "2026-11-29T08:00:00+00:00",
+    until: "2026-12-06T08:00:00+00:00",
+    done_tasks: [{ ...today.due_tasks[0], title: "과제 2", status: "done" }],
+    decisions: [
+      {
+        ...pendingApproval,
+        id: "d1",
+        action: "decision",
+        status: "approved",
+        resolved_at: at,
+        payload_json: { question: "보고서 형식은?", choice: "A4 3쪽" },
+      },
+    ],
+    memories: [memory({ id: "m1", content: "커피는 디카페인" })],
+    open_approvals: [],
+    overdue_tasks: [today.due_tasks[0]],
+    open_follow_ups: [followUp({})],
+  };
+  const created: unknown[] = [];
+  const snoozed: unknown[] = [];
+  stubApi({
+    ...base,
+    "GET /api/v1/review/weekly": week,
+    "GET /api/v1/follow-ups": [
+      followUp({ id: "f2", status: "scheduled", prompt: "과제는 냈어?" }),
+    ],
+    "POST /api/v1/review/weekly/summarize": {
+      summary: null,
+      skipped: "no_local_provider",
+      model: null,
+    },
+    "POST /api/v1/follow-ups": async (request: Request) => {
+      created.push(await request.json());
+      return followUp({ id: "f3", status: "scheduled" });
+    },
+    "PATCH /api/v1/follow-ups/f2": async (request: Request) => {
+      snoozed.push(await request.json());
+      return followUp({ id: "f2", status: "snoozed" });
+    },
+  });
+  renderApp("/review");
+  const done = await screen.findByRole("region", { name: "완료한 일" });
+  expect(within(done).getByText("과제 2")).toBeInTheDocument();
+  const decisions = screen.getByRole("region", { name: "내린 결정" });
+  expect(decisions).toHaveTextContent("보고서 형식은? → A4 3쪽");
+  expect(
+    screen.getByRole("region", { name: "새로 기억한 것" }),
+  ).toHaveTextContent("커피는 디카페인");
+  const open = screen.getByRole("region", { name: "남은 질문 · 미결" });
+  expect(open).toHaveTextContent("마감 지남 과제 3");
+  expect(open).toHaveTextContent("후속 질문 발표는 어땠어?");
+  expect(screen.getByRole("link", { name: "주간 회고" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "로컬 모델로 요약" }));
+  expect(
+    await screen.findByText(
+      /이 Mac이나 내 네트워크의 모델이 없어 요약하지 않았어요/,
+    ),
+  ).toBeInTheDocument();
+
+  const promises = screen.getByRole("region", { name: "후속 질문 약속" });
+  fireEvent.change(
+    within(promises).getByRole("textbox", { name: "후속 질문" }),
+    {
+      target: { value: "발표 준비는 어때?" },
+    },
+  );
+  fireEvent.change(within(promises).getByLabelText("물어볼 날짜"), {
+    target: { value: "2026-12-10" },
+  });
+  fireEvent.click(within(promises).getByRole("button", { name: "약속하기" }));
+  await vi.waitFor(() => expect(created).toHaveLength(1));
+  expect(created[0]).toMatchObject({
+    space_id: "s-today",
+    prompt: "발표 준비는 어때?",
+  });
+
+  const card = within(promises).getByRole("region", {
+    name: "후속 질문: 과제는 냈어?",
+  });
+  expect(within(card).getByText("예정")).toBeInTheDocument();
+  fireEvent.click(within(card).getByRole("button", { name: "내일로 미루기" }));
+  await vi.waitFor(() => expect(snoozed).toEqual([{ status: "snoozed" }]));
 });

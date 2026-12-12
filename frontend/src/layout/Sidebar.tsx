@@ -4,6 +4,7 @@ import { type Bot, useApprovals, useBots, useJobs, useSpaces } from "../api";
 import { BotDialog } from "../botDialog";
 import { setCommandBar } from "../commandBar";
 import {
+  CalendarCheckIcon,
   ChartIcon,
   PanelLeftIcon,
   PencilIcon,
@@ -112,6 +113,9 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           {running > 0 && (
             <span className="font-mono text-[11.5px] text-meta">{running}</span>
           )}
+        </Item>
+        <Item to="/review" icon={<CalendarCheckIcon />}>
+          주간 회고
         </Item>
         <Item to="/approvals" icon={<ShieldIcon />}>
           <span className="flex-1">승인 대기</span>

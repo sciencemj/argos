@@ -2,17 +2,28 @@
 command bar."""
 
 import asyncio
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import command, dreaming, services, today
+from argos import command, dreaming, follow_ups, review, services, today
 from argos.api import USER, HubDep, Session
-from argos.api_agents import RunnerDep, fresh_write, start_turn
+from argos.api_agents import RunnerDep, fresh_write, post_answer, start_turn
 from argos.dreaming import Dreamer
-from argos.models import Bot, DreamSuggestion, Event, Memory, ModelProvider, Space, Task, utcnow
+from argos.models import (
+    Bot,
+    DreamSuggestion,
+    Event,
+    FollowUp,
+    Memory,
+    ModelProvider,
+    Space,
+    Task,
+    utcnow,
+)
 from argos.schemas import (
     AcceptedDream,
     BotIn,
@@ -24,11 +35,16 @@ from argos.schemas import (
     DreamConfig,
     DreamOut,
     DreamRunOut,
+    FollowUpIn,
+    FollowUpOut,
+    FollowUpPatch,
     MemoryIn,
     MemoryOut,
     MemoryPatch,
     MessageIn,
     TodayOut,
+    WeeklyReviewOut,
+    WeeklySummaryOut,
 )
 from argos.tools import memories_out, memory_scope, usable_memory
 
@@ -151,6 +167,81 @@ async def update_memory(
 @router.delete("/memories/{memory_id}", status_code=204)
 async def delete_memory(memory_id: str, session: Session, hub: HubDep) -> Response:
     await services.delete(session, hub, Memory, memory_id, USER)
+    return Response(status_code=204)
+
+
+# Weekly review & follow-ups --------------------------------------------------------------
+
+
+@router.get("/review/weekly")
+async def weekly_review(session: Session, space_id: str | None = None) -> WeeklyReviewOut:
+    """The last 7 days from the database (no model)."""
+    return await review.weekly(session, utcnow(), space_id)
+
+
+@router.post("/review/weekly/summarize")
+async def summarize_week(
+    request: Request, session: Session, space_id: str | None = None
+) -> WeeklySummaryOut:
+    """A short narrative, only from a model on this Mac or the user's network."""
+    week = await review.weekly(session, utcnow(), space_id)
+    state = request.app.state
+    return await review.summarize(session, week, state.locality, state.llm_factory)
+
+
+@router.get("/follow-ups")
+async def list_follow_ups(
+    session: Session, status: Literal["open", "all"] = "open", space_id: str | None = None
+) -> list[FollowUpOut]:
+    """open: scheduled, snoozed or asked (soonest first); all: every one."""
+    query = select(FollowUp).order_by(FollowUp.due_at).limit(200)
+    if status == "open":
+        query = query.where(FollowUp.status.in_((*follow_ups.OPEN, "asked")))
+    if space_id is not None:
+        query = query.where(FollowUp.space_id == space_id)
+    return [FollowUpOut.model_validate(f) for f in await session.scalars(query)]
+
+
+@router.post("/follow-ups", status_code=201)
+async def create_follow_up(body: FollowUpIn, session: Session, hub: HubDep) -> FollowUpOut:
+    row, _ = await follow_ups.schedule(session, hub, body.model_dump(), USER)
+    return FollowUpOut.model_validate(row)
+
+
+@router.patch("/follow-ups/{follow_up_id}")
+async def update_follow_up(
+    follow_up_id: str,
+    body: FollowUpPatch,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
+) -> FollowUpOut:
+    """Once answered or dismissed it is closed (409 follow_up_closed): a second click
+    never posts the answer twice."""
+    answer = (body.answer or "").strip()
+    async with services.write_lock(session):
+        row = await session.get(FollowUp, follow_up_id, populate_existing=True)
+        if row is None:
+            raise services.NotFoundError(f"follow-up {follow_up_id} not found")
+        if row.status in ("answered", "dismissed"):
+            raise services.ConflictError(f"follow-up is {row.status}", "follow_up_closed")
+        changes: dict[str, Any] = {"status": body.status}
+        if body.status == "answered" and not answer:
+            raise services.InvalidError("write an answer", "follow_up_answer")
+        if body.status == "snoozed":
+            changes["due_at"] = body.due_at or utcnow() + timedelta(days=1)
+            follow_ups.check_due(changes["due_at"])
+        row = await services.update(session, hub, FollowUp, follow_up_id, changes, USER)
+    if body.status == "answered":
+        text = follow_ups.answer_text(row.prompt, answer)
+        await post_answer(request.app.state, session, hub, runner, row.space_id, text)
+    return FollowUpOut.model_validate(row)
+
+
+@router.delete("/follow-ups/{follow_up_id}", status_code=204)
+async def delete_follow_up(follow_up_id: str, session: Session, hub: HubDep) -> Response:
+    await services.delete(session, hub, FollowUp, follow_up_id, USER)
     return Response(status_code=204)
 
 

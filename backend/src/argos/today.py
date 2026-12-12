@@ -9,11 +9,12 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos.models import Approval, DreamSuggestion, Event, Memory, Space, Task, utcnow
+from argos.models import Approval, DreamSuggestion, Event, FollowUp, Memory, Space, Task, utcnow
 from argos.schemas import (
     ApprovalOut,
     DreamOut,
     EventOut,
+    FollowUpOut,
     TaskOut,
     TodayOut,
 )
@@ -196,4 +197,10 @@ async def briefing(session: AsyncSession, timezone: str, now: datetime | None = 
         suggestions=[DreamOut.model_validate(s) for s in suggestions],
         memories=await memories_out(session, memories),
         pending_memories=await memories_out(session, pending),
+        follow_ups=[
+            FollowUpOut.model_validate(f)
+            for f in await session.scalars(
+                select(FollowUp).where(FollowUp.status == "asked").order_by(FollowUp.due_at)
+            )
+        ],
     )

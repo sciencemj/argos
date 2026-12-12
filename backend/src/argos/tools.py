@@ -13,13 +13,14 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import ColumnElement, and_, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import knowledge, perception, services
+from argos import follow_ups, knowledge, perception, services
 from argos.models import Approval, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import ToolSpec
 from argos.schemas import (
     EventIn,
     EventOut,
     EventPatch,
+    FollowUpOut,
     MemoryOut,
     MemorySourceOut,
     SpaceOut,
@@ -106,6 +107,16 @@ class AskDecisionArgs(BaseModel):
         default=None, ge=0, description="Index of the option you recommend, if any"
     )
     task_id: str | None = Field(default=None, description="The task this decision blocks")
+
+
+class ScheduleFollowUpArgs(BaseModel):
+    prompt: str = Field(
+        min_length=1, max_length=500, description="The question to ask then, in Korean"
+    )
+    due_at: AwareDatetime = Field(description="When to ask, with a timezone offset")
+    target_ref: str | None = Field(
+        default=None, max_length=100, description="The task or event id it follows up on"
+    )
 
 
 class IdArgs(BaseModel):
@@ -330,6 +341,14 @@ async def ask_decision(ctx: ToolContext, args: AskDecisionArgs) -> dict[str, Any
     }
 
 
+async def schedule_follow_up(ctx: ToolContext, args: ScheduleFollowUpArgs) -> dict[str, Any]:
+    data = {**args.model_dump(), "space_id": ctx.space_id}
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard(session, ctx, ctx.space_id)
+        row, new = await follow_ups.schedule(session, ctx.hub, data, ctx.actor)
+        return {**FollowUpOut.model_validate(row).model_dump(mode="json"), "duplicate": not new}
+
+
 async def _stamp_approval(session: AsyncSession, ctx: ToolContext) -> None:
     """Marks the approval this delete carries out as executed, in the delete's own
     transaction: its outcome can't be told apart from another approval's otherwise."""
@@ -541,6 +560,16 @@ def core_tools() -> ToolRegistry:
                 AskDecisionArgs,
                 ask_decision,
                 mcp=False,  # the answer starts an Argos turn in the space it was asked in
+            ),
+            ToolDef(
+                "schedule_follow_up",
+                'Promise to ask the user one question later in this space ("발표는 '
+                '어땠어?" after a talk, a check on a delegated task). Asked once at due_at; '
+                "the same promise made twice is kept once.",
+                "write",
+                ScheduleFollowUpArgs,
+                schedule_follow_up,
+                mcp=False,  # asked in the space of the conversation that promised it
             ),
             ToolDef(
                 "remember",

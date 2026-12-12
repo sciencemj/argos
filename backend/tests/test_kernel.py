@@ -64,7 +64,7 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("5c52f47ade8a",)]
+    assert version == [("f952ebb03ff0",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
     assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
     assert "artifact_state" in _tables(db)
@@ -528,3 +528,39 @@ def test_task_delegation_migration_keeps_tasks_and_their_references(
         ]
         columns = {r[1] for r in connection.execute("PRAGMA table_info(task)")}
     assert "waiting_on" not in columns and broken() == []
+
+
+def test_follow_up_migration_round_trips_with_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """f952ebb03ff0 adds the follow_up table: existing rows are untouched both ways, and
+    a follow-up saved in it reads back as written."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "5c52f47ade8a")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, created_at, updated_at) "
+            "VALUES ('s1', 'work', 'work', 'workspace', 0, ?, ?)",
+            (now, now),
+        )
+
+    command.upgrade(config, "f952ebb03ff0")
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO follow_up (id, space_id, prompt, due_at, status, created_at, "
+            "updated_at) VALUES ('f1', 's1', '발표는 어땠어?', ?, 'scheduled', ?, ?)",
+            ("2026-12-08 09:00:00", now, now),
+        )
+        rows = connection.execute(
+            "SELECT id, space_id, prompt, status, target_ref, asked_message_id FROM follow_up"
+        ).fetchall()
+    assert rows == [("f1", "s1", "발표는 어땠어?", "scheduled", None, None)]
+
+    command.downgrade(config, "5c52f47ade8a")
+    assert "follow_up" not in _tables(db)
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT id FROM space").fetchall() == [("s1",)]
+    command.upgrade(config, "head")
+    assert "follow_up" in _tables(db)

@@ -30,6 +30,7 @@ const OBJECT = {
   task: "할 일",
   event: "일정",
   memory: "기억",
+  follow_up: "후속 질문",
   message: "메시지",
   bot: "봇",
   approval: "승인",

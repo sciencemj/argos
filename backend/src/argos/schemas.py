@@ -456,6 +456,58 @@ class AcceptedDream(BaseModel):
     posted: PostedOut
 
 
+FollowUpStatus = Literal["scheduled", "snoozed", "asked", "answered", "dismissed"]
+
+
+class FollowUpIn(BaseModel):
+    space_id: str
+    prompt: str = Field(min_length=1, max_length=500)
+    due_at: AwareDatetime
+    target_ref: str | None = Field(default=None, max_length=100)
+
+
+class FollowUpPatch(BaseModel):
+    """answered (with `answer`: posted in its space, starting a turn), snoozed (asked
+    again at `due_at`, default a day from now) or dismissed (never asked)."""
+
+    status: Literal["answered", "snoozed", "dismissed"]
+    answer: str | None = Field(default=None, max_length=4000)
+    due_at: AwareDatetime | None = None
+
+
+class FollowUpOut(Out):
+    id: str
+    space_id: str
+    prompt: str
+    due_at: datetime
+    status: FollowUpStatus
+    target_ref: str | None
+    asked_message_id: str | None
+    created_at: datetime
+
+
+class WeeklyReviewOut(BaseModel):
+    """The last 7 days from the database, newest first in each list."""
+
+    since: datetime
+    until: datetime
+    done_tasks: list[TaskOut]
+    decisions: list[ApprovalOut]  # resolved by the user (approved or denied)
+    memories: list[MemoryOut]  # in use, confirmed or saved in the window
+    # 남은 질문 · 미결
+    open_approvals: list[ApprovalOut]
+    overdue_tasks: list[TaskOut]
+    open_follow_ups: list[FollowUpOut]
+
+
+class WeeklySummaryOut(BaseModel):
+    summary: str | None
+    # no_local_provider: no model on this Mac or the user's network; model_error;
+    # empty: nothing happened this week.
+    skipped: Literal["no_local_provider", "model_error", "empty"] | None = None
+    model: str | None = None
+
+
 class TodayOut(BaseModel):
     day: date
     timezone: str
@@ -470,6 +522,8 @@ class TodayOut(BaseModel):
     memories: list[MemoryOut]  # in use only
     # Guessed by a model, waiting for the user's 확인 or 거절.
     pending_memories: list[MemoryOut]
+    # Asked and waiting for an answer (답하기 / 내일로 미루기 / 그만 받기).
+    follow_ups: list[FollowUpOut]
 
 
 SearchKind = Literal["space", "task", "event", "memory", "bot"]

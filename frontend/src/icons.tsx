@@ -105,6 +105,12 @@ export const ChartIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
+export const CalendarCheckIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4" />
+  </Stroke>
+);
+
 /** Select box chevron: 12px, stroke 2 (docs/design-system.md 5.7). */
 export const ChevronDownIcon = ({ size = 12 }: P) => (
   <Stroke size={size} width={2}>

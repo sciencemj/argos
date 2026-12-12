@@ -12,6 +12,7 @@ import {
   useUpdateTask,
 } from "../api";
 import { ApprovalCard, SpaceChat } from "../chat";
+import { FollowUpCard } from "../followUps";
 import { ChevronDownIcon } from "../icons";
 import { MemoryRow } from "../memories";
 import { btn, Chip, card, ErrorText } from "../ui";
@@ -168,7 +169,9 @@ export function TodayPage() {
   const overdue = (t: Task) => !!t.due_at && new Date(t.due_at).getTime() < now;
   const lateCount = tasks.filter(overdue).length;
   const decide =
-    (today?.approvals.length ?? 0) + (today?.suggestions.length ?? 0);
+    (today?.approvals.length ?? 0) +
+    (today?.suggestions.length ?? 0) +
+    (today?.follow_ups.length ?? 0);
   const next = events.find(
     (e) => e.starts_at && new Date(e.starts_at).getTime() > now,
   );
@@ -321,6 +324,9 @@ export function TodayPage() {
           <ErrorText error={accept.error} />
           {today?.approvals.map((a) => (
             <ApprovalCard key={a.id} approval={a} />
+          ))}
+          {today?.follow_ups.map((f) => (
+            <FollowUpCard key={f.id} followUp={f} />
           ))}
           {today?.suggestions.map((s) => (
             <DreamCard

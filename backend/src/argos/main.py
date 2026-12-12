@@ -26,6 +26,7 @@ from argos.config import Settings, settings
 from argos.connectors import Connectors
 from argos.db import make_engine, make_sessionmaker
 from argos.dreaming import Dreamer
+from argos.follow_ups import FollowUps
 from argos.github_sync import GitHubConnector
 from argos.keychain import KeyringStore, MemoryStore, SecretStore
 from argos.knowledge import Knowledge, make_embedder_factory
@@ -146,6 +147,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # Tests swap push.transport (httpx MockTransport) and mac.run.
         notifier = Notifier(sessionmaker, hub, config, PushSender(secrets, config), MacNotifier())
         app.state.notifier = notifier
+        follow_up_timer = FollowUps(sessionmaker, hub, config, notifier.send)
+        app.state.follow_ups = follow_up_timer
         backups = Backups(sessionmaker, supervisor, config)
         app.state.backups = backups
         approval_work: set[asyncio.Future[None]] = set()  # approved MCP calls running
@@ -176,6 +179,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
             supervisor.start("커넥터 주기 확인", connectors.loop(), kind="timer")
             supervisor.start("자동화", automations.loop(), kind="timer")
             supervisor.start("알림", notifier.loop(), kind="timer")
+            supervisor.start("후속 질문", follow_up_timer.loop(), kind="timer")
             supervisor.start("DB 백업 주기 확인", backups.loop(), kind="timer")
             async with mcp.session_manager.run():
                 yield

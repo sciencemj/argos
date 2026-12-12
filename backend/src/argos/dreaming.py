@@ -83,6 +83,26 @@ async def interval_hours(session: AsyncSession, settings: Settings) -> float:
     return float(value.get("interval_hours", settings.dream_interval_hours))
 
 
+async def pick_local(
+    session: AsyncSession, where: LocalityProbe
+) -> tuple[ModelProvider, str] | None:
+    """The router's fast local model, if it runs on this Mac or the user's network now
+    (checked at use time); None: nothing local is enabled."""
+    providers = list(
+        await session.scalars(
+            select(ModelProvider)
+            .where(ModelProvider.enabled.is_(True))
+            .order_by(ModelProvider.created_at)
+        )
+    )
+    await where.refresh(providers)
+    config = await load_config(session)
+    found = resolve_tier("fast_local", config, providers, True, where)
+    if found is None or where(*found) == "cloud":
+        return None
+    return found
+
+
 class Dreamer:
     def __init__(
         self,
@@ -146,17 +166,8 @@ class Dreamer:
     async def _run(self) -> DreamRunOut:
         async with self.sessionmaker() as session:
             await self.expire(session)
-            providers = list(
-                await session.scalars(
-                    select(ModelProvider)
-                    .where(ModelProvider.enabled.is_(True))
-                    .order_by(ModelProvider.created_at)
-                )
-            )
-            await self.where.refresh(providers)
-            config = await load_config(session)
-            found = resolve_tier("fast_local", config, providers, True, self.where)
-            if found is None or self.where(*found) == "cloud":
+            found = await pick_local(session, self.where)
+            if found is None:
                 self._note("이 Mac이나 내 네트워크의 모델이 없어 건너뜀")
                 return DreamRunOut(created=[], skipped="no_local_provider")
             provider, model_id = found

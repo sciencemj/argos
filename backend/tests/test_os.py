@@ -1188,3 +1188,170 @@ def test_a_decision_outlives_its_run_and_a_restart(app_client: tuple[Any, TestCl
     assert "[결정] 보고서 형식을 어떻게 할까요?\n메모: 둘 다 말고 포스터" in bodies
     final = next(t for t in client.get(f"{API}/tasks").json() if t["id"] == task["id"])
     assert final["waiting_on"] == "none"
+
+
+# Weekly review and follow-ups ------------------------------------------------------------
+
+
+def _age(app: Any, client: TestClient, model: Any, row_id: str, **values: Any) -> None:
+    """Sets columns directly (an old done task, an old memory)."""
+    from sqlalchemy import update
+
+    async def run() -> None:
+        async with app.state.sessionmaker() as session:
+            await session.execute(update(model).where(model.id == row_id).values(**values))
+            await session.commit()
+
+    portal(client).call(run)
+
+
+def test_weekly_review_reads_the_last_seven_days(app_client: tuple[Any, TestClient]) -> None:
+    from argos.models import Approval, Memory, Task
+
+    app, client = app_client
+    work = space(client, "work")
+    other = space(client, "other")
+    now = datetime.now(UTC)
+
+    def task(title: str, space_id: str, **extra: Any) -> dict[str, Any]:
+        body = {"space_id": space_id, "title": title, **extra}
+        return client.post(f"{API}/tasks", json=body).json()
+
+    task("이번 주에 끝낸 일", work["id"], status="done")
+    old = task("지난달에 끝낸 일", work["id"], status="done")
+    _age(app, client, Task, old["id"], updated_at=now - timedelta(days=30))
+    task("다른 영역 끝낸 일", other["id"], status="done")
+    task("마감 지난 일", work["id"], due_at=(now - timedelta(days=1)).isoformat())
+    kept = client.post(f"{API}/memories", json={"content": "새 기억", "space_id": work["id"]})
+    stale = client.post(f"{API}/memories", json={"content": "옛 기억", "space_id": work["id"]})
+    _age(app, client, Memory, stale.json()["id"], updated_at=now - timedelta(days=9))
+
+    async def approvals() -> None:
+        async with app.state.sessionmaker() as session:
+            for question, status in (("형식은?", "approved"), ("발표 순서는?", "pending")):
+                payload = {"question": question, "options": ["a", "b"], "space_id": work["id"]}
+                row = await services.create(
+                    session,
+                    app.state.hub,
+                    Approval,
+                    {"action": "decision", "payload_json": payload},
+                    "agent:argos",
+                )
+                if status != "pending":
+                    await services.resolve_approval(
+                        session, app.state.hub, row.id, status, "user", {"choice": "a"}
+                    )
+
+    portal(client).call(approvals)
+
+    week = client.get(f"{API}/review/weekly", params={"space_id": work["id"]}).json()
+    assert [t["title"] for t in week["done_tasks"]] == ["이번 주에 끝낸 일"]
+    assert [a["payload_json"]["choice"] for a in week["decisions"]] == ["a"]
+    assert [m["id"] for m in week["memories"]] == [kept.json()["id"]]
+    assert [a["payload_json"]["question"] for a in week["open_approvals"]] == ["발표 순서는?"]
+    assert [t["title"] for t in week["overdue_tasks"]] == ["마감 지난 일"]
+    everything = client.get(f"{API}/review/weekly").json()
+    assert {t["title"] for t in everything["done_tasks"]} == {
+        "이번 주에 끝낸 일",
+        "다른 영역 끝낸 일",
+    }
+
+
+def test_weekly_summary_runs_only_on_a_local_model(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    url = f"{API}/review/weekly/summarize"
+    assert client.post(url).json()["skipped"] == "empty"
+    secret = space(client, "secret", private=True)
+    client.post(
+        f"{API}/tasks", json={"space_id": secret["id"], "title": "비밀 과제", "status": "done"}
+    )
+    llm = FakeLLM(answer("이번 주에는 비밀 과제를 끝냈어요."))
+    app.state.llm_factory = Factory(llm)
+    provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    provider(client, "ollama", "gpt-oss:120b-cloud")  # runs on ollama.com
+    out = client.post(url).json()
+    assert out == {"summary": None, "skipped": "no_local_provider", "model": None}
+    assert llm.calls == []  # nothing was sent to a cloud model
+
+    provider(client, "ollama", "qwen3")
+    out = client.post(url).json()
+    assert out["summary"] == "이번 주에는 비밀 과제를 끝냈어요." and out["skipped"] is None
+    assert "비밀 과제" in llm.calls[0][1].content  # a local model may read private spaces
+
+
+def test_a_follow_up_is_asked_once_then_answered_snoozed_or_dismissed(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    work = space(client, "work")
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    later = datetime.now(UTC) + timedelta(hours=2)
+    llm = FakeLLM(
+        call("schedule_follow_up", {"prompt": "발표는 어땠어?", "due_at": later.isoformat()}),
+        call(
+            "schedule_follow_up",
+            {"prompt": "발표는 어땠어?", "due_at": later.isoformat()},
+            "c2",
+        ),
+        answer("발표 끝나면 물어볼게요"),
+    )
+    app.state.llm_factory = Factory(llm)
+    run = wait_run(client, post(client, work["id"], "내일 발표 있어").json()["run"]["id"])
+    assert run["status"] == "done", run["error_text"]
+    rows = client.get(f"{API}/follow-ups").json()
+    assert [(f["prompt"], f["status"]) for f in rows] == [("발표는 어땠어?", "scheduled")]
+    results = [s for s in run["steps"] if s["kind"] == "tool_result"]
+    assert '"duplicate": true' in json.dumps(results[-1])  # the retry was kept once
+
+    past = client.post(
+        f"{API}/follow-ups",
+        json={"space_id": work["id"], "prompt": "x", "due_at": "2020-01-01T00:00:00+00:00"},
+    )
+    assert past.status_code == 422 and past.json()["code"] == "follow_up_due"
+
+    sent: list[tuple[str, str, str]] = []
+
+    async def notify(title: str, body: str, url: str) -> None:
+        sent.append((title, body, url))
+
+    timer = app.state.follow_ups
+    timer.notify = notify
+    assert portal(client).call(timer.tick, datetime.now(UTC)) == 0  # not due yet
+    assert portal(client).call(timer.tick, later + timedelta(minutes=1)) == 1
+    assert portal(client).call(timer.tick, later + timedelta(minutes=2)) == 0  # never twice
+    assert sent == [("후속 질문", "답할 후속 질문이 1개 있어요.", "/today")]
+    asked = client.get(f"{API}/today").json()["follow_ups"]
+    assert len(asked) == 1 and asked[0]["status"] == "asked"
+    follow_id = asked[0]["id"]
+    bodies = [m["body"] for m in client.get(f"{API}/spaces/{work['id']}/messages").json()]
+    assert bodies.count("후속 질문: 발표는 어땠어?") == 1
+
+    # 내일로 미루기: asked again a day later.
+    snoozed = client.patch(f"{API}/follow-ups/{follow_id}", json={"status": "snoozed"}).json()
+    assert snoozed["status"] == "snoozed"
+    assert datetime.fromisoformat(snoozed["due_at"]) > datetime.now(UTC) + timedelta(hours=23)
+    assert client.get(f"{API}/today").json()["follow_ups"] == []
+
+    url = f"{API}/follow-ups/{follow_id}"
+    empty = client.patch(url, json={"status": "answered", "answer": " "})
+    assert empty.status_code == 422 and empty.json()["code"] == "follow_up_answer"
+    llm.turns.append(answer("잘했어요! 다음 할 일을 정리할게요"))
+    answered = client.patch(url, json={"status": "answered", "answer": "잘 끝났어"})
+    assert answered.status_code == 200 and answered.json()["status"] == "answered"
+    again = client.patch(url, json={"status": "answered", "answer": "잘 끝났어"})
+    assert again.status_code == 409 and again.json()["code"] == "follow_up_closed"
+    runs = client.get(f"{API}/runs", params={"space_id": work["id"]}).json()
+    assert len(runs) == 2 and wait_run(client, runs[0]["id"])["status"] == "done"
+    bodies = [m["body"] for m in client.get(f"{API}/spaces/{work['id']}/messages").json()]
+    assert bodies.count("[후속 질문] 발표는 어땠어?\n답: 잘 끝났어") == 1
+
+    # 그만 받기: never asked.
+    gone = client.post(
+        f"{API}/follow-ups",
+        json={"space_id": work["id"], "prompt": "과제는?", "due_at": later.isoformat()},
+    ).json()
+    client.patch(f"{API}/follow-ups/{gone['id']}", json={"status": "dismissed"})
+    assert portal(client).call(timer.tick, later + timedelta(days=3)) == 0
+    assert client.get(f"{API}/follow-ups").json() == []
+    assert client.delete(f"{API}/follow-ups/{gone['id']}").status_code == 204

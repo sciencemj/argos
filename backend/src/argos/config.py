@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     dream_interval_hours: float = 0.0
     # Seconds between checks whether a Dreaming run is due.
     dream_check_interval: float = 60.0
+    # Seconds between checks for follow-up questions that are due.
+    follow_up_tick: float = 30.0
     # Seconds between scans of uploads, linked folders and the Obsidian vault for changes
     # (uploads and "지금 색인" index right away); 0 = only then.
     knowledge_scan_interval: float = 300.0

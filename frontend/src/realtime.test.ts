@@ -9,6 +9,7 @@ test("object events invalidate that type's queries, Today, the log and search", 
   expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
     ["tasks"],
     ["today"],
+    ["review"],
     ["events-log"],
     ["command"],
   ]);

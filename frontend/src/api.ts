@@ -213,6 +213,8 @@ export const keys = {
   messages: (spaceId: string) => ["messages", spaceId] as const,
   runs: (spaceId?: string) => ["runs", spaceId ?? "all"] as const,
   approvals: ["approvals"] as const,
+  review: (spaceId?: string) => ["review", spaceId ?? "all"] as const,
+  followUps: ["follow-ups"] as const,
   knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
@@ -230,9 +232,9 @@ export const keys = {
 // The single place mapping a written object type to the queries that show it.
 const objectQueries: Record<string, readonly (readonly string[])[]> = {
   space: [keys.spaces],
-  task: [["tasks"], keys.today],
+  task: [["tasks"], keys.today, ["review"]],
   event: [["events"], keys.today, keys.conflicts],
-  memory: [["memories"], keys.today],
+  memory: [["memories"], keys.today, ["review"]],
   bot: [keys.bots],
   model_provider: [keys.providers, keys.mlxModels],
   app_setting: [
@@ -248,7 +250,8 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   automation_rule: [keys.automations],
   budget_policy: [keys.budgets],
   message: [["messages"]],
-  approval: [keys.approvals, keys.today],
+  approval: [keys.approvals, keys.today, ["review"]],
+  follow_up: [keys.followUps, keys.today, ["review"]],
   dream_suggestion: [keys.today],
   knowledge_doc: [["knowledge"]],
   knowledge_source: [["knowledge"]],
@@ -729,6 +732,76 @@ export const useDeleteMemory = () =>
         }),
       ),
     ["memories"],
+  );
+
+// Weekly review & follow-ups ----------------------------------------------------------
+
+export type FollowUp = Schemas["FollowUpOut"];
+export type WeeklyReview = Schemas["WeeklyReviewOut"];
+
+export const useWeeklyReview = (spaceId?: string) =>
+  useQuery({
+    queryKey: keys.review(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/review/weekly", {
+          params: { query: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+/** Only a model on this Mac or the user's network writes it (else `skipped`). */
+export const useSummarizeWeek = () =>
+  useMutation({
+    mutationFn: (spaceId?: string) =>
+      data(
+        api.POST("/api/v1/review/weekly/summarize", {
+          params: { query: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+export const useFollowUps = () =>
+  useQuery({
+    queryKey: keys.followUps,
+    queryFn: () => data(api.GET("/api/v1/follow-ups")),
+  });
+
+function useFollowUpWrite<A, R>(fn: (arg: A) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      for (const queryKey of [keys.followUps, keys.today, ["review"]])
+        queryClient.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export const useCreateFollowUp = () =>
+  useFollowUpWrite((body: Schemas["FollowUpIn"]) =>
+    data(api.POST("/api/v1/follow-ups", { body })),
+  );
+
+/** answered posts the answer in its space (a new turn); snoozed asks again later. */
+export const useUpdateFollowUp = () =>
+  useFollowUpWrite(
+    ({ id, ...body }: Schemas["FollowUpPatch"] & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/follow-ups/{follow_up_id}", {
+          params: { path: { follow_up_id: id } },
+          body,
+        }),
+      ),
+  );
+
+export const useDeleteFollowUp = () =>
+  useFollowUpWrite((id: string) =>
+    data(
+      api.DELETE("/api/v1/follow-ups/{follow_up_id}", {
+        params: { path: { follow_up_id: id } },
+      }),
+    ),
   );
 
 // Today & Dreaming --------------------------------------------------------------------

@@ -575,6 +575,34 @@ def _decision_answer(approval: Approval, body: ApprovalResolve) -> dict[str, Any
     return {"choice": body.choice, "note": (body.note or "").strip() or None}
 
 
+async def post_answer(
+    state: Any,
+    session: AsyncSession,
+    hub: Hub,
+    runner: Runner,
+    space_id: str,
+    text: str,
+    bot_id: str | None = None,
+) -> str | None:
+    """The user's answer (to a decision card or a follow-up question) as their message in
+    `space_id`, starting a fresh turn (with `bot_id` if it still exists). If no turn can
+    start (no model, refused), the message is still posted. Returns the run's id, if any;
+    nothing when the space is gone."""
+    if await session.get(Space, space_id) is None:
+        return None
+    if bot_id and await session.get(Bot, bot_id) is None:
+        bot_id = None
+    try:
+        posted = await begin_turn(
+            state, session, hub, runner, space_id, MessageIn(body=text, bot_id=bot_id)
+        )
+        return posted.run.id
+    except services.KernelError:
+        data = {"space_id": space_id, "role": "user", "body": text}
+        await services.create(session, hub, Message, data, USER)
+        return None
+
+
 def _decision_text(payload: dict[str, Any]) -> str:
     lines = [f"[결정] {payload.get('question', '')}"]
     if payload.get("choice"):
@@ -595,19 +623,11 @@ async def _follow_up(
     payload = approval.payload_json
     space_id: str | None = payload.get("space_id")
     run_id: str | None = None
-    if approval.status == "approved" and space_id and await session.get(Space, space_id):
+    if approval.status == "approved" and space_id:
         text = _decision_text(payload)
-        bot_id = payload.get("bot_id")
-        if bot_id and await session.get(Bot, bot_id) is None:
-            bot_id = None
-        try:
-            posted = await begin_turn(
-                state, session, hub, runner, space_id, MessageIn(body=text, bot_id=bot_id)
-            )
-            run_id = posted.run.id
-        except services.KernelError:
-            data = {"space_id": space_id, "role": "user", "body": text}
-            await services.create(session, hub, Message, data, USER)
+        run_id = await post_answer(
+            state, session, hub, runner, space_id, text, payload.get("bot_id")
+        )
     task_id: str | None = payload.get("task_id")
     if task_id is None:
         return
