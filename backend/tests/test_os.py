@@ -959,3 +959,104 @@ def test_an_approved_delete_and_its_stamp_commit_together(
         assert (status[asked["approval_id"]], titles) == ("approved", [])
     else:
         assert (status[asked["approval_id"]], titles) == ("failed", ["지울 일"])
+
+
+# Sourced memories: provenance, confirmation, correction, expiry --------------------------
+
+
+def test_an_inferred_memory_keeps_its_source_and_waits_for_confirmation(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    secret = space(client, "secret", private=True)
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    app.state.llm_factory = Factory(
+        FakeLLM(call("remember", {"content": "아침형 인간", "inferred": True}), answer("네"))
+    )
+    posted = post(client, secret["id"], "나 보통 6시에 일어나").json()
+    assert wait_run(client, posted["run"]["id"])["status"] == "done"
+
+    # Not in use yet: not listed as active, not recalled, not in Today's memories.
+    assert client.get(f"{API}/memories").json() == []
+    _, recalled = tool(client, "recall", {})
+    assert recalled == []
+    pending = client.get(f"{API}/memories", params={"status": "pending"}).json()
+    assert len(pending) == 1
+    memory = pending[0]
+    assert (memory["origin"], memory["status"], memory["scope"]) == ("inferred", "pending", "main")
+    assert memory["source_message_id"] == posted["message"]["id"]
+    assert memory["source_space_id"] == secret["id"]
+    assert memory["source"]["snippet"] == "나 보통 6시에 일어나"
+    assert memory["source"]["space_name"] == "secret"
+    # Listed in the space it was said in, and offered on Today for 확인.
+    in_space = client.get(f"{API}/memories", params={"space_id": secret["id"], "status": "all"})
+    assert [m["id"] for m in in_space.json()] == [memory["id"]]
+    today = client.get(f"{API}/today").json()
+    assert today["memories"] == [] and [m["id"] for m in today["pending_memories"]] == [
+        memory["id"]
+    ]
+
+    confirmed = client.patch(f"{API}/memories/{memory['id']}", json={"status": "active"})
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "active"
+    assert [m["content"] for m in client.get(f"{API}/today").json()["memories"]] == ["아침형 인간"]
+
+    async def local_recall() -> list[str]:
+        ctx = ToolContext(app.state.sessionmaker, app.state.hub, "agent:t", secret["id"])
+        return [m["content"] for m in await recall(ctx, RecallArgs())]
+
+    assert portal(client).call(local_recall) == ["아침형 인간"]
+    # A main memory said in a private space never reaches a cloud model or MCP...
+    _, recalled = tool(client, "recall", {})
+    assert recalled == []
+    # ...until that space is no longer private.
+    client.patch(f"{API}/spaces/{secret['id']}", json={"private": False})
+    _, recalled = tool(client, "recall", {})
+    assert [m["content"] for m in recalled] == ["아침형 인간"]
+    assert recalled[0]["source_message_id"] == posted["message"]["id"]
+    assert recalled[0]["origin"] == "inferred"
+
+
+def test_correction_retraction_and_expiry_take_a_memory_out_of_use(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    _, client = app_client
+    first = client.post(f"{API}/memories", json={"content": "커피는 라떼"}).json()
+    assert (first["origin"], first["status"], first["source"]) == ("explicit", "active", None)
+
+    corrected = client.patch(f"{API}/memories/{first['id']}", json={"content": "커피는 디카페인"})
+    assert corrected.status_code == 200, corrected.text
+    second = corrected.json()
+    assert second["id"] != first["id"] and second["status"] == "active"
+    _, recalled = tool(client, "recall", {"query": "커피"})
+    assert [m["content"] for m in recalled] == ["커피는 디카페인"]
+    every = {m["id"]: m for m in client.get(f"{API}/memories", params={"status": "all"}).json()}
+    assert every[first["id"]]["superseded_by_id"] == second["id"]
+    again = client.patch(f"{API}/memories/{first['id']}", json={"status": "retracted"})
+    assert again.status_code == 409 and again.json()["code"] == "memory_superseded"
+
+    retracted = client.patch(f"{API}/memories/{second['id']}", json={"status": "retracted"})
+    assert retracted.json()["status"] == "retracted"
+    _, recalled = tool(client, "recall", {"query": "커피"})
+    assert recalled == []
+    hits = client.post(f"{API}/command", json={"text": "커피"}).json()["hits"]
+    assert not [h for h in hits if h["kind"] == "memory"]
+    listed = client.get(f"{API}/memories", params={"status": "retracted"}).json()
+    assert [m["id"] for m in listed] == [second["id"]]
+    log = client.get(f"{API}/events-log", params={"object_type": "memory"}).json()
+    assert {e["object_id"] for e in log} >= {first["id"], second["id"]}  # the audit trail stays
+
+    term = client.post(f"{API}/memories", json={"content": "이번 학기 월수 9시 수업"}).json()
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    client.patch(f"{API}/memories/{term['id']}", json={"expires_at": past})
+    _, recalled = tool(client, "recall", {"query": "학기"})
+    assert recalled == [] and client.get(f"{API}/today").json()["memories"] == []
+    client.patch(f"{API}/memories/{term['id']}", json={"expires_at": None})
+    _, recalled = tool(client, "recall", {"query": "학기"})
+    assert [m["id"] for m in recalled] == [term["id"]] and recalled[0]["expires_at"] is None
+
+    later = (datetime.now(UTC) + timedelta(days=90)).isoformat()
+    _, saved = tool(client, "remember", {"content": "기말 준비 중", "expires_at": later})
+    assert saved["expires_at"] is not None and saved["source_message_id"] is None
+    failed, error = tool(client, "remember", {"content": "x", "expires_at": past})
+    assert failed and "past" in error

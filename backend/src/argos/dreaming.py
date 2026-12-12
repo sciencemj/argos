@@ -31,7 +31,7 @@ from argos.runtime import Msg, complete
 from argos.schemas import DreamOut, DreamRunOut
 from argos.supervisor import Job, JobSupervisor
 from argos.today import events_on
-from argos.tools import shareable_memory
+from argos.tools import shareable_memory, usable_memory
 from argos.ws import Hub
 
 log = logging.getLogger(__name__)
@@ -246,7 +246,10 @@ class Dreamer:
         )
         lines += ["", "Recently done:", *(f"- {t.title}" for t in done)]
         memories = await session.scalars(
-            select(Memory).where(shareable_memory()).order_by(Memory.created_at.desc()).limit(10)
+            select(Memory)
+            .where(shareable_memory(), usable_memory())
+            .order_by(Memory.created_at.desc())
+            .limit(10)
         )
         lines += ["", "Memories:", *(f"- {m.content}" for m in memories)]
         return "\n".join(lines)

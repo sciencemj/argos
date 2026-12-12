@@ -2,10 +2,10 @@
 command bar."""
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos import command, dreaming, services, today
@@ -26,10 +26,11 @@ from argos.schemas import (
     DreamRunOut,
     MemoryIn,
     MemoryOut,
+    MemoryPatch,
     MessageIn,
     TodayOut,
 )
-from argos.tools import memory_scope
+from argos.tools import memories_out, memory_scope, usable_memory
 
 router = APIRouter(prefix="/api/v1")
 
@@ -84,15 +85,24 @@ async def list_memories(
     session: Session,
     space_id: str | None = None,
     q: str | None = None,
+    status: Literal["active", "pending", "retracted", "all"] = "active",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[MemoryOut]:
-    """Newest first. With space_id: that space's memories only."""
+    """Newest first, each with the message it came from. With space_id: that space's
+    memories and those said in it. status active: in use (not expired, not replaced);
+    all includes expired and replaced ones."""
     query = select(Memory).order_by(Memory.created_at.desc()).limit(limit)
+    if status == "active":
+        query = query.where(usable_memory())
+    elif status != "all":
+        query = query.where(Memory.status == status, Memory.superseded_by_id.is_(None))
     if space_id is not None:
-        query = query.where(Memory.scope == memory_scope(space_id))
+        query = query.where(
+            or_(Memory.scope == memory_scope(space_id), Memory.source_space_id == space_id)
+        )
     if q:
         query = query.where(Memory.content.icontains(q, autoescape=True))
-    return [MemoryOut.model_validate(m) for m in await session.scalars(query)]
+    return await memories_out(session, await session.scalars(query))
 
 
 @router.post("/memories", status_code=201)
@@ -101,6 +111,41 @@ async def create_memory(body: MemoryIn, session: Session, hub: HubDep) -> Memory
         raise services.NotFoundError(f"space {body.space_id} not found")
     data = {"scope": memory_scope(body.space_id), "content": body.content}
     return MemoryOut.model_validate(await services.create(session, hub, Memory, data, USER))
+
+
+@router.patch("/memories/{memory_id}")
+async def update_memory(
+    memory_id: str, body: MemoryPatch, session: Session, hub: HubDep
+) -> MemoryOut:
+    """Confirm, retract, set or clear the expiry, or correct: a new content becomes a new
+    memory that replaces this one (the old one keeps its history in the event log)."""
+    changes = body.model_dump(exclude_unset=True)
+    content = changes.pop("content", None)
+    async with services.write_lock(session):
+        memory = await session.get(Memory, memory_id, populate_existing=True)
+        if memory is None:
+            raise services.NotFoundError(f"memory {memory_id} not found")
+        if memory.superseded_by_id is not None:
+            raise services.ConflictError(
+                "this memory was corrected; change the newer one", "memory_superseded"
+            )
+        if content is None or content == memory.content:
+            result = await services.update(session, hub, Memory, memory_id, changes, USER)
+        else:
+            data = {
+                "scope": memory.scope,
+                "content": content,
+                "origin": "explicit",  # the user wrote this text
+                "status": changes.get("status") or "active",
+                "expires_at": changes.get("expires_at", memory.expires_at),
+                "source_message_id": memory.source_message_id,
+                "source_space_id": memory.source_space_id,
+            }
+            result = await services.create(session, hub, Memory, data, USER)
+            await services.update(
+                session, hub, Memory, memory_id, {"superseded_by_id": result.id}, USER
+            )
+    return (await memories_out(session, [result]))[0]
 
 
 @router.delete("/memories/{memory_id}", status_code=204)

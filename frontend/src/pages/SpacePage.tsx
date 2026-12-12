@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import {
   type CalendarEvent,
+  type Memory,
   type Space,
   type Task,
   useCreateEvent,
@@ -18,6 +19,7 @@ import {
 } from "../api";
 import { SpaceChat } from "../chat";
 import { CloseIcon, SettingsIcon } from "../icons";
+import { isExpired, MemoryRow } from "../memories";
 import { SpaceSettingsDialog } from "../spaceDialogs";
 import { btn, Chip, card, Empty, ErrorText, field, formatTime } from "../ui";
 import { KnowledgeTab } from "./KnowledgeTab";
@@ -513,7 +515,7 @@ function EventsTab({ space }: { space: Space }) {
 }
 
 function MemoriesTab({ space }: { space: Space }) {
-  const { data: memories = [], isPending } = useMemories(space.id);
+  const { data: all = [], isPending } = useMemories(space.id, "all");
   const create = useCreateMemory();
   const remove = useDeleteMemory();
   const [content, setContent] = useState("");
@@ -525,6 +527,23 @@ function MemoriesTab({ space }: { space: Space }) {
       { onSuccess: () => setContent("") },
     );
   };
+  // A corrected memory lives on only in the activity log: its correction is listed.
+  const current = all.filter((m) => !m.superseded_by_id);
+  const pending = current.filter((m) => m.status === "pending");
+  const inUse = current.filter((m) => m.status === "active" && !isExpired(m));
+  const off = current.filter(
+    (m) => m.status === "retracted" || (m.status === "active" && isExpired(m)),
+  );
+  const row = (m: Memory) => (
+    <MemoryRow
+      key={m.id}
+      memory={m}
+      extra={
+        <DeleteButton label="기억 지우기" onClick={() => remove.mutate(m.id)} />
+      }
+    />
+  );
+  const list = "m-0 flex list-none flex-col p-0";
   return (
     <section aria-label="기억" className={panel}>
       <form onSubmit={submit} className="flex items-end gap-3">
@@ -544,30 +563,33 @@ function MemoriesTab({ space }: { space: Space }) {
         </button>
       </form>
       <ErrorText error={create.error ?? remove.error} />
-      {memories.length === 0 ? (
+      {current.length === 0 ? (
         <Empty>
           {isPending
             ? "불러오는 중…"
             : "아직 기억이 없어요. 에이전트도 대화 중에 여기 기억을 남겨요."}
         </Empty>
       ) : (
-        <ul className="m-0 flex list-none flex-col p-0">
-          {memories.map((m) => (
-            <li
-              key={m.id}
-              className="flex min-h-10 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0"
-            >
-              <span className="min-w-0 flex-1 select-text">{m.content}</span>
-              <span className="shrink-0 font-mono text-[11.5px] text-meta">
-                {formatTime(m.created_at)}
-              </span>
-              <DeleteButton
-                label="기억 지우기"
-                onClick={() => remove.mutate(m.id)}
-              />
-            </li>
-          ))}
-        </ul>
+        <>
+          {pending.length > 0 && (
+            <section aria-label="확인 대기" className="flex flex-col gap-1">
+              <h3 className="m-0 text-[12.5px] font-medium text-text-2">
+                확인 대기 {pending.length} · 에이전트가 짐작한 기억은 확인해야
+                쓰여요
+              </h3>
+              <ul className={list}>{pending.map(row)}</ul>
+            </section>
+          )}
+          {inUse.length > 0 && <ul className={list}>{inUse.map(row)}</ul>}
+          {off.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-[12.5px] text-text-3">
+                사용 중지·만료 {off.length}
+              </summary>
+              <ul className={list}>{off.map(row)}</ul>
+            </details>
+          )}
+        </>
       )}
     </section>
   );

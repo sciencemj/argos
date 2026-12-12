@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { ApprovalCard, SpaceChat } from "../chat";
 import { ChevronDownIcon } from "../icons";
+import { MemoryRow } from "../memories";
 import { btn, Chip, card, ErrorText } from "../ui";
 
 const dayFormat = new Intl.DateTimeFormat("ko-KR", {
@@ -272,13 +273,27 @@ export function TodayPage() {
           </Block>
           <Block
             title="기억"
-            empty={!today?.memories.length && "아직 기억이 없어요."}
+            empty={
+              !today?.memories.length &&
+              !today?.pending_memories.length &&
+              "아직 기억이 없어요."
+            }
           >
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {!!today?.pending_memories.length && (
+              <section aria-label="확인 대기" className="flex flex-col gap-1">
+                <h3 className="m-0 text-[12.5px] font-medium text-text-2">
+                  확인 대기 {today.pending_memories.length}
+                </h3>
+                <ul className="m-0 flex list-none flex-col p-0">
+                  {today.pending_memories.map((m) => (
+                    <MemoryRow key={m.id} memory={m} />
+                  ))}
+                </ul>
+              </section>
+            )}
+            <ul className="m-0 flex list-none flex-col p-0">
               {today?.memories.map((m) => (
-                <li key={m.id} className="text-[13.5px] text-text-2">
-                  {m.content}
-                </li>
+                <MemoryRow key={m.id} memory={m} />
               ))}
             </ul>
           </Block>

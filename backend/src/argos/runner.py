@@ -360,6 +360,7 @@ class Runner:
             space.id,
             cloud=cloud,
             embed_query=self.embed_query,
+            message_id=run.message_id,
         )
         hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]

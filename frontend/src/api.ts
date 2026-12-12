@@ -200,7 +200,8 @@ export const keys = {
     ["events-log", objectType ?? "all", actor ?? "all"] as const,
   jobs: ["jobs"] as const,
   bots: ["bots"] as const,
-  memories: (spaceId?: string) => ["memories", spaceId ?? "all"] as const,
+  memories: (spaceId?: string, status = "active") =>
+    ["memories", spaceId ?? "all", status] as const,
   today: ["today"] as const,
   dreamConfig: ["today", "dream-config"] as const,
   command: (text: string, spaceId?: string) =>
@@ -671,16 +672,37 @@ export const useDeleteBot = () =>
     keys.bots,
   );
 
-export const useMemories = (spaceId?: string) =>
+export const useMemories = (
+  spaceId?: string,
+  status: "active" | "pending" | "retracted" | "all" = "active",
+) =>
   useQuery({
-    queryKey: keys.memories(spaceId),
+    queryKey: keys.memories(spaceId, status),
     queryFn: () =>
       data(
         api.GET("/api/v1/memories", {
-          params: { query: { space_id: spaceId } },
+          params: { query: { space_id: spaceId, status } },
         }),
       ),
   });
+
+/** content corrects (a new memory replaces this one); status confirms or retracts. */
+export const useUpdateMemory = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: Schemas["MemoryPatch"] & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/memories/{memory_id}", {
+          params: { path: { memory_id: id } },
+          body,
+        }),
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["memories"] });
+      queryClient.invalidateQueries({ queryKey: keys.today });
+    },
+  });
+};
 
 export const useCreateMemory = () =>
   useWrite(

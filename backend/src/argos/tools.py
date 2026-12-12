@@ -4,23 +4,24 @@ cloud model never sees or touches a private space: lists leave them out and any 
 one is refused."""
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, literal, or_, select
+from pydantic import AwareDatetime, BaseModel, Field
+from sqlalchemy import ColumnElement, and_, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import knowledge, perception, services
-from argos.models import Approval, Event, Memory, Space, Task
+from argos.models import Approval, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import ToolSpec
 from argos.schemas import (
     EventIn,
     EventOut,
     EventPatch,
     MemoryOut,
+    MemorySourceOut,
     SpaceOut,
     TaskIn,
     TaskOut,
@@ -39,6 +40,8 @@ class ToolContext:
     space_id: str  # the space the run belongs to; the default for new items
     cloud: bool = False  # the run's model runs in the cloud: private spaces are off limits
     approval_id: str | None = None  # an approved MCP delete: stamped with the delete
+    # The user message the run answers (None over MCP): a memory's 출처.
+    message_id: str | None = None
     # Embeds a search query with the local embedding model (None: lexical search only).
     embed_query: knowledge.QueryEmbed | None = None
 
@@ -110,6 +113,14 @@ class RememberArgs(BaseModel):
     space_id: str | None = Field(
         default=None, description="Keep it with this space; omit for a memory used everywhere"
     )
+    inferred: bool = Field(
+        default=False,
+        description="True when you guessed it (a preference the user did not state): it "
+        "waits for the user's confirmation before it is used",
+    )
+    expires_at: AwareDatetime | None = Field(
+        default=None, description="When it stops applying (e.g. the end of this semester)"
+    )
 
 
 class RecallArgs(BaseModel):
@@ -154,11 +165,49 @@ def memory_scope(space_id: str | None) -> str:
     return f"space:{space_id}" if space_id else "main"
 
 
+def usable_memory(now: datetime | None = None) -> ColumnElement[bool]:
+    """Memories in use (recall, search, Today, Dreaming): active ones, not waiting for
+    confirmation, not retracted, not replaced by a correction and not expired."""
+    return and_(
+        Memory.status == "active",
+        Memory.superseded_by_id.is_(None),
+        or_(Memory.expires_at.is_(None), Memory.expires_at > (now or utcnow())),
+    )
+
+
 def shareable_memory() -> ColumnElement[bool]:
     """Memories a cloud model may see: main ones and those of existing non-private
-    spaces. An allow-list: a deleted space's (or a bot's) memories never qualify."""
-    public = select(literal("space:") + Space.id).where(Space.private.is_(False))
-    return or_(Memory.scope == "main", Memory.scope.in_(public))
+    spaces, and only if they came from no space or an existing non-private one (a main
+    memory said in a private space stays local). An allow-list: a deleted space's (or a
+    bot's) memories never qualify."""
+    public = select(Space.id).where(Space.private.is_(False))
+    scoped = select(literal("space:") + Space.id).where(Space.private.is_(False))
+    return and_(
+        or_(Memory.scope == "main", Memory.scope.in_(scoped)),
+        or_(Memory.source_space_id.is_(None), Memory.source_space_id.in_(public)),
+    )
+
+
+async def memories_out(session: AsyncSession, rows: Iterable[Memory]) -> list[MemoryOut]:
+    """For the user's own screens: each memory with the message it came from, if that
+    message is still there."""
+    memories = list(rows)
+    ids = {m.source_message_id for m in memories if m.source_message_id}
+    messages = {m.id: m for m in await session.scalars(select(Message).where(Message.id.in_(ids)))}
+    spaces = {m.space_id for m in messages.values()}
+    names = {s.id: s.name for s in await session.scalars(select(Space).where(Space.id.in_(spaces)))}
+    out: list[MemoryOut] = []
+    for memory in memories:
+        item = MemoryOut.model_validate(memory)
+        if (message := messages.get(memory.source_message_id or "")) is not None:
+            item.source = MemorySourceOut(
+                message_id=message.id,
+                space_id=message.space_id,
+                space_name=names.get(message.space_id),
+                snippet=message.body[:200],
+            )
+        out.append(item)
+    return out
 
 
 async def _private_ids(session: AsyncSession) -> list[str]:
@@ -320,13 +369,26 @@ async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
         await _guard(session, ctx, args.space_id)
         if args.space_id and await session.get(Space, args.space_id) is None:
             raise services.NotFoundError(f"space {args.space_id} not found")
-        data = {"scope": memory_scope(args.space_id), "content": args.content}
+        if args.expires_at is not None and args.expires_at <= utcnow():
+            raise services.InvalidError("expires_at is in the past", "memory_expired")
+        data = {
+            "scope": memory_scope(args.space_id),
+            "content": args.content,
+            "origin": "inferred" if args.inferred else "explicit",
+            "status": "pending" if args.inferred else "active",
+            "expires_at": args.expires_at,
+            # Over MCP there is no message, and the default space is not where it was said.
+            "source_message_id": ctx.message_id,
+            "source_space_id": ctx.space_id if ctx.message_id else None,
+        }
         memory = await services.create(session, ctx.hub, Memory, data, ctx.actor)
         return MemoryOut.model_validate(memory).model_dump(mode="json")
 
 
 async def recall(ctx: ToolContext, args: RecallArgs) -> list[dict[str, Any]]:
-    query = select(Memory).order_by(Memory.created_at.desc()).limit(args.limit)
+    query = (
+        select(Memory).where(usable_memory()).order_by(Memory.created_at.desc()).limit(args.limit)
+    )
     if args.space_id:
         query = query.where(Memory.scope.in_(("main", memory_scope(args.space_id))))
     if args.query:

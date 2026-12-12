@@ -117,6 +117,17 @@ class Memory(Record):
 
     scope: Mapped[str] = mapped_column(String(100), default="main", index=True)
     content: Mapped[str] = mapped_column(Text)
+    # Where it came from (None: 출처 미지정). Plain ids, not foreign keys: the message or
+    # space may be deleted later and the memory outlives it (a gone space counts as private).
+    source_message_id: Mapped[str | None] = mapped_column(String(36))
+    source_space_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # explicit: the user said it (active at once); inferred: a model guessed it (pending).
+    origin: Mapped[str] = mapped_column(String(20), default="explicit", server_default="explicit")
+    # active | pending (waits for the user's 확인) | retracted (사용 중지)
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # The correction that replaced it (정정); a replaced memory is no longer used.
+    superseded_by_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class Message(Base):

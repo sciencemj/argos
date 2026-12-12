@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from argos import services
 from argos.models import Bot, Event, Memory, Space, Task
 from argos.schemas import SearchHit
+from argos.tools import usable_memory
 
 COMMANDS = ("task", "event", "note", "space")
 SLASH = re.compile(r"^/(\w+)\s*(.*)$", re.S)
@@ -182,7 +183,7 @@ async def search(session: AsyncSession, text: str, per_kind: int = 5) -> list[Se
     ]
     memories = await session.scalars(
         select(Memory)
-        .where(like(Memory.content))
+        .where(like(Memory.content), usable_memory())
         .order_by(Memory.created_at.desc())
         .limit(per_kind)
     )

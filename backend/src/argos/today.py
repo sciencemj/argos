@@ -13,10 +13,10 @@ from argos.schemas import (
     ApprovalOut,
     DreamOut,
     EventOut,
-    MemoryOut,
     TaskOut,
     TodayOut,
 )
+from argos.tools import memories_out, usable_memory
 
 DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
 
@@ -162,7 +162,15 @@ async def briefing(session: AsyncSession, timezone: str, now: datetime | None = 
         .order_by(DreamSuggestion.created_at.desc())
         .limit(10)
     )
-    memories = await session.scalars(select(Memory).order_by(Memory.created_at.desc()).limit(5))
+    memories = await session.scalars(
+        select(Memory).where(usable_memory(now)).order_by(Memory.created_at.desc()).limit(5)
+    )
+    pending = await session.scalars(
+        select(Memory)
+        .where(Memory.status == "pending", Memory.superseded_by_id.is_(None))
+        .order_by(Memory.created_at.desc())
+        .limit(20)
+    )
     return TodayOut(
         day=day,
         timezone=timezone,
@@ -172,5 +180,6 @@ async def briefing(session: AsyncSession, timezone: str, now: datetime | None = 
         done_tasks=[TaskOut.model_validate(t) for t in done],
         approvals=[ApprovalOut.model_validate(a) for a in approvals],
         suggestions=[DreamOut.model_validate(s) for s in suggestions],
-        memories=[MemoryOut.model_validate(m) for m in memories],
+        memories=await memories_out(session, memories),
+        pending_memories=await memories_out(session, pending),
     )

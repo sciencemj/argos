@@ -530,7 +530,9 @@ export interface paths {
         };
         /**
          * List Memories
-         * @description Newest first. With space_id: that space's memories only.
+         * @description Newest first, each with the message it came from. With space_id: that space's
+         *     memories and those said in it. status active: in use (not expired, not replaced);
+         *     all includes expired and replaced ones.
          */
         get: operations["list_memories_api_v1_memories_get"];
         put?: never;
@@ -556,7 +558,12 @@ export interface paths {
         delete: operations["delete_memory_api_v1_memories__memory_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Memory
+         * @description Confirm, retract, set or clear the expiry, or correct: a new content becomes a new
+         *     memory that replaces this one (the old one keeps its history in the event log).
+         */
+        patch: operations["update_memory_api_v1_memories__memory_id__patch"];
         trace?: never;
     };
     "/api/v1/today": {
@@ -2123,6 +2130,53 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "explicit" | "inferred";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "pending" | "retracted";
+            /** Expires At */
+            expires_at: string | null;
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Source Space Id */
+            source_space_id: string | null;
+            /** Superseded By Id */
+            superseded_by_id: string | null;
+            source?: components["schemas"]["MemorySourceOut"] | null;
+        };
+        /**
+         * MemoryPatch
+         * @description content: a correction (정정) — a new memory replaces this one (superseded_by_id),
+         *     the old one stays in the audit log. status: active confirms a pending one, retracted
+         *     stops using it (사용 중지). expires_at: null clears it.
+         */
+        MemoryPatch: {
+            /** Content */
+            content?: string | null;
+            /** Status */
+            status?: ("active" | "pending" | "retracted") | null;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /**
+         * MemorySourceOut
+         * @description The message a memory came from, when it is still there.
+         */
+        MemorySourceOut: {
+            /** Message Id */
+            message_id: string;
+            /** Space Id */
+            space_id: string;
+            /** Space Name */
+            space_name: string | null;
+            /** Snippet */
+            snippet: string;
         };
         /** MessageIn */
         MessageIn: {
@@ -2796,6 +2850,8 @@ export interface components {
             suggestions: components["schemas"]["DreamOut"][];
             /** Memories */
             memories: components["schemas"]["MemoryOut"][];
+            /** Pending Memories */
+            pending_memories: components["schemas"]["MemoryOut"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -4094,6 +4150,7 @@ export interface operations {
             query?: {
                 space_id?: string | null;
                 q?: string | null;
+                status?: "active" | "pending" | "retracted" | "all";
                 limit?: number;
             };
             header?: never;
@@ -4172,6 +4229,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_memory_api_v1_memories__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryOut"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -64,7 +64,7 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("05bb76168462",)]
+    assert version == [("02aaa488e5a3",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
     assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
     assert "artifact_state" in _tables(db)
@@ -450,3 +450,36 @@ def test_artifact_state_migration_round_trips_a_populated_database(
         state = connection.execute("SELECT key FROM runtime_state").fetchall()
     assert spaces == [("s1", "강의")] and state == [("c",)]
     assert "artifact_state" not in _tables(db)
+
+
+def test_memory_provenance_migration_keeps_existing_memories_both_ways(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """02aaa488e5a3 adds provenance and lifecycle columns: memories saved before it become
+    active explicit ones with no source (출처 미지정), and come back unchanged on downgrade."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "05bb76168462")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO memory (id, scope, content, created_at, updated_at) "
+            "VALUES ('m1', 'main', '커피는 디카페인', ?, ?)",
+            (now, now),
+        )
+
+    command.upgrade(config, "02aaa488e5a3")
+    with sqlite3.connect(db) as connection:
+        row = connection.execute(
+            "SELECT id, content, origin, status, source_message_id, source_space_id, "
+            "expires_at, superseded_by_id FROM memory"
+        ).fetchall()
+    assert row == [("m1", "커피는 디카페인", "explicit", "active", None, None, None, None)]
+
+    command.downgrade(config, "05bb76168462")
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT id, scope, content FROM memory").fetchall() == [
+            ("m1", "main", "커피는 디카페인")
+        ]
+        columns = {r[1] for r in connection.execute("PRAGMA table_info(memory)")}
+    assert "origin" not in columns and "status" not in columns

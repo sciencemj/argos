@@ -161,14 +161,16 @@ def _space_of(entry: EventLog) -> str | None:
 
 def _spaces_touched(entry: EventLog) -> set[str]:
     """Every space an entry's data belongs to, before and after (a task moved out of a
-    private space still carries it), a memory's space scope included."""
+    private space still carries it), a memory's space scope and the space it was said in
+    included."""
     found: set[str] = set()
     if entry.object_type == "space":
         found.add(entry.object_id)
     for data in (entry.before_json or {}, entry.after_json or {}):
-        value = data.get("space_id")
-        if isinstance(value, str):
-            found.add(value)
+        for key in ("space_id", "source_space_id"):
+            value = data.get(key)
+            if isinstance(value, str):
+                found.add(value)
         scope = data.get("scope")
         if isinstance(scope, str) and scope.startswith("space:"):
             found.add(scope.removeprefix("space:"))

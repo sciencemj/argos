@@ -374,11 +374,40 @@ class MemoryIn(BaseModel):
     space_id: str | None = None
 
 
+MemoryStatus = Literal["active", "pending", "retracted"]
+
+
+class MemoryPatch(BaseModel):
+    """content: a correction (정정) — a new memory replaces this one (superseded_by_id),
+    the old one stays in the audit log. status: active confirms a pending one, retracted
+    stops using it (사용 중지). expires_at: null clears it."""
+
+    content: str | None = Field(default=None, min_length=1, max_length=10_000)
+    status: MemoryStatus | None = None
+    expires_at: AwareDatetime | None = None
+
+
+class MemorySourceOut(BaseModel):
+    """The message a memory came from, when it is still there."""
+
+    message_id: str
+    space_id: str
+    space_name: str | None
+    snippet: str
+
+
 class MemoryOut(Out):
     id: str
     scope: str
     content: str
     created_at: datetime
+    origin: Literal["explicit", "inferred"]
+    status: MemoryStatus
+    expires_at: datetime | None
+    source_message_id: str | None
+    source_space_id: str | None
+    superseded_by_id: str | None
+    source: MemorySourceOut | None = None
 
 
 DreamStatus = Literal["pending", "accepted", "dismissed", "expired"]
@@ -423,7 +452,9 @@ class TodayOut(BaseModel):
     done_tasks: list[TaskOut]
     approvals: list[ApprovalOut]
     suggestions: list[DreamOut]
-    memories: list[MemoryOut]
+    memories: list[MemoryOut]  # in use only
+    # Guessed by a model, waiting for the user's 확인 or 거절.
+    pending_memories: list[MemoryOut]
 
 
 SearchKind = Literal["space", "task", "event", "memory", "bot"]

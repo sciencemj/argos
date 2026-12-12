@@ -309,6 +309,19 @@ def test_events_that_touch_a_private_space_never_reach_another_space(
     tick(application, client)
     assert any_rule["id"] not in {rule_id for rule_id, _ in starts.calls}
     assert starts.calls == []
+    # A main memory said in the private space carries that space too.
+    rule(client, trigger_kind="event", event_filter={"object_type": "memory"})
+
+    async def private_memory() -> None:
+        from argos.models import Memory
+
+        async with application.state.sessionmaker() as session:
+            data = {"scope": "main", "content": "비밀 취향", "source_space_id": secret["id"]}
+            await services.create(session, application.state.hub, Memory, data, "user")
+
+    client.portal.call(private_memory)  # pyright: ignore[reportOptionalMemberAccess]
+    tick(application, client)
+    assert starts.calls == []
 
 
 def test_a_space_made_private_before_the_start_stops_the_rule(

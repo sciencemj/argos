@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Bot, Dream, Today } from "./api";
+import type { Bot, Dream, Memory, Today } from "./api";
 import { setCommandBar } from "./commandBar";
 import { pendingApproval, spaces } from "./fixtures";
 import { renderApp, stubApi } from "./test-utils";
@@ -23,6 +23,23 @@ const base = {
   "GET /api/v1/spaces/s-algo/messages": [],
   "GET /api/v1/runs": [],
 };
+
+function memory(fields: Partial<Memory>): Memory {
+  return {
+    id: "m",
+    scope: "main",
+    content: "",
+    created_at: at,
+    origin: "explicit",
+    status: "active",
+    expires_at: null,
+    source_message_id: null,
+    source_space_id: null,
+    superseded_by_id: null,
+    source: null,
+    ...fields,
+  };
+}
 
 const dream: Dream = {
   id: "d1",
@@ -72,9 +89,8 @@ const today: Today = {
   done_tasks: [],
   approvals: [pendingApproval],
   suggestions: [dream],
-  memories: [
-    { id: "m1", scope: "main", content: "커피는 디카페인", created_at: at },
-  ],
+  memories: [memory({ id: "m1", content: "커피는 디카페인" })],
+  pending_memories: [],
 };
 
 test("Today shows the briefing; accepting starts the #today turn on the server", async () => {
@@ -419,5 +435,112 @@ test("a board card renames inline and deletes", async () => {
   fireEvent.click(within(todo).getByRole("button", { name: /지우기$/ }));
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+});
+
+test("an inferred memory on Today waits for 확인 and shows where it came from", async () => {
+  let status = "pending";
+  const guess = memory({
+    id: "m2",
+    content: "아침형 인간",
+    origin: "inferred",
+    status: "pending",
+    source_message_id: "msg1",
+    source_space_id: "s-algo",
+    source: {
+      message_id: "msg1",
+      space_id: "s-algo",
+      space_name: "알고리즘",
+      snippet: "나 보통 6시에 일어나",
+    },
+  });
+  const sent: unknown[] = [];
+  stubApi({
+    ...base,
+    "GET /api/v1/today": () => ({
+      ...today,
+      memories: status === "active" ? [{ ...guess, status }] : [],
+      pending_memories: status === "pending" ? [guess] : [],
+    }),
+    "PATCH /api/v1/memories/m2": async (request: Request) => {
+      const body = await request.json();
+      sent.push(body);
+      status = body.status;
+      return { ...guess, status };
+    },
+  });
+  renderApp("/today");
+  fireEvent.click(await screen.findByRole("button", { name: /오늘 브리핑/ }));
+  const waiting = screen.getByRole("region", { name: "확인 대기" });
+  expect(within(waiting).getByText("아침형 인간")).toBeInTheDocument();
+  fireEvent.click(
+    within(waiting).getByRole("button", { name: /출처 · 알고리즘/ }),
+  );
+  expect(within(waiting).getByText("나 보통 6시에 일어나")).toBeInTheDocument();
+  expect(
+    within(waiting).getByRole("link", { name: "대화 열기" }),
+  ).toHaveAttribute("href", "/s/s-algo?tab=chat");
+  fireEvent.click(screen.getByRole("button", { name: "아침형 인간 확인" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: "확인 대기" })).toBeNull(),
+  );
+  expect(sent).toEqual([{ status: "active" }]);
+  expect(screen.getByText("아침형 인간")).toBeInTheDocument();
+});
+
+test("the space 기억 tab corrects, retracts and keeps retracted ones apart", async () => {
+  const rows: Memory[] = [
+    memory({ id: "a", content: "커피는 라떼", source_space_id: "s-algo" }),
+    memory({
+      id: "old",
+      content: "옛 기억",
+      superseded_by_id: "a",
+    }),
+    memory({ id: "r", content: "그만 쓴 기억", status: "retracted" }),
+    memory({
+      id: "e",
+      content: "지난 학기 수업",
+      expires_at: "2026-01-01T00:00:00+00:00",
+    }),
+  ];
+  const sent: [string, unknown][] = [];
+  const patch = (id: string) => async (request: Request) => {
+    const body = await request.json();
+    sent.push([id, body]);
+    return rows.find((m) => m.id === id);
+  };
+  stubApi({
+    ...base,
+    "GET /api/v1/memories": rows,
+    "PATCH /api/v1/memories/a": patch("a"),
+  });
+  renderApp("/s/s-algo?tab=memories");
+  expect(await screen.findByText("커피는 라떼")).toBeInTheDocument();
+  expect(screen.queryByText("옛 기억")).toBeNull(); // replaced by a correction
+  expect(screen.getAllByText("출처 미지정").length).toBeGreaterThan(0);
+  expect(screen.getByText("그만 쓴 기억")).not.toBeVisible(); // folded away
+  expect(screen.getByText("사용 중지·만료 2")).toBeInTheDocument();
+  expect(screen.getByText(/^만료 · /)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "커피는 라떼 정정" }));
+  const input = screen.getByRole("textbox", { name: "기억 정정" });
+  fireEvent.change(input, { target: { value: "커피는 디카페인" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await vi.waitFor(() =>
+    expect(sent).toEqual([["a", { content: "커피는 디카페인" }]]),
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "커피는 라떼 사용 중지" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "이 기억을 그만 쓸까요?",
+  });
+  expect(dialog).toHaveTextContent(
+    "검색, 에이전트 대화, 오늘 요약과 제안에 쓰이지 않아요",
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "사용 중지" }));
+  await vi.waitFor(() =>
+    expect(sent[1]).toEqual(["a", { status: "retracted" }]),
   );
 });
