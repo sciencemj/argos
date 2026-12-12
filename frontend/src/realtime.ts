@@ -43,6 +43,7 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       if (message.job?.kind === "download") {
         queryClient.invalidateQueries({ queryKey: keys.knowledgeSettings });
         queryClient.invalidateQueries({ queryKey: keys.mlxModels });
+        queryClient.invalidateQueries({ queryKey: keys.voice });
       }
       if (message.job?.kind === "sync")
         queryClient.invalidateQueries({ queryKey: keys.connectors });

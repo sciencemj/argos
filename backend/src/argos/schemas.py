@@ -757,6 +757,52 @@ class MlxModelsOut(BaseModel):
     models: list[MlxModelOut]
 
 
+# Voice: in-app speech recognition and dictation cleanup ----------------------------------
+
+
+class VoiceConfig(BaseModel):
+    """app_setting "voice". model: a downloaded speech catalog model, or None (the
+    browser's own speech recognition). polish: clean dictation with a local model."""
+
+    model: str | None = Field(default=None, max_length=100)
+    polish_enabled: bool = True
+
+
+class VoiceModelOut(BaseModel):
+    key: str
+    label: str
+    repo: str
+    size: int  # bytes
+    license: str
+    note: str
+    state: Literal["absent", "downloading", "ready", "in_use"]
+    job_id: str | None  # the running download (progress in its log)
+
+
+class VoiceSettingsOut(BaseModel):
+    model: str | None
+    polish_enabled: bool
+    # Why in-app speech recognition cannot run here (not an Apple Silicon Mac; mlx-audio
+    # missing).
+    unavailable: Literal["mlx_platform", "mlx_missing"] | None
+    models: list[VoiceModelOut]
+
+
+class VoicePolishIn(BaseModel):
+    text: str = Field(max_length=10_000)
+
+
+class VoiceTextOut(BaseModel):
+    raw_text: str
+    text: str  # cleaned when polished, else the raw text
+    polished: bool
+    # disabled: cleanup is off; no_local_provider: no model on this Mac or the user's
+    # network; model_error; empty: nothing was said.
+    polish_skipped_reason: (
+        Literal["disabled", "no_local_provider", "model_error", "empty"] | None
+    ) = None
+
+
 class KnowledgeSettingsOut(BaseModel):
     config: KnowledgeConfig
     obsidian: KnowledgeSourceOut | None

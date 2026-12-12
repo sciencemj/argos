@@ -1444,6 +1444,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/voice/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Voice Settings */
+        get: operations["get_voice_settings_api_v1_voice_settings_get"];
+        /**
+         * Put Voice Settings
+         * @description A downloaded catalog model, or None for the browser's speech recognition.
+         */
+        put: operations["put_voice_settings_api_v1_voice_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/models/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Voice Model
+         * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
+         */
+        post: operations["download_voice_model_api_v1_voice_models__key__download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/models/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Voice Model */
+        delete: operations["delete_voice_model_api_v1_voice_models__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/transcribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transcribe
+         * @description The body is 16 kHz mono 16-bit WAV (at most 25 MB), held in memory only. Run on
+         *     the selected in-app model, then cleaned by a local model when cleanup is on.
+         */
+        post: operations["transcribe_api_v1_voice_transcribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/polish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Polish
+         * @description Cleans a dictation (e.g. the browser's speech recognition) with a local model only.
+         */
+        post: operations["polish_api_v1_voice_polish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3302,6 +3401,69 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * VoiceConfig
+         * @description app_setting "voice". model: a downloaded speech catalog model, or None (the
+         *     browser's own speech recognition). polish: clean dictation with a local model.
+         */
+        VoiceConfig: {
+            /** Model */
+            model?: string | null;
+            /**
+             * Polish Enabled
+             * @default true
+             */
+            polish_enabled?: boolean;
+        };
+        /** VoiceModelOut */
+        VoiceModelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Repo */
+            repo: string;
+            /** Size */
+            size: number;
+            /** License */
+            license: string;
+            /** Note */
+            note: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "downloading" | "ready" | "in_use";
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** VoicePolishIn */
+        VoicePolishIn: {
+            /** Text */
+            text: string;
+        };
+        /** VoiceSettingsOut */
+        VoiceSettingsOut: {
+            /** Model */
+            model: string | null;
+            /** Polish Enabled */
+            polish_enabled: boolean;
+            /** Unavailable */
+            unavailable: ("mlx_platform" | "mlx_missing") | null;
+            /** Models */
+            models: components["schemas"]["VoiceModelOut"][];
+        };
+        /** VoiceTextOut */
+        VoiceTextOut: {
+            /** Raw Text */
+            raw_text: string;
+            /** Text */
+            text: string;
+            /** Polished */
+            polished: boolean;
+            /** Polish Skipped Reason */
+            polish_skipped_reason?: ("disabled" | "no_local_provider" | "model_error" | "empty") | null;
         };
         /**
          * WeeklyReviewOut
@@ -6404,6 +6566,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShortcutOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_voice_settings_api_v1_voice_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+        };
+    };
+    put_voice_settings_api_v1_voice_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_voice_model_api_v1_voice_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_voice_model_api_v1_voice_models__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transcribe_api_v1_voice_transcribe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "audio/wav": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTextOut"];
+                };
+            };
+        };
+    };
+    polish_api_v1_voice_polish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoicePolishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTextOut"];
                 };
             };
             /** @description Validation Error */

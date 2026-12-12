@@ -41,6 +41,8 @@ export type KnowledgeConfig = Schemas["KnowledgeConfig"];
 export type KnowledgeSettings = Schemas["KnowledgeSettingsOut"];
 export type MlxEmbeddingModel = Schemas["MlxEmbeddingModelOut"];
 export type MlxModel = Schemas["MlxModelOut"];
+export type VoiceModel = Schemas["VoiceModelOut"];
+export type VoiceText = Schemas["VoiceTextOut"];
 export type Citation = Schemas["Citation"];
 export type IndexReport = Schemas["IndexReport"];
 export type TaskPatch = Schemas["TaskPatch"];
@@ -139,6 +141,12 @@ const ERROR_TEXT: Record<string, string> = {
   mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
   mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
   mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync --extra mlx).",
+  voice_off:
+    "음성 인식 모델을 고르지 않았어요. 설정 → 모델 · 라우터에서 골라 주세요.",
+  voice_audio: "녹음을 읽지 못했어요. 다시 말해 보세요.",
+  voice_too_large: "녹음이 너무 길어요. 짧게 나눠서 말해 주세요.",
+  voice_failed:
+    "음성 인식에 실패했어요. 다시 해 보거나 다른 모델을 골라 주세요.",
   disk_full: "디스크 공간이 부족해요.",
   file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
   not_upload:
@@ -227,6 +235,7 @@ export const keys = {
   knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
+  voice: ["voice"] as const,
   knowledgeSearch: (q: string, spaceId?: string) =>
     ["knowledge", "search", q, spaceId ?? ""] as const,
   connectors: ["connectors"] as const,
@@ -251,6 +260,7 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   app_setting: [
     keys.router,
     keys.mlxModels,
+    keys.voice,
     keys.dreamConfig,
     keys.knowledgeSettings,
     keys.connectors,
@@ -1179,6 +1189,52 @@ export function useUseMlxModel() {
       }),
   });
 }
+
+export const useVoiceSettings = () =>
+  useQuery({
+    queryKey: keys.voice,
+    queryFn: () => data(api.GET("/api/v1/voice/settings")),
+  });
+
+export const usePutVoiceSettings = () =>
+  useWrite(
+    (body: { model: string | null; polish_enabled: boolean }) =>
+      data(api.PUT("/api/v1/voice/settings", { body })),
+    keys.voice,
+  );
+
+export const useDownloadVoiceModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/voice/models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.voice,
+  );
+
+export const useDeleteVoiceModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.DELETE("/api/v1/voice/models/{key}", { params: { path: { key } } }),
+      ),
+    keys.voice,
+  );
+
+/** 16 kHz mono WAV → text on the in-app model, cleaned when cleanup is on. */
+export const transcribeVoice = (wav: Blob) =>
+  data(
+    api.POST("/api/v1/voice/transcribe", {
+      body: wav as unknown as string,
+      bodySerializer: (body: unknown) => body as BodyInit,
+      headers: { "Content-Type": "audio/wav" },
+    }),
+  );
+
+export const polishVoice = (text: string) =>
+  data(api.POST("/api/v1/voice/polish", { body: { text } }));
 
 export const useSaveObsidian = () =>
   useWrite(

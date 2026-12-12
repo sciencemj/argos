@@ -106,3 +106,153 @@ test("without speech recognition the mic is disabled with a Korean hint", async 
   ).toBeInTheDocument();
   expect(screen.getByRole("combobox")).toHaveValue("");
 });
+
+const local = {
+  model: "whisper-large-v3-turbo-4bit",
+  polish_enabled: true,
+  unavailable: null,
+  models: [],
+};
+
+/** MediaRecorder, getUserMedia and AudioContext without a microphone: the clip is
+ * whatever the test says, decoded as 0.25 s of 16 kHz silence. */
+function fakeRecording() {
+  const track = { stop: vi.fn() };
+  const stream = { getTracks: () => [track] };
+  const getUserMedia = vi.fn(async () => stream);
+  vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia } });
+  class FakeRecorder {
+    static last: FakeRecorder | undefined;
+    state = "inactive";
+    mimeType = "audio/webm";
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => void) | null = null;
+    stream: unknown;
+    constructor(stream: unknown) {
+      this.stream = stream;
+      FakeRecorder.last = this;
+    }
+    start() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["clip"]) });
+      this.onstop?.();
+    }
+  }
+  vi.stubGlobal("MediaRecorder", FakeRecorder);
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      async decodeAudioData() {
+        return {
+          length: 4000,
+          numberOfChannels: 1,
+          getChannelData: () => new Float32Array(4000),
+        };
+      }
+      async close() {}
+    },
+  );
+  return { track, getUserMedia, recorder: () => FakeRecorder.last };
+}
+
+test("with an in-app model the mic records, transcribes locally and offers the raw text", async () => {
+  const mic = fakeRecording();
+  let answer: (value: unknown) => void = () => {};
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/voice/settings": local,
+    "POST /api/v1/voice/transcribe": () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  });
+  renderApp("/quick");
+  const button = await screen.findByRole("button", { name: "누르고 말하기" });
+  await vi.waitFor(() =>
+    expect(button.getAttribute("title")).toMatch(/이 Mac의 모델로 받아써요/),
+  );
+  fireEvent.pointerDown(button, { pointerId: 1 });
+  await vi.waitFor(() => expect(mic.recorder()?.state).toBe("recording"));
+  expect(button).toHaveAttribute("aria-pressed", "true");
+  fireEvent.pointerUp(button, { pointerId: 1 });
+  expect(mic.track.stop).toHaveBeenCalled(); // the microphone is off on release
+  expect(await screen.findByText("받아쓰는 중…")).toBeInTheDocument();
+
+  const sent = requests.find((r) => r.url.endsWith("/voice/transcribe"));
+  expect(sent?.headers.get("Content-Type")).toBe("audio/wav");
+  const wav = new Uint8Array((await sent?.clone().arrayBuffer()) ?? []);
+  expect(new TextDecoder().decode(wav.slice(0, 4))).toBe("RIFF");
+  expect(wav.length).toBe(44 + 4000 * 2);
+
+  act(() =>
+    answer({
+      raw_text: "음 내일 회의 아니 모레 회의",
+      text: "모레 회의",
+      polished: true,
+      polish_skipped_reason: null,
+    }),
+  );
+  const box = screen.getByRole("combobox");
+  await vi.waitFor(() => expect(box).toHaveValue("모레 회의"));
+  expect(screen.queryByText("받아쓰는 중…")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "원문 보기" }));
+  expect(box).toHaveValue("음 내일 회의 아니 모레 회의");
+  fireEvent.click(screen.getByRole("button", { name: "정리본 보기" }));
+  expect(box).toHaveValue("모레 회의");
+  fireEvent.change(box, { target: { value: "모레 회의 10시" } });
+  expect(screen.queryByRole("button", { name: "원문 보기" })).toBeNull();
+});
+
+test("letting go before the microphone permission arrives never leaves it on", async () => {
+  const mic = fakeRecording();
+  const stream = { getTracks: () => [mic.track] };
+  let grant: (value: typeof stream) => void = () => {};
+  mic.getUserMedia.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        grant = resolve;
+      }),
+  );
+  stubApi({ ...base, "GET /api/v1/voice/settings": local });
+  renderApp("/quick");
+  const button = await screen.findByRole("button", { name: "누르고 말하기" });
+  await vi.waitFor(() =>
+    expect(button.getAttribute("title")).toMatch(/이 Mac의 모델로/),
+  );
+  fireEvent.pointerDown(button, { pointerId: 1 });
+  fireEvent.pointerUp(button, { pointerId: 1 });
+  await act(async () => grant(stream));
+  expect(mic.track.stop).toHaveBeenCalled();
+  expect(mic.recorder()).toBeUndefined();
+  expect(button).toHaveAttribute("aria-pressed", "false");
+});
+
+test("browser dictation is cleaned by the local model when cleanup is on", async () => {
+  vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/voice/settings": { ...local, model: null },
+    "POST /api/v1/voice/polish": {
+      raw_text: "내일 발표 자료 정리",
+      text: "내일 발표 자료를 정리하기.",
+      polished: true,
+      polish_skipped_reason: null,
+    },
+  });
+  renderApp("/quick");
+  const button = await screen.findByRole("button", { name: "누르고 말하기" });
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.url.endsWith("/voice/settings"))).toBe(true),
+  );
+  fireEvent.pointerDown(button, { pointerId: 1 });
+  fireEvent.pointerUp(button, { pointerId: 1 });
+  const box = screen.getByRole("combobox");
+  await vi.waitFor(() => expect(box).toHaveValue("내일 발표 자료를 정리하기."));
+  const polish = requests.find((r) => r.url.endsWith("/voice/polish"));
+  expect(await polish?.clone().json()).toEqual({ text: "내일 발표 자료 정리" });
+  fireEvent.click(screen.getByRole("button", { name: "원문 보기" }));
+  expect(box).toHaveValue("내일 발표 자료 정리");
+});

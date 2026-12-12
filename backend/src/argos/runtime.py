@@ -269,7 +269,7 @@ class AnthropicLLM:
 
 class MlxModel(Protocol):
     def generate(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
     ) -> Iterator[str]: ...
 
 
@@ -284,9 +284,11 @@ def _mlx_load(model_id: str) -> MlxModel:
 
     class _Loaded:
         def generate(
-            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
         ) -> Iterator[str]:
-            options = {"tools": tools} if tools else {}
+            options: dict[str, Any] = {"tools": tools} if tools else {}
+            if not thinking:  # Qwen-style templates; others ignore the variable
+                options["enable_thinking"] = False
             prompt = tokenizer.apply_chat_template(
                 messages, add_generation_prompt=True, tokenize=False, **options
             )
@@ -398,6 +400,8 @@ class MlxChatLLM:
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
+        # Off for short rewrites: small models otherwise reason at length in plain text.
+        self.thinking = True
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -416,7 +420,8 @@ class MlxChatLLM:
         stop = threading.Event()
 
         def produce(loaded: MlxModel) -> None:
-            for piece in loaded.generate(openai_messages(messages), specs):
+            options = {} if self.thinking else {"thinking": False}
+            for piece in loaded.generate(openai_messages(messages), specs, **options):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)

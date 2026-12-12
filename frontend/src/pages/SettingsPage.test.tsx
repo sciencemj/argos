@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { MlxModel } from "../api";
+import type { MlxModel, VoiceModel } from "../api";
 import {
   budget,
   cloudProvider,
@@ -265,4 +265,76 @@ test("a model in use cannot be deleted; without MLX the section says why", async
     .getByText("Tev1-0.8B")
     .closest("li") as HTMLElement;
   expect(within(tev).getByRole("button", { name: "받기" })).toBeDisabled();
+});
+
+test("speech models download, are put to use, and cleanup is a toggle", async () => {
+  const voiceModel = (over: Partial<VoiceModel>): VoiceModel => ({
+    key: "whisper-large-v3-turbo-4bit",
+    label: "Whisper large-v3-turbo",
+    repo: "mlx-community/whisper-large-v3-turbo-4bit",
+    size: 464_280_053,
+    license: "Apache-2.0",
+    note: "한국어·한영 혼용 정확도가 가장 좋아요 (추천)",
+    state: "ready",
+    job_id: null,
+    ...over,
+  });
+  const voice = {
+    model: null,
+    polish_enabled: true,
+    unavailable: null,
+    models: [
+      voiceModel({}),
+      voiceModel({
+        key: "sensevoice-small",
+        label: "SenseVoice Small",
+        state: "absent",
+      }),
+      voiceModel({
+        key: "qwen3-asr-0.6b-4bit",
+        label: "Qwen3-ASR-0.6B",
+        state: "in_use",
+      }),
+    ],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/voice/settings": voice,
+    "PUT /api/v1/voice/settings": voice,
+    "POST /api/v1/voice/models/sensevoice-small/download": voice,
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", {
+    name: "음성 인식 (로컬 MLX)",
+  });
+  const row = async (name: string) =>
+    (await within(section).findByText(name)).closest("li") as HTMLElement;
+
+  fireEvent.click(
+    within(await row("SenseVoice Small")).getByRole("button", { name: "받기" }),
+  );
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => r.url.endsWith("/sensevoice-small/download")),
+    ).toBe(true),
+  );
+  expect(
+    within(await row("Qwen3-ASR-0.6B")).getByText("사용 중"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(await row("Whisper large-v3-turbo")).getByRole("button", {
+      name: "사용",
+    }),
+  );
+  const toggle = within(section).getByRole("checkbox", {
+    name: "음성 받아쓰기 자동 정리 (Typeless 방식 · 로컬 LLM)",
+  });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/voice/settings")).toEqual([
+      { model: "whisper-large-v3-turbo-4bit", polish_enabled: true },
+      { model: null, polish_enabled: false },
+    ]),
+  );
 });

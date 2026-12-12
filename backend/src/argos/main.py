@@ -15,6 +15,7 @@ from argos import (
     api_knowledge,
     api_os,
     api_perception,
+    api_voice,
     budgets,
     services,
     ws,
@@ -34,6 +35,7 @@ from argos.lms_canvas import CanvasConnector
 from argos.mcp_server import build_mcp
 from argos.mlx_embed import MlxEmbeddings
 from argos.mlx_models import MlxChatModels
+from argos.mlx_voice import MlxVoiceModels
 from argos.models import AutomationRule
 from argos.perception import MacReader
 from argos.providers import LocalityProbe, make_llm_factory
@@ -84,6 +86,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # In-app MLX chat and router models; a downloaded catalog repo runs from its folder.
         app.state.mlx_models = MlxChatModels(config, supervisor, mlx)
         mlx.resolve = app.state.mlx_models.resolve
+        # In-app MLX speech models; tests swap its check/loader and give it a transport.
+        app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx)
         knowledge = Knowledge(
             sessionmaker,
             hub,
@@ -197,6 +201,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(api_knowledge.router)
     app.include_router(api_integrations.router)
     app.include_router(api_perception.router)
+    app.include_router(api_voice.router)
     app.include_router(ws.router)
     # MCP over Streamable HTTP at /mcp (stateless JSON; DNS-rebinding protection on).
     mcp = build_mcp(app)

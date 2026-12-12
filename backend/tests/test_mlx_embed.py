@@ -341,7 +341,7 @@ def test_mlx_embedder_shares_the_one_model_runtime_with_prefixes(tmp_path: Path)
             seen.append(texts)
             return [[1.0, 0.0] for _ in texts]
 
-        def generate(self, messages: Any, tools: Any) -> Iterator[str]:
+        def generate(self, messages: Any, tools: Any, thinking: bool = True) -> Iterator[str]:
             yield "chat"
 
     def loader(model_id: str) -> Model:

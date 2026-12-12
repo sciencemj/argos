@@ -13,6 +13,7 @@ import { NotificationsSection } from "./settings/NotificationsSection";
 import { PerceptionSection } from "./settings/PerceptionSection";
 import { ProvidersSection } from "./settings/ProvidersSection";
 import { RouterSection } from "./settings/RouterSection";
+import { VoiceSection } from "./settings/VoiceSection";
 
 const THEMES: [ThemePref, string][] = [
   ["system", "시스템"],
@@ -64,6 +65,7 @@ export function SettingsPage() {
         <>
           <ProvidersSection />
           <MlxModelsSection />
+          <VoiceSection />
           <RouterSection />
           <BudgetSection />
         </>

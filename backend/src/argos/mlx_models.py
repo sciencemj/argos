@@ -38,9 +38,9 @@ Unavailable = Literal["mlx_platform", "mlx_missing"]
 State = Literal["absent", "downloading", "ready"]
 Role = Literal["chat", "router"]
 
-# Weights, configs and tokenizer: never code (some repos ship modeling_*.py), README or
-# licences.
-WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken")
+# Weights, configs, tokenizer and feature normalisation (SenseVoice's am.mvn): never code
+# (some repos ship modeling_*.py), README or licences.
+WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken", ".mvn")
 WEIGHTS_SUFFIX = ".safetensors"
 MANIFEST = "argos-manifest.json"
 

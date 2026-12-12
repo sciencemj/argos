@@ -17,7 +17,7 @@ import { hideQuickWindow, openMainWindow } from "./desktop";
 import { MicIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
 import { btn, Chip, ErrorText, popover } from "./ui";
-import { UNSUPPORTED, useDictation } from "./voice";
+import { UNSUPPORTED, useVoice } from "./voice";
 
 // One open/closed state for the app: the shortcut, the sidebar button and the phone header.
 let open = false;
@@ -161,14 +161,32 @@ function Bar({ quick }: { quick?: Quick }) {
     input.current?.focus();
   };
   // 누르고 말하기: the transcript lands in the input to fix and send like typed text.
-  const voice = useDictation((spoken) => {
-    setText((current) =>
-      current.trim() ? `${current.trimEnd()} ${spoken}` : spoken,
+  // A cleaned transcript keeps its raw version: one click swaps them until edited.
+  const [spoken, setSpoken] = useState<{
+    before: string;
+    raw: string;
+    text: string;
+    showRaw: boolean;
+  }>();
+  const voice = useVoice((result) => {
+    const before = text.trim() ? `${text.trimEnd()} ` : "";
+    setText(before + result.text);
+    setSpoken(
+      result.polished
+        ? { before, raw: result.raw_text, text: result.text, showRaw: false }
+        : undefined,
     );
     setActive(0);
     input.current?.focus();
   });
   const [voiceNote, setVoiceNote] = useState<string>();
+  const swapSpoken = () => {
+    if (!spoken) return;
+    const showRaw = !spoken.showRaw;
+    setText(spoken.before + (showRaw ? spoken.raw : spoken.text));
+    setSpoken({ ...spoken, showRaw });
+    input.current?.focus();
+  };
 
   const actions: Item[] = [
     {
@@ -347,6 +365,7 @@ function Bar({ quick }: { quick?: Quick }) {
             aria-busy={busy}
             onChange={(e) => {
               setText(e.target.value);
+              setSpoken(undefined);
               setActive(0);
             }}
             onKeyDown={onKey}
@@ -359,9 +378,11 @@ function Bar({ quick }: { quick?: Quick }) {
             aria-pressed={voice.listening}
             aria-disabled={!voice.supported}
             title={
-              voice.supported
-                ? "누르는 동안 들어요 (포커스 후 Space로 켜고 끄기). 소리는 저장하지 않아요."
-                : UNSUPPORTED
+              !voice.supported
+                ? UNSUPPORTED
+                : voice.local
+                  ? "누르는 동안 녹음해 이 Mac의 모델로 받아써요 (포커스 후 Space로 켜고 끄기). 소리는 저장하지 않아요."
+                  : "누르는 동안 들어요 (포커스 후 Space로 켜고 끄기). 소리는 저장하지 않아요."
             }
             className={`${
               voice.listening
@@ -398,6 +419,28 @@ function Bar({ quick }: { quick?: Quick }) {
             <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
             <span className="shrink-0 text-meta">듣는 중… 놓으면 멈춰요</span>
             <span className="min-w-0 truncate text-text">{voice.interim}</span>
+          </p>
+        )}
+        {voice.phase !== "idle" && (
+          <p
+            role="status"
+            className="m-0 flex items-center gap-2 border-b border-line-soft px-5 py-2.5 text-[13px] text-meta"
+          >
+            <span className="size-2 shrink-0 animate-pulse rounded-full bg-cta" />
+            {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+          </p>
+        )}
+        {spoken && (
+          <p className="m-0 flex items-center gap-2 px-5 pt-2.5 text-[12px] text-meta">
+            {spoken.showRaw ? "받아쓴 원문이에요" : "말버릇을 정리했어요"}
+            <button
+              type="button"
+              className="rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={swapSpoken}
+            >
+              {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+            </button>
           </p>
         )}
         {(voice.error ?? voiceNote) && !voice.listening && (

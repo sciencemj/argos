@@ -26,6 +26,7 @@ from argos.runtime import (
     ToolCall,
     ToolSpec,
     anthropic_messages,
+    complete,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -316,11 +317,13 @@ class FakeMlx:
     def __init__(self, pieces: list[str]) -> None:
         self.pieces = pieces
         self.seen: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
+        self.thinking: list[bool] = []
 
     def generate(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
     ) -> Iterator[str]:
         self.seen.append((messages, tools))
+        self.thinking.append(thinking)
         yield from self.pieces
 
 
@@ -397,7 +400,7 @@ async def test_mlx_never_holds_two_models_even_when_called_concurrently() -> Non
             self.model_id = model_id
 
         def generate(
-            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
         ) -> Iterator[str]:
             log.append(f"gen {self.model_id}")
             clock_time.sleep(0.05)  # a slow generation: the other call must wait
@@ -527,3 +530,13 @@ async def test_mlx_cancelled_queued_call_never_loads_its_model() -> None:
     await asyncio.sleep(0.05)
     assert loads == ["a"] and runtime.model_id == "a"  # b was never loaded
     assert not runtime.lock.locked()
+
+
+async def test_mlx_chat_can_turn_thinking_off_for_short_rewrites() -> None:
+    model = FakeMlx(["정리한 글"])
+    runtime = MlxLocalRuntime(lambda _m: model)
+    llm = MlxChatLLM(runtime, "m")
+    assert (await complete(llm, [Msg("user", "a")])).text == "정리한 글"
+    llm.thinking = False
+    await complete(llm, [Msg("user", "b")])
+    assert model.thinking == [True, False]

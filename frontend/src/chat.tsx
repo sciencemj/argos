@@ -28,9 +28,10 @@ import {
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
-import { ArrowUpIcon, PaperclipIcon, StopIcon } from "./icons";
+import { ArrowUpIcon, MicIcon, PaperclipIcon, StopIcon } from "./icons";
 import { Markdown } from "./markdown";
 import { btn, Chip, card, ErrorText, localityLabel, SelectMenu } from "./ui";
+import { useVoice } from "./voice";
 
 export const TOOL_LABEL: Record<string, string> = {
   list_spaces: "스페이스 보기",
@@ -531,6 +532,53 @@ function Composer({
     if (botParam) setBotId(botParam);
   }, [botParam]);
   const [body, setBody] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [spoken, setSpoken] = useState<{
+    before: string;
+    raw: string;
+    text: string;
+    showRaw: boolean;
+  }>();
+  const [voiceNote, setVoiceNote] = useState<string>();
+  const voice = useVoice((result) => {
+    const before = body.trim() ? `${body.trimEnd()} ` : "";
+    setBody(before + result.text);
+    setSpoken(
+      result.polished
+        ? { before, raw: result.raw_text, text: result.text, showRaw: false }
+        : undefined,
+    );
+    textareaRef.current?.focus();
+  });
+  const swapSpoken = () => {
+    if (!spoken) return;
+    const showRaw = !spoken.showRaw;
+    setBody(spoken.before + (showRaw ? spoken.raw : spoken.text));
+    setSpoken({ ...spoken, showRaw });
+    textareaRef.current?.focus();
+  };
+  useEffect(() => {
+    const onShortcut = (event: globalThis.KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "e"
+      )
+        return;
+      event.preventDefault();
+      if (!voice.supported) {
+        setVoiceNote(
+          "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+        );
+        return;
+      }
+      if (voice.listening) voice.stop();
+      else voice.start();
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [voice]);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const attach = (files: File[]) => {
@@ -549,7 +597,12 @@ function Composer({
     if (!text || send.isPending) return;
     send.mutate(
       { body: text, botId: botId === AUTO ? undefined : botId },
-      { onSuccess: () => setBody("") },
+      {
+        onSuccess: () => {
+          setBody("");
+          setSpoken(undefined);
+        },
+      },
     );
   };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -592,14 +645,57 @@ function Composer({
         </div>
       )}
       <textarea
+        ref={textareaRef}
         aria-label="메시지"
         rows={Math.min(8, Math.max(2, body.split("\n").length))}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => {
+          setBody(e.target.value);
+          setSpoken(undefined);
+        }}
         onKeyDown={onKey}
         placeholder={placeholder}
         className="block w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
+      {voice.listening && (
+        <p
+          role="status"
+          className="m-0 flex items-baseline gap-2 px-1 text-[12.5px]"
+        >
+          <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
+          <span className="shrink-0 text-meta">
+            듣는 중… 놓거나 ⌘E로 멈춰요
+          </span>
+          <span className="min-w-0 truncate text-text">{voice.interim}</span>
+        </p>
+      )}
+      {voice.phase !== "idle" && (
+        <p
+          role="status"
+          className="m-0 flex items-center gap-2 px-1 text-[12.5px] text-meta"
+        >
+          <span className="size-2 shrink-0 animate-pulse rounded-full bg-cta" />
+          {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+        </p>
+      )}
+      {spoken && (
+        <p className="m-0 flex items-center gap-2 px-1 text-[12px] text-meta">
+          {spoken.showRaw ? "받아쓴 원문이에요" : "말버릇을 정리했어요"}
+          <button
+            type="button"
+            className="rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={swapSpoken}
+          >
+            {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+          </button>
+        </p>
+      )}
+      {(voice.error ?? voiceNote) && !voice.listening && (
+        <p role="status" className="m-0 px-1 text-[12px] text-meta">
+          {voice.error ?? voiceNote}
+        </p>
+      )}
       <ErrorText
         error={send.error ?? cancel.error ?? updateSpace.error ?? upload.error}
       />
@@ -667,6 +763,52 @@ function Composer({
             </span>
           )}
         </div>
+        <button
+          type="button"
+          aria-label="음성으로 말하기"
+          aria-pressed={voice.listening}
+          aria-disabled={!voice.supported}
+          title={
+            !voice.supported
+              ? "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요."
+              : voice.local
+                ? "누르고 말하기 또는 ⌘E (이 Mac의 모델로 받아써요 · 소리 미저장)"
+                : "누르고 말하기 또는 ⌘E (소리 미저장)"
+          }
+          className={`inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full touch-none select-none transition-colors ${
+            voice.listening
+              ? "bg-cta text-on-cta shadow-raised"
+              : "text-text-3 hover:bg-inset hover:text-ink"
+          } ${voice.supported ? "" : "cursor-not-allowed opacity-50"}`}
+          onPointerDown={(e) => {
+            if (!voice.supported) {
+              setVoiceNote(
+                "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+              );
+              return;
+            }
+            e.preventDefault();
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            voice.start();
+          }}
+          onPointerUp={voice.stop}
+          onPointerCancel={voice.stop}
+          onPointerLeave={voice.stop}
+          onKeyDown={(e) => {
+            if (e.key !== " ") return;
+            e.preventDefault();
+            if (!voice.supported) {
+              setVoiceNote(
+                "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+              );
+              return;
+            }
+            if (voice.listening) voice.stop();
+            else voice.start();
+          }}
+        >
+          <MicIcon />
+        </button>
         {stopping ? (
           <button
             type="button"
