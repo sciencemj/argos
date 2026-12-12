@@ -95,18 +95,24 @@ export function Shell() {
   useEffect(() => setDrawer(false), [pathname]);
 
   return (
-    <div
-      className={`grid h-full grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)] ${
-        collapsed
-          ? "grid-cols-[minmax(0,1fr)]"
-          : "grid-cols-[224px_minmax(0,1fr)]"
-      }`}
-    >
-      {!collapsed && (
-        <div className="min-h-0 max-md:hidden">
+    <div className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]">
+      {/* Width animates; the inner column stays 224px so labels never rewrap mid-slide. */}
+      <div
+        data-testid="sidebar-slot"
+        aria-hidden={collapsed}
+        inert={collapsed}
+        className={`min-h-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
+          collapsed ? "w-0" : "w-[224px]"
+        }`}
+      >
+        <div
+          className={`h-full w-[224px] transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
+            collapsed ? "-translate-x-6 opacity-0" : "translate-x-0 opacity-100"
+          }`}
+        >
           <Sidebar onCollapse={toggleCollapsed} />
         </div>
-      )}
+      </div>
       <header className="hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]">
         <button
           type="button"
@@ -145,23 +151,33 @@ export function Shell() {
       </main>
       <ConnectionBanner />
       <CommandBar />
-      {drawer && (
-        <div className="fixed inset-0 z-40 md:hidden">
-          <button
-            type="button"
-            aria-label="메뉴 닫기"
-            className="absolute inset-0 bg-black/30"
-            onClick={() => setDrawer(false)}
-          />
-          <div
-            role="dialog"
-            aria-label="메뉴"
-            className="drawer-in absolute inset-y-0 left-0 w-[264px] max-w-[85vw] bg-sidebar pt-[env(safe-area-inset-top)] shadow-lift"
-          >
-            <Sidebar />
-          </div>
+      {/* Stays mounted so it can slide out; hidden and inert while closed. */}
+      <div
+        data-testid="drawer"
+        aria-hidden={!drawer}
+        inert={!drawer}
+        className={`fixed inset-0 z-40 transition-[visibility] duration-200 motion-reduce:transition-none md:hidden ${
+          drawer ? "visible" : "invisible"
+        }`}
+      >
+        <button
+          type="button"
+          aria-label="메뉴 닫기"
+          className={`absolute inset-0 bg-black/30 transition-opacity duration-200 motion-reduce:transition-none ${
+            drawer ? "opacity-100" : "opacity-0"
+          }`}
+          onClick={() => setDrawer(false)}
+        />
+        <div
+          role="dialog"
+          aria-label="메뉴"
+          className={`absolute inset-y-0 left-0 w-[264px] max-w-[85vw] bg-sidebar pt-[env(safe-area-inset-top)] shadow-lift transition-transform duration-200 ease-out motion-reduce:transition-none ${
+            drawer ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          <Sidebar />
         </div>
-      )}
+      </div>
     </div>
   );
 }

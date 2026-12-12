@@ -40,6 +40,7 @@ export type KnowledgeSource = Schemas["KnowledgeSourceOut"];
 export type KnowledgeConfig = Schemas["KnowledgeConfig"];
 export type KnowledgeSettings = Schemas["KnowledgeSettingsOut"];
 export type MlxEmbeddingModel = Schemas["MlxEmbeddingModelOut"];
+export type MlxModel = Schemas["MlxModelOut"];
 export type Citation = Schemas["Citation"];
 export type IndexReport = Schemas["IndexReport"];
 export type TaskPatch = Schemas["TaskPatch"];
@@ -133,10 +134,11 @@ const ERROR_TEXT: Record<string, string> = {
     "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
   mlx_model: "카탈로그에 없는 모델이에요.",
   mlx_not_downloaded: "먼저 모델을 받아 주세요.",
-  mlx_in_use: "지금 쓰는 모델이에요. 다른 모델로 바꾼 뒤 지워 주세요.",
+  mlx_in_use:
+    "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
   mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
   mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
-  mlx_missing: "이 설치에는 MLX 임베딩 라이브러리(mlx-embeddings)가 없어요.",
+  mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync --extra mlx).",
   disk_full: "디스크 공간이 부족해요.",
   file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
   not_upload:
@@ -212,6 +214,7 @@ export const keys = {
   approvals: ["approvals"] as const,
   knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
   knowledgeSettings: ["knowledge", "settings"] as const,
+  mlxModels: ["mlx", "models"] as const,
   knowledgeSearch: (q: string, spaceId?: string) =>
     ["knowledge", "search", q, spaceId ?? ""] as const,
   connectors: ["connectors"] as const,
@@ -230,9 +233,10 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   event: [["events"], keys.today, keys.conflicts],
   memory: [["memories"], keys.today],
   bot: [keys.bots],
-  model_provider: [keys.providers],
+  model_provider: [keys.providers, keys.mlxModels],
   app_setting: [
     keys.router,
+    keys.mlxModels,
     keys.dreamConfig,
     keys.knowledgeSettings,
     keys.connectors,
@@ -575,17 +579,32 @@ export const useCreateTask = () =>
     ["tasks"],
   );
 
-export const useUpdateTask = () =>
-  useWrite(
-    ({ id, ...body }: TaskPatch & { id: string }) =>
+/** Optimistic: every cached task list shows the change at once and rolls back on error. */
+export function useUpdateTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: TaskPatch & { id: string }) =>
       data(
         api.PATCH("/api/v1/tasks/{task_id}", {
           params: { path: { task_id: id } },
           body,
         }),
       ),
-    ["tasks"],
-  );
+    onMutate: async ({ id, ...body }) => {
+      await qc.cancelQueries({ queryKey: ["tasks"] });
+      const before = qc.getQueriesData<Task[]>({ queryKey: ["tasks"] });
+      qc.setQueriesData<Task[]>({ queryKey: ["tasks"] }, (tasks) =>
+        tasks?.map((t) => (t.id === id ? ({ ...t, ...body } as Task) : t)),
+      );
+      return before;
+    },
+    onError: (_error, _vars, before) =>
+      before?.forEach(([key, tasks]) => {
+        qc.setQueryData(key, tasks);
+      }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
+  });
+}
 
 export const useDeleteTask = () =>
   useWrite(
@@ -895,6 +914,49 @@ export const useDeleteMlxModel = () =>
       ),
     ["knowledge"],
   );
+
+// In-app MLX chat and router models ----------------------------------------------------
+
+export const useMlxModels = () =>
+  useQuery({
+    queryKey: keys.mlxModels,
+    queryFn: () => data(api.GET("/api/v1/mlx/models")),
+  });
+
+export const useDownloadMlxChatModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/mlx/models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.mlxModels,
+  );
+
+export const useDeleteMlxChatModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } }),
+      ),
+    keys.mlxModels,
+  );
+
+/** One click: an in-app connection for the model, and the router for Tev1. */
+export function useUseMlxModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) =>
+      data(
+        api.POST("/api/v1/mlx/models/{key}/use", { params: { path: { key } } }),
+      ),
+    onSuccess: () =>
+      [keys.mlxModels, keys.providers, keys.router].forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
 
 export const useSaveObsidian = () =>
   useWrite(

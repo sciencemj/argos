@@ -178,7 +178,7 @@ def make_llm_factory(
             )
             return AnthropicLLM(client, model_id, int(max_tokens or 16000))
         if provider.kind == "mlx_local":
-            return MlxChatLLM(mlx, model_id)
+            return MlxChatLLM(mlx, mlx.resolve(model_id))
         if provider.kind == "claude_code":
             return ClaudeCodeAdapter(model_id, cli_runner)
         if provider.kind == "codex":

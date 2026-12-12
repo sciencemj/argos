@@ -14,6 +14,7 @@ from argos import budgets, services
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
+from argos.mlx_models import MlxChatModels
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -38,6 +39,8 @@ from argos.schemas import (
     BudgetUsage,
     MessageIn,
     MessageOut,
+    MlxModelOut,
+    MlxModelsOut,
     PostedOut,
     ProviderIn,
     ProviderOut,
@@ -143,6 +146,129 @@ async def put_router(body: RouterConfig, session: Session, hub: HubDep) -> Route
         raise services.InvalidError("pick the router's model connection", "router_provider")
     await save_config(session, hub, body, USER)
     return body
+
+
+# In-app MLX chat and router models ------------------------------------------------------------
+
+
+def _mlx(request: Request) -> MlxChatModels:
+    return request.app.state.mlx_models
+
+
+MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
+
+
+def _in_use(repo: str, mine: list[ModelProvider], config: RouterConfig) -> bool:
+    """An enabled connection runs it, or the router or a tier points at it."""
+    ids = {p.id for p in mine}
+    targets = [(config.provider_id, config.model_id)] + [
+        (t.provider_id, t.model_id) for t in config.tiers.values() if t is not None
+    ]
+    return any(p.enabled for p in mine) or any(
+        pid in ids or model == repo for pid, model in targets
+    )
+
+
+async def _mlx_providers(session: AsyncSession) -> list[ModelProvider]:
+    rows = await session.scalars(
+        select(ModelProvider)
+        .where(ModelProvider.kind == "mlx_local")
+        .order_by(ModelProvider.created_at)
+    )
+    return list(rows)
+
+
+async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
+    providers = await _mlx_providers(session)
+    config = await load_config(session)
+    models: list[MlxModelOut] = []
+    for m in store.catalog.values():
+        mine = [p for p in providers if p.model_id == m.repo]
+        job = store.job(m.key)
+        models.append(
+            MlxModelOut(
+                key=m.key,
+                label=m.label,
+                repo=m.repo,
+                role=m.role,
+                size=m.size,
+                license=m.license,
+                note=m.note,
+                state=store.state(m.key),
+                in_use=_in_use(m.repo, mine, config),
+                provider_id=mine[0].id if mine else None,
+                job_id=job.id if job else None,
+            )
+        )
+    return MlxModelsOut(unavailable=store.check(), models=models)
+
+
+@router.get("/mlx/models")
+async def list_mlx_models(session: Session, store: MlxDep) -> MlxModelsOut:
+    return await _mlx_out(session, store)
+
+
+@router.post("/mlx/models/{key}/download")
+async def download_mlx_chat_model(key: str, session: Session, store: MlxDep) -> MlxModelsOut:
+    """Starts the "모델 받기" job (progress in /activity); already downloaded: nothing."""
+    async with store.lock:
+        store.download(key)
+    return await _mlx_out(session, store)
+
+
+@router.delete("/mlx/models/{key}")
+async def delete_mlx_chat_model(key: str, session: Session, store: MlxDep) -> MlxModelsOut:
+    model = store.entry(key)
+    async with store.lock:  # checked and removed with nothing put to use in between
+        if store.job(key) is not None:
+            raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        mine = [p for p in await _mlx_providers(session) if p.model_id == model.repo]
+        if _in_use(model.repo, mine, await load_config(session)):
+            raise services.ConflictError(
+                "the model is in use: turn its connection off or pick another router first",
+                "mlx_in_use",
+            )
+        await store.delete(key)
+    return await _mlx_out(session, store)
+
+
+@router.post("/mlx/models/{key}/use")
+async def use_mlx_chat_model(
+    key: str, session: Session, hub: HubDep, store: MlxDep
+) -> MlxModelsOut:
+    """One click: an in-app connection for the model (made, or turned back on), and for a
+    router model the router set to it."""
+    model = store.entry(key)
+    async with store.lock:
+        if (why := store.check()) is not None:
+            raise services.ConflictError("MLX cannot run on this computer", why)
+        if not store.downloaded(key):
+            raise services.ConflictError("download the model first", "mlx_not_downloaded")
+        mine = [p for p in await _mlx_providers(session) if p.model_id == model.repo]
+        if mine:
+            provider = mine[0]
+            if not provider.enabled:
+                provider = await services.update(
+                    session, hub, ModelProvider, provider.id, {"enabled": True}, USER
+                )
+        else:
+            data: dict[str, Any] = {
+                "name": f"이 Mac · {model.label}",
+                "kind": "mlx_local",
+                "base_url": None,
+                "model_id": model.repo,
+                "enabled": True,
+                "config_json": {},
+                "locality": locality("mlx_local", None),
+            }
+            provider = await services.create(session, hub, ModelProvider, data, USER)
+        if model.role == "router":
+            config = await load_config(session)
+            config.adapter = "tev"
+            config.provider_id = provider.id
+            config.model_id = model.repo
+            await save_config(session, hub, config, USER)
+    return await _mlx_out(session, store)
 
 
 # Budgets ----------------------------------------------------------------------------------

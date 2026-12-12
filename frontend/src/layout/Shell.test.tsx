@@ -76,9 +76,15 @@ test("one sidebar holds navigation, spaces, bots and settings; / goes to /today"
 test("the sidebar folds away (button or ⌘\\) and remembers it", async () => {
   stubApi(base);
   renderApp("/today");
+  const slot = screen.getByTestId("sidebar-slot");
+  expect(slot).not.toHaveAttribute("inert");
   fireEvent.click(screen.getByRole("button", { name: "사이드바 접기" }));
   expect(screen.queryByRole("navigation", { name: "사이드바" })).toBeNull();
   expect(localStorage.getItem("argos.sidebarCollapsed")).toBe("1");
+  // Still mounted so the width can animate, but unreachable by Tab or a screen reader.
+  expect(slot).toHaveAttribute("inert");
+  expect(slot).toHaveAttribute("aria-hidden", "true");
+  expect(slot).toHaveClass("w-0", "motion-reduce:transition-none");
 
   fireEvent.click(screen.getByRole("button", { name: "사이드바 펼치기" }));
   expect(
@@ -193,4 +199,23 @@ test("a new space can start private", async () => {
       private: true,
     });
   });
+});
+
+test("the phone drawer slides in and out and is inert while closed", () => {
+  stubApi(base);
+  renderApp("/today");
+  const drawer = screen.getByTestId("drawer");
+  expect(drawer).toHaveAttribute("inert");
+  expect(screen.queryByRole("dialog", { name: "메뉴" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "메뉴 열기" }));
+  expect(drawer).not.toHaveAttribute("inert");
+  const panel = screen.getByRole("dialog", { name: "메뉴" });
+  expect(panel).toHaveClass("translate-x-0");
+
+  fireEvent.click(screen.getByRole("button", { name: "메뉴 닫기" }));
+  // Kept mounted with the off-screen class so the slide-out can play.
+  expect(panel).toBeInTheDocument();
+  expect(panel).toHaveClass("-translate-x-full");
+  expect(drawer).toHaveAttribute("inert");
 });

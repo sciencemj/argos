@@ -33,14 +33,14 @@ api-types:
 	cd frontend && bunx openapi-typescript openapi.json --default-non-nullable false -o src/api-types.ts && rm openapi.json
 
 # The desktop app: frontend build + PyInstaller server folder (onedir, copied into
-# Contents/Resources by tauri.conf.json, with in-app MLX from the `mlx` extra) + Tauri shell.
+# Contents/Resources by tauri.conf.json, with in-app MLX on Apple Silicon) + Tauri shell.
 # Output: desktop/build/Argos.app and desktop/build/Argos.dmg (drag to Applications).
 # The dmg is made with hdiutil: Tauri's styled dmg drives Finder over AppleScript, which
 # needs an automation permission a terminal often lacks. Signing and notarizing happen in
 # the release workflow, not here.
 app:
 	cd frontend && bun run build
-	cd backend && uv run --group desktop --extra mlx pyinstaller --noconfirm --clean \
+	cd backend && uv run --group desktop pyinstaller --noconfirm --clean \
 		--distpath ../desktop/build/dist --workpath ../desktop/build/work ../desktop/argos-server.spec
 	# Update artifacts need the updater key: CI gets it from secrets; locally it is read from
 	# ~/.tauri/argos-updater.key (password in the Keychain). Without it: no update files.

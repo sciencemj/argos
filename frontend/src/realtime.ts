@@ -40,8 +40,10 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
     case "job.updated":
       queryClient.invalidateQueries({ queryKey: keys.jobs });
       // A model download started, finished or failed: its state in Settings.
-      if (message.job?.kind === "download")
+      if (message.job?.kind === "download") {
         queryClient.invalidateQueries({ queryKey: keys.knowledgeSettings });
+        queryClient.invalidateQueries({ queryKey: keys.mlxModels });
+      }
       if (message.job?.kind === "sync")
         queryClient.invalidateQueries({ queryKey: keys.connectors });
       if (message.job?.kind === "backup")

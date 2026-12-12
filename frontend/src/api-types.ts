@@ -262,6 +262,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Mlx Models */
+        get: operations["list_mlx_models_api_v1_mlx_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/models/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Mlx Chat Model
+         * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
+         */
+        post: operations["download_mlx_chat_model_api_v1_mlx_models__key__download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/models/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Mlx Chat Model */
+        delete: operations["delete_mlx_chat_model_api_v1_mlx_models__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/models/{key}/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Use Mlx Chat Model
+         * @description One click: an in-app connection for the model (made, or turned back on), and for a
+         *     router model the router set to it.
+         */
+        post: operations["use_mlx_chat_model_api_v1_mlx_models__key__use_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/budgets": {
         parameters: {
             query?: never;
@@ -2114,6 +2189,47 @@ export interface components {
             /** Models */
             models: components["schemas"]["MlxEmbeddingModelOut"][];
         };
+        /**
+         * MlxModelOut
+         * @description An in-app MLX chat or router model of the curated catalog.
+         */
+        MlxModelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Repo */
+            repo: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "chat" | "router";
+            /** Size */
+            size: number;
+            /** License */
+            license: string;
+            /** Note */
+            note: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "downloading" | "ready";
+            /** In Use */
+            in_use: boolean;
+            /** Provider Id */
+            provider_id: string | null;
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** MlxModelsOut */
+        MlxModelsOut: {
+            /** Unavailable */
+            unavailable: ("mlx_platform" | "mlx_missing") | null;
+            /** Models */
+            models: components["schemas"]["MlxModelOut"][];
+        };
         /** NamedRef */
         NamedRef: {
             /** Id */
@@ -3382,6 +3498,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RouterConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mlx_models_api_v1_mlx_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+        };
+    };
+    download_mlx_chat_model_api_v1_mlx_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mlx_chat_model_api_v1_mlx_models__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    use_mlx_chat_model_api_v1_mlx_models__key__use_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
                 };
             };
             /** @description Validation Error */

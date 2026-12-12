@@ -26,9 +26,10 @@ test("job events invalidate the job list", () => {
     type: "job.updated",
     job: { kind: "download" },
   });
-  expect(invalidate).toHaveBeenLastCalledWith({
+  expect(invalidate).toHaveBeenCalledWith({
     queryKey: ["knowledge", "settings"],
   });
+  expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["mlx", "models"] });
 });
 
 test("the first connection cancels in-flight loads, then refetches", async () => {

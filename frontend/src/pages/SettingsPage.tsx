@@ -8,6 +8,7 @@ import { BudgetSection } from "./settings/BudgetSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { DreamSection } from "./settings/DreamSection";
 import { KnowledgeSection } from "./settings/KnowledgeSection";
+import { MlxModelsSection } from "./settings/MlxModelsSection";
 import { NotificationsSection } from "./settings/NotificationsSection";
 import { PerceptionSection } from "./settings/PerceptionSection";
 import { ProvidersSection } from "./settings/ProvidersSection";
@@ -62,6 +63,7 @@ export function SettingsPage() {
       {tab === "models" && (
         <>
           <ProvidersSection />
+          <MlxModelsSection />
           <RouterSection />
           <BudgetSection />
         </>

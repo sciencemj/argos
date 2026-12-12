@@ -18,11 +18,9 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0",
     "sqlite-vec>=0.1.9",
     "uvicorn[standard]",
-]
-
-[project.optional-dependencies]
-mlx = [
+    # In-app MLX models, Apple Silicon Macs only (Qwen3.5 needs mlx-lm >= 0.32).
     "mlx-embeddings>=0.1.0 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "mlx-lm>=0.32.2 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
 ]
 
 [build-system]

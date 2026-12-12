@@ -1,5 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { MlxModel } from "../api";
 import {
   budget,
   cloudProvider,
@@ -134,4 +135,134 @@ test("settings come in four tabs; the tab lives in the address", async () => {
   expect(router.state.location.search).toBe("?tab=system");
   expect(screen.getByRole("group", { name: "화면 테마" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
+});
+
+test("in-app MLX models download, go to use in one click and delete after a confirm", async () => {
+  const model = (over: Partial<MlxModel>): MlxModel => ({
+    key: "qwen3.5-2b",
+    label: "Qwen3.5-2B",
+    repo: "mlx-community/Qwen3.5-2B-4bit",
+    role: "chat",
+    size: 1_749_079_691,
+    license: "Apache-2.0",
+    note: "한국어 대화",
+    state: "ready",
+    in_use: false,
+    provider_id: null,
+    job_id: null,
+    ...over,
+  });
+  const catalog = {
+    unavailable: null,
+    models: [
+      model({}),
+      model({ key: "tev1-0.8b", label: "Tev1-0.8B", role: "router" }),
+      model({
+        key: "tev1-4b",
+        label: "Tev1-4B",
+        role: "router",
+        state: "downloading",
+        job_id: "j9",
+      }),
+      model({ key: "gone", label: "Other", state: "absent" }),
+    ],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/jobs": [
+      { id: "j9", kind: "download", status: "running", log: ["받는 중 40%"] },
+    ],
+    "GET /api/v1/mlx/models": catalog,
+    "POST /api/v1/mlx/models/tev1-0.8b/use": catalog,
+    "POST /api/v1/mlx/models/gone/download": catalog,
+    "DELETE /api/v1/mlx/models/qwen3.5-2b": catalog,
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  const row = async (name: string) =>
+    (await within(section).findByText(name)).closest("li") as HTMLElement;
+
+  const tev = await row("Tev1-0.8B");
+  expect(within(tev).getByText("라우터")).toBeInTheDocument();
+  expect(within(tev).getByText("설치됨")).toBeInTheDocument();
+  fireEvent.click(within(tev).getByRole("button", { name: "라우터로 사용" }));
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => r.url.endsWith("/mlx/models/tev1-0.8b/use")),
+    ).toBe(true),
+  );
+
+  expect(
+    await within(await row("Tev1-4B")).findByText("받는 중 · 받는 중 40%"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(await row("Other")).getByRole("button", { name: "받기" }),
+  );
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.url.endsWith("/gone/download"))).toBe(true),
+  );
+
+  const qwen = await row("Qwen3.5-2B");
+  expect(within(qwen).getByText("대화")).toBeInTheDocument();
+  expect(
+    within(qwen).getByRole("button", { name: "연결에 추가" }),
+  ).toBeInTheDocument();
+  fireEvent.click(within(qwen).getByRole("button", { name: "지우기" }));
+  const confirm = await screen.findByRole("dialog", {
+    name: "Qwen3.5-2B을(를) 지울까요?",
+  });
+  expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+  fireEvent.click(within(confirm).getByRole("button", { name: "지우기" }));
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+});
+
+test("a model in use cannot be deleted; without MLX the section says why", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": {
+      unavailable: "mlx_missing",
+      models: [
+        {
+          key: "qwen3.5-2b",
+          label: "Qwen3.5-2B",
+          repo: "r",
+          role: "chat",
+          size: 1,
+          license: "Apache-2.0",
+          note: "n",
+          state: "ready",
+          in_use: true,
+          provider_id: "p1",
+          job_id: null,
+        },
+        {
+          key: "tev1-0.8b",
+          label: "Tev1-0.8B",
+          repo: "r2",
+          role: "router",
+          size: 1,
+          license: "x",
+          note: "n",
+          state: "absent",
+          in_use: false,
+          provider_id: null,
+          job_id: null,
+        },
+      ],
+    },
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  expect(await within(section).findByRole("note")).toHaveTextContent("mlx-lm");
+  const qwen = within(section)
+    .getByText("Qwen3.5-2B")
+    .closest("li") as HTMLElement;
+  expect(within(qwen).getByText("사용 중")).toBeInTheDocument();
+  expect(within(qwen).queryByRole("button", { name: "지우기" })).toBeNull();
+  const tev = within(section)
+    .getByText("Tev1-0.8B")
+    .closest("li") as HTMLElement;
+  expect(within(tev).getByRole("button", { name: "받기" })).toBeDisabled();
 });

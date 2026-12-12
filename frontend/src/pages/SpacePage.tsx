@@ -78,9 +78,15 @@ function DeleteButton({
   );
 }
 
-function TaskItem({ task }: { task: Task }) {
+/** Click to rename; Enter or blur saves, Escape cancels. */
+function TaskTitle({
+  task,
+  className = "",
+}: {
+  task: Task;
+  className?: string;
+}) {
   const update = useUpdateTask();
-  const remove = useDeleteTask();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(task.title);
   const save = () => {
@@ -89,6 +95,56 @@ function TaskItem({ task }: { task: Task }) {
       update.mutate({ id: task.id, title: title.trim() });
     else setTitle(task.title);
   };
+  return editing ? (
+    <input
+      aria-label="할 일 제목"
+      className={`${inline} h-8 min-w-0 flex-1`}
+      value={title}
+      // biome-ignore lint/a11y/noAutofocus: editing starts on the user's click
+      autoFocus
+      onChange={(e) => setTitle(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter") save();
+        if (e.key === "Escape") {
+          setTitle(task.title);
+          setEditing(false);
+        }
+      }}
+    />
+  ) : (
+    <button
+      type="button"
+      title="눌러서 제목 고치기"
+      className={`min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left text-[13.5px] ${
+        task.status === "done" ? "text-meta line-through" : "text-text"
+      } ${className}`}
+      onClick={() => setEditing(true)}
+    >
+      {task.title}
+    </button>
+  );
+}
+
+function DueBadge({ task }: { task: Task }) {
+  if (!task.due_at) return null;
+  const late = task.status !== "done" && new Date(task.due_at) < new Date();
+  return (
+    <span
+      className={`font-mono text-[11.5px] whitespace-nowrap ${
+        late ? "rounded-full bg-danger-bg px-1.5 text-danger" : "text-meta"
+      }`}
+    >
+      {late && "지남 · "}
+      {formatTime(task.due_at)}
+    </span>
+  );
+}
+
+function TaskItem({ task }: { task: Task }) {
+  const update = useUpdateTask();
+  const remove = useDeleteTask();
   return (
     <li className="flex min-h-10 flex-wrap items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0">
       <input
@@ -113,40 +169,8 @@ function TaskItem({ task }: { task: Task }) {
       >
         <Chip>{STATUS_LABEL[task.status]}</Chip>
       </button>
-      {editing ? (
-        <input
-          aria-label="할 일 제목"
-          className={`${inline} h-8 min-w-0 flex-1`}
-          value={title}
-          // biome-ignore lint/a11y/noAutofocus: editing starts on the user's click
-          autoFocus
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={save}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") save();
-            if (e.key === "Escape") {
-              setTitle(task.title);
-              setEditing(false);
-            }
-          }}
-        />
-      ) : (
-        <button
-          type="button"
-          className={`min-w-0 flex-1 cursor-text truncate border-0 bg-transparent p-0 text-left text-[13.5px] ${
-            task.status === "done" ? "text-meta line-through" : "text-text"
-          }`}
-          onClick={() => setEditing(true)}
-        >
-          {task.title}
-        </button>
-      )}
-      {task.due_at && (
-        <span className="font-mono text-[11.5px] text-meta">
-          {formatTime(task.due_at)}
-        </span>
-      )}
+      <TaskTitle task={task} className="truncate" />
+      <DueBadge task={task} />
       <DeleteButton
         label={`${task.title} 지우기`}
         onClick={() => remove.mutate(task.id)}
@@ -156,8 +180,117 @@ function TaskItem({ task }: { task: Task }) {
   );
 }
 
+const STATUSES = Object.keys(STATUS_LABEL) as Task["status"][];
+const DOT: Record<Task["status"], string> = {
+  todo: "bg-step-2",
+  in_progress: "bg-cta",
+  review: "bg-step-4",
+  done: "bg-step-5",
+};
+
+function BoardCard({ task }: { task: Task }) {
+  const update = useUpdateTask();
+  const remove = useDeleteTask();
+  const at = STATUSES.indexOf(task.status);
+  const move = (to: number) =>
+    update.mutate({ id: task.id, status: STATUSES[to] });
+  return (
+    <li
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/x-argos-task", task.id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      className="flex cursor-grab flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-3 shadow-sm active:cursor-grabbing"
+    >
+      <div className="flex items-start gap-1">
+        <TaskTitle task={task} className="break-words" />
+        <DeleteButton
+          label={`${task.title} 지우기`}
+          onClick={() => remove.mutate(task.id)}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <DueBadge task={task} />
+        {/* Keyboard and touch: drag has no equivalent there. */}
+        <span className="ml-auto flex gap-0.5">
+          {at > 0 && (
+            <button
+              type="button"
+              className={btn.icon}
+              aria-label={`${task.title} ${STATUS_LABEL[STATUSES[at - 1]]}(으)로`}
+              onClick={() => move(at - 1)}
+            >
+              ←
+            </button>
+          )}
+          {at < STATUSES.length - 1 && (
+            <button
+              type="button"
+              className={btn.icon}
+              aria-label={`${task.title} ${STATUS_LABEL[STATUSES[at + 1]]}(으)로`}
+              onClick={() => move(at + 1)}
+            >
+              →
+            </button>
+          )}
+        </span>
+      </div>
+      <ErrorText error={update.error ?? remove.error} />
+    </li>
+  );
+}
+
+function Board({ tasks }: { tasks: Task[] }) {
+  const update = useUpdateTask();
+  const [over, setOver] = useState<Task["status"] | null>(null);
+  return (
+    <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+      {STATUSES.map((status) => {
+        const list = tasks.filter((t) => t.status === status);
+        return (
+          <section
+            key={status}
+            aria-label={`${STATUS_LABEL[status]} 열`}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("text/x-argos-task")) return;
+              e.preventDefault();
+              setOver(status);
+            }}
+            onDragLeave={() => setOver(null)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOver(null);
+              const id = e.dataTransfer.getData("text/x-argos-task");
+              const task = tasks.find((t) => t.id === id);
+              if (task && task.status !== status) update.mutate({ id, status });
+            }}
+            className={`flex min-h-32 flex-col gap-2 rounded-2xl p-2 transition-colors motion-reduce:transition-none ${
+              over === status ? "bg-inset ring-2 ring-cta/40" : "bg-inset/60"
+            }`}
+          >
+            <h3 className="m-0 flex items-center gap-2 px-1 text-[12.5px] font-medium text-text-2">
+              <span className={`size-2 rounded-full ${DOT[status]}`} />
+              {STATUS_LABEL[status]}
+              <span className="font-mono text-meta">{list.length}</span>
+            </h3>
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+              {list.map((t) => (
+                <BoardCard key={t.id} task={t} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      <ErrorText error={update.error} />
+    </div>
+  );
+}
+
 function TasksTab({ space }: { space: Space }) {
   const { data: tasks = [], isPending } = useTasks(space.id);
+  const [params, setParams] = useSearchParams();
+  const board = params.get("view") === "board";
   const create = useCreateTask();
   const [title, setTitle] = useState("");
   const [day, setDay] = useState("");
@@ -212,7 +345,34 @@ function TasksTab({ space }: { space: Space }) {
         </button>
       </form>
       <ErrorText error={create.error} />
-      {tasks.length === 0 ? (
+      <fieldset aria-label="보기" className="m-0 flex gap-1 border-0 p-0">
+        {(
+          [
+            [false, "목록"],
+            [true, "보드"],
+          ] as const
+        ).map(([isBoard, name]) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={board === isBoard}
+            className={
+              board === isBoard ? `${btn.outline} bg-inset text-ink` : btn.ghost
+            }
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              if (isBoard) next.set("view", "board");
+              else next.delete("view");
+              setParams(next, { replace: true });
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </fieldset>
+      {board ? (
+        <Board tasks={tasks} />
+      ) : tasks.length === 0 ? (
         <Empty>{isPending ? "불러오는 중…" : "아직 할 일이 없어요."}</Empty>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">

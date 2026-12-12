@@ -26,10 +26,11 @@ from test_agents import space
 from test_knowledge import docs, index, upload
 from test_os import portal
 
-from argos import mlx_embed
+from argos import mlx_embed, mlx_models
 from argos.config import Settings
 from argos.main import create_app
-from argos.mlx_embed import CATALOG, MANIFEST, MlxEmbedder, model_dir
+from argos.mlx_embed import CATALOG, MlxEmbedder, model_dir
+from argos.mlx_models import MANIFEST
 from argos.parsers import Parsed
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.schemas import KnowledgeConfig
@@ -104,12 +105,12 @@ def test_mlx_availability_says_why_not(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     assert mlx_embed.unavailable() == "mlx_platform"
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(mlx_embed.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(mlx_models.platform, "machine", lambda: "arm64")
 
     def nothing(_name: str) -> None:
         return None
 
-    monkeypatch.setattr(mlx_embed.importlib.util, "find_spec", nothing)
+    monkeypatch.setattr(mlx_models.importlib.util, "find_spec", nothing)
     assert mlx_embed.unavailable() == "mlx_missing"
 
 
@@ -384,7 +385,7 @@ def test_selecting_a_model_being_deleted_waits_for_the_delete(
         time.sleep(0.3)  # the delete is busy removing files
         remove(path, ignore_errors)
 
-    monkeypatch.setattr(mlx_embed.shutil, "rmtree", slow_remove)
+    monkeypatch.setattr(mlx_models.shutil, "rmtree", slow_remove)
 
     async def race() -> tuple[int, int]:
         transport = httpx2.ASGITransport(app=app)
@@ -411,14 +412,14 @@ def test_a_cancelled_download_stays_downloading_until_its_thread_ends(
     store = app.state.mlx_embeddings
     store.transport, _ = fake_hub(HUB_FILES)
     installing, release = threading.Event(), threading.Event()
-    real_install = mlx_embed._install  # pyright: ignore[reportPrivateUsage]
+    real_install = mlx_models._install  # pyright: ignore[reportPrivateUsage]
 
     def slow_install(*args: Any) -> None:
         installing.set()
         release.wait(5)
         real_install(*args)
 
-    monkeypatch.setattr(mlx_embed, "_install", slow_install)
+    monkeypatch.setattr(mlx_models, "_install", slow_install)
     client.post(f"{API}/knowledge/mlx-models/{E5}/download")
     assert installing.wait(5)
     job = store.jobs[E5]

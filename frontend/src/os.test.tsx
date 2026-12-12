@@ -341,3 +341,83 @@ test("the command bar runs a command once while it is pending", async () => {
   await new Promise((r) => setTimeout(r, 50)); // let any second request go out
   expect(await runs()).toBe(1);
 });
+
+test("the tasks board shows columns and moves a card by drag or button", async () => {
+  let saved = { ...today.due_tasks[0], title: "보고서" };
+  let release: (ok: boolean) => void = () => {};
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/tasks": () => [saved],
+    "PATCH /api/v1/tasks/t1": async (r: Request) => {
+      const patch = await r.clone().json();
+      const ok = await new Promise<boolean>((resolve) => {
+        release = resolve;
+      });
+      if (!ok) return new Response("{}", { status: 500 });
+      saved = { ...saved, ...patch };
+      return Response.json(saved);
+    },
+  });
+  const column = (name: string) =>
+    screen.getByRole("region", { name: `${name} 열` });
+  renderApp("/s/s-algo?tab=tasks&view=board");
+  expect(
+    await within(
+      await screen.findByRole("region", { name: "대기 열" }),
+    ).findByText("보고서"),
+  ).toBeInTheDocument();
+  expect(within(column("대기")).getByRole("heading")).toHaveTextContent(
+    "대기1",
+  );
+  expect(within(column("진행")).getByRole("heading")).toHaveTextContent(
+    "진행0",
+  );
+  expect(within(column("대기")).getByText(/지남/)).toBeInTheDocument();
+
+  fireEvent.drop(column("진행"), {
+    dataTransfer: { types: ["text/x-argos-task"], getData: () => "t1" },
+  });
+  // Optimistic: the card moves before the server answers.
+  expect(await within(column("진행")).findByText("보고서")).toBeInTheDocument();
+  const patch = requests.find((r) => r.method === "PATCH");
+  expect(await patch?.clone().json()).toEqual({ status: "in_progress" });
+  release(true);
+  await vi.waitFor(() => expect(saved.status).toBe("in_progress"));
+
+  // A failed move shows the card in its new column, then puts it back.
+  fireEvent.click(
+    await within(column("진행")).findByRole("button", {
+      name: "보고서 검토(으)로",
+    }),
+  );
+  expect(await within(column("검토")).findByText("보고서")).toBeInTheDocument();
+  release(false);
+  expect(await within(column("진행")).findByText("보고서")).toBeInTheDocument();
+  expect(within(column("검토")).queryByText("보고서")).toBeNull();
+});
+
+test("a board card renames inline and deletes", async () => {
+  const task = { ...today.due_tasks[0], title: "보고서" };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/tasks": [task],
+    "PATCH /api/v1/tasks/t1": { ...task, title: "최종 보고서" },
+    "DELETE /api/v1/tasks/t1": new Response(null, { status: 204 }),
+  });
+  renderApp("/s/s-algo?tab=tasks&view=board");
+  const todo = await screen.findByRole("region", { name: "대기 열" });
+  fireEvent.click(await within(todo).findByText("보고서"));
+  const input = within(todo).getByRole("textbox", { name: "할 일 제목" });
+  fireEvent.change(input, { target: { value: "최종 보고서" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.method === "PATCH")).toBe(true),
+  );
+  const patch = requests.find((r) => r.method === "PATCH");
+  expect(await patch?.clone().json()).toEqual({ title: "최종 보고서" });
+
+  fireEvent.click(within(todo).getByRole("button", { name: /지우기$/ }));
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+});

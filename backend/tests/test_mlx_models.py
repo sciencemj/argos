@@ -1,0 +1,248 @@
+"""In-app MLX chat and router models: the catalog, availability, download through the shared
+engine (pinned, verified, cancellable), delete refused while downloading or in use, the
+one-click "use" (a connection, and the router for Tev1) and running the downloaded copy.
+No MLX, network or model download: a fake Hugging Face (httpx MockTransport)."""
+
+import asyncio
+import hashlib
+import json
+import re
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+from test_mlx_embed import fake_hub
+from test_os import portal
+
+from argos import mlx_models
+from argos.config import Settings
+from argos.keychain import MemoryStore
+from argos.main import create_app
+from argos.mlx_models import CHAT_CATALOG, MANIFEST
+from argos.models import ModelProvider
+from argos.providers import make_llm_factory
+from argos.runtime import MlxChatLLM, MlxLocalRuntime
+
+API = "/api/v1"
+QWEN, TEV = "qwen3.5-2b", "tev1-0.8b"
+FILES = {
+    "config.json": b'{"model_type": "qwen3_5"}',
+    "tokenizer.json": b"{}",
+    "chat_template.jinja": b"{{ messages }}",
+    "model.safetensors": b"\x00" * 4096,
+    "modeling_qwen.py": b"import os",
+    "README.md": b"# card",
+}
+
+
+@pytest.fixture
+def mlx_app(settings: Settings) -> Iterator[tuple[Any, TestClient]]:
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        app.state.mlx_models.check = lambda: None  # an Apple Silicon Mac with mlx-lm
+        yield app, client
+
+
+def install(app: Any, key: str) -> None:
+    """A verified download on disk, as the download job leaves it."""
+    store = app.state.mlx_models
+    folder = store.model_dir(key)
+    folder.mkdir(parents=True)
+    files = {"config.json": b"{}", "model.safetensors": b"weights"}
+    for name, body in files.items():
+        (folder / name).write_bytes(body)
+    entries = [
+        {"name": n, "size": len(b), "sha256": hashlib.sha256(b).hexdigest()}
+        for n, b in files.items()
+    ]
+    model = CHAT_CATALOG[key]
+    manifest = {"repo": model.repo, "revision": model.revision, "files": entries}
+    (folder / MANIFEST).write_text(json.dumps(manifest))
+
+
+def model_state(client: TestClient, key: str) -> dict[str, Any]:
+    return next(m for m in client.get(f"{API}/mlx/models").json()["models"] if m["key"] == key)
+
+
+def wait_download(client: TestClient, key: str) -> dict[str, Any]:
+    for _ in range(500):
+        state = model_state(client, key)
+        if state["state"] != "downloading":
+            return state
+        time.sleep(0.01)
+    raise AssertionError("the download did not end")
+
+
+def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
+    for model in CHAT_CATALOG.values():
+        assert re.fullmatch(r"[0-9a-f]{40}", model.revision), model.key
+        assert model.size > 0 and model.note and model.license
+    chat = {m.key for m in CHAT_CATALOG.values() if m.role == "chat"}
+    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini"}
+    assert {m.key for m in CHAT_CATALOG.values() if m.role == "router"} == {TEV, "tev1-4b"}
+    assert all("tev" in m.repo.lower() for m in CHAT_CATALOG.values() if m.role == "router")
+
+
+def test_availability_needs_apple_silicon_and_mlx_lm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert mlx_models.chat_unavailable() == "mlx_platform"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(mlx_models.platform, "machine", lambda: "arm64")
+    asked: list[str] = []
+
+    def find_spec(name: str) -> None:
+        asked.append(name)
+
+    monkeypatch.setattr(mlx_models.importlib.util, "find_spec", find_spec)
+    assert mlx_models.chat_unavailable() == "mlx_missing" and asked == ["mlx_lm"]
+
+
+def test_without_mlx_the_catalog_says_why_and_nothing_downloads(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    app.state.mlx_models.check = lambda: "mlx_missing"
+    body = client.get(f"{API}/mlx/models").json()
+    assert body["unavailable"] == "mlx_missing"
+    assert {m["key"] for m in body["models"]} == set(CHAT_CATALOG)
+    refused = client.post(f"{API}/mlx/models/{QWEN}/download")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_missing"
+
+
+def test_a_chat_model_downloads_verified_into_its_own_folder(
+    mlx_app: tuple[Any, TestClient], settings: Settings
+) -> None:
+    app, client = mlx_app
+    app.state.mlx_models.transport, seen = fake_hub(FILES)
+    assert client.post(f"{API}/mlx/models/{QWEN}/download").status_code == 200
+    assert wait_download(client, QWEN)["state"] == "ready"
+    folder = settings.data_dir / "models" / "mlx" / QWEN
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [MANIFEST, "config.json", "tokenizer.json", "chat_template.jinja", "model.safetensors"]
+    )
+    assert all(CHAT_CATALOG[QWEN].revision in url for url in seen)
+    job = client.get(f"{API}/jobs", params={"kind": "download"}).json()[0]
+    assert job["status"] == "done" and job["name"] == "모델 받기: Qwen3.5-2B"
+    # The embedding catalog is separate: its folder and keys are untouched.
+    assert not (settings.data_dir / "models" / "mlx-embeddings" / QWEN).exists()
+    assert client.post(f"{API}/mlx/models/nope/download").json()["code"] == "mlx_model"
+
+    app.state.mlx_models.transport, _ = fake_hub(FILES, wrong_sha=True)
+    client.post(f"{API}/mlx/models/{TEV}/download")
+    assert wait_download(client, TEV)["state"] == "absent"
+    assert not [p for p in folder.parent.iterdir() if p.name.startswith(".")]
+
+
+def test_delete_waits_out_a_download_and_a_cancel_leaves_nothing(
+    mlx_app: tuple[Any, TestClient], settings: Settings
+) -> None:
+    app, client = mlx_app
+    store = app.state.mlx_models
+    hub, _ = fake_hub(FILES)
+    streaming, hold = threading.Event(), asyncio.Event()
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("model.safetensors"):
+            streaming.set()
+            await hold.wait()  # never set: the transfer hangs until cancelled
+        return await hub.handle_async_request(request)
+
+    store.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{TEV}/download")
+    assert streaming.wait(5)
+    refused = client.delete(f"{API}/mlx/models/{TEV}")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_downloading"
+    job = store.jobs[TEV]
+
+    async def cancel() -> None:
+        app.state.supervisor.cancel(job.id)
+        await asyncio.wait([job.task])
+
+    portal(client).call(cancel)
+    assert model_state(client, TEV)["state"] == "absent"
+    assert list((settings.data_dir / "models" / "mlx").iterdir()) == []
+
+
+def test_use_adds_a_connection_and_blocks_delete_until_it_is_off(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    refused = client.post(f"{API}/mlx/models/{QWEN}/use")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_not_downloaded"
+    install(app, QWEN)
+    used = next(m for m in client.post(f"{API}/mlx/models/{QWEN}/use").json()["models"])
+    assert used["key"] == QWEN and used["in_use"] and used["state"] == "ready"
+    providers = client.get(f"{API}/providers").json()
+    assert [(p["kind"], p["model_id"], p["locality"], p["enabled"]) for p in providers] == [
+        ("mlx_local", CHAT_CATALOG[QWEN].repo, "device", True)
+    ]
+    assert (
+        providers[0]["name"] == "이 Mac · Qwen3.5-2B" and used["provider_id"] == providers[0]["id"]
+    )
+    # A chat model leaves the router alone; a second click reuses the connection.
+    assert client.get(f"{API}/router").json()["provider_id"] is None
+    client.post(f"{API}/mlx/models/{QWEN}/use")
+    assert len(client.get(f"{API}/providers").json()) == 1
+
+    refused = client.delete(f"{API}/mlx/models/{QWEN}")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_in_use"
+    client.patch(f"{API}/providers/{providers[0]['id']}", json={"enabled": False})
+    assert not model_state(client, QWEN)["in_use"]
+    assert client.delete(f"{API}/mlx/models/{QWEN}").status_code == 200
+    assert model_state(client, QWEN)["state"] == "absent"
+
+    # Downloaded again, "use" turns the same connection back on.
+    install(app, QWEN)
+    client.post(f"{API}/mlx/models/{QWEN}/use")
+    assert [p["enabled"] for p in client.get(f"{API}/providers").json()] == [True]
+
+
+def test_use_on_a_router_model_points_the_router_at_it(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    install(app, TEV)
+    body = client.post(f"{API}/mlx/models/{TEV}/use").json()
+    tev = next(m for m in body["models"] if m["key"] == TEV)
+    config = client.get(f"{API}/router").json()
+    assert config["adapter"] == "tev"
+    assert config["provider_id"] == tev["provider_id"]
+    assert config["model_id"] == CHAT_CATALOG[TEV].repo
+    # Even with its connection off, the router still points at it.
+    client.patch(f"{API}/providers/{tev['provider_id']}", json={"enabled": False})
+    assert model_state(client, TEV)["in_use"]
+    assert client.delete(f"{API}/mlx/models/{TEV}").json()["code"] == "mlx_in_use"
+
+
+def test_a_downloaded_repo_runs_from_its_folder(mlx_app: tuple[Any, TestClient]) -> None:
+    app, _ = mlx_app
+    repo = CHAT_CATALOG[QWEN].repo
+    assert app.state.mlx.resolve(repo) == repo  # not downloaded: mlx-lm gets the repo
+    install(app, QWEN)
+    folder = str(app.state.mlx_models.model_dir(QWEN))
+    assert app.state.mlx.resolve(repo) == folder
+    assert app.state.mlx.resolve("some/other-repo") == "some/other-repo"
+
+    runtime = MlxLocalRuntime()
+    runtime.resolve = app.state.mlx.resolve
+    provider = ModelProvider(
+        name="이 Mac", kind="mlx_local", base_url=None, model_id=repo, locality="device"
+    )
+
+    async def build() -> object:
+        return await make_llm_factory(MemoryStore(), runtime)(provider, repo)
+
+    llm = asyncio.run(build())
+    assert isinstance(llm, MlxChatLLM) and llm.model == folder
+
+
+def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    install(app, QWEN)
+    runtime = app.state.mlx
+    runtime.model_id, runtime._model = str(app.state.mlx_models.model_dir(QWEN)), object()  # pyright: ignore[reportPrivateUsage]
+    assert client.delete(f"{API}/mlx/models/{QWEN}").status_code == 200
+    assert runtime.model_id is None

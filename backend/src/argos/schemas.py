@@ -560,6 +560,29 @@ class MlxEmbeddingsOut(BaseModel):
     models: list[MlxEmbeddingModelOut]
 
 
+class MlxModelOut(BaseModel):
+    """An in-app MLX chat or router model of the curated catalog."""
+
+    key: str
+    label: str
+    repo: str
+    role: Literal["chat", "router"]
+    size: int  # bytes
+    license: str
+    note: str
+    state: Literal["absent", "downloading", "ready"]
+    # An enabled connection serves it, or the router or a tier points at it: not deletable.
+    in_use: bool
+    provider_id: str | None  # the in-app connection naming this repo, if any
+    job_id: str | None  # the running download (progress in its log)
+
+
+class MlxModelsOut(BaseModel):
+    # Why in-app models cannot run here (not an Apple Silicon Mac; mlx-lm missing).
+    unavailable: Literal["mlx_platform", "mlx_missing"] | None
+    models: list[MlxModelOut]
+
+
 class KnowledgeSettingsOut(BaseModel):
     config: KnowledgeConfig
     obsidian: KnowledgeSourceOut | None

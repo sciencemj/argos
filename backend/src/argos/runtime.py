@@ -313,6 +313,9 @@ class MlxLocalRuntime:
         self.clock = clock
         self.model_id: str | None = None
         self._model: Any = None  # a chat model, or an embedding model (mlx_embed.py)
+        # A chat model id -> what mlx-lm loads: a downloaded catalog repo's verified folder
+        # (set to MlxChatModels.resolve at startup).
+        self.resolve: Callable[[str], str] = lambda model_id: model_id
         self.last_used = 0.0
         self.lock = asyncio.Lock()  # held for each load + generation
 

@@ -1,0 +1,396 @@
+"""In-app MLX models: the shared download engine (embeddings in mlx_embed.py, chat and
+router models here) and the curated chat/router catalog.
+
+- Download: a "모델 받기" JobSupervisor job (kind `download`, cancellable, progress in
+  /activity). Files of a pinned revision only, weights checked against their published
+  SHA-256, gathered in a hidden partial folder and renamed into place when complete; the
+  folder counts as downloaded only with its manifest (written last) and every file at its
+  verified size. Only catalog models can be downloaded. At most 1.25x the model's size is
+  ever received, counted on the bytes themselves (a listing may leave sizes out).
+- Running: chat and router models load through `MlxLocalRuntime` (one model in memory,
+  one call at a time). A downloaded catalog repo resolves to its folder (`resolve`), so a
+  `mlx_local` connection naming the repo runs the verified local copy.
+
+`mlx_lm` is installed only on Apple Silicon Macs (a platform marker) and imported only
+when a model loads: elsewhere `chat_unavailable()` says why."""
+
+import asyncio
+import contextlib
+import hashlib
+import importlib.util
+import json
+import platform
+import shutil
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx2
+
+from argos import services
+from argos.config import Settings
+from argos.runtime import LLMError, MlxLocalRuntime
+from argos.supervisor import Job, JobSupervisor
+
+Unavailable = Literal["mlx_platform", "mlx_missing"]
+State = Literal["absent", "downloading", "ready"]
+Role = Literal["chat", "router"]
+
+# Weights, configs and tokenizer: never code (some repos ship modeling_*.py), README or
+# licences.
+WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken")
+WEIGHTS_SUFFIX = ".safetensors"
+MANIFEST = "argos-manifest.json"
+
+
+@dataclass(frozen=True)
+class Entry:
+    key: str
+    label: str
+    repo: str
+    revision: str  # a commit: the files and hashes checked are exactly these
+    size: int  # bytes of the files kept (disk check, progress, byte cap)
+    license: str
+    note: str
+
+
+@dataclass(frozen=True)
+class ChatModel(Entry):
+    # chat: a connection that answers; router: Tev1, picks one labelled option per question.
+    role: Role
+
+
+# Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API,
+# 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12).
+# LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
+CHAT_CATALOG: dict[str, ChatModel] = {
+    m.key: m
+    for m in (
+        ChatModel(
+            key="qwen3.5-2b",
+            label="Qwen3.5-2B",
+            repo="mlx-community/Qwen3.5-2B-4bit",
+            revision="674aaa7240b91e8012fcad5d791b7dfe5ba90207",
+            size=1_749_079_691,
+            license="Apache-2.0",
+            note="한국어 대화와 도구 호출, 메모리가 적은 Mac에서 가볍게",
+            role="chat",
+        ),
+        ChatModel(
+            key="qwen3.5-4b",
+            label="Qwen3.5-4B",
+            repo="mlx-community/Qwen3.5-4B-MLX-4bit",
+            revision="32f3e8ecf65426fc3306969496342d504bfa13f3",
+            size=3_061_129_077,
+            license="Apache-2.0",
+            note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            role="chat",
+        ),
+        ChatModel(
+            key="phi-4-mini",
+            label="Phi-4-mini-instruct",
+            repo="mlx-community/Phi-4-mini-instruct-4bit",
+            revision="ac1c269cb4222a4e136a3d09edad301056c1f36a",
+            size=2_179_993_199,
+            license="MIT",
+            note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+            role="chat",
+        ),
+        # Together AI's Tev1 decision models (fine-tuned Qwen3.5) as plain 8-bit
+        # `mlx_lm.convert` copies; Together has published no MLX weights.
+        ChatModel(
+            key="tev1-0.8b",
+            label="Tev1-0.8B",
+            repo="SirSahOl/Tev1-0.8B-experimental-chat-mlx-8bit",
+            revision="93f8a6f58c82fc7ee044ce8207f23adb6ff83c89",
+            size=820_036_687,
+            license="실험판 (바탕 Qwen3.5: Apache-2.0)",
+            note="요청을 어느 모델에 보낼지 빠르게 고르는 라우터 (추천)",
+            role="router",
+        ),
+        ChatModel(
+            key="tev1-4b",
+            label="Tev1-4B",
+            repo="SirSahOl/Tev1-4B-experimental-chat-mlx-8bit",
+            revision="79ff1476394114d756ad5aaa61cfe2de7c371525",
+            size=4_489_716_896,
+            license="실험판 (바탕 Qwen3.5: Apache-2.0)",
+            note="더 정확한 라우터, 메모리를 더 써요",
+            role="router",
+        ),
+    )
+}
+
+
+def unavailable(module: str) -> Unavailable | None:
+    """Why MLX models using `module` cannot run here, or None."""
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return "mlx_platform"
+    try:
+        if importlib.util.find_spec(module) is None:
+            return "mlx_missing"
+    except (ImportError, ValueError):
+        return "mlx_missing"
+    return None
+
+
+def chat_unavailable() -> Unavailable | None:
+    return unavailable("mlx_lm")
+
+
+def is_complete(folder: Path, model: Entry) -> bool:
+    """A complete, verified download of the pinned revision: its manifest lists config
+    and checksummed weights, and every file it lists is there at its verified size."""
+    try:
+        manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
+        files: list[dict[str, Any]] = manifest["files"]
+        if manifest.get("revision") != model.revision:
+            return False
+        names = {str(f["name"]) for f in files}
+        weights = [f for f in files if str(f["name"]).endswith(WEIGHTS_SUFFIX)]
+        if "config.json" not in names or not weights or not all(f.get("sha256") for f in weights):
+            return False
+        return all((folder / str(f["name"])).stat().st_size == int(f["size"]) for f in files)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+@dataclass(frozen=True)
+class RemoteFile:
+    name: str
+    size: int
+    sha256: str | None  # Git LFS files (the weights) publish one
+
+
+def _wanted(name: str) -> bool:
+    parts = Path(name).parts
+    return (
+        name.endswith(WANTED_SUFFIXES)
+        and name != MANIFEST
+        and not Path(name).is_absolute()
+        and ".." not in parts
+        and not any(p.startswith(".") for p in parts)
+    )
+
+
+def _make_parent(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+
+async def _in_thread[T](fn: Callable[..., T], *args: Any) -> T:
+    """`asyncio.to_thread` that, when cancelled, still waits for the thread to end: a
+    thread cannot be stopped, and the download keeps its folders (and "downloading")
+    until nothing touches them any more."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        with contextlib.suppress(BaseException):
+            await work
+        raise
+
+
+def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile]) -> None:
+    """Writes the manifest (what was verified) last, then renames the folder into place."""
+    entries = [
+        {"name": f.name, "size": (partial / f.name).stat().st_size, "sha256": f.sha256}
+        for f in files
+    ]
+    manifest = {"repo": model.repo, "revision": model.revision, "files": entries}
+    (partial / MANIFEST).write_text(json.dumps(manifest, indent=1))
+    shutil.rmtree(target, ignore_errors=True)
+    partial.rename(target)
+
+
+class MlxDownloads[E: Entry]:
+    """A catalog's state on this Mac and its downloads (one job per model). Tests swap
+    `check` (MLX availability) and give `transport`."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        supervisor: JobSupervisor,
+        runtime: MlxLocalRuntime,
+        catalog: dict[str, E],
+        folder: str,
+        check: Callable[[], Unavailable | None],
+        transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.settings = settings
+        self.supervisor = supervisor
+        self.runtime = runtime
+        self.catalog = catalog
+        self.folder = folder
+        self.check = check
+        self.transport = transport
+        self.jobs: dict[str, Job] = {}
+        # Held while a model is put to use, its download starts or it is deleted: the
+        # three never interleave (a model in use is never removed underneath).
+        self.lock = asyncio.Lock()
+
+    def entry(self, key: str) -> E:
+        model = self.catalog.get(key)
+        if model is None:
+            raise services.NotFoundError(f"no MLX model {key}", "mlx_model")
+        return model
+
+    def root(self) -> Path:
+        return self.settings.data_dir / "models" / self.folder
+
+    def model_dir(self, key: str) -> Path:
+        return self.root() / self.entry(key).key
+
+    def downloaded(self, key: str) -> bool:
+        model = self.catalog.get(key)
+        return model is not None and is_complete(self.root() / model.key, model)
+
+    def runtime_id(self, path: Path) -> str:
+        """The id the runtime holds this model under once loaded."""
+        return str(path)
+
+    def job(self, key: str) -> Job | None:
+        job = self.jobs.get(key)
+        return job if job is not None and not job.task.done() else None
+
+    def state(self, key: str) -> State:
+        if self.job(key) is not None:
+            return "downloading"
+        return "ready" if self.downloaded(key) else "absent"
+
+    def download(self, key: str) -> Job | None:
+        """Starts the download job (or returns the running one); None when downloaded."""
+        model = self.entry(key)
+        if (running := self.job(key)) is not None:
+            return running
+        if self.downloaded(key):
+            return None
+        if (why := self.check()) is not None:
+            raise services.ConflictError("MLX cannot run on this computer", why)
+        root = self.root()
+        root.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(root).free < model.size * 1.1:
+            raise services.ConflictError("not enough disk space", "disk_full")
+        holder: list[Job] = []
+        job = self.supervisor.start(
+            f"모델 받기: {model.label}",
+            self._download(model, lambda line: self.supervisor.note(holder[0], line)),
+            kind="download",
+            ref=key,
+        )
+        holder.append(job)
+        self.jobs[key] = job
+        return job
+
+    async def delete(self, key: str) -> None:
+        model = self.entry(key)
+        if self.job(key) is not None:
+            raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        target = self.model_dir(model.key)
+        async with self.runtime.lock:  # never removed under a running call
+            if self.runtime.model_id == self.runtime_id(target):
+                self.runtime.unload()
+            await _in_thread(shutil.rmtree, target, True)
+
+    async def _download(self, model: E, note: Callable[[str], None]) -> None:
+        partial = self.root() / f".partial-{model.key}"
+        endpoint = self.settings.hf_endpoint.rstrip("/")
+        try:
+            await _in_thread(shutil.rmtree, partial, True)
+            await _in_thread(lambda: partial.mkdir(parents=True))
+            async with httpx2.AsyncClient(
+                follow_redirects=True,  # files are served from Hugging Face's CDN
+                timeout=httpx2.Timeout(30, read=120),
+                transport=self.transport,
+                headers={"User-Agent": "Argos"},
+            ) as http:
+                files = await self._list(http, endpoint, model)
+                total = sum(f.size for f in files) or model.size
+                note(f"파일 {len(files)}개 · {total / 1e6:.0f} MB")
+                limit = int(model.size * 1.25)
+                done, shown = 0, -1
+                for file in files:
+                    url = f"{endpoint}/{model.repo}/resolve/{model.revision}/{file.name}"
+                    path = partial / file.name
+                    await _in_thread(_make_parent, path)
+                    digest = hashlib.sha256()
+                    size = 0
+                    async with http.stream("GET", url) as response:
+                        if response.status_code >= 400:
+                            raise LLMError(f"{file.name}: HTTP {response.status_code}")
+                        handle = await _in_thread(path.open, "wb")
+                        try:
+                            async for piece in response.aiter_bytes(1 << 20):
+                                await _in_thread(handle.write, piece)
+                                digest.update(piece)
+                                size += len(piece)
+                                if size > file.size > 0:
+                                    raise LLMError(f"{file.name} is larger than listed")
+                                if done + size > limit:
+                                    raise LLMError("the download is larger than the model")
+                                percent = (done + size) * 100 // total
+                                if percent // 10 > shown:
+                                    shown = percent // 10
+                                    note(f"받는 중 {percent}%")
+                        finally:
+                            await _in_thread(handle.close)
+                    if file.size and size != file.size:
+                        raise LLMError(f"{file.name} was cut short")
+                    if file.sha256 is not None and digest.hexdigest() != file.sha256:
+                        raise LLMError(f"{file.name} does not match its published checksum")
+                    done += size
+            target = self.model_dir(model.key)
+            await _in_thread(_install, partial, target, model, files)
+            if not await _in_thread(self.downloaded, model.key):
+                raise LLMError("the downloaded files did not check out")
+            note("완료: 검증한 파일만 설치")
+        finally:
+            with contextlib.suppress(OSError):  # a failed or cancelled download leaves nothing
+                await _in_thread(shutil.rmtree, partial, True)
+
+    async def _list(self, http: httpx2.AsyncClient, endpoint: str, model: E) -> list[RemoteFile]:
+        url = f"{endpoint}/api/models/{model.repo}/revision/{model.revision}"
+        response = await http.get(url, params={"blobs": "true"})
+        if response.status_code >= 400:
+            raise LLMError(f"the file list was refused: HTTP {response.status_code}")
+        siblings: list[dict[str, Any]] = response.json().get("siblings", [])
+        files: list[RemoteFile] = []
+        for sibling in siblings:
+            name = str(sibling.get("rfilename", ""))
+            if not _wanted(name):
+                continue
+            lfs: dict[str, Any] = sibling.get("lfs") or {}
+            sha = lfs.get("sha256")
+            files.append(RemoteFile(name, int(sibling.get("size") or 0), str(sha) if sha else None))
+        weights = [f for f in files if f.name.endswith(WEIGHTS_SUFFIX)]
+        if not any(f.name == "config.json" for f in files) or not weights:
+            raise LLMError("the model has no config or weights")
+        if any(f.sha256 is None for f in weights):  # nothing to check them against
+            raise LLMError("the weights have no published checksum")
+        if sum(f.size for f in files) > model.size * 1.25:
+            raise LLMError("the model is far larger than listed")
+        return files
+
+
+class MlxChatModels(MlxDownloads[ChatModel]):
+    """The chat and router catalog (`data_dir/models/mlx`)."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        supervisor: JobSupervisor,
+        runtime: MlxLocalRuntime,
+        transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            settings, supervisor, runtime, CHAT_CATALOG, "mlx", chat_unavailable, transport
+        )
+
+    def resolve(self, model_id: str) -> str:
+        """A catalog repo downloaded here runs from its verified folder; anything else
+        (another repo, a path) goes to mlx-lm unchanged."""
+        for model in self.catalog.values():
+            if model.repo == model_id and self.downloaded(model.key):
+                return str(self.root() / model.key)
+        return model_id

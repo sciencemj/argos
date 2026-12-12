@@ -252,19 +252,8 @@ body {
   animation: view-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Phone drawer slides in from the left. */
-@keyframes drawer-in {
-  from {
-    translate: -100% 0;
-  }
-}
-.drawer-in {
-  animation: drawer-in 0.2s ease-out;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .view-in,
-  .drawer-in {
+  .view-in {
     animation: none;
   }
 }
