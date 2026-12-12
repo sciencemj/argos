@@ -508,6 +508,73 @@ class WeeklySummaryOut(BaseModel):
     model: str | None = None
 
 
+MAX_DRAFT = 200_000
+
+
+class DraftIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(default="", max_length=MAX_DRAFT)
+    source_step_id: str | None = None
+    source_message_id: str | None = None
+    task_id: str | None = None
+
+
+class DraftPatch(BaseModel):
+    expected_revision: int  # the revision the edit was made on (else 409 draft_conflict)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    content: str | None = Field(default=None, max_length=MAX_DRAFT)
+
+
+DraftCommentStatus = Literal["open", "applied", "dismissed"]
+
+
+class DraftCommentIn(BaseModel):
+    revision: int  # the revision the user was looking at
+    paragraph_index: int = Field(ge=0)
+    body: str = Field(min_length=1, max_length=4000)
+    # Ask the space's agent in the chat to propose a replacement for just this paragraph.
+    request_revision: bool = True
+
+
+class DraftCommentPatch(BaseModel):
+    """applied: replaces the paragraph with `text` (or the proposal) on revision
+    `expected_revision`; dismissed: leaves the draft alone."""
+
+    status: Literal["applied", "dismissed"]
+    expected_revision: int | None = None
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_DRAFT)
+
+
+class DraftCommentOut(Out):
+    id: str
+    draft_id: str
+    revision: int
+    paragraph_index: int
+    quote: str
+    body: str
+    status: DraftCommentStatus
+    proposed_text: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DraftOut(Out):
+    id: str
+    space_id: str
+    title: str
+    content: str
+    revision: int
+    source_step_id: str | None
+    source_message_id: str | None
+    task_id: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DraftDetailOut(DraftOut):
+    comments: list[DraftCommentOut] = []
+
+
 class TodayOut(BaseModel):
     day: date
     timezone: str

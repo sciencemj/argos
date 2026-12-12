@@ -9,12 +9,13 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import command, dreaming, follow_ups, review, services, today
+from argos import command, drafts, dreaming, follow_ups, review, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import RunnerDep, fresh_write, post_answer, start_turn
 from argos.dreaming import Dreamer
 from argos.models import (
     Bot,
+    Draft,
     DreamSuggestion,
     Event,
     FollowUp,
@@ -32,6 +33,13 @@ from argos.schemas import (
     CommandIn,
     CommandOut,
     CreatedRef,
+    DraftCommentIn,
+    DraftCommentOut,
+    DraftCommentPatch,
+    DraftDetailOut,
+    DraftIn,
+    DraftOut,
+    DraftPatch,
     DreamConfig,
     DreamOut,
     DreamRunOut,
@@ -243,6 +251,84 @@ async def update_follow_up(
 async def delete_follow_up(follow_up_id: str, session: Session, hub: HubDep) -> Response:
     await services.delete(session, hub, FollowUp, follow_up_id, USER)
     return Response(status_code=204)
+
+
+# Drafts (초안 나란히 검토) ---------------------------------------------------------------
+
+
+async def _draft_detail(session: Session, draft_id: str) -> DraftDetailOut:
+    draft, comments = await drafts.detail(session, draft_id)
+    out = DraftDetailOut.model_validate(draft)
+    out.comments = [DraftCommentOut.model_validate(c) for c in comments]
+    return out
+
+
+@router.get("/spaces/{space_id}/drafts")
+async def list_drafts(space_id: str, session: Session) -> list[DraftOut]:
+    query = (
+        select(Draft).where(Draft.space_id == space_id).order_by(Draft.updated_at.desc())
+    ).limit(100)
+    return [DraftOut.model_validate(d) for d in await session.scalars(query)]
+
+
+@router.post("/spaces/{space_id}/drafts")
+async def open_draft(
+    space_id: str, body: DraftIn, session: Session, hub: HubDep, response: Response
+) -> DraftOut:
+    """Opens the draft of a reply or render_artifact step (one each, 200), or creates one
+    (201). With a source and no content, the content is the reply's text or the
+    artifact's code."""
+    draft, created = await drafts.create(
+        session, hub, {**body.model_dump(), "space_id": space_id}, USER
+    )
+    response.status_code = 201 if created else 200
+    return DraftOut.model_validate(draft)
+
+
+@router.get("/drafts/{draft_id}")
+async def get_draft(draft_id: str, session: Session) -> DraftDetailOut:
+    return await _draft_detail(session, draft_id)
+
+
+@router.patch("/drafts/{draft_id}")
+async def update_draft(draft_id: str, body: DraftPatch, session: Session, hub: HubDep) -> DraftOut:
+    """A stale expected_revision is refused (409 draft_conflict), never merged."""
+    changes = body.model_dump(exclude_unset=True, exclude={"expected_revision"})
+    changes = {k: v for k, v in changes.items() if v is not None}
+    draft = await drafts.edit(session, hub, draft_id, body.expected_revision, changes, USER)
+    return DraftOut.model_validate(draft)
+
+
+@router.post("/drafts/{draft_id}/comments", status_code=201)
+async def comment_draft(
+    draft_id: str,
+    body: DraftCommentIn,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
+) -> DraftCommentOut:
+    """With request_revision the comment goes to the space's chat as a targeted revision
+    request; the agent answers with propose_draft_edit, which the user applies or not."""
+    draft, row = await drafts.comment(
+        session, hub, draft_id, body.revision, body.paragraph_index, body.body, USER
+    )
+    if body.request_revision:
+        text = drafts.revision_request(draft, row)
+        await post_answer(request.app.state, session, hub, runner, draft.space_id, text)
+    return DraftCommentOut.model_validate(row)
+
+
+@router.patch("/drafts/{draft_id}/comments/{comment_id}")
+async def resolve_draft_comment(
+    draft_id: str, comment_id: str, body: DraftCommentPatch, session: Session, hub: HubDep
+) -> DraftDetailOut:
+    """applied: needs the current revision (409 draft_conflict) and an open comment (409
+    comment_closed); the draft's revision goes up."""
+    await drafts.resolve(
+        session, hub, draft_id, comment_id, body.status, USER, body.expected_revision, body.text
+    )
+    return await _draft_detail(session, draft_id)
 
 
 # Today & Dreaming ------------------------------------------------------------------------

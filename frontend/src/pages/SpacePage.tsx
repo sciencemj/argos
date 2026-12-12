@@ -18,6 +18,7 @@ import {
   useUpdateTask,
 } from "../api";
 import { SpaceChat } from "../chat";
+import { DraftOpener, DraftPanel } from "../DraftPanel";
 import { CloseIcon, SettingsIcon } from "../icons";
 import { isExpired, MemoryRow } from "../memories";
 import { SpaceSettingsDialog } from "../spaceDialogs";
@@ -641,6 +642,13 @@ export function SpacePage() {
   const tab = (TABS.find(([id]) => id === params.get("tab"))?.[0] ??
     "chat") as Tab;
   const [settings, setSettings] = useState(false);
+  // 초안 나란히 보기: ?draft=<id> on the chat tab; on a phone one of the two at a time.
+  const draftId = tab === "chat" ? params.get("draft") : null;
+  const [mobileView, setMobileView] = useState<"chat" | "draft">("draft");
+  const openDraft = (id: string) => {
+    setMobileView("draft");
+    setParams({ draft: id }, { replace: true });
+  };
 
   if (!space)
     return (
@@ -653,7 +661,7 @@ export function SpacePage() {
 
   return (
     <div
-      className={`mx-auto flex min-h-full w-full max-w-[960px] flex-col gap-6 px-10 pt-10 max-md:px-4 max-md:pt-6 ${
+      className={`mx-auto flex min-h-full w-full ${draftId ? "max-w-[1440px]" : "max-w-[960px]"} flex-col gap-6 px-10 pt-10 max-md:px-4 max-md:pt-6 ${
         tab === "chat" ? "" : "pb-10 max-md:pb-6" // the chat's composer sits on the bottom edge
       }`}
     >
@@ -699,7 +707,62 @@ export function SpacePage() {
           </button>
         ))}
       </div>
-      {tab === "chat" && <SpaceChat space={space} />}
+      {tab === "chat" && (
+        <DraftOpener.Provider value={openDraft}>
+          {draftId ? (
+            <>
+              <div
+                role="tablist"
+                aria-label="대화와 초안"
+                className="flex gap-1 md:hidden"
+              >
+                {(
+                  [
+                    ["chat", "대화"],
+                    ["draft", "초안"],
+                  ] as const
+                ).map(([id, name]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={mobileView === id}
+                    className={
+                      mobileView === id
+                        ? `${btn.outline} bg-inset text-ink`
+                        : btn.ghost
+                    }
+                    onClick={() => setMobileView(id)}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <div
+                data-testid="draft-split"
+                className="grid grow gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+              >
+                <div
+                  className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
+                >
+                  <SpaceChat space={space} />
+                </div>
+                <aside
+                  aria-label="초안 패널"
+                  className={`min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
+                >
+                  <DraftPanel
+                    draftId={draftId}
+                    onClose={() => setParams({}, { replace: true })}
+                  />
+                </aside>
+              </div>
+            </>
+          ) : (
+            <SpaceChat space={space} />
+          )}
+        </DraftOpener.Provider>
+      )}
       {tab === "tasks" && <TasksTab space={space} />}
       {tab === "events" && <EventsTab space={space} />}
       {tab === "memories" && <MemoriesTab space={space} />}

@@ -2,7 +2,8 @@
 
 import asyncio
 import json
-from collections.abc import Iterator
+import re
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -13,12 +14,13 @@ from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
 from test_agents import post, provider, set_router, space, wait_run
 
-from argos import api_agents, services, tools
+from argos import api_agents, drafts, services, tools
 from argos.command import parse_slash
 from argos.config import Settings
 from argos.dreaming import fingerprint
 from argos.main import create_app
 from argos.models import Approval, DreamSuggestion
+from argos.runtime import Event, Msg, ToolSpec
 from argos.services import ConflictError, InvalidError
 from argos.today import events_on
 from argos.tools import RecallArgs, ToolContext, recall
@@ -1355,3 +1357,139 @@ def test_a_follow_up_is_asked_once_then_answered_snoozed_or_dismissed(
     assert portal(client).call(timer.tick, later + timedelta(days=3)) == 0
     assert client.get(f"{API}/follow-ups").json() == []
     assert client.delete(f"{API}/follow-ups/{gone['id']}").status_code == 204
+
+
+# Drafts (초안 나란히 검토) ---------------------------------------------------------------
+
+
+def test_draft_paragraphs_keep_fenced_code_whole() -> None:
+    text = "# 제목\n\n첫 문단\n이어짐\n\n```py\nx = 1\n\ny = 2\n```\n\n\n끝"
+    assert drafts.paragraphs(text) == [
+        "# 제목",
+        "첫 문단\n이어짐",
+        "```py\nx = 1\n\ny = 2\n```",
+        "끝",
+    ]
+    assert drafts.paragraphs(drafts.join(drafts.paragraphs(text))) == drafts.paragraphs(text)
+
+
+class ProposingLLM(FakeLLM):
+    """Answers a 초안 수정 요청 with propose_draft_edit for the comment it names."""
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        if not self.turns:
+            seen = " ".join(m.content for m in messages)
+            draft_id, comment_id = re.findall(r"draft_id (\S+), comment_id (\S+?):", seen)[-1]
+            args = {"draft_id": draft_id, "comment_id": comment_id, "text": "짧은 둘째 문단"}
+            self.turns = [call("propose_draft_edit", args), answer("제안했어요")]
+        async for event in super().stream(messages, tools):
+            yield event
+
+
+def test_a_comment_asks_chat_for_a_proposal_the_user_applies(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    work = space(client, "work")
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    llm = ProposingLLM(answer("보고서 초안\n\n첫 문단입니다.\n\n둘째 문단이 너무 깁니다."))
+    app.state.llm_factory = Factory(llm)
+    run = wait_run(client, post(client, work["id"], "보고서 써 줘").json()["run"]["id"])
+    assert run["status"] == "done", run["error_text"]
+    reply = next(
+        m
+        for m in client.get(f"{API}/spaces/{work['id']}/messages").json()
+        if m["role"] == "assistant"
+    )
+
+    # 초안 열기: the reply's text becomes the draft, and opening it again finds the same one.
+    url = f"{API}/spaces/{work['id']}/drafts"
+    body = {"title": "보고서 초안", "source_message_id": reply["id"]}
+    opened = client.post(url, json=body)
+    assert opened.status_code == 201
+    draft = opened.json()
+    assert draft["revision"] == 1 and draft["content"].startswith("보고서 초안")
+    again = client.post(url, json=body)
+    assert again.status_code == 200 and again.json()["id"] == draft["id"]
+    assert [d["id"] for d in client.get(url).json()] == [draft["id"]]
+
+    # Paragraph comment → a revision turn in the chat → propose_draft_edit stores a proposal.
+    comment = client.post(
+        f"{API}/drafts/{draft['id']}/comments",
+        json={"revision": 1, "paragraph_index": 2, "body": "더 짧게"},
+    )
+    assert comment.status_code == 201
+    comment_id = comment.json()["id"]
+    assert comment.json()["quote"] == "둘째 문단이 너무 깁니다."
+    runs = client.get(f"{API}/runs", params={"space_id": work["id"]}).json()
+    assert wait_run(client, runs[0]["id"])["status"] == "done"
+    detail = client.get(f"{API}/drafts/{draft['id']}").json()
+    assert detail["revision"] == 1 and "너무 깁니다" in detail["content"]  # not applied yet
+    assert detail["comments"][0]["proposed_text"] == "짧은 둘째 문단"
+    bodies = [m["body"] for m in client.get(f"{API}/spaces/{work['id']}/messages").json()]
+    assert any(b.startswith("[초안 수정 요청] 보고서 초안 · 문단 3") for b in bodies)
+
+    # 적용 on a stale revision is refused; on the current one it replaces the paragraph.
+    apply = f"{API}/drafts/{draft['id']}/comments/{comment_id}"
+    stale = client.patch(apply, json={"status": "applied", "expected_revision": 0})
+    assert stale.status_code == 409 and stale.json()["code"] == "draft_conflict"
+    applied = client.patch(apply, json={"status": "applied", "expected_revision": 1}).json()
+    assert applied["revision"] == 2
+    assert drafts.paragraphs(applied["content"])[2] == "짧은 둘째 문단"
+    assert applied["comments"][0]["status"] == "applied"
+    twice = client.patch(apply, json={"status": "applied", "expected_revision": 2})
+    assert twice.status_code == 409 and twice.json()["code"] == "comment_closed"
+
+
+def test_draft_edits_need_the_current_revision(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    work = space(client, "work")
+    url = f"{API}/spaces/{work['id']}/drafts"
+    draft = client.post(url, json={"title": "메일", "content": "안녕하세요\n\n본문"}).json()
+    edit = f"{API}/drafts/{draft['id']}"
+    saved = client.patch(edit, json={"expected_revision": 1, "content": "안녕하세요\n\n새 본문"})
+    assert saved.status_code == 200 and saved.json()["revision"] == 2
+    stale = client.patch(edit, json={"expected_revision": 1, "content": "덮어쓰기"})
+    assert stale.status_code == 409 and stale.json()["code"] == "draft_conflict"
+    assert client.get(edit).json()["content"] == "안녕하세요\n\n새 본문"
+
+    comments = f"{edit}/comments"
+    old = client.post(comments, json={"revision": 1, "paragraph_index": 0, "body": "x"})
+    assert old.status_code == 409 and old.json()["code"] == "draft_conflict"
+    missing = client.post(comments, json={"revision": 2, "paragraph_index": 5, "body": "x"})
+    assert missing.status_code == 422 and missing.json()["code"] == "draft_paragraph"
+
+    # A proposal on a paragraph that was since rewritten is refused, never misapplied.
+    row = client.post(
+        comments,
+        json={"revision": 2, "paragraph_index": 1, "body": "x", "request_revision": False},
+    ).json()
+    client.patch(edit, json={"expected_revision": 2, "content": "안녕하세요\n\n전혀 다른 글"})
+    moved = client.patch(
+        f"{comments}/{row['id']}",
+        json={"status": "applied", "expected_revision": 3, "text": "대체"},
+    )
+    assert moved.status_code == 409 and moved.json()["code"] == "draft_conflict"
+    dismissed = client.patch(f"{comments}/{row['id']}", json={"status": "dismissed"}).json()
+    assert dismissed["revision"] == 3 and dismissed["comments"][0]["status"] == "dismissed"
+    assert client.get(f"{API}/runs", params={"space_id": work["id"]}).json() == []
+
+
+def test_draft_tools_create_and_only_propose(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    work = space(client, "work")
+    ctx = ToolContext(app.state.sessionmaker, app.state.hub, "agent:argos", work["id"])
+    created = portal(client).call(
+        tools.create_draft, ctx, tools.CreateDraftArgs(title="계획", content="하나\n\n둘")
+    )
+    proposal = tools.ProposeDraftEditArgs(
+        draft_id=created["id"], paragraph_index=1, text="둘(수정)", note="명확하게"
+    )
+    result = portal(client).call(tools.propose_draft_edit, ctx, proposal)
+    assert result["applied"] is False
+    detail = client.get(f"{API}/drafts/{created['id']}").json()
+    assert detail["content"] == "하나\n\n둘" and detail["revision"] == 1
+    assert [(c["quote"], c["proposed_text"]) for c in detail["comments"]] == [("둘", "둘(수정)")]
+    names = set(tools.core_tools().tools)
+    assert {"create_draft", "propose_draft_edit"} <= names

@@ -64,7 +64,7 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("f952ebb03ff0",)]
+    assert version == [("aa0df3321f62",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
     assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
     assert "artifact_state" in _tables(db)
@@ -564,3 +564,49 @@ def test_follow_up_migration_round_trips_with_data(
         assert connection.execute("SELECT id FROM space").fetchall() == [("s1",)]
     command.upgrade(config, "head")
     assert "follow_up" in _tables(db)
+
+
+def test_drafts_migration_round_trips_with_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """aa0df3321f62 adds draft and draft_comment: existing rows survive both ways, and a
+    draft with a comment reads back as written."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "f952ebb03ff0")
+    now = "2026-12-12 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, created_at, updated_at) "
+            "VALUES ('s1', 'work', 'work', 'workspace', 0, ?, ?)",
+            (now, now),
+        )
+
+    command.upgrade(config, "aa0df3321f62")
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO draft (id, space_id, title, content, revision, created_at, "
+            "updated_at) VALUES ('d1', 's1', '보고서', '첫 문단\n\n둘째 문단', 2, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO draft_comment (id, draft_id, revision, paragraph_index, quote, body, "
+            "status, created_at, updated_at) "
+            "VALUES ('c1', 'd1', 2, 1, '둘째 문단', '더 짧게', 'open', ?, ?)",
+            (now, now),
+        )
+        drafts = connection.execute(
+            "SELECT id, title, revision, source_step_id, task_id FROM draft"
+        ).fetchall()
+        comments = connection.execute(
+            "SELECT id, paragraph_index, status, proposed_text FROM draft_comment"
+        ).fetchall()
+    assert drafts == [("d1", "보고서", 2, None, None)]
+    assert comments == [("c1", 1, "open", None)]
+
+    command.downgrade(config, "f952ebb03ff0")
+    assert not {"draft", "draft_comment"} & _tables(db)
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT id FROM space").fetchall() == [("s1",)]
+    command.upgrade(config, "head")
+    assert {"draft", "draft_comment"} <= _tables(db)

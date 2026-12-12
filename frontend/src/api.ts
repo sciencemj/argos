@@ -163,6 +163,11 @@ const ERROR_TEXT: Record<string, string> = {
   backup_folder:
     "백업 폴더가 다른 곳을 가리켜요. Argos 데이터 폴더를 확인해 주세요.",
   backup_failed: "백업하지 못했어요. 디스크 공간을 확인해 주세요.",
+  draft_conflict:
+    "초안이 그사이 바뀌었어요. 최신 내용을 불러왔으니 다시 확인해 주세요.",
+  draft_paragraph: "그 문단을 찾지 못했어요.",
+  draft_no_proposal: "적용할 수정안이 아직 없어요.",
+  comment_closed: "이미 적용하거나 버린 의견이에요.",
 };
 
 const STATUS_CODE: Record<number, string> = {
@@ -227,6 +232,8 @@ export const keys = {
   backups: ["backups"] as const,
   perception: ["perception"] as const,
   artifactState: (stepId: string) => ["artifact-state", stepId] as const,
+  drafts: (spaceId: string) => ["drafts", spaceId] as const,
+  draft: (draftId: string) => ["drafts", "one", draftId] as const,
 };
 
 // The single place mapping a written object type to the queries that show it.
@@ -256,6 +263,8 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   knowledge_doc: [["knowledge"]],
   knowledge_source: [["knowledge"]],
   artifact_state: [["artifact-state"]],
+  draft: [["drafts"]],
+  draft_comment: [["drafts"]],
   agent_run: [["runs"]],
 };
 
@@ -802,6 +811,93 @@ export const useDeleteFollowUp = () =>
         params: { path: { follow_up_id: id } },
       }),
     ),
+  );
+
+// Drafts (초안 나란히 검토) ------------------------------------------------------------
+
+export type Draft = Schemas["DraftOut"];
+export type DraftDetail = Schemas["DraftDetailOut"];
+export type DraftComment = Schemas["DraftCommentOut"];
+
+export const useDrafts = (spaceId: string) =>
+  useQuery({
+    queryKey: keys.drafts(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/drafts", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+export const useDraft = (draftId: string | null) =>
+  useQuery({
+    queryKey: keys.draft(draftId ?? ""),
+    enabled: !!draftId,
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/drafts/{draft_id}", {
+          params: { path: { draft_id: draftId ?? "" } },
+        }),
+      ),
+  });
+
+/** Opens the draft of a reply or artifact (the same one each time), or creates one. */
+export const useOpenDraft = () =>
+  useWrite(
+    ({ spaceId, ...body }: Schemas["DraftIn"] & { spaceId: string }) =>
+      data(
+        api.POST("/api/v1/spaces/{space_id}/drafts", {
+          params: { path: { space_id: spaceId } },
+          body,
+        }),
+      ),
+    ["drafts"],
+  );
+
+/** Every draft write refetches the drafts (on 409 draft_conflict too: the latest shows). */
+function useDraftWrite<A, R>(fn: (arg: A) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["drafts"] }),
+  });
+}
+
+export const useUpdateDraft = () =>
+  useDraftWrite(({ id, ...body }: Schemas["DraftPatch"] & { id: string }) =>
+    data(
+      api.PATCH("/api/v1/drafts/{draft_id}", {
+        params: { path: { draft_id: id } },
+        body,
+      }),
+    ),
+  );
+
+export const useCommentDraft = () =>
+  useDraftWrite(({ id, ...body }: Schemas["DraftCommentIn"] & { id: string }) =>
+    data(
+      api.POST("/api/v1/drafts/{draft_id}/comments", {
+        params: { path: { draft_id: id } },
+        body,
+      }),
+    ),
+  );
+
+/** applied needs the revision the user saw (else 409 draft_conflict). */
+export const useResolveDraftComment = () =>
+  useDraftWrite(
+    ({
+      id,
+      commentId,
+      ...body
+    }: Schemas["DraftCommentPatch"] & { id: string; commentId: string }) =>
+      data(
+        api.PATCH("/api/v1/drafts/{draft_id}/comments/{comment_id}", {
+          params: { path: { draft_id: id, comment_id: commentId } },
+          body,
+        }),
+      ),
   );
 
 // Today & Dreaming --------------------------------------------------------------------

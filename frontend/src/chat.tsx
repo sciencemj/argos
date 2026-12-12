@@ -27,6 +27,7 @@ import {
   useUploadFiles,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
+import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { ArrowUpIcon, PaperclipIcon, StopIcon } from "./icons";
 import { Markdown } from "./markdown";
 import { btn, Chip, card, ErrorText, localityLabel, SelectMenu } from "./ui";
@@ -46,6 +47,8 @@ export const TOOL_LABEL: Record<string, string> = {
   search_knowledge: "문서 찾기",
   render_artifact: "아티팩트 그리기",
   os_context: "최근 맥락 보기",
+  create_draft: "초안 만들기",
+  propose_draft_edit: "초안 수정 제안",
 };
 
 const toolLabel = (name?: string | null) =>
@@ -165,23 +168,56 @@ function Steps({
       KINDS.has(String(args.kind))
     );
   });
+  // Drafts the agent saved with create_draft open beside the chat.
+  const drafts = calls.flatMap((step, index) => {
+    const result = results[index]?.result_json as
+      | { id?: string; title?: string }
+      | undefined;
+    return step.tool_name === "create_draft" && result?.id
+      ? [{ id: result.id, title: result.title ?? "초안" }]
+      : [];
+  });
   return (
     <>
       {spaceId &&
         artifacts.map((step) => {
           const args = step.args_json as ArtifactArgs;
+          const title = String(args.title ?? "아티팩트");
           return (
-            <ArtifactView
-              key={step.id}
-              stepId={step.id}
-              spaceId={spaceId}
-              title={String(args.title ?? "아티팩트")}
-              kind={args.kind as ArtifactKind}
-              code={args.code as string}
-              initialState={args.state}
-            />
+            <div key={step.id} className="flex flex-col gap-1">
+              <ArtifactView
+                stepId={step.id}
+                spaceId={spaceId}
+                title={title}
+                kind={args.kind as ArtifactKind}
+                code={args.code as string}
+                initialState={args.state}
+              />
+              <OpenDraftButton
+                spaceId={spaceId}
+                title={title}
+                sourceStepId={step.id}
+              />
+            </div>
           );
         })}
+      {spaceId &&
+        drafts.map((draft) => (
+          <div
+            key={draft.id}
+            className="flex items-center gap-2 rounded-2xl border border-line-soft bg-card px-3 py-2 text-[13px]"
+          >
+            <Chip>초안</Chip>
+            <span className="min-w-0 flex-1 truncate text-text">
+              {draft.title}
+            </span>
+            <OpenDraftButton
+              spaceId={spaceId}
+              title={draft.title}
+              draftId={draft.id}
+            />
+          </div>
+        ))}
       <details className="text-[12.5px] text-text-2">
         <summary className="cursor-pointer text-meta">
           도구 {calls.length}번 사용
@@ -413,6 +449,12 @@ function EscalateButton({ escalate }: { escalate?: Escalate }) {
   );
 }
 
+/** A reply's first line, without Markdown marks, as its draft's title. */
+const draftTitle = (body: string) =>
+  (body.trim().split("\n")[0] ?? "")
+    .replace(/^[#>*\-\s]+|[*_`]/g, "")
+    .slice(0, 80) || "초안";
+
 function Reply({
   message,
   run,
@@ -427,7 +469,17 @@ function Reply({
       {run && <RouterBadge run={run} />}
       <Markdown text={message.body} />
       {run && <Steps steps={run.steps ?? []} spaceId={run.space_id} />}
-      <EscalateButton escalate={escalate} />
+      <div className="flex flex-wrap items-start gap-1">
+        {/* Only replies long enough to be a document, not every short answer. */}
+        {paragraphs(message.body).length >= 2 && (
+          <OpenDraftButton
+            spaceId={message.space_id}
+            title={draftTitle(message.body)}
+            sourceMessageId={message.id}
+          />
+        )}
+        <EscalateButton escalate={escalate} />
+      </div>
     </div>
   );
 }

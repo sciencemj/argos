@@ -13,10 +13,11 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import ColumnElement, and_, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import follow_ups, knowledge, perception, services
-from argos.models import Approval, Event, Memory, Message, Space, Task, utcnow
+from argos import drafts, follow_ups, knowledge, perception, services
+from argos.models import Approval, Draft, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import ToolSpec
 from argos.schemas import (
+    MAX_DRAFT,
     EventIn,
     EventOut,
     EventPatch,
@@ -117,6 +118,28 @@ class ScheduleFollowUpArgs(BaseModel):
     target_ref: str | None = Field(
         default=None, max_length=100, description="The task or event id it follows up on"
     )
+
+
+class CreateDraftArgs(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=MAX_DRAFT, description="The draft in Markdown")
+    task_id: str | None = Field(default=None, description="The task it belongs to")
+
+
+class ProposeDraftEditArgs(BaseModel):
+    draft_id: str
+    text: str = Field(
+        min_length=1,
+        max_length=MAX_DRAFT,
+        description="The replacement for that one paragraph only, in Markdown",
+    )
+    comment_id: str | None = Field(
+        default=None, description="The revision request (comment) this answers"
+    )
+    paragraph_index: int | None = Field(
+        default=None, ge=0, description="0-based paragraph, when there is no comment"
+    )
+    note: str | None = Field(default=None, max_length=1000, description="Why, in Korean")
 
 
 class IdArgs(BaseModel):
@@ -349,6 +372,42 @@ async def schedule_follow_up(ctx: ToolContext, args: ScheduleFollowUpArgs) -> di
         return {**FollowUpOut.model_validate(row).model_dump(mode="json"), "duplicate": not new}
 
 
+async def create_draft(ctx: ToolContext, args: CreateDraftArgs) -> dict[str, Any]:
+    data = {**args.model_dump(), "space_id": ctx.space_id}
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard(session, ctx, ctx.space_id)
+        draft, _ = await drafts.create(session, ctx.hub, data, ctx.actor)
+        return {"id": draft.id, "title": draft.title, "revision": draft.revision}
+
+
+async def propose_draft_edit(ctx: ToolContext, args: ProposeDraftEditArgs) -> dict[str, Any]:
+    """Stores the replacement on the comment; the draft itself changes only when the user
+    applies it."""
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        draft = await session.get(Draft, args.draft_id, populate_existing=True)
+        if draft is None:
+            raise services.NotFoundError(f"draft {args.draft_id} not found")
+        await _guard(session, ctx, draft.space_id)
+        if args.comment_id is not None:
+            row = await drafts.propose(
+                session, ctx.hub, draft.id, args.comment_id, args.text, ctx.actor
+            )
+        elif args.paragraph_index is not None:
+            _, row = await drafts.comment(
+                session,
+                ctx.hub,
+                draft.id,
+                draft.revision,
+                args.paragraph_index,
+                args.note or "",
+                ctx.actor,
+                proposed_text=args.text.strip(),
+            )
+        else:
+            raise services.InvalidError("name a comment or a paragraph", "draft_paragraph")
+        return {"comment_id": row.id, "paragraph_index": row.paragraph_index, "applied": False}
+
+
 async def _stamp_approval(session: AsyncSession, ctx: ToolContext) -> None:
     """Marks the approval this delete carries out as executed, in the delete's own
     transaction: its outcome can't be told apart from another approval's otherwise."""
@@ -560,6 +619,24 @@ def core_tools() -> ToolRegistry:
                 AskDecisionArgs,
                 ask_decision,
                 mcp=False,  # the answer starts an Argos turn in the space it was asked in
+            ),
+            ToolDef(
+                "create_draft",
+                "Save a document draft (report, essay, email) in Markdown for the user to "
+                "review side by side with this chat, paragraph by paragraph.",
+                "write",
+                CreateDraftArgs,
+                create_draft,
+                mcp=False,  # opened in the space of this conversation
+            ),
+            ToolDef(
+                "propose_draft_edit",
+                "Propose a replacement for one paragraph of a draft (answering a revision "
+                "request by its comment_id). Only a proposal: the user applies it or not.",
+                "write",
+                ProposeDraftEditArgs,
+                propose_draft_edit,
+                mcp=False,
             ),
             ToolDef(
                 "schedule_follow_up",

@@ -649,6 +649,92 @@ export interface paths {
         patch: operations["update_follow_up_api_v1_follow_ups__follow_up_id__patch"];
         trace?: never;
     };
+    "/api/v1/spaces/{space_id}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Drafts */
+        get: operations["list_drafts_api_v1_spaces__space_id__drafts_get"];
+        put?: never;
+        /**
+         * Open Draft
+         * @description Opens the draft of a reply or render_artifact step (one each, 200), or creates one
+         *     (201). With a source and no content, the content is the reply's text or the
+         *     artifact's code.
+         */
+        post: operations["open_draft_api_v1_spaces__space_id__drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Draft */
+        get: operations["get_draft_api_v1_drafts__draft_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Draft
+         * @description A stale expected_revision is refused (409 draft_conflict), never merged.
+         */
+        patch: operations["update_draft_api_v1_drafts__draft_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/drafts/{draft_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Comment Draft
+         * @description With request_revision the comment goes to the space's chat as a targeted revision
+         *     request; the agent answers with propose_draft_edit, which the user applies or not.
+         */
+        post: operations["comment_draft_api_v1_drafts__draft_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drafts/{draft_id}/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Resolve Draft Comment
+         * @description applied: needs the current revision (409 draft_conflict) and an open comment (409
+         *     comment_closed); the draft's revision goes up.
+         */
+        patch: operations["resolve_draft_comment_api_v1_drafts__draft_id__comments__comment_id__patch"];
+        trace?: never;
+    };
     "/api/v1/today": {
         parameters: {
             query?: never;
@@ -1848,6 +1934,156 @@ export interface components {
             title: string;
             /** Space Id */
             space_id?: string | null;
+        };
+        /** DraftCommentIn */
+        DraftCommentIn: {
+            /** Revision */
+            revision: number;
+            /** Paragraph Index */
+            paragraph_index: number;
+            /** Body */
+            body: string;
+            /**
+             * Request Revision
+             * @default true
+             */
+            request_revision?: boolean;
+        };
+        /** DraftCommentOut */
+        DraftCommentOut: {
+            /** Id */
+            id: string;
+            /** Draft Id */
+            draft_id: string;
+            /** Revision */
+            revision: number;
+            /** Paragraph Index */
+            paragraph_index: number;
+            /** Quote */
+            quote: string;
+            /** Body */
+            body: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "applied" | "dismissed";
+            /** Proposed Text */
+            proposed_text: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * DraftCommentPatch
+         * @description applied: replaces the paragraph with `text` (or the proposal) on revision
+         *     `expected_revision`; dismissed: leaves the draft alone.
+         */
+        DraftCommentPatch: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "applied" | "dismissed";
+            /** Expected Revision */
+            expected_revision?: number | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** DraftDetailOut */
+        DraftDetailOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Revision */
+            revision: number;
+            /** Source Step Id */
+            source_step_id: string | null;
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Comments
+             * @default []
+             */
+            comments?: components["schemas"]["DraftCommentOut"][];
+        };
+        /** DraftIn */
+        DraftIn: {
+            /** Title */
+            title: string;
+            /**
+             * Content
+             * @default
+             */
+            content?: string;
+            /** Source Step Id */
+            source_step_id?: string | null;
+            /** Source Message Id */
+            source_message_id?: string | null;
+            /** Task Id */
+            task_id?: string | null;
+        };
+        /** DraftOut */
+        DraftOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Revision */
+            revision: number;
+            /** Source Step Id */
+            source_step_id: string | null;
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DraftPatch */
+        DraftPatch: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Title */
+            title?: string | null;
+            /** Content */
+            content?: string | null;
         };
         /** DreamConfig */
         DreamConfig: {
@@ -4655,6 +4891,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_drafts_api_v1_spaces__space_id__drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_draft_api_v1_spaces__space_id__drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_drafts__draft_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_draft_api_v1_drafts__draft_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comment_draft_api_v1_drafts__draft_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftCommentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftCommentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_draft_comment_api_v1_drafts__draft_id__comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftCommentPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDetailOut"];
                 };
             };
             /** @description Validation Error */

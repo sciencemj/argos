@@ -170,6 +170,40 @@ class FollowUp(Record):
     asked_message_id: Mapped[str | None] = mapped_column(String(36))
 
 
+class Draft(Record):
+    """An editable Markdown draft reviewed beside the chat (초안 나란히 검토). revision
+    starts at 1 and goes up with every saved change (edits check it: optimistic). Plain
+    ids, not foreign keys: the space, task, step or message may go away first."""
+
+    __tablename__ = "draft"
+
+    space_id: Mapped[str] = mapped_column(String(36), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str] = mapped_column(Text, default="")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    # Where it was opened from: a render_artifact step or an Argos reply (one draft each).
+    source_step_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    source_message_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    task_id: Mapped[str | None] = mapped_column(String(36))
+
+
+class DraftComment(Record):
+    """A revision request on one paragraph (blocks split as `drafts.paragraphs`) of a
+    given revision; quote is the start of that paragraph, checked again on apply.
+    status: open | applied | dismissed. proposed_text: the replacement a model proposed
+    (never written into the draft until the user applies it)."""
+
+    __tablename__ = "draft_comment"
+
+    draft_id: Mapped[str] = mapped_column(String(36), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    paragraph_index: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="open")
+    proposed_text: Mapped[str | None] = mapped_column(Text)
+
+
 class Bot(Record):
     __tablename__ = "bot"
 
