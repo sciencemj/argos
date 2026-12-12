@@ -1,15 +1,20 @@
 import { createContext, useContext, useState } from "react";
 import {
   type DraftComment,
+  type DraftDetail,
+  useBots,
   useCommentDraft,
   useDraft,
+  useHandoffDraft,
   useOpenDraft,
+  useProviders,
   useResolveDraftComment,
+  useSpaces,
   useUpdateDraft,
 } from "./api";
 import { CloseIcon } from "./icons";
 import { Markdown } from "./markdown";
-import { btn, Chip, ErrorText } from "./ui";
+import { btn, Chip, ErrorText, localityLabel, SelectMenu } from "./ui";
 
 /** Set by the space page: opens a draft beside the chat. Elsewhere (Today) there is no
  * side pane, so no "초안 열기" button either. */
@@ -154,6 +159,92 @@ function CommentCard({
   );
 }
 
+/** 다른 봇에 검토 맡기기: what goes out (title, revision, the request), to which bot.
+ * In a private space only bots on this Mac or the user's network are offered (the
+ * server checks again). On success the review turn streams in the chat beside. */
+function HandoffDialog({
+  draft,
+  onClose,
+}: {
+  draft: DraftDetail;
+  onClose: () => void;
+}) {
+  const { data: bots = [] } = useBots();
+  const { data: providers = [] } = useProviders();
+  const { data: spaces = [] } = useSpaces();
+  const handoff = useHandoffDraft();
+  const [botId, setBotId] = useState<string>();
+  const [instruction, setInstruction] = useState("");
+  const isPrivate = spaces.find((s) => s.id === draft.space_id)?.private;
+  const options = bots.flatMap((bot) => {
+    const provider = providers.find((p) => p.id === bot.provider_id);
+    if (isPrivate && provider?.locality === "cloud") return [];
+    const hint = provider
+      ? `${provider.name} · ${localityLabel(provider.locality)}`
+      : "라우터가 고름";
+    return [
+      { value: bot.id, label: `@${bot.name} · ${bot.display_name}`, hint },
+    ];
+  });
+  const send = () => {
+    if (!botId || !instruction.trim()) return;
+    handoff.mutate(
+      { id: draft.id, bot_id: botId, instruction: instruction.trim() },
+      { onSuccess: onClose },
+    );
+  };
+  return (
+    <section
+      aria-label="검토 봇에 보내기"
+      className="flex flex-col gap-3 rounded-2xl border border-line bg-page p-4 text-[13px]"
+    >
+      <p className="m-0 text-text-2">
+        <span className="text-meta">전달 내용 · </span>
+        {draft.title} · {draft.revision}판 전체
+      </p>
+      {isPrivate && (
+        <p role="note" className="m-0 text-[12.5px] text-warn">
+          비공개 스페이스 — 로컬 봇만 선택 가능
+        </p>
+      )}
+      {options.length === 0 ? (
+        <p className="m-0 text-meta">
+          보낼 수 있는 봇이 없어요. 설정에서 봇을 만들어 주세요.
+        </p>
+      ) : (
+        <SelectMenu
+          label="검토할 봇"
+          placeholder="봇 선택"
+          value={botId}
+          options={options}
+          onChange={setBotId}
+        />
+      )}
+      <textarea
+        aria-label="검토 요청"
+        placeholder="예: 논리 허점과 근거만 검토해 줘"
+        className="min-h-16 w-full resize-y rounded-xl border border-line bg-card p-2.5 text-[13.5px] text-text outline-none placeholder:text-meta focus:border-ink"
+        value={instruction}
+        onChange={(e) => setInstruction(e.target.value)}
+      />
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className={btn.cta.replace("h-9", "h-8")}
+          disabled={handoff.isPending || !botId || !instruction.trim()}
+          onClick={send}
+        >
+          보내기
+        </button>
+        <button type="button" className={small} onClick={onClose}>
+          취소
+        </button>
+      </div>
+      <ErrorText error={handoff.error} />
+    </section>
+  );
+}
+
 /** The draft beside the chat: paragraphs to comment on (a comment asks the chat for a
  * replacement), proposals to apply, and plain editing. Every write names the revision
  * it was made on; a stale one is refused (409) and the latest is shown instead. */
@@ -171,6 +262,7 @@ export function DraftPanel({
   const [note, setNote] = useState("");
   // Editing keeps the revision it started from: a draft changed meanwhile is refused.
   const [editing, setEditing] = useState<{ base: number; text: string }>();
+  const [handingOff, setHandingOff] = useState(false);
 
   if (!draft)
     return (
@@ -231,6 +323,16 @@ export function DraftPanel({
           <button
             type="button"
             className={small}
+            aria-expanded={handingOff}
+            onClick={() => setHandingOff(!handingOff)}
+          >
+            검토 봇에 보내기
+          </button>
+        )}
+        {!editing && (
+          <button
+            type="button"
+            className={small}
             onClick={() => {
               update.reset();
               setEditing({ base: draft.revision, text: draft.content });
@@ -248,6 +350,9 @@ export function DraftPanel({
           <CloseIcon />
         </button>
       </header>
+      {handingOff && !editing && (
+        <HandoffDialog draft={draft} onClose={() => setHandingOff(false)} />
+      )}
 
       {editing ? (
         <div className="flex flex-col gap-2">

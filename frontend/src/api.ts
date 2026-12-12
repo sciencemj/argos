@@ -168,6 +168,10 @@ const ERROR_TEXT: Record<string, string> = {
   draft_paragraph: "그 문단을 찾지 못했어요.",
   draft_no_proposal: "적용할 수정안이 아직 없어요.",
   comment_closed: "이미 적용하거나 버린 의견이에요.",
+  handoff_private_cloud:
+    "비공개 스페이스의 초안은 클라우드 모델 봇에 보낼 수 없어요. Ollama 봇이면 그 모델이 이 Mac에 받아져 있는지 확인하거나, 다른 로컬 봇을 골라 주세요.",
+  handoff_bot_unavailable:
+    "이 봇이 쓰는 모델 연결이 꺼져 있어요. 설정 → 모델 연결을 확인해 주세요.",
 };
 
 const STATUS_CODE: Record<number, string> = {
@@ -899,6 +903,24 @@ export const useResolveDraftComment = () =>
         }),
       ),
   );
+
+/** 다른 봇에 검토 맡기기: one review turn of that bot in the draft's space. */
+export const useHandoffDraft = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: Schemas["DraftHandoffIn"] & { id: string }) =>
+      data(
+        api.POST("/api/v1/drafts/{draft_id}/handoff", {
+          params: { path: { draft_id: id } },
+          body,
+        }),
+      ),
+    onSuccess: () => {
+      for (const queryKey of [["messages"], ["runs"], ["tasks"]])
+        queryClient.invalidateQueries({ queryKey });
+    },
+  });
+};
 
 // Today & Dreaming --------------------------------------------------------------------
 

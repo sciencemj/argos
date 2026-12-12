@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChatMessage, DraftComment, DraftDetail } from "./api";
 import { paragraphs } from "./DraftPanel";
-import { chat, spaces } from "./fixtures";
+import { chat, cloudProvider, localProvider, spaces } from "./fixtures";
 import { renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -171,5 +171,74 @@ test("saves a manual edit with the revision it started from", async () => {
   expect(await patch?.json()).toEqual({
     expected_revision: 1,
     content: "새 글",
+  });
+});
+
+test("hands a draft to a local bot for review; a private space hides cloud bots", async () => {
+  const bot = (id: string, name: string, provider_id: string) => ({
+    id,
+    name,
+    display_name: name,
+    avatar: null,
+    system_prompt: "",
+    provider_id,
+    model: null,
+    permission_mode: null,
+    created_at: at,
+    updated_at: at,
+  });
+  let refuse = true;
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/spaces": spaces.map((s) =>
+      s.id === "s-algo" ? { ...s, private: true } : s,
+    ),
+    "GET /api/v1/providers": [localProvider, cloudProvider],
+    "GET /api/v1/bots": [
+      bot("b-local", "reviewer", localProvider.id),
+      bot("b-cloud", "remote", cloudProvider.id),
+    ],
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/drafts/d1": draft(),
+    "POST /api/v1/drafts/d1/handoff": () => {
+      if (!refuse) return { message: chat[0], run: null };
+      refuse = false;
+      return Response.json(
+        { detail: "x", code: "handoff_private_cloud" },
+        { status: 403 },
+      );
+    },
+  });
+  renderApp("/s/s-algo?draft=d1");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "검토 봇에 보내기" }),
+  );
+  const dialog = screen.getByRole("region", { name: "검토 봇에 보내기" });
+  expect(within(dialog).getByText(/보고서 초안 · 1판/)).toBeInTheDocument();
+  expect(
+    within(dialog).getByText("비공개 스페이스 — 로컬 봇만 선택 가능"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "검토할 봇" }),
+  );
+  expect(screen.queryByRole("option", { name: /@remote/ })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /@reviewer/ }));
+  fireEvent.change(within(dialog).getByLabelText("검토 요청"), {
+    target: { value: "근거만 봐 줘" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "보내기" }));
+  expect(
+    await within(dialog).findByText(/클라우드 모델 봇에 보낼 수 없어요/),
+  ).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "보내기" }));
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("region", { name: "검토 봇에 보내기" }),
+    ).toBeNull(),
+  );
+  const sent = requests.filter((r) => r.url.endsWith("/handoff"));
+  expect(await sent[1].json()).toEqual({
+    bot_id: "b-local",
+    instruction: "근거만 봐 줘",
   });
 });

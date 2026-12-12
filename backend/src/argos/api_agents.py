@@ -629,8 +629,14 @@ async def _follow_up(
             state, session, hub, runner, space_id, text, payload.get("bot_id")
         )
     task_id: str | None = payload.get("task_id")
-    if task_id is None:
-        return
+    if task_id is not None:
+        await wait_on_run(session, hub, task_id, run_id)
+
+
+async def wait_on_run(session: AsyncSession, hub: Hub, task_id: str, run_id: str | None) -> None:
+    """The task points at the turn now working on it and shows "봇 작업 중" while that
+    turn still runs (checked under the write lock: a turn that already ended leaves it
+    waiting on no one, as settle_tasks would)."""
     async with services.write_lock(session):
         task = await session.get(Task, task_id, populate_existing=True)
         if task is None:

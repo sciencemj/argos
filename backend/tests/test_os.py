@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1493,3 +1494,79 @@ def test_draft_tools_create_and_only_propose(app_client: tuple[Any, TestClient])
     assert [(c["quote"], c["proposed_text"]) for c in detail["comments"]] == [("둘", "둘(수정)")]
     names = set(tools.core_tools().tools)
     assert {"create_draft", "propose_draft_edit"} <= names
+
+
+def test_a_draft_is_handed_to_another_bot_for_one_review_turn(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    work = space(client, "work")
+    local = provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    reviewer = client.post(
+        f"{API}/bots",
+        json={"name": "reviewer", "display_name": "검토 봇", "provider_id": local["id"]},
+    ).json()
+    task = client.post(f"{API}/tasks", json={"space_id": work["id"], "title": "보고서"}).json()
+    draft = client.post(
+        f"{API}/spaces/{work['id']}/drafts",
+        json={"title": "보고서", "content": "주장\n\n근거 없음", "task_id": task["id"]},
+    ).json()
+    proposal = {"draft_id": draft["id"], "paragraph_index": 1, "text": "근거: 2주 측정"}
+    llm = FakeLLM(
+        call("propose_draft_edit", {**proposal, "note": "근거 보강"}), answer("검토했어요")
+    )
+    app.state.llm_factory = Factory(llm)
+
+    url = f"{API}/drafts/{draft['id']}/handoff"
+    posted = client.post(url, json={"bot_id": reviewer["id"], "instruction": "근거만 봐 줘"})
+    assert posted.status_code == 201, posted.text
+    body = posted.json()["message"]["body"]
+    assert body.startswith("[검토 요청 → @reviewer] 보고서 · 1판\n요청: 근거만 봐 줘")
+    assert "[paragraph_index 1]\n근거 없음" in body
+    run = wait_run(client, posted.json()["run"]["id"])
+    assert run["status"] == "done" and run["bot_id"] == reviewer["id"]
+
+    detail = client.get(f"{API}/drafts/{draft['id']}").json()
+    assert detail["content"] == "주장\n\n근거 없음" and detail["revision"] == 1  # only proposed
+    assert [(c["paragraph_index"], c["proposed_text"]) for c in detail["comments"]] == [
+        (1, "근거: 2주 측정")
+    ]
+    linked: dict[str, Any] = {}
+    for _ in range(100):  # settle_tasks runs just after the run is marked done
+        linked = next(t for t in client.get(f"{API}/tasks").json() if t["id"] == task["id"])
+        if linked["waiting_on"] == "none":
+            break
+        time.sleep(0.01)
+    assert linked["run_id"] == run["id"] and linked["waiting_on"] == "none"  # turn ended
+
+
+def test_a_handoff_is_checked_before_it_starts(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    secret = space(client, "secret", private=True)
+    provider(client, "ollama", "qwen3")
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="sk-x")
+    set_router(client, adapter="rule")
+    remote = client.post(
+        f"{API}/bots",
+        json={"name": "remote", "display_name": "클라우드 봇", "provider_id": cloud["id"]},
+    ).json()
+    draft = client.post(
+        f"{API}/spaces/{secret['id']}/drafts", json={"title": "비밀", "content": "내용"}
+    ).json()
+    url = f"{API}/drafts/{draft['id']}/handoff"
+
+    refused = client.post(url, json={"bot_id": remote["id"], "instruction": "검토"})
+    assert refused.status_code == 403 and refused.json()["code"] == "handoff_private_cloud"
+    missing = client.post(url, json={"bot_id": "nope", "instruction": "검토"})
+    assert missing.status_code == 404
+    client.patch(f"{API}/providers/{cloud['id']}", json={"enabled": False})
+    off = client.post(url, json={"bot_id": remote["id"], "instruction": "검토"})
+    assert off.status_code == 422 and off.json()["code"] == "handoff_bot_unavailable"
+    gone = client.post(
+        f"{API}/drafts/nope/handoff", json={"bot_id": remote["id"], "instruction": "x"}
+    )
+    assert gone.status_code == 404
+    # Nothing was posted or started.
+    assert client.get(f"{API}/spaces/{secret['id']}/messages").json() == []
+    assert client.get(f"{API}/runs", params={"space_id": secret["id"]}).json() == []

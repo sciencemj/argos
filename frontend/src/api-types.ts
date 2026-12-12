@@ -735,6 +735,31 @@ export interface paths {
         patch: operations["resolve_draft_comment_api_v1_drafts__draft_id__comments__comment_id__patch"];
         trace?: never;
     };
+    "/api/v1/drafts/{draft_id}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Handoff Draft
+         * @description 다른 봇에 검토 맡기기: one turn of `bot_id` in the draft's space on a review
+         *     request the user sees (single hop; the reviewer proposes edits, never applies them).
+         *     Checked right before: the bot exists (404), its connection is on (422
+         *     handoff_bot_unavailable), a private space never meets a cloud-pinned bot (403
+         *     handoff_private_cloud); the router then applies budgets and no_provider as usual,
+         *     and the run takes the stricter of the bot's and the space's permission modes.
+         */
+        post: operations["handoff_draft_api_v1_drafts__draft_id__handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/today": {
         parameters: {
             query?: never;
@@ -2030,6 +2055,18 @@ export interface components {
              * @default []
              */
             comments?: components["schemas"]["DraftCommentOut"][];
+        };
+        /** DraftHandoffIn */
+        DraftHandoffIn: {
+            /** Bot Id */
+            bot_id: string;
+            /** Instruction */
+            instruction: string;
+            /**
+             * Include Task
+             * @default true
+             */
+            include_task?: boolean;
         };
         /** DraftIn */
         DraftIn: {
@@ -5094,6 +5131,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DraftDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    handoff_draft_api_v1_drafts__draft_id__handoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftHandoffIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostedOut"];
                 };
             };
             /** @description Validation Error */

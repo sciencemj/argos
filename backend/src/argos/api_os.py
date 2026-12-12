@@ -11,7 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos import command, drafts, dreaming, follow_ups, review, services, today
 from argos.api import USER, HubDep, Session
-from argos.api_agents import RunnerDep, fresh_write, post_answer, start_turn
+from argos.api_agents import (
+    RunnerDep,
+    begin_turn,
+    fresh_write,
+    post_answer,
+    start_turn,
+    wait_on_run,
+)
 from argos.dreaming import Dreamer
 from argos.models import (
     Bot,
@@ -37,6 +44,7 @@ from argos.schemas import (
     DraftCommentOut,
     DraftCommentPatch,
     DraftDetailOut,
+    DraftHandoffIn,
     DraftIn,
     DraftOut,
     DraftPatch,
@@ -50,6 +58,7 @@ from argos.schemas import (
     MemoryOut,
     MemoryPatch,
     MessageIn,
+    PostedOut,
     TodayOut,
     WeeklyReviewOut,
     WeeklySummaryOut,
@@ -329,6 +338,40 @@ async def resolve_draft_comment(
         session, hub, draft_id, comment_id, body.status, USER, body.expected_revision, body.text
     )
     return await _draft_detail(session, draft_id)
+
+
+@router.post("/drafts/{draft_id}/handoff", status_code=201)
+async def handoff_draft(
+    draft_id: str,
+    body: DraftHandoffIn,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
+) -> PostedOut:
+    """다른 봇에 검토 맡기기: one turn of `bot_id` in the draft's space on a review
+    request the user sees (single hop; the reviewer proposes edits, never applies them).
+    Checked right before: the bot exists (404), its connection is on (422
+    handoff_bot_unavailable), a private space never meets a cloud-pinned bot (403
+    handoff_private_cloud); the router then applies budgets and no_provider as usual,
+    and the run takes the stricter of the bot's and the space's permission modes."""
+    state = request.app.state
+    draft = await session.get(Draft, draft_id)
+    if draft is None:
+        raise services.NotFoundError(f"draft {draft_id} not found")
+    space = await session.get(Space, draft.space_id)
+    if space is None:
+        raise services.NotFoundError(f"space {draft.space_id} not found")
+    bot = await session.get(Bot, body.bot_id)
+    if bot is None:
+        raise services.NotFoundError(f"bot {body.bot_id} not found")
+    await drafts.check_handoff(session, space, bot, state.locality)
+    text = drafts.handoff_text(draft, bot, body.instruction)
+    message = MessageIn(body=text, bot_id=bot.id)
+    posted = await begin_turn(state, session, hub, runner, space.id, message)
+    if body.include_task and draft.task_id:
+        await wait_on_run(session, hub, draft.task_id, posted.run.id)
+    return posted
 
 
 # Today & Dreaming ------------------------------------------------------------------------

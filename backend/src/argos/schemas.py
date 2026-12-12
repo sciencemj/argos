@@ -571,6 +571,13 @@ class DraftOut(Out):
     updated_at: datetime
 
 
+class DraftHandoffIn(BaseModel):
+    bot_id: str
+    instruction: str = Field(min_length=1, max_length=2000)
+    # A draft tied to a task: the task points at the review turn ("봇 작업 중").
+    include_task: bool = True
+
+
 class DraftDetailOut(DraftOut):
     comments: list[DraftCommentOut] = []
 

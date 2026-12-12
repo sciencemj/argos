@@ -15,10 +15,22 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos import services
-from argos.models import AgentRun, AgentRunStep, Draft, DraftComment, Message, Space
+from argos.models import (
+    AgentRun,
+    AgentRunStep,
+    Bot,
+    Draft,
+    DraftComment,
+    Message,
+    ModelProvider,
+    Space,
+)
+from argos.providers import LocalityProbe
 from argos.ws import Hub
 
 QUOTE = 120
+# How much of the draft a review request carries; the rest is named by its id.
+HANDOFF_CHARS = 20_000
 FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -222,3 +234,45 @@ def revision_request(draft: Draft, row: DraftComment) -> str:
         f"(draft_id {draft.id}, comment_id {row.id}: 이 문단만 고친 글을 "
         "propose_draft_edit로 제안해 주세요. 초안을 직접 바꾸지 마세요.)"
     )
+
+
+async def check_handoff(
+    session: AsyncSession, space: Space, bot: Bot, where: LocalityProbe
+) -> None:
+    """Right before a review handoff: a bot pinned to a connection that is gone or off
+    cannot answer (422 handoff_bot_unavailable), and a private space never goes to a bot
+    pinned to a cloud model (403 handoff_private_cloud: pick a local bot). An unpinned
+    bot is routed, and the router keeps a private space on local models."""
+    if bot.provider_id is None:
+        return
+    provider = await session.get(ModelProvider, bot.provider_id)
+    if provider is None or not provider.enabled:
+        raise services.InvalidError(
+            f"bot {bot.name}'s model connection is off", "handoff_bot_unavailable"
+        )
+    if space.private:
+        await where.refresh([provider])
+        if where(provider, bot.model or provider.model_id) == "cloud":
+            raise services.ForbiddenError(
+                "a private space is never reviewed by a cloud model", "handoff_private_cloud"
+            )
+
+
+def handoff_text(draft: Draft, bot: Bot, instruction: str) -> str:
+    """The review request posted in the space: who reviews what, on which revision, and
+    the paragraphs by index so the reviewer can answer with propose_draft_edit."""
+    lines = [
+        f"[검토 요청 → @{bot.name}] {draft.title} · {draft.revision}판",
+        f"요청: {instruction.strip()}",
+        f"(draft_id {draft.id}: 고칠 문단은 propose_draft_edit에 draft_id와 "
+        "paragraph_index를 넣어 제안해 주세요. 초안을 직접 바꾸지 마세요.)",
+        "",
+    ]
+    used = 0
+    for index, block in enumerate(paragraphs(draft.content)):
+        if used + len(block) > HANDOFF_CHARS:
+            lines.append(f"(이하 생략: 초안 {draft.id}의 나머지 문단)")
+            break
+        lines.append(f"[paragraph_index {index}]\n{block}\n")
+        used += len(block)
+    return "\n".join(lines).rstrip()
