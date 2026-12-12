@@ -80,6 +80,10 @@ class SpaceOut(Out):
     updated_at: datetime
 
 
+# Who acts next on a task, apart from its board column (내 결정 대기 / 봇 작업 중).
+WaitingOn = Literal["none", "user", "bot"]
+
+
 class TaskIn(BaseModel):
     space_id: str
     title: str = Field(min_length=1, max_length=500)
@@ -98,6 +102,7 @@ class TaskPatch(BaseModel):
     priority: int | None = None
     due_at: AwareDatetime | None = None
     position: int | None = None
+    waiting_on: WaitingOn | None = None
 
 
 class TaskOut(Out):
@@ -111,6 +116,11 @@ class TaskOut(Out):
     position: int
     created_at: datetime
     updated_at: datetime
+    waiting_on: WaitingOn
+    source_message_id: str | None
+    run_id: str | None
+    bot_id: str | None
+    artifact_step_id: str | None
 
 
 class EventIn(BaseModel):
@@ -324,10 +334,15 @@ class ApprovalOut(Out):
     run_id: str | None
     created_at: datetime
     resolved_at: datetime | None
+    # A decision's linked task, read when listed (the title may have changed since).
+    task_title: str | None = None
 
 
 class ApprovalResolve(BaseModel):
     approve: bool
+    # A decision (action "decision"): the option picked, and/or the user's own words.
+    choice: str | None = Field(default=None, min_length=1, max_length=200)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 # OS shell: bots, memories, Today, Dreaming, command bar --------------------------------

@@ -1060,3 +1060,131 @@ def test_correction_retraction_and_expiry_take_a_memory_out_of_use(
     assert saved["expires_at"] is not None and saved["source_message_id"] is None
     failed, error = tool(client, "remember", {"content": "x", "expires_at": past})
     assert failed and "past" in error
+
+
+# Delegated tasks and decision cards ------------------------------------------------------
+
+
+def _decision_turn(app: Any, client: TestClient, space_id: str, task_id: str, *after: Any) -> Any:
+    """A turn that works on the task, draws a draft, files a decision on it and ends."""
+    llm = FakeLLM(
+        call("update_task", {"task_id": task_id, "status": "in_progress"}),
+        call("create_task", {"title": "참고 자료 모으기"}),
+        call("render_artifact", {"title": "초안", "kind": "html", "code": "<p>초안</p>"}),
+        call(
+            "ask_decision",
+            {
+                "question": "보고서 형식을 어떻게 할까요?",
+                "context": "교수님 공지에 형식 지정이 없어요.",
+                "options": ["A4 3쪽", "슬라이드 10장"],
+                "recommended": 0,
+                "task_id": task_id,
+            },
+        ),
+        *after,
+    )
+    app.state.llm_factory = Factory(llm)
+    posted = post(client, space_id, "보고서 초안 맡길게").json()
+    return posted, wait_run(client, posted["run"]["id"]), llm
+
+
+def test_a_decision_card_waits_on_the_user_and_its_answer_starts_one_follow_up(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    work = space(client, "work")
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    task = client.post(f"{API}/tasks", json={"space_id": work["id"], "title": "보고서"}).json()
+    assert task["waiting_on"] == "none" and task["run_id"] is None
+
+    posted, run, llm = _decision_turn(app, client, work["id"], task["id"], answer("골라 주세요"))
+    assert run["status"] == "done", run["error_text"]
+    # The run did not wait on the card: it ended with its reply.
+    assert "ask_decision" in {t.name for t in llm.tools[0]}
+    tasks = {t["title"]: t for t in client.get(f"{API}/tasks").json()}
+    linked = tasks["보고서"]
+    assert (linked["waiting_on"], linked["run_id"]) == ("user", run["id"])
+    draft = next(s for s in run["steps"] if s.get("tool_name") == "render_artifact")
+    assert linked["artifact_step_id"] == draft["id"]
+    created = tasks["참고 자료 모으기"]
+    assert created["source_message_id"] == posted["message"]["id"]
+    assert created["run_id"] == run["id"] and created["waiting_on"] == "none"
+
+    cards = client.get(f"{API}/today").json()["approvals"]
+    assert len(cards) == 1
+    card = cards[0]
+    assert card["action"] == "decision" and card["task_title"] == "보고서"
+    assert card["payload_json"]["options"] == ["A4 3쪽", "슬라이드 10장"]
+    assert card["payload_json"]["space_id"] == work["id"]
+
+    url = f"{API}/approvals/{card['id']}/resolve"
+    wrong = client.post(url, json={"approve": True, "choice": "포스터"})
+    assert wrong.status_code == 422 and wrong.json()["code"] == "decision_choice"
+    assert client.post(url, json={"approve": True}).json()["code"] == "decision_choice"
+
+    llm.turns.append(answer("A4 3쪽으로 쓸게요"))
+    resolved = client.post(url, json={"approve": True, "choice": "A4 3쪽", "note": "표 포함"})
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["status"] == "approved"
+    assert resolved.json()["payload_json"]["choice"] == "A4 3쪽"
+    again = client.post(url, json={"approve": True, "choice": "슬라이드 10장"})
+    assert again.status_code == 409 and again.json()["code"] == "approval_resolved"
+
+    runs = client.get(f"{API}/runs", params={"space_id": work["id"]}).json()
+    follow = [r for r in runs if r["id"] != run["id"]]
+    assert len(follow) == 1  # one follow-up turn, not two
+    assert wait_run(client, follow[0]["id"])["status"] == "done"
+    messages = client.get(f"{API}/spaces/{work['id']}/messages").json()
+    decisions = [m for m in messages if m["body"].startswith("[결정]")]
+    assert [m["body"] for m in decisions] == [
+        "[결정] 보고서 형식을 어떻게 할까요?\n선택: A4 3쪽\n메모: 표 포함"
+    ]
+    # The follow-up read the draft's conversation and the choice; the earlier tool
+    # calls were not run again.
+    assert llm.turns == []
+    final = next(t for t in client.get(f"{API}/tasks").json() if t["id"] == task["id"])
+    assert (final["waiting_on"], final["run_id"]) == ("none", follow[0]["id"])
+    assert client.get(f"{API}/today").json()["approvals"] == []
+
+
+def test_a_decision_outlives_its_run_and_a_restart(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    work = space(client, "work")
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    task = client.post(f"{API}/tasks", json={"space_id": work["id"], "title": "보고서"}).json()
+    # The run fails after asking (the fake has no more turns): the card stays.
+    _, run, llm = _decision_turn(app, client, work["id"], task["id"])
+    assert run["status"] == "error"
+    pending = client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    assert [a["action"] for a in pending] == ["decision"]
+    other = client.post(f"{API}/tasks", json={"space_id": work["id"], "title": "x"}).json()
+    client.patch(f"{API}/tasks/{other['id']}", json={"waiting_on": "bot"})
+
+    portal(client).call(app.state.runner.recover)  # what a restart does
+    pending = client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    assert [a["action"] for a in pending] == ["decision"]
+    tasks = {t["id"]: t["waiting_on"] for t in client.get(f"{API}/tasks").json()}
+    assert tasks[task["id"]] == "user" and tasks[other["id"]] == "none"
+
+    llm.turns.append(answer("슬라이드로 갈게요"))
+    url = f"{API}/approvals/{pending[0]['id']}/resolve"
+    assert client.post(url, json={"approve": True, "choice": "슬라이드 10장"}).status_code == 200
+    runs = client.get(f"{API}/runs", params={"space_id": work["id"]}).json()
+    assert len(runs) == 2 and wait_run(client, runs[0]["id"])["status"] == "done"
+
+    # Without a model the choice is still posted, and nothing waits any more.
+    _decision_turn(app, client, work["id"], task["id"], answer("골라 주세요"))
+    card = client.get(f"{API}/approvals", params={"status": "pending"}).json()[0]
+    for p in client.get(f"{API}/providers").json():
+        off = client.patch(f"{API}/providers/{p['id']}", json={"enabled": False})
+        assert off.status_code == 200, off.text
+    before = len(client.get(f"{API}/runs", params={"space_id": work["id"]}).json())
+    url = f"{API}/approvals/{card['id']}/resolve"
+    assert client.post(url, json={"approve": True, "note": "둘 다 말고 포스터"}).status_code == 200
+    assert len(client.get(f"{API}/runs", params={"space_id": work["id"]}).json()) == before
+    bodies = [m["body"] for m in client.get(f"{API}/spaces/{work['id']}/messages").json()]
+    assert "[결정] 보고서 형식을 어떻게 할까요?\n메모: 둘 다 말고 포스터" in bodies
+    final = next(t for t in client.get(f"{API}/tasks").json() if t["id"] == task["id"])
+    assert final["waiting_on"] == "none"

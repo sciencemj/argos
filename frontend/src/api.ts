@@ -560,17 +560,26 @@ export const useApprovals = () =>
       ),
   });
 
-export const useResolveApproval = () =>
-  useWrite(
-    ({ id, approve }: { id: string; approve: boolean }) =>
+/** A decision card also sends the option picked (`choice`) or the user's own `note`. */
+export const useResolveApproval = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...body
+    }: { id: string } & Schemas["ApprovalResolve"]) =>
       data(
         api.POST("/api/v1/approvals/{approval_id}/resolve", {
           params: { path: { approval_id: id } },
-          body: { approve },
+          body,
         }),
       ),
-    keys.approvals,
-  );
+    onSuccess: () => {
+      for (const queryKey of [keys.approvals, keys.today, ["tasks"]])
+        queryClient.invalidateQueries({ queryKey });
+    },
+  });
+};
 
 // Tasks & events ----------------------------------------------------------------------
 

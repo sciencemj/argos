@@ -88,6 +88,15 @@ class Task(Record):
     priority: Mapped[int | None] = mapped_column(Integer)
     due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # Delegation (맡긴 일): plain ids, not foreign keys, so deleting a message, run or bot
+    # never blocks on a task. The message that asked for it, the latest run that worked
+    # on it, its bot and the latest artifact that run drew.
+    source_message_id: Mapped[str | None] = mapped_column(String(36))
+    run_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    bot_id: Mapped[str | None] = mapped_column(String(36))
+    artifact_step_id: Mapped[str | None] = mapped_column(String(36))
+    # Who acts next, apart from the board column: none | user (a decision waits) | bot.
+    waiting_on: Mapped[str] = mapped_column(String(10), default="none", server_default="none")
 
 
 class Event(Record):

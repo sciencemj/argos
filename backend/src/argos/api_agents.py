@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, services
+from argos import budgets, services, today
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
@@ -25,6 +25,7 @@ from argos.models import (
     Message,
     ModelProvider,
     Space,
+    Task,
 )
 from argos.providers import locality
 from argos.router import RouterConfig, TierTarget, load_config, route, save_config
@@ -504,7 +505,7 @@ async def list_approvals(
     query = select(Approval).order_by(Approval.created_at.desc()).limit(200)
     if status is not None:
         query = query.where(Approval.status == status)
-    return [ApprovalOut.model_validate(a) for a in await session.scalars(query)]
+    return await today.approvals_out(session, await session.scalars(query))
 
 
 async def _mark_failed(
@@ -560,6 +561,68 @@ async def drain(tracked: set[asyncio.Future[None]], grace: float) -> None:
         await asyncio.gather(*late, return_exceptions=True)
 
 
+DECISION = "decision"
+
+
+def _decision_answer(approval: Approval, body: ApprovalResolve) -> dict[str, Any]:
+    if not body.approve:
+        return {"choice": None, "note": body.note}
+    options: list[str] = approval.payload_json.get("options") or []
+    if body.choice is None and not (body.note or "").strip():
+        raise services.InvalidError("pick an option or write an answer", "decision_choice")
+    if body.choice is not None and body.choice not in options:
+        raise services.InvalidError("not one of the options", "decision_choice")
+    return {"choice": body.choice, "note": (body.note or "").strip() or None}
+
+
+def _decision_text(payload: dict[str, Any]) -> str:
+    lines = [f"[결정] {payload.get('question', '')}"]
+    if payload.get("choice"):
+        lines.append(f"선택: {payload['choice']}")
+    if payload.get("note"):
+        lines.append(f"메모: {payload['note']}")
+    return "\n".join(lines)
+
+
+async def _follow_up(
+    state: Any, session: AsyncSession, hub: Hub, runner: Runner, approval: Approval
+) -> None:
+    """After a decision is resolved (once: a second click got 409 before this): the
+    choice goes into the space it was asked in as the user's message, starting a fresh
+    turn that reads the conversation (the draft included) and the choice. Nothing the
+    asking run did is run again. If no turn can start (no model, refused), the message
+    is still posted. A linked task waits on the bot while that turn runs, else on no one."""
+    payload = approval.payload_json
+    space_id: str | None = payload.get("space_id")
+    run_id: str | None = None
+    if approval.status == "approved" and space_id and await session.get(Space, space_id):
+        text = _decision_text(payload)
+        bot_id = payload.get("bot_id")
+        if bot_id and await session.get(Bot, bot_id) is None:
+            bot_id = None
+        try:
+            posted = await begin_turn(
+                state, session, hub, runner, space_id, MessageIn(body=text, bot_id=bot_id)
+            )
+            run_id = posted.run.id
+        except services.KernelError:
+            data = {"space_id": space_id, "role": "user", "body": text}
+            await services.create(session, hub, Message, data, USER)
+    task_id: str | None = payload.get("task_id")
+    if task_id is None:
+        return
+    async with services.write_lock(session):
+        task = await session.get(Task, task_id, populate_existing=True)
+        if task is None:
+            return
+        run = await session.get(AgentRun, run_id, populate_existing=True) if run_id else None
+        working = run is not None and run.status in ("queued", "running", "waiting_approval")
+        changes: dict[str, Any] = {"waiting_on": "bot" if working else "none"}
+        if run_id:
+            changes["run_id"] = run_id
+        await services.update(session, hub, Task, task_id, changes, USER)
+
+
 @router.post("/approvals/{approval_id}/resolve")
 async def resolve_approval(
     approval_id: str,
@@ -570,8 +633,12 @@ async def resolve_approval(
     runner: RunnerDep,
 ) -> ApprovalOut:
     status = "approved" if body.approve else "denied"
-    approval = await services.resolve_approval(session, hub, approval_id, status, USER)
+    found = await session.get(Approval, approval_id)
+    answer = _decision_answer(found, body) if found and found.action == DECISION else None
+    approval = await services.resolve_approval(session, hub, approval_id, status, USER, answer)
     runner.waits.notify(approval_id, status)
+    if approval.action == DECISION:
+        await _follow_up(request.app.state, session, hub, runner, approval)
     if approval.action == MCP_ACTION and status == "approved":
         # An MCP agent's destructive call runs now, as that agent, under the same guards.
         sessionmaker = request.app.state.sessionmaker

@@ -26,6 +26,7 @@ from argos.models import (
     Message,
     ModelProvider,
     Space,
+    Task,
     new_id,
     utcnow,
 )
@@ -186,6 +187,39 @@ class Runner:
             )
             for approval_id in list(pending):
                 await self.expire(approval_id)
+            # No run is working on anything now ("봇 작업 중" would never clear).
+            working = await session.scalars(select(Task.id).where(Task.waiting_on == "bot"))
+            async with services.write_lock(session):
+                for task_id in list(working):
+                    changes = {"waiting_on": "none"}
+                    await services.update(session, self.hub, Task, task_id, changes, "system")
+
+    async def settle_tasks(self, run_id: str) -> None:
+        """A run ended: tasks it worked on stop showing "봇 작업 중" and point at the last
+        artifact it drew (their draft). A decision it asked for keeps its task waiting on
+        the user."""
+        async with self.sessionmaker() as session, services.write_lock(session):
+            tasks = list(await session.scalars(select(Task).where(Task.run_id == run_id)))
+            if not tasks:
+                return
+            artifact = await session.scalar(
+                select(AgentRunStep.id)
+                .where(
+                    AgentRunStep.run_id == run_id,
+                    AgentRunStep.kind == "tool_call",
+                    AgentRunStep.tool_name == "render_artifact",
+                )
+                .order_by(AgentRunStep.seq.desc())
+                .limit(1)
+            )
+            for task in tasks:
+                changes: dict[str, Any] = {}
+                if task.waiting_on == "bot":
+                    changes["waiting_on"] = "none"
+                if artifact is not None:
+                    changes["artifact_step_id"] = artifact
+                if changes:
+                    await services.update(session, self.hub, Task, task.id, changes, "system")
 
     async def expire(self, approval_id: str) -> str:
         """pending -> expired, unless the user resolved it first (checked and written under
@@ -302,13 +336,16 @@ class Runner:
             pending = list(
                 await session.scalars(
                     select(Approval.id).where(
-                        Approval.run_id == run_id, Approval.status == "pending"
+                        Approval.run_id == run_id,
+                        Approval.status == "pending",
+                        Approval.action == "tool",  # a decision outlives its run
                     )
                 )
             )
         for approval_id in pending:
             await self.expire(approval_id)
         run = await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
+        await self.settle_tasks(run_id)
         self.hub.publish(
             {
                 "type": "agent.error",
@@ -361,6 +398,8 @@ class Runner:
             cloud=cloud,
             embed_query=self.embed_query,
             message_id=run.message_id,
+            run_id=run.id,
+            bot_id=run.bot_id,
         )
         hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
@@ -386,6 +425,9 @@ class Runner:
                 actor,
             )
         await self.set_run(run_id, status="done", finished_at=utcnow())
+        # After the status: a decision's follow-up marks its task "bot" only while the
+        # run is still active, so one of the two always clears it.
+        await self.settle_tasks(run_id)
         self.hub.publish(
             {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
         )

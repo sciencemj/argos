@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import {
   type CalendarEvent,
   type Memory,
@@ -144,6 +144,42 @@ function DueBadge({ task }: { task: Task }) {
   );
 }
 
+const WAITING: Record<Task["waiting_on"], string | null> = {
+  none: null,
+  user: "내 결정 대기",
+  bot: "봇 작업 중",
+};
+
+/** Who acts next on a delegated task, and a way back to where it was asked. */
+function Delegation({ task }: { task: Task }) {
+  const label = WAITING[task.waiting_on];
+  const linked = task.artifact_step_id ?? task.source_message_id;
+  if (!label && !linked) return null;
+  return (
+    <>
+      {label && (
+        <span
+          className={`rounded-full px-1.5 text-[11.5px] font-medium whitespace-nowrap ${
+            task.waiting_on === "user"
+              ? "bg-danger-bg text-danger"
+              : "bg-inset text-text-2"
+          }`}
+        >
+          {label}
+        </span>
+      )}
+      {linked && (
+        <Link
+          to={`/s/${task.space_id}?tab=chat`}
+          className="text-[11.5px] whitespace-nowrap text-text-3 hover:text-ink"
+        >
+          {task.artifact_step_id ? "초안 보기" : "대화 보기"}
+        </Link>
+      )}
+    </>
+  );
+}
+
 function TaskItem({ task }: { task: Task }) {
   const update = useUpdateTask();
   const remove = useDeleteTask();
@@ -172,6 +208,7 @@ function TaskItem({ task }: { task: Task }) {
         <Chip>{STATUS_LABEL[task.status]}</Chip>
       </button>
       <TaskTitle task={task} className="truncate" />
+      <Delegation task={task} />
       <DueBadge task={task} />
       <DeleteButton
         label={`${task.title} 지우기`}
@@ -213,6 +250,7 @@ function BoardCard({ task }: { task: Task }) {
         />
       </div>
       <div className="flex flex-wrap items-center gap-1">
+        <Delegation task={task} />
         <DueBadge task={task} />
         {/* Keyboard and touch: drag has no equivalent there. */}
         <span className="ml-auto flex gap-0.5">

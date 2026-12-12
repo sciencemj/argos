@@ -2,6 +2,7 @@
 tasks due by tonight (overdue first), what got done, what waits for the user, memories."""
 
 import re
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -128,6 +129,19 @@ async def events_on(
     return sorted(found, key=_sort_key)
 
 
+async def approvals_out(session: AsyncSession, rows: Iterable[Approval]) -> list[ApprovalOut]:
+    """Approvals as listed, a decision with its linked task's current title."""
+    approvals = list(rows)
+    ids = {a.payload_json.get("task_id") for a in approvals} - {None}
+    titles = {t.id: t.title for t in await session.scalars(select(Task).where(Task.id.in_(ids)))}
+    out: list[ApprovalOut] = []
+    for approval in approvals:
+        item = ApprovalOut.model_validate(approval)
+        item.task_title = titles.get(approval.payload_json.get("task_id") or "")
+        out.append(item)
+    return out
+
+
 async def today_space_id(session: AsyncSession) -> str | None:
     return await session.scalar(
         select(Space.id).where(Space.kind == "system", Space.slug == "today")
@@ -178,7 +192,7 @@ async def briefing(session: AsyncSession, timezone: str, now: datetime | None = 
         events=await events_on(session, day, timezone),
         due_tasks=[TaskOut.model_validate(t) for t in due],
         done_tasks=[TaskOut.model_validate(t) for t in done],
-        approvals=[ApprovalOut.model_validate(a) for a in approvals],
+        approvals=await approvals_out(session, approvals),
         suggestions=[DreamOut.model_validate(s) for s in suggestions],
         memories=await memories_out(session, memories),
         pending_memories=await memories_out(session, pending),

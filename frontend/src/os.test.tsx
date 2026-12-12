@@ -84,6 +84,11 @@ const today: Today = {
       position: 0,
       created_at: at,
       updated_at: at,
+      waiting_on: "none",
+      source_message_id: null,
+      run_id: null,
+      bot_id: null,
+      artifact_step_id: null,
     },
   ],
   done_tasks: [],
@@ -543,4 +548,97 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
   await vi.waitFor(() =>
     expect(sent[1]).toEqual(["a", { status: "retracted" }]),
   );
+});
+
+const decision: Today["approvals"][number] = {
+  id: "dec1",
+  action: "decision",
+  payload_json: {
+    question: "보고서 형식을 어떻게 할까요?",
+    context: "교수님 공지에 형식 지정이 없어요.",
+    options: ["A4 3쪽", "슬라이드 10장"],
+    recommended: 0,
+    task_id: "t1",
+    space_id: "s-algo",
+    actor: "agent:argos",
+  },
+  status: "pending",
+  run_id: "r1",
+  created_at: at,
+  resolved_at: null,
+  task_title: "과제 3",
+};
+
+test("a decision card shows the evidence and sends the picked option once", async () => {
+  let open = true;
+  const sent: unknown[] = [];
+  stubApi({
+    ...base,
+    "GET /api/v1/today": () => ({
+      ...today,
+      approvals: open ? [decision] : [],
+    }),
+    "POST /api/v1/approvals/dec1/resolve": async (request: Request) => {
+      sent.push(await request.json());
+      open = false;
+      return { ...decision, status: "approved" };
+    },
+  });
+  renderApp("/today");
+  const card = await screen.findByRole("region", {
+    name: "결정 요청: 보고서 형식을 어떻게 할까요?",
+  });
+  expect(
+    within(card).getByText("교수님 공지에 형식 지정이 없어요."),
+  ).toBeInTheDocument();
+  expect(
+    within(card).getByRole("link", { name: "할 일 · 과제 3" }),
+  ).toHaveAttribute("href", "/s/s-algo?tab=tasks");
+  const recommended = within(card).getByRole("button", { name: /A4 3쪽/ });
+  expect(recommended).toHaveTextContent("추천");
+  expect(
+    within(card).getByRole("button", { name: "슬라이드 10장" }),
+  ).not.toHaveTextContent("추천");
+  fireEvent.click(recommended);
+  fireEvent.click(recommended); // a double click sends one answer
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("region", { name: /결정 요청/ })).toBeNull(),
+  );
+  expect(sent).toEqual([{ approve: true, choice: "A4 3쪽" }]);
+});
+
+test("tasks show who acts next and link back to the conversation", async () => {
+  const delegated = {
+    ...today.due_tasks[0],
+    title: "보고서 쓰기",
+    waiting_on: "user" as const,
+    artifact_step_id: "st1",
+    source_message_id: "m1",
+  };
+  const working = {
+    ...today.due_tasks[0],
+    id: "t2",
+    title: "자료 모으기",
+    waiting_on: "bot" as const,
+    source_message_id: "m1",
+  };
+  stubApi({ ...base, "GET /api/v1/tasks": [delegated, working] });
+  renderApp("/s/s-algo?tab=tasks");
+  const mine = (await screen.findByText("보고서 쓰기")).closest(
+    "li",
+  ) as HTMLElement;
+  expect(within(mine).getByText("내 결정 대기")).toBeInTheDocument();
+  expect(within(mine).getByRole("link", { name: "초안 보기" })).toHaveAttribute(
+    "href",
+    "/s/s-algo?tab=chat",
+  );
+  const bot = screen.getByText("자료 모으기").closest("li") as HTMLElement;
+  expect(within(bot).getByText("봇 작업 중")).toBeInTheDocument();
+  expect(
+    within(bot).getByRole("link", { name: "대화 보기" }),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "보드" }));
+  const board = await screen.findByRole("region", { name: "대기 열" });
+  expect(within(board).getByText("내 결정 대기")).toBeInTheDocument();
 });

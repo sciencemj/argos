@@ -7,7 +7,7 @@ import json
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import ColumnElement, and_, literal, or_, select
@@ -40,8 +40,10 @@ class ToolContext:
     space_id: str  # the space the run belongs to; the default for new items
     cloud: bool = False  # the run's model runs in the cloud: private spaces are off limits
     approval_id: str | None = None  # an approved MCP delete: stamped with the delete
-    # The user message the run answers (None over MCP): a memory's 출처.
+    # The user message the run answers (None over MCP): a memory's or task's 출처.
     message_id: str | None = None
+    run_id: str | None = None  # the run calling (None over MCP)
+    bot_id: str | None = None  # its bot, if any
     # Embeds a search query with the local embedding model (None: lexical search only).
     embed_query: knowledge.QueryEmbed | None = None
 
@@ -88,6 +90,22 @@ class CreateTaskArgs(TaskIn):
 
 class UpdateTaskArgs(TaskPatch):
     task_id: str
+
+
+class AskDecisionArgs(BaseModel):
+    question: str = Field(min_length=1, max_length=500, description="The question, briefly")
+    context: str = Field(
+        default="",
+        max_length=4000,
+        description="Why you ask: what you found, the evidence and trade-offs",
+    )
+    options: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        min_length=2, max_length=5, description="2-5 short, distinct choices"
+    )
+    recommended: int | None = Field(
+        default=None, ge=0, description="Index of the option you recommend, if any"
+    )
+    task_id: str | None = Field(default=None, description="The task this decision blocks")
 
 
 class IdArgs(BaseModel):
@@ -263,6 +281,7 @@ async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, An
 async def create_task(ctx: ToolContext, args: CreateTaskArgs) -> dict[str, Any]:
     data = args.model_dump()
     data["space_id"] = data["space_id"] or ctx.space_id
+    data |= {"source_message_id": ctx.message_id, "run_id": ctx.run_id, "bot_id": ctx.bot_id}
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard(session, ctx, data["space_id"])
         task = await services.create(session, ctx.hub, Task, data, ctx.actor)
@@ -271,11 +290,44 @@ async def create_task(ctx: ToolContext, args: CreateTaskArgs) -> dict[str, Any]:
 
 async def update_task(ctx: ToolContext, args: UpdateTaskArgs) -> dict[str, Any]:
     changes = args.model_dump(exclude_unset=True, exclude={"task_id"})
+    if ctx.run_id is not None:  # the latest run that worked on it
+        changes |= {"run_id": ctx.run_id, "bot_id": ctx.bot_id}
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard_item(session, ctx, Task, args.task_id)
         await _guard(session, ctx, changes.get("space_id"))
         task = await services.update(session, ctx.hub, Task, args.task_id, changes, ctx.actor)
         return TaskOut.model_validate(task).model_dump(mode="json")
+
+
+async def ask_decision(ctx: ToolContext, args: AskDecisionArgs) -> dict[str, Any]:
+    """Files a decision card (an approval, action "decision") and returns at once: the
+    run does not wait. The user's pick comes back later as a new message in this space,
+    which starts a fresh turn, so nothing this run did is ever run again."""
+    if len(set(args.options)) != len(args.options):
+        raise services.InvalidError("options repeat", "decision_options")
+    if args.recommended is not None and args.recommended >= len(args.options):
+        raise services.InvalidError("recommended is not an option", "decision_options")
+    async with ctx.sessionmaker() as session, services.write_lock(session):
+        await _guard(session, ctx, ctx.space_id)
+        if args.task_id is not None:
+            await _guard_item(session, ctx, Task, args.task_id)
+        payload = {
+            **args.model_dump(),
+            "space_id": ctx.space_id,  # where the answer is posted
+            "bot_id": ctx.bot_id,
+            "actor": ctx.actor,
+        }
+        data = {"action": "decision", "run_id": ctx.run_id, "payload_json": payload}
+        approval = await services.create(session, ctx.hub, Approval, data, ctx.actor)
+        if args.task_id is not None:
+            changes = {"waiting_on": "user", "run_id": ctx.run_id, "bot_id": ctx.bot_id}
+            await services.update(session, ctx.hub, Task, args.task_id, changes, ctx.actor)
+    return {
+        "approval_id": approval.id,
+        "status": "pending",
+        "next": "The user answers on their own time. End your turn now: say briefly what "
+        "you need from them. Their choice arrives as a new message.",
+    }
 
 
 async def _stamp_approval(session: AsyncSession, ctx: ToolContext) -> None:
@@ -478,6 +530,17 @@ def core_tools() -> ToolRegistry:
                 "destructive",
                 IdArgs,
                 delete_event,
+            ),
+            ToolDef(
+                "ask_decision",
+                "Ask the user to decide something you should not decide alone (a choice "
+                "with trade-offs, a direction for a delegated task): a card with your "
+                "question, the evidence and 2-5 options. Don't wait for the answer; end "
+                "the turn. Pass task_id to mark that task as waiting on the user.",
+                "read",  # asking is never gated: it changes nothing until the user picks
+                AskDecisionArgs,
+                ask_decision,
+                mcp=False,  # the answer starts an Argos turn in the space it was asked in
             ),
             ToolDef(
                 "remember",

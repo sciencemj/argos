@@ -211,7 +211,124 @@ function Steps({
   );
 }
 
+type DecisionPayload = {
+  question?: string;
+  context?: string;
+  options?: string[];
+  recommended?: number | null;
+  task_id?: string | null;
+  space_id?: string;
+  actor?: string;
+};
+
+/** An agent's question with its evidence and 2-5 choices (action "decision"). Picking
+ * one posts it into the space it was asked in, where the agent carries on. */
+function DecisionCard({ approval }: { approval: Approval }) {
+  const resolve = useResolveApproval();
+  const [note, setNote] = useState("");
+  const payload = approval.payload_json as DecisionPayload;
+  const who = payload.actor?.replace(/^agent:/, "");
+  const busy = resolve.isPending;
+  // One answer per card even on a fast double click (before `busy` re-renders);
+  // the server refuses a second one anyway (409).
+  const sent = useRef(false);
+  const answer = (body: {
+    approve: boolean;
+    choice?: string;
+    note?: string;
+  }) => {
+    if (sent.current) return;
+    sent.current = true;
+    resolve.mutate(
+      { id: approval.id, ...body },
+      { onError: () => (sent.current = false) },
+    );
+  };
+  const pick = (choice: string) => answer({ approve: true, choice });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (note.trim()) answer({ approve: true, note: note.trim() });
+  };
+  return (
+    <section
+      aria-label={`결정 요청: ${payload.question ?? ""}`}
+      className="flex flex-col gap-2 rounded-2xl bg-inset p-3"
+    >
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="font-medium text-cta">결정 요청</span>
+        {who && <Chip>{who}</Chip>}
+        {approval.task_title && payload.space_id && (
+          <Link
+            to={`/s/${payload.space_id}?tab=tasks`}
+            className="min-w-0 truncate text-[12.5px] text-text-3 hover:text-ink"
+          >
+            할 일 · {approval.task_title}
+          </Link>
+        )}
+      </div>
+      <p className="m-0 text-[14px] font-medium text-ink">{payload.question}</p>
+      {payload.context && (
+        <p className="m-0 text-[13px] whitespace-pre-wrap text-text-2 select-text">
+          {payload.context}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {(payload.options ?? []).map((option, i) => {
+          const recommended = i === payload.recommended;
+          return (
+            <button
+              key={option}
+              type="button"
+              className={recommended ? btn.cta : btn.outline}
+              disabled={busy}
+              onClick={() => pick(option)}
+            >
+              {option}
+              {recommended && (
+                <span className="text-[11.5px] font-normal opacity-80">
+                  추천
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <form onSubmit={submit} className="flex items-center gap-2">
+        <input
+          aria-label="직접 답하기"
+          placeholder="직접 답하기"
+          className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-3 text-[13px] text-text outline-none focus:border-ink"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={`${btn.outline} h-8`}
+          disabled={busy || !note.trim()}
+        >
+          보내기
+        </button>
+        <button
+          type="button"
+          className={`${btn.ghost} h-8`}
+          disabled={busy}
+          onClick={() => answer({ approve: false })}
+        >
+          정하지 않음
+        </button>
+      </form>
+      <ErrorText error={resolve.error} />
+    </section>
+  );
+}
+
 export function ApprovalCard({ approval }: { approval: Approval }) {
+  if (approval.action === "decision")
+    return <DecisionCard approval={approval} />;
+  return <ToolApprovalCard approval={approval} />;
+}
+
+function ToolApprovalCard({ approval }: { approval: Approval }) {
   const resolve = useResolveApproval();
   const payload = approval.payload_json as {
     tool?: string;
@@ -547,6 +664,13 @@ export function SpaceChat({
   const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
   const active = runs.find((r) => !replied.has(r.id) && ACTIVE.has(r.status));
   const noModel = providers !== undefined && !providers.some((p) => p.enabled);
+  // Decision cards asked here, under the conversation (an active run shows its own).
+  const decisions = approvals.filter(
+    (a) =>
+      a.action === "decision" &&
+      (a.payload_json as DecisionPayload).space_id === space.id &&
+      a.run_id !== active?.id,
+  );
 
   // The strong tier from settings → 라우터. Not offered when the turn already ran there,
   // or when it must stay off the cloud (private space or sensitive text).
@@ -635,6 +759,13 @@ export function SpaceChat({
             );
           })}
         </ol>
+      )}
+      {decisions.length > 0 && (
+        <div className="flex flex-col gap-2 py-2">
+          {decisions.map((a) => (
+            <ApprovalCard key={a.id} approval={a} />
+          ))}
+        </div>
       )}
       <div ref={end} />
       {/* Pinned to the bottom of the page's scroller, over the conversation. */}

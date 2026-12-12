@@ -376,12 +376,21 @@ async def set_setting(session: AsyncSession, hub: Hub, key: str, value: Any, act
 
 
 async def resolve_approval(
-    session: AsyncSession, hub: Hub, approval_id: str, status: str, actor: str
+    session: AsyncSession,
+    hub: Hub,
+    approval_id: str,
+    status: str,
+    actor: str,
+    answer: dict[str, Any] | None = None,
 ) -> Approval:
-    """pending -> approved | denied, once: the check and the write share one lock."""
+    """pending -> approved | denied, once: the check and the write share one lock.
+    `answer` (a decision's choice and note) is merged into the payload in the same write."""
     async with write_lock(session):
         approval = await _get(session, Approval, approval_id)
         if approval.status != "pending":
             raise ConflictError(f"approval is {approval.status}", "approval_resolved")
-        await _update(session, hub, approval, {"status": status, "resolved_at": utcnow()}, actor)
+        changes: dict[str, Any] = {"status": status, "resolved_at": utcnow()}
+        if answer:
+            changes["payload_json"] = {**approval.payload_json, **answer}
+        await _update(session, hub, approval, changes, actor)
     return approval

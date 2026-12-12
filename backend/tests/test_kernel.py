@@ -64,7 +64,7 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("02aaa488e5a3",)]
+    assert version == [("5c52f47ade8a",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
     assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
     assert "artifact_state" in _tables(db)
@@ -483,3 +483,48 @@ def test_memory_provenance_migration_keeps_existing_memories_both_ways(
         ]
         columns = {r[1] for r in connection.execute("PRAGMA table_info(memory)")}
     assert "origin" not in columns and "status" not in columns
+
+
+def test_task_delegation_migration_keeps_tasks_and_their_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """5c52f47ade8a rebuilds task (SQLite batch mode) with delegation columns: existing
+    tasks wait on no one and have no source, and survive the way back with foreign keys
+    intact."""
+    db = tmp_path / "argos-os.db"
+    config = _alembic(monkeypatch, db)
+    command.upgrade(config, "02aaa488e5a3")
+    now = "2026-12-06 00:00:00"
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "INSERT INTO space (id, name, slug, kind, position, created_at, updated_at) "
+            "VALUES ('s1', 'work', 'work', 'workspace', 0, ?, ?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO task (id, space_id, title, status, position, created_at, updated_at) "
+            "VALUES ('t1', 's1', '보고서', 'review', 0, ?, ?)",
+            (now, now),
+        )
+
+    def broken() -> list[Any]:
+        with sqlite3.connect(db) as connection:
+            connection.execute("PRAGMA foreign_keys=ON")
+            return connection.execute("PRAGMA foreign_key_check").fetchall()
+
+    command.upgrade(config, "5c52f47ade8a")
+    with sqlite3.connect(db) as connection:
+        rows = connection.execute(
+            "SELECT id, space_id, title, status, waiting_on, source_message_id, run_id, "
+            "bot_id, artifact_step_id FROM task"
+        ).fetchall()
+    assert rows == [("t1", "s1", "보고서", "review", "none", None, None, None, None)]
+    assert broken() == []
+
+    command.downgrade(config, "02aaa488e5a3")
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT id, space_id, title, status FROM task").fetchall() == [
+            ("t1", "s1", "보고서", "review")
+        ]
+        columns = {r[1] for r in connection.execute("PRAGMA table_info(task)")}
+    assert "waiting_on" not in columns and broken() == []

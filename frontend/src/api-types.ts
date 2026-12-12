@@ -1285,11 +1285,17 @@ export interface components {
             created_at: string;
             /** Resolved At */
             resolved_at: string | null;
+            /** Task Title */
+            task_title?: string | null;
         };
         /** ApprovalResolve */
         ApprovalResolve: {
             /** Approve */
             approve: boolean;
+            /** Choice */
+            choice?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** ArtifactStateIn */
         ArtifactStateIn: {
@@ -2802,6 +2808,19 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Waiting On
+             * @enum {string}
+             */
+            waiting_on: "none" | "user" | "bot";
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Run Id */
+            run_id: string | null;
+            /** Bot Id */
+            bot_id: string | null;
+            /** Artifact Step Id */
+            artifact_step_id: string | null;
         };
         /** TaskPatch */
         TaskPatch: {
@@ -2819,6 +2838,8 @@ export interface components {
             due_at?: string | null;
             /** Position */
             position?: number | null;
+            /** Waiting On */
+            waiting_on?: ("none" | "user" | "bot") | null;
         };
         /** TierTarget */
         TierTarget: {
