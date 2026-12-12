@@ -14,8 +14,10 @@ import {
   useSpaces,
 } from "./api";
 import { hideQuickWindow, openMainWindow } from "./desktop";
+import { MicIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
-import { Chip, ErrorText, popover } from "./ui";
+import { btn, Chip, ErrorText, popover } from "./ui";
+import { UNSUPPORTED, useDictation } from "./voice";
 
 // One open/closed state for the app: the shortcut, the sidebar button and the phone header.
 let open = false;
@@ -158,6 +160,15 @@ function Bar({ quick }: { quick?: Quick }) {
     setText(value);
     input.current?.focus();
   };
+  // 누르고 말하기: the transcript lands in the input to fix and send like typed text.
+  const voice = useDictation((spoken) => {
+    setText((current) =>
+      current.trim() ? `${current.trimEnd()} ${spoken}` : spoken,
+    );
+    setActive(0);
+    input.current?.focus();
+  });
+  const [voiceNote, setVoiceNote] = useState<string>();
 
   const actions: Item[] = [
     {
@@ -321,26 +332,79 @@ function Bar({ quick }: { quick?: Quick }) {
         aria-label="명령"
         className={`${popover} relative flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden`}
       >
-        <input
-          ref={input}
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="command-list"
-          aria-activedescendant={
-            items[current] ? `cmd-${items[current].id}` : undefined
-          }
-          aria-label="검색하거나 명령하기"
-          value={text}
-          readOnly={busy}
-          aria-busy={busy}
-          onChange={(e) => {
-            setText(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={onKey}
-          placeholder="검색하거나, /task 같은 명령, 또는 Argos에게 부탁하기"
-          className="h-14 w-full border-0 border-b border-line-soft bg-transparent px-5 text-[15px] text-text outline-none placeholder:text-meta"
-        />
+        <div className="flex items-center border-b border-line-soft pr-3">
+          <input
+            ref={input}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="command-list"
+            aria-activedescendant={
+              items[current] ? `cmd-${items[current].id}` : undefined
+            }
+            aria-label="검색하거나 명령하기"
+            value={text}
+            readOnly={busy}
+            aria-busy={busy}
+            onChange={(e) => {
+              setText(e.target.value);
+              setActive(0);
+            }}
+            onKeyDown={onKey}
+            placeholder="검색하거나, /task 같은 명령, 또는 Argos에게 부탁하기"
+            className="h-14 min-w-0 flex-1 border-0 bg-transparent px-5 text-[15px] text-text outline-none placeholder:text-meta"
+          />
+          <button
+            type="button"
+            aria-label="누르고 말하기"
+            aria-pressed={voice.listening}
+            aria-disabled={!voice.supported}
+            title={
+              voice.supported
+                ? "누르는 동안 들어요 (포커스 후 Space로 켜고 끄기). 소리는 저장하지 않아요."
+                : UNSUPPORTED
+            }
+            className={`${
+              voice.listening
+                ? btn.icon
+                    .replace("text-text-3", "bg-cta text-on-cta")
+                    .replace("hover:bg-inset hover:text-ink", "")
+                : btn.icon
+            } touch-none select-none ${voice.supported ? "" : "cursor-not-allowed opacity-50"}`}
+            onPointerDown={(e) => {
+              if (!voice.supported) return setVoiceNote(UNSUPPORTED);
+              e.preventDefault(); // keep the input focused while holding
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              voice.start();
+            }}
+            onPointerUp={voice.stop}
+            onPointerCancel={voice.stop}
+            onPointerLeave={voice.stop}
+            onKeyDown={(e) => {
+              if (e.key !== " ") return;
+              e.preventDefault();
+              if (!voice.supported) setVoiceNote(UNSUPPORTED);
+              else if (voice.listening) voice.stop();
+              else voice.start();
+            }}
+          >
+            <MicIcon />
+          </button>
+        </div>
+        {voice.listening && (
+          <p
+            role="status"
+            className="m-0 flex items-baseline gap-2 border-b border-line-soft px-5 py-2.5 text-[13px]"
+          >
+            <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
+            <span className="shrink-0 text-meta">듣는 중… 놓으면 멈춰요</span>
+            <span className="min-w-0 truncate text-text">{voice.interim}</span>
+          </p>
+        )}
+        {(voice.error ?? voiceNote) && !voice.listening && (
+          <p role="status" className="m-0 px-5 pt-3 text-[12.5px] text-meta">
+            {voice.error ?? voiceNote}
+          </p>
+        )}
         {error && (
           <div className="px-5 pt-3">
             <ErrorText error={error} />

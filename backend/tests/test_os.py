@@ -1105,10 +1105,15 @@ def test_a_decision_card_waits_on_the_user_and_its_answer_starts_one_follow_up(
     assert run["status"] == "done", run["error_text"]
     # The run did not wait on the card: it ended with its reply.
     assert "ask_decision" in {t.name for t in llm.tools[0]}
-    tasks = {t["title"]: t for t in client.get(f"{API}/tasks").json()}
+    draft = next(s for s in run["steps"] if s.get("tool_name") == "render_artifact")
+    tasks: dict[str, dict[str, Any]] = {}
+    for _ in range(100):  # settle_tasks runs just after the run is marked done
+        tasks = {t["title"]: t for t in client.get(f"{API}/tasks").json()}
+        if tasks["보고서"]["artifact_step_id"]:
+            break
+        time.sleep(0.01)
     linked = tasks["보고서"]
     assert (linked["waiting_on"], linked["run_id"]) == ("user", run["id"])
-    draft = next(s for s in run["steps"] if s.get("tool_name") == "render_artifact")
     assert linked["artifact_step_id"] == draft["id"]
     created = tasks["참고 자료 모으기"]
     assert created["source_message_id"] == posted["message"]["id"]
