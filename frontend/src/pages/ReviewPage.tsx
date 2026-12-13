@@ -16,6 +16,7 @@ import {
   field,
   formatTime,
   SelectMenu,
+  Skeleton,
 } from "../ui";
 
 const inline = field.replace("w-full ", "");
@@ -187,7 +188,11 @@ export function ReviewPage() {
           title="이 Mac이나 내 네트워크의 모델만 써요"
           onClick={() => summarize.mutate(undefined)}
         >
-          {summarize.isPending ? "요약하는 중…" : "로컬 모델로 요약"}
+          {summarize.isPending ? (
+            <span className="working-text">요약하는 중…</span>
+          ) : (
+            "로컬 모델로 요약"
+          )}
         </button>
       </div>
 
@@ -200,7 +205,7 @@ export function ReviewPage() {
           <ErrorText error={summarize.error} />
           {summary?.summary ? (
             <>
-              <p className="m-0 text-[14px] leading-relaxed text-text select-text">
+              <p className="content-in m-0 text-[14px] leading-relaxed text-text select-text">
                 {summary.summary}
               </p>
               {summary.model && (
@@ -219,12 +224,12 @@ export function ReviewPage() {
         </section>
       )}
 
-      {!week ? (
-        <Empty>
-          {isPending ? "불러오는 중…" : "기록을 불러오지 못했어요."}
-        </Empty>
+      {isPending ? (
+        <Skeleton />
+      ) : !week ? (
+        <Empty>기록을 불러오지 못했어요.</Empty>
       ) : (
-        <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
+        <div className="content-in grid grid-cols-2 gap-4 max-md:grid-cols-1">
           <Section title="완료한 일" count={week.done_tasks.length}>
             {week.done_tasks.map((t) => (
               <Row key={t.id} when={t.updated_at}>

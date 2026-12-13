@@ -252,9 +252,214 @@ body {
   animation: view-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Keep the native checkbox for keyboard and forced-color input. */
+.task-tick path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+}
+.task-check:checked + .task-tick path {
+  stroke-dashoffset: 0;
+}
+
+.forward-link > span {
+  margin-inline-start: 0.25em;
+}
+
+.skeleton {
+  background-color: var(--line-soft);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
+}
+@keyframes icon-in {
+  from {
+    opacity: 0;
+    scale: 0.78;
+    rotate: -10deg;
+  }
+}
+@keyframes count-in {
+  from {
+    opacity: 0;
+    scale: 0.88;
+  }
+  55% {
+    scale: 1.08;
+  }
+}
+@keyframes check-in {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+@keyframes error-in {
+  25% {
+    translate: -2px;
+  }
+  55% {
+    translate: 2px;
+  }
+  80% {
+    translate: -1px;
+  }
+}
+@keyframes sweep {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: 0% 50%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .content-in:not(:empty) {
+    animation: fade-in 180ms ease-out;
+  }
+  .swap-in {
+    animation: swap-in 150ms ease-out;
+  }
+  .icon-in {
+    animation: icon-in 160ms ease-out;
+  }
+  .count-in {
+    animation: count-in 230ms ease-out;
+  }
+  .error-in {
+    animation: error-in 220ms ease-out;
+  }
+  .task-check {
+    transition:
+      background-color 140ms,
+      border-color 140ms;
+  }
+  .task-tick path {
+    transition: stroke-dashoffset 240ms ease-out;
+  }
+  .task-tick {
+    scale: 0.75;
+    transition: scale 260ms cubic-bezier(0.22, 1.6, 0.4, 1);
+  }
+  .task-check:checked + .task-tick {
+    scale: 1;
+  }
+  .success-check {
+    animation: count-in 260ms ease-out;
+  }
+  .success-check path {
+    stroke-dasharray: 24;
+    animation: check-in 260ms ease-out;
+  }
+
+  /* The whole answer fades in once. Only waiting text keeps moving. */
+  .skeleton {
+    background-image: linear-gradient(
+      105deg,
+      var(--line-soft) 36%,
+      var(--inset) 50%,
+      var(--line-soft) 64%
+    );
+    background-size: 240% 100%;
+    animation: sweep 1.8s ease-in-out infinite;
+  }
+  @supports (background-clip: text) {
+    .working-text {
+      background-image: linear-gradient(
+        105deg,
+        var(--meta) 36%,
+        var(--ink) 50%,
+        var(--meta) 64%
+      );
+      background-size: 240% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: sweep 2.4s ease-in-out infinite;
+    }
+  }
+
+  /* Keep exit frames visible, while hidden controls leave the tab order immediately. */
+  .menu-motion,
+  .toast-motion,
+  .clear-motion {
+    transition:
+      opacity 130ms ease-out,
+      scale 150ms ease-out,
+      transform 150ms ease-out,
+      filter 130ms ease-out,
+      display 150ms allow-discrete;
+  }
+  .menu-motion[hidden],
+  .toast-motion[hidden],
+  .clear-motion[hidden] {
+    opacity: 0;
+  }
+  .menu-motion[hidden] {
+    scale: 0.97 0.94;
+  }
+  .toast-motion[hidden] {
+    transform: translateY(-6px);
+  }
+  .clear-motion[hidden] {
+    scale: 0.8;
+    filter: blur(3px);
+  }
+  @starting-style {
+    .menu-motion {
+      opacity: 0;
+      scale: 0.97 0.94;
+    }
+    .toast-motion {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+    .clear-motion {
+      opacity: 0;
+      scale: 0.8;
+    }
+  }
+
+  .command-input::placeholder {
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+  .command-input:placeholder-shown::placeholder {
+    opacity: 1;
+  }
+  .forward-link > span {
+    transition: translate 150ms ease-out;
+  }
+  .forward-link:is(:hover, :focus-visible) > span {
+    translate: 2px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .lift-card {
+      transition:
+        translate 160ms ease-out,
+        box-shadow 160ms ease-out;
+    }
+    .lift-card:hover:not(:active) {
+      translate: 0 -1px;
+      box-shadow: var(--shadow-raised);
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .view-in {
+  .view-in,
+  *,
+  *::before,
+  *::after {
     animation: none;
+    transition: none;
   }
 }
 

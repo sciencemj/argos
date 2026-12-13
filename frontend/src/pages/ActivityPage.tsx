@@ -17,6 +17,7 @@ import {
   ErrorText,
   formatTime,
   SelectMenu,
+  Skeleton,
 } from "../ui";
 
 const KIND = {
@@ -191,8 +192,12 @@ function Processes() {
         ))}
       </div>
       <ErrorText error={jobs.error ?? cancel.error} />
-      {list.length === 0 && <Empty>보여 줄 작업이 없어요.</Empty>}
-      <ul className="m-0 flex list-none flex-col p-0">
+      {jobs.isPending ? (
+        <Skeleton />
+      ) : (
+        list.length === 0 && <Empty>보여 줄 작업이 없어요.</Empty>
+      )}
+      <ul className="content-in m-0 flex list-none flex-col p-0">
         {list.map((job) => (
           <li
             key={job.id}
@@ -285,10 +290,11 @@ function Ledger() {
         />
       </div>
       <ErrorText error={log.error ?? undo.error} />
+      {log.isPending && <Skeleton />}
       {log.isSuccess && entries.length === 0 && (
         <Empty>아직 기록이 없어요.</Empty>
       )}
-      <ol className="m-0 flex list-none flex-col p-0">
+      <ol className="content-in m-0 flex list-none flex-col p-0">
         {entries.map((entry) => (
           <li
             key={entry.id}

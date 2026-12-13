@@ -30,7 +30,15 @@ import { type ArtifactKind, ArtifactView } from "./artifact";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { ArrowUpIcon, MicIcon, PaperclipIcon, StopIcon } from "./icons";
 import { Markdown } from "./markdown";
-import { btn, Chip, card, ErrorText, localityLabel, SelectMenu } from "./ui";
+import {
+  btn,
+  Chip,
+  card,
+  ErrorText,
+  localityLabel,
+  SelectMenu,
+  Skeleton,
+} from "./ui";
 import { useVoice } from "./voice";
 
 export const TOOL_LABEL: Record<string, string> = {
@@ -289,7 +297,7 @@ function DecisionCard({ approval }: { approval: Approval }) {
   return (
     <section
       aria-label={`결정 요청: ${payload.question ?? ""}`}
-      className="flex flex-col gap-2 rounded-2xl bg-inset p-3"
+      className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3"
     >
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="font-medium text-cta">결정 요청</span>
@@ -377,7 +385,7 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
   const destructive = payload.kind === "destructive";
   const who = payload.actor?.replace(/^agent:/, "");
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-inset p-3">
+    <div className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3">
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="font-medium text-danger">승인 대기</span>
         <span className="text-ink">{toolLabel(payload.tool)}</span>
@@ -418,9 +426,14 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
     <div className="flex flex-col gap-2">
       <RouterBadge run={run} />
       {text ? (
-        <Markdown text={text} />
+        <div className="content-in">
+          <Markdown text={text} />
+        </div>
       ) : (
-        <p className="m-0 text-[13px] text-meta" aria-live="polite">
+        <p
+          className="working-text m-0 self-start text-[13px] text-meta"
+          aria-live="polite"
+        >
           {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
         </p>
       )}
@@ -664,7 +677,7 @@ function Composer({
         >
           <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
           <span className="shrink-0 text-meta">
-            듣는 중… 놓거나 ⌘E로 멈춰요
+            듣는 중… 다시 누르거나 ⌘E로 멈춰요
           </span>
           <span className="min-w-0 truncate text-text">{voice.interim}</span>
         </p>
@@ -674,8 +687,10 @@ function Composer({
           role="status"
           className="m-0 flex items-center gap-2 px-1 text-[12.5px] text-meta"
         >
-          <span className="size-2 shrink-0 animate-pulse rounded-full bg-cta" />
-          {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+          <span className="size-2 shrink-0 rounded-full bg-cta" />
+          <span className="working-text">
+            {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+          </span>
         </p>
       )}
       {spoken && (
@@ -687,7 +702,9 @@ function Composer({
             onMouseDown={(e) => e.preventDefault()}
             onClick={swapSpoken}
           >
-            {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+            <span key={String(spoken.showRaw)} className="swap-in inline-block">
+              {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+            </span>
           </button>
         </p>
       )}
@@ -754,7 +771,9 @@ function Composer({
             aria-label={`도구 실행 권한: ${MODE_LABEL[currentMode]} (눌러서 전환)`}
             title="눌러서 도구 실행 권한 전환 (자동 편집 → 매번 묻기 → 전부 자동)"
           >
-            {MODE_LABEL[currentMode]}
+            <span key={currentMode} className="swap-in inline-block">
+              {MODE_LABEL[currentMode]}
+            </span>
           </button>
           {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
           {space.private && (
@@ -772,31 +791,16 @@ function Composer({
             !voice.supported
               ? "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요."
               : voice.local
-                ? "누르고 말하기 또는 ⌘E (이 Mac의 모델로 받아써요 · 소리 미저장)"
-                : "누르고 말하기 또는 ⌘E (소리 미저장)"
+                ? "눌러서 음성 받아쓰기 켜기/끄기 또는 ⌘E (이 Mac의 모델로 받아써요 · 소리 미저장)"
+                : "눌러서 음성 받아쓰기 켜기/끄기 또는 ⌘E (소리 미저장)"
           }
-          className={`inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full touch-none select-none transition-colors ${
+          className={`inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full select-none transition-colors ${
             voice.listening
               ? "bg-cta text-on-cta shadow-raised"
               : "text-text-3 hover:bg-inset hover:text-ink"
           } ${voice.supported ? "" : "cursor-not-allowed opacity-50"}`}
-          onPointerDown={(e) => {
-            if (!voice.supported) {
-              setVoiceNote(
-                "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
-              );
-              return;
-            }
-            e.preventDefault();
-            e.currentTarget.setPointerCapture?.(e.pointerId);
-            voice.start();
-          }}
-          onPointerUp={voice.stop}
-          onPointerCancel={voice.stop}
-          onPointerLeave={voice.stop}
-          onKeyDown={(e) => {
-            if (e.key !== " ") return;
-            e.preventDefault();
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
             if (!voice.supported) {
               setVoiceNote(
                 "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
@@ -807,7 +811,9 @@ function Composer({
             else voice.start();
           }}
         >
-          <MicIcon />
+          <span key={String(voice.listening)} className="icon-in">
+            {voice.listening ? <StopIcon size={18} /> : <MicIcon />}
+          </span>
         </button>
         {stopping ? (
           <button
@@ -818,7 +824,9 @@ function Composer({
             disabled={cancel.isPending}
             onClick={() => cancel.mutate(active.id)}
           >
-            <StopIcon />
+            <span key="stop" className="icon-in">
+              <StopIcon />
+            </span>
           </button>
         ) : (
           <button
@@ -828,7 +836,9 @@ function Composer({
             className={`${round} bg-cta text-on-cta`}
             disabled={!body.trim() || send.isPending}
           >
-            <ArrowUpIcon size={17} />
+            <span key="send" className="icon-in">
+              <ArrowUpIcon size={17} />
+            </span>
           </button>
         )}
       </div>
@@ -904,21 +914,26 @@ export function SpaceChat({
           role="note"
           className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-line-soft bg-inset px-4 py-3 text-[13.5px]"
         >
-          <span className="min-w-0 flex-1 text-text">
+          <span className="min-w-0 flex-1 text-balance break-keep text-text">
             아직 연결된 모델이 없어요. 모델을 하나 연결하면 바로 대화할 수
             있어요.
           </span>
-          <Link to="/settings" className={`${btn.outline} h-8`}>
+          <Link to="/settings" className={`${btn.outline} forward-link h-8`}>
             모델 연결하기
+            <span className="max-sm:hidden" aria-hidden="true">
+              →
+            </span>
           </Link>
         </div>
       )}
-      {messages.length === 0 ? (
-        <p className="m-0 py-6 text-center text-[13.5px] text-meta">
-          {isPending ? "불러오는 중…" : empty}
+      {isPending ? (
+        <Skeleton />
+      ) : messages.length === 0 ? (
+        <p className="content-in m-0 py-6 text-center text-[13.5px] text-meta">
+          {empty}
         </p>
       ) : (
-        <ol className="m-0 flex list-none flex-col gap-5 p-0">
+        <ol className="content-in m-0 flex list-none flex-col gap-5 p-0">
           {messages.map((message) => {
             if (message.role === "assistant")
               return (

@@ -329,6 +329,42 @@ test("봇 + creates a bot that the chat can pick", async () => {
   expect(await within(sidebar).findByText("논문 도우미")).toBeInTheDocument();
 });
 
+test("clearing a command removes its preview and keeps the input focused", async () => {
+  stubApi({
+    ...base,
+    "POST /api/v1/command": {
+      kind: "preview",
+      hits: [],
+      action: "할 일 만들기 · 숙제",
+    },
+  });
+  renderApp("/quick");
+  const input = await screen.findByRole("combobox");
+  fireEvent.change(input, { target: { value: "/task 숙제" } });
+  await screen.findByRole("option", { name: /할 일 만들기 · 숙제/ });
+  const clear = screen.getByRole("button", { name: "입력 지우기" });
+  clear.focus();
+  fireEvent.click(clear);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "입력 지우기" })).toBeNull();
+  expect(screen.queryByRole("option", { name: /숙제/ })).toBeNull();
+});
+
+test("Escape returns focus to the bot selector and allows reopening", async () => {
+  stubApi(base);
+  renderApp("/s/s-algo");
+  const button = await screen.findByRole("button", { name: "답할 봇" });
+  fireEvent.click(button);
+  const list = screen.getByRole("listbox", { name: "답할 봇" });
+  expect(list).toHaveFocus();
+  fireEvent.keyDown(list, { key: "Escape" });
+  expect(button).toHaveFocus();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.click(button);
+  expect(screen.getByRole("listbox", { name: "답할 봇" })).toHaveFocus();
+});
+
 test("the command bar runs a command once while it is pending", async () => {
   const requests = stubApi({
     ...base,
@@ -353,6 +389,7 @@ test("the command bar runs a command once while it is pending", async () => {
   fireEvent.keyDown(box, { key: "Enter" });
   fireEvent.click(option);
   expect(box).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "입력 지우기" })).toBeDisabled();
   const runs = async () => {
     const posted = requests.filter(
       (r) => r.method === "POST" && r.url.endsWith("/command"),

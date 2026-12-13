@@ -22,7 +22,18 @@ import { DraftOpener, DraftPanel } from "../DraftPanel";
 import { CloseIcon, SettingsIcon } from "../icons";
 import { isExpired, MemoryRow } from "../memories";
 import { SpaceSettingsDialog } from "../spaceDialogs";
-import { btn, Chip, card, Empty, ErrorText, field, formatTime } from "../ui";
+import {
+  btn,
+  Chip,
+  Count,
+  card,
+  Empty,
+  ErrorText,
+  field,
+  formatTime,
+  Skeleton,
+  TaskCheck,
+} from "../ui";
 import { KnowledgeTab } from "./KnowledgeTab";
 
 const STATUS_LABEL = {
@@ -172,9 +183,12 @@ function Delegation({ task }: { task: Task }) {
       {linked && (
         <Link
           to={`/s/${task.space_id}?tab=chat`}
-          className="text-[11.5px] whitespace-nowrap text-text-3 hover:text-ink"
+          className="forward-link text-[11.5px] whitespace-nowrap text-text-3 hover:text-ink"
         >
           {task.artifact_step_id ? "초안 보기" : "대화 보기"}
+          <span className="inline-block" aria-hidden="true">
+            →
+          </span>
         </Link>
       )}
     </>
@@ -186,10 +200,8 @@ function TaskItem({ task }: { task: Task }) {
   const remove = useDeleteTask();
   return (
     <li className="flex min-h-10 flex-wrap items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0">
-      <input
-        type="checkbox"
-        aria-label={`${task.title} 끝냄`}
-        className="size-4 shrink-0 accent-[var(--cta)]"
+      <TaskCheck
+        title={task.title}
         checked={task.status === "done"}
         onChange={() =>
           update.mutate({
@@ -241,7 +253,7 @@ function BoardCard({ task }: { task: Task }) {
         e.dataTransfer.setData("text/x-argos-task", task.id);
         e.dataTransfer.effectAllowed = "move";
       }}
-      className="flex cursor-grab flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-3 shadow-sm active:cursor-grabbing"
+      className="lift-card flex cursor-grab flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-3 shadow-sm active:cursor-grabbing"
     >
       <div className="flex items-start gap-1">
         <TaskTitle task={task} className="break-words" />
@@ -286,7 +298,7 @@ function Board({ tasks }: { tasks: Task[] }) {
   const update = useUpdateTask();
   const [over, setOver] = useState<Task["status"] | null>(null);
   return (
-    <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+    <div className="content-in grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
       {STATUSES.map((status) => {
         const list = tasks.filter((t) => t.status === status);
         return (
@@ -313,7 +325,9 @@ function Board({ tasks }: { tasks: Task[] }) {
             <h3 className="m-0 flex items-center gap-2 px-1 text-[12.5px] font-medium text-text-2">
               <span className={`size-2 rounded-full ${DOT[status]}`} />
               {STATUS_LABEL[status]}
-              <span className="font-mono text-meta">{list.length}</span>
+              <span className="font-mono text-meta">
+                <Count value={list.length} />
+              </span>
             </h3>
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {list.map((t) => (
@@ -411,12 +425,14 @@ function TasksTab({ space }: { space: Space }) {
           </button>
         ))}
       </fieldset>
-      {board ? (
+      {isPending ? (
+        <Skeleton />
+      ) : board ? (
         <Board tasks={tasks} />
       ) : tasks.length === 0 ? (
-        <Empty>{isPending ? "불러오는 중…" : "아직 할 일이 없어요."}</Empty>
+        <Empty>아직 할 일이 없어요.</Empty>
       ) : (
-        <ul className="m-0 flex list-none flex-col p-0">
+        <ul className="content-in m-0 flex list-none flex-col p-0">
           {[...open, ...done].map((t) => (
             <TaskItem key={t.id} task={t} />
           ))}
@@ -526,14 +542,16 @@ function EventsTab({ space }: { space: Space }) {
         시각을 비우면 종일 일정이에요.
       </p>
       <ErrorText error={create.error ?? remove.error} />
-      {events.length === 0 ? (
-        <Empty>{isPending ? "불러오는 중…" : "아직 일정이 없어요."}</Empty>
+      {isPending ? (
+        <Skeleton />
+      ) : events.length === 0 ? (
+        <Empty>아직 일정이 없어요.</Empty>
       ) : (
         <>
           {upcoming.length === 0 ? (
             <Empty>다가오는 일정이 없어요.</Empty>
           ) : (
-            <ul className="m-0 flex list-none flex-col p-0">
+            <ul className="content-in m-0 flex list-none flex-col p-0">
               {upcoming.map(row)}
             </ul>
           )}
@@ -602,11 +620,11 @@ function MemoriesTab({ space }: { space: Space }) {
         </button>
       </form>
       <ErrorText error={create.error ?? remove.error} />
-      {current.length === 0 ? (
+      {isPending ? (
+        <Skeleton />
+      ) : current.length === 0 ? (
         <Empty>
-          {isPending
-            ? "불러오는 중…"
-            : "아직 기억이 없어요. 에이전트도 대화 중에 여기 기억을 남겨요."}
+          아직 기억이 없어요. 에이전트도 대화 중에 여기 기억을 남겨요.
         </Empty>
       ) : (
         <>
@@ -653,9 +671,7 @@ export function SpacePage() {
   if (!space)
     return (
       <div className="mx-auto max-w-[960px] px-10 py-10 max-md:px-4">
-        <Empty>
-          {isPending ? "불러오는 중…" : "이 영역을 찾을 수 없어요."}
-        </Empty>
+        {isPending ? <Skeleton /> : <Empty>이 영역을 찾을 수 없어요.</Empty>}
       </div>
     );
 

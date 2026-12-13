@@ -39,10 +39,61 @@ export function Chip({ children }: { children: ReactNode }) {
   );
 }
 
+export function Skeleton({ compact = false }: { compact?: boolean }) {
+  return (
+    <span role="status" className="flex flex-col gap-4 py-1">
+      <span className="sr-only">불러오는 중…</span>
+      <span className="skeleton h-3 w-3/5 max-w-64 rounded-full" />
+      {!compact && (
+        <>
+          <span className="skeleton h-3 w-4/5 max-w-96 rounded-full" />
+          <span className="skeleton h-3 w-2/5 max-w-48 rounded-full" />
+        </>
+      )}
+    </span>
+  );
+}
+
+export function Count({ value }: { value: number }) {
+  return (
+    <span key={value} className="count-in inline-block tabular-nums">
+      {value}
+    </span>
+  );
+}
+
+export function TaskCheck({
+  title,
+  checked,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <span className="relative inline-flex size-4 shrink-0">
+      <input
+        type="checkbox"
+        aria-label={`${title} 끝냄`}
+        className="task-check size-full cursor-pointer appearance-none rounded-[5px] border border-hash bg-card checked:border-cta checked:bg-cta hover:border-text-2 forced-colors:appearance-auto"
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      <span className="task-tick pointer-events-none absolute inset-0 text-on-cta forced-colors:hidden">
+        <CheckIcon />
+      </span>
+    </span>
+  );
+}
+
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <p role="alert" className="m-0 text-[12.5px] text-danger">
+    <p role="alert" className="error-in m-0 text-[12.5px] text-danger">
       {error instanceof Error ? error.message : String(error)}
     </p>
   );
@@ -155,6 +206,7 @@ export function SelectMenu<T extends string>({
   up?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -163,7 +215,23 @@ export function SelectMenu<T extends string>({
   const current = options.find((o) => o.value === value);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      // Keep the inert list only for its CSS exit, including rapid reopen and reduced motion.
+      const animations = list.current?.getAnimations?.() ?? [];
+      if (!animations.length) {
+        setMounted(false);
+        return;
+      }
+      let cancelled = false;
+      void Promise.allSettled(
+        animations.map((animation) => animation.finished),
+      ).then(() => {
+        if (!cancelled) setMounted(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     list.current?.focus();
     const away = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
@@ -174,6 +242,7 @@ export function SelectMenu<T extends string>({
 
   const show = () => {
     setActive(Math.max(0, options.indexOf(current as Option<T>)));
+    setMounted(true);
     setOpen(true);
   };
   const choose = (option: Option<T>) => {
@@ -225,8 +294,10 @@ export function SelectMenu<T extends string>({
           <ChevronDownIcon />
         </span>
       </button>
-      {open && (
+      {mounted && (
         <div
+          hidden={!open}
+          inert={!open}
           ref={list}
           id={listId}
           role="listbox"
@@ -234,7 +305,7 @@ export function SelectMenu<T extends string>({
           aria-activedescendant={`${listId}-${active}`}
           tabIndex={-1}
           onKeyDown={onKey}
-          className={`${popover} absolute ${up ? "bottom-full mb-1" : "top-full mt-1"} left-0 z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} left-0 z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
         >
           {options.map((option, index) => {
             const selected = option.value === value;

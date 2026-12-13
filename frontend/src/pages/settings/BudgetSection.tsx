@@ -6,6 +6,7 @@ import {
   useBudgetUsage,
   usePatchBudget,
 } from "../../api";
+import { CheckIcon } from "../../icons";
 import { btn, card, ErrorText, field, label } from "../../ui";
 
 type Field =
@@ -102,7 +103,15 @@ function BudgetForm({ policy }: { policy: Budget }) {
       <ErrorText error={patch.error} />
       <div className="flex items-center justify-end gap-3">
         {patch.isSuccess && (
-          <span className="text-[12.5px] text-meta">저장했어요.</span>
+          <span
+            role="status"
+            className="content-in inline-flex items-center gap-1 text-[12.5px] text-meta"
+          >
+            <span className="success-check">
+              <CheckIcon size={14} />
+            </span>
+            저장했어요.
+          </span>
         )}
         <button
           type="submit"

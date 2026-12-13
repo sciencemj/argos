@@ -41,7 +41,7 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
   return (
     <section
       aria-label={`후속 질문: ${followUp.prompt}`}
-      className="flex flex-col gap-2 rounded-2xl bg-inset p-3"
+      className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3"
     >
       <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
         <span className="font-medium text-cta">후속 질문</span>

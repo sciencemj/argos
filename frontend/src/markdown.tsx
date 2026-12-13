@@ -34,7 +34,12 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         onClick={copy}
         className="absolute top-1.5 right-1.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-line-soft bg-card text-text-3 opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 max-md:opacity-100"
       >
-        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+        <span
+          key={String(copied)}
+          className={copied ? "success-check text-ink" : "icon-in"}
+        >
+          {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+        </span>
       </button>
     </div>
   );

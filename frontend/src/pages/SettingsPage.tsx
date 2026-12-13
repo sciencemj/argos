@@ -1,7 +1,7 @@
 import { useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
-import { btn, card, label } from "../ui";
+import { btn, card, label, Skeleton } from "../ui";
 import { AutomationsSection } from "./settings/AutomationsSection";
 import { BackupSection } from "./settings/BackupSection";
 import { BudgetSection } from "./settings/BudgetSection";
@@ -90,7 +90,7 @@ export function SettingsPage() {
 
 function SystemTab() {
   const theme = useThemePref();
-  const { data: health } = useHealth();
+  const { data: health, isPending } = useHealth();
   return (
     <>
       <PerceptionSection />
@@ -116,7 +116,7 @@ function SystemTab() {
       <section className={`${card} flex flex-col gap-1 p-5`}>
         <span className={label}>버전</span>
         <span className="font-mono text-[13px] text-text-2">
-          {health?.version ?? "…"}
+          {isPending ? <Skeleton compact /> : (health?.version ?? "…")}
         </span>
       </section>
     </>

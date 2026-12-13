@@ -47,9 +47,12 @@ function Source({ memory }: { memory: Memory }) {
           </span>
           <Link
             to={to}
-            className="mt-1 block text-[11.5px] text-text-3 hover:text-ink"
+            className="forward-link mt-1 block text-[11.5px] text-text-3 hover:text-ink"
           >
             대화 열기
+            <span className="inline-block" aria-hidden="true">
+              →
+            </span>
           </Link>
         </blockquote>
       )}

@@ -20,6 +20,7 @@ import {
   label,
   type Option,
   SelectMenu,
+  Skeleton,
 } from "../../ui";
 
 type Kind = ProviderInput["kind"];
@@ -301,12 +302,12 @@ export function ProvidersSection() {
           추가하기
         </button>
       </div>
-      {providers.length === 0 ? (
-        <Empty>
-          {isPending ? "불러오는 중…" : "아직 연결한 모델이 없어요."}
-        </Empty>
+      {isPending ? (
+        <Skeleton compact />
+      ) : providers.length === 0 ? (
+        <Empty>아직 연결한 모델이 없어요.</Empty>
       ) : (
-        <ul className="m-0 flex list-none flex-col p-0">
+        <ul className="content-in m-0 flex list-none flex-col p-0">
           {providers.map((p) => (
             <ProviderRow key={p.id} provider={p} />
           ))}

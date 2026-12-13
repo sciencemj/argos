@@ -15,7 +15,7 @@ import { ApprovalCard, SpaceChat } from "../chat";
 import { FollowUpCard } from "../followUps";
 import { ChevronDownIcon } from "../icons";
 import { MemoryRow } from "../memories";
-import { btn, Chip, card, ErrorText } from "../ui";
+import { btn, Chip, Count, card, ErrorText, Skeleton, TaskCheck } from "../ui";
 
 const dayFormat = new Intl.DateTimeFormat("ko-KR", {
   month: "long",
@@ -84,11 +84,9 @@ function TaskRow({ task, overdue }: { task: Task; overdue: boolean }) {
   const update = useUpdateTask();
   return (
     <li className="flex min-h-9 items-center gap-3 text-[13.5px]">
-      <input
-        type="checkbox"
-        aria-label={`${task.title} 끝냄`}
-        className="size-4 shrink-0 accent-[var(--cta)]"
-        checked={task.status === "done"}
+      <TaskCheck
+        title={task.title}
+        checked={task.status === "done" || update.isPending}
         disabled={update.isPending}
         onChange={() => update.mutate({ id: task.id, status: "done" })}
       />
@@ -118,7 +116,7 @@ function DreamCard({
 }) {
   const dismiss = useDismissDream();
   return (
-    <div className="flex flex-col gap-2 rounded-2xl bg-inset p-3">
+    <div className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3">
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <Chip>제안</Chip>
         <span className="font-medium text-ink">{dream.title}</span>
@@ -202,19 +200,30 @@ export function TodayPage() {
               오늘 브리핑
             </span>
             <span className="min-w-0 flex-1 truncate text-[13px] text-text-2">
-              {isPending
-                ? "브리핑을 준비하는 중…"
-                : [
-                    next?.starts_at
-                      ? `다음 일정 ${clock.format(new Date(next.starts_at))} ${next.title}`
-                      : events.length
-                        ? "남은 시간 약속이 없어요"
-                        : "오늘은 일정이 없어요",
-                    tasks.length > 0 &&
-                      `마감 ${tasks.length}개${lateCount ? ` (지난 ${lateCount}개)` : ""}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+              {isPending ? (
+                <Skeleton compact />
+              ) : (
+                <span className="content-in">
+                  {next?.starts_at
+                    ? `다음 일정 ${clock.format(new Date(next.starts_at))} ${next.title}`
+                    : events.length
+                      ? "남은 시간 약속이 없어요"
+                      : "오늘은 일정이 없어요"}
+                  {tasks.length > 0 && (
+                    <>
+                      {" "}
+                      · 마감 <Count value={tasks.length} />개
+                      {lateCount > 0 && (
+                        <>
+                          {" "}
+                          (지난 <Count value={lateCount} />
+                          개)
+                        </>
+                      )}
+                    </>
+                  )}
+                </span>
+              )}
             </span>
             <span
               className={`shrink-0 text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
@@ -229,7 +238,11 @@ export function TodayPage() {
             disabled={dream.isPending}
             onClick={() => dream.mutate()}
           >
-            {dream.isPending ? "제안 만드는 중…" : "지금 제안 생성"}
+            {dream.isPending ? (
+              <span className="working-text">제안 만드는 중…</span>
+            ) : (
+              "지금 제안 생성"
+            )}
           </button>
         </div>
         <div
@@ -285,7 +298,7 @@ export function TodayPage() {
             {!!today?.pending_memories.length && (
               <section aria-label="확인 대기" className="flex flex-col gap-1">
                 <h3 className="m-0 text-[12.5px] font-medium text-text-2">
-                  확인 대기 {today.pending_memories.length}
+                  확인 대기 <Count value={today.pending_memories.length} />
                 </h3>
                 <ul className="m-0 flex list-none flex-col p-0">
                   {today.pending_memories.map((m) => (
@@ -318,7 +331,10 @@ export function TodayPage() {
           aria-label="같이 정할 일"
           className={`${card} flex flex-col gap-2 rounded-2xl px-4 pt-3 pb-4`}
         >
-          <h2 className="m-0 text-[13.5px] font-medium text-ink">
+          <h2
+            key={decide}
+            className="content-in m-0 text-[13.5px] font-medium text-ink"
+          >
             같이 정할 일 {decide}개
           </h2>
           <ErrorText error={accept.error} />

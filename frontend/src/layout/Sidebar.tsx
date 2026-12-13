@@ -14,6 +14,7 @@ import {
   SunIcon,
 } from "../icons";
 import { AddSpaceDialog } from "../spaceDialogs";
+import { Count } from "../ui";
 
 const row =
   "flex h-[34px] items-center gap-2 rounded-lg px-2.5 text-[13.5px] break-keep";
@@ -111,7 +112,9 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         <Item to="/activity" icon={<ChartIcon />}>
           <span className="flex-1">활동/프로세스</span>
           {running > 0 && (
-            <span className="font-mono text-[11.5px] text-meta">{running}</span>
+            <span className="font-mono text-[11.5px] text-meta">
+              <Count value={running} />
+            </span>
           )}
         </Item>
         <Item to="/review" icon={<CalendarCheckIcon />}>
@@ -121,7 +124,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           <span className="flex-1">승인 대기</span>
           {pending > 0 && (
             <span className="font-mono text-[11.5px] text-danger">
-              {pending}
+              <Count value={pending} />
             </span>
           )}
         </Item>

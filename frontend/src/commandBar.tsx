@@ -14,7 +14,7 @@ import {
   useSpaces,
 } from "./api";
 import { hideQuickWindow, openMainWindow } from "./desktop";
-import { MicIcon } from "./icons";
+import { CloseIcon, MicIcon, StopIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
 import { btn, Chip, ErrorText, popover } from "./ui";
 import { UNSUPPORTED, useVoice } from "./voice";
@@ -370,19 +370,34 @@ function Bar({ quick }: { quick?: Quick }) {
             }}
             onKeyDown={onKey}
             placeholder="검색하거나, /task 같은 명령, 또는 Argos에게 부탁하기"
-            className="h-14 min-w-0 flex-1 border-0 bg-transparent px-5 text-[15px] text-text outline-none placeholder:text-meta"
+            className="command-input h-14 min-w-0 flex-1 border-0 bg-transparent px-5 text-[15px] text-text outline-none placeholder:text-meta"
           />
           <button
             type="button"
-            aria-label="누르고 말하기"
+            aria-label="입력 지우기"
+            hidden={!text}
+            disabled={!text || busy}
+            className={`${btn.icon} clear-motion`}
+            onClick={() => {
+              fill("");
+              setSpoken(undefined);
+              setActive(0);
+              runCommand.reset();
+            }}
+          >
+            <CloseIcon size={14} />
+          </button>
+          <button
+            type="button"
+            aria-label="음성으로 말하기"
             aria-pressed={voice.listening}
             aria-disabled={!voice.supported}
             title={
               !voice.supported
                 ? UNSUPPORTED
                 : voice.local
-                  ? "누르는 동안 녹음해 이 Mac의 모델로 받아써요 (포커스 후 Space로 켜고 끄기). 소리는 저장하지 않아요."
-                  : "누르는 동안 들어요 (포커스 후 Space로 켜고 끄기). 소리는 저장하지 않아요."
+                  ? "눌러서 녹음 켜기/끄기 — 이 Mac의 모델로 받아써요. 소리는 저장하지 않아요."
+                  : "눌러서 받아쓰기 켜기/끄기. 소리는 저장하지 않아요."
             }
             className={`${
               voice.listening
@@ -390,25 +405,17 @@ function Bar({ quick }: { quick?: Quick }) {
                     .replace("text-text-3", "bg-cta text-on-cta")
                     .replace("hover:bg-inset hover:text-ink", "")
                 : btn.icon
-            } touch-none select-none ${voice.supported ? "" : "cursor-not-allowed opacity-50"}`}
-            onPointerDown={(e) => {
+            } select-none ${voice.supported ? "" : "cursor-not-allowed opacity-50"}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
               if (!voice.supported) return setVoiceNote(UNSUPPORTED);
-              e.preventDefault(); // keep the input focused while holding
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              voice.start();
-            }}
-            onPointerUp={voice.stop}
-            onPointerCancel={voice.stop}
-            onPointerLeave={voice.stop}
-            onKeyDown={(e) => {
-              if (e.key !== " ") return;
-              e.preventDefault();
-              if (!voice.supported) setVoiceNote(UNSUPPORTED);
-              else if (voice.listening) voice.stop();
+              if (voice.listening) voice.stop();
               else voice.start();
             }}
           >
-            <MicIcon />
+            <span key={String(voice.listening)} className="icon-in">
+              {voice.listening ? <StopIcon size={18} /> : <MicIcon />}
+            </span>
           </button>
         </div>
         {voice.listening && (
@@ -417,7 +424,9 @@ function Bar({ quick }: { quick?: Quick }) {
             className="m-0 flex items-baseline gap-2 border-b border-line-soft px-5 py-2.5 text-[13px]"
           >
             <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
-            <span className="shrink-0 text-meta">듣는 중… 놓으면 멈춰요</span>
+            <span className="shrink-0 text-meta">
+              듣는 중… 다시 누르면 멈춰요
+            </span>
             <span className="min-w-0 truncate text-text">{voice.interim}</span>
           </p>
         )}
@@ -426,8 +435,10 @@ function Bar({ quick }: { quick?: Quick }) {
             role="status"
             className="m-0 flex items-center gap-2 border-b border-line-soft px-5 py-2.5 text-[13px] text-meta"
           >
-            <span className="size-2 shrink-0 animate-pulse rounded-full bg-cta" />
-            {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+            <span className="size-2 shrink-0 rounded-full bg-cta" />
+            <span className="working-text">
+              {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+            </span>
           </p>
         )}
         {spoken && (
@@ -439,7 +450,12 @@ function Bar({ quick }: { quick?: Quick }) {
               onMouseDown={(e) => e.preventDefault()}
               onClick={swapSpoken}
             >
-              {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+              <span
+                key={String(spoken.showRaw)}
+                className="swap-in inline-block"
+              >
+                {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+              </span>
             </button>
           </p>
         )}
@@ -494,7 +510,7 @@ function Bar({ quick }: { quick?: Quick }) {
           <span>↑↓ 고르기</span>
           <span>Enter 실행</span>
           <span>Esc 닫기</span>
-          {busy && <span className="ml-auto">처리 중…</span>}
+          {busy && <span className="working-text ml-auto">처리 중…</span>}
         </p>
       </div>
     </div>

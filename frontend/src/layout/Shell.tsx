@@ -70,11 +70,11 @@ function ConnectionBanner() {
     const timer = setTimeout(() => setLate(true), 2000);
     return () => clearTimeout(timer);
   }, [status]);
-  if (status === "open" || !late) return null;
   return (
     <div
       role="status"
-      className="pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12.5px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
+      hidden={status === "open" || !late}
+      className="toast-motion pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12.5px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
     >
       실시간 연결이 끊겼어요 · 다시 연결하는 중…
     </div>
