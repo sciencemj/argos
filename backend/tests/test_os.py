@@ -274,6 +274,11 @@ def test_slash_commands_parse_without_a_model() -> None:
     assert event is not None and event.data["starts_at"].date().isoformat() == "2027-01-05"
     all_day = parse_slash("/event 2026-12-24 파티", "s", "Asia/Seoul", now)
     assert all_day is not None and all_day.data["end_date"].isoformat() == "2026-12-25"
+    until = parse_slash("/task 내일까지 보고서", "s", "Asia/Seoul", now)
+    assert until is not None and until.title == "보고서"
+    assert until.data["due_at"] == datetime(2026, 12, 7, 23, 59, tzinfo=SEOUL)
+    words = parse_slash("/task 오늘의 회고 쓰기", "s", "Asia/Seoul", now)
+    assert words is not None and words.title == "오늘의 회고 쓰기" and "due_at" not in words.data
     assert parse_slash("그냥 말", "s", "Asia/Seoul", now) is None
     for bad, code in [
         ("/event 날짜 없음", "command_date"),

@@ -17,8 +17,11 @@ from argos.tools import usable_memory
 
 COMMANDS = ("task", "event", "note", "space")
 SLASH = re.compile(r"^/(\w+)\s*(.*)$", re.S)
-DATE = re.compile(r"(\d{4}-\d{2}-\d{2})|\b(\d{1,2})/(\d{1,2})\b|(오늘|내일|모레)")
-TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?:\s*[-~]\s*(\d{1,2}):(\d{2}))?")
+# Whole words only ("오늘의 회고" keeps its name), with the 까지/에 that goes with them.
+DATE = re.compile(
+    r"(?<!\S)(?:(\d{4}-\d{2}-\d{2})|(\d{1,2})/(\d{1,2})|(오늘|내일|모레))(?:까지|에)?(?!\S)"
+)
+TIME = re.compile(r"(?<!\S)(\d{1,2}):(\d{2})(?:\s*[-~]\s*(\d{1,2}):(\d{2}))?(?:까지|에)?(?!\S)")
 RELATIVE = {"오늘": 0, "내일": 1, "모레": 2}
 
 
