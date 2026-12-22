@@ -16,7 +16,7 @@ export function DreamSection() {
       <h2 id="dream" className="m-0 text-[15px] font-medium text-ink">
         오늘 컴패니언
       </h2>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         Argos가 할 일·일정·기억을 살펴 &lsquo;같이 정할 일&rsquo;을 제안해요. 이
         Mac이나 내 네트워크의 모델만 쓰고, 클라우드로는 보내지 않아요.
       </p>

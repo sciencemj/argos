@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { useSpaces } from "../api";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
 import { onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
+import { Toaster } from "../toast";
 import { btn } from "../ui";
 import { Sidebar } from "./Sidebar";
 
@@ -56,6 +57,7 @@ function usePageTitle(pathname: string): string {
     ["/settings", "설정"],
     ["/activity", "활동/프로세스"],
     ["/approvals", "승인 대기"],
+    ["/review", "주간 회고"],
   ];
   return titles.find(([path]) => pathname.startsWith(path))?.[1] ?? "Argos";
 }
@@ -74,7 +76,7 @@ function ConnectionBanner() {
     <div
       role="status"
       hidden={status === "open" || !late}
-      className="toast-motion pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12.5px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
+      className="toast-motion pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
     >
       실시간 연결이 끊겼어요 · 다시 연결하는 중…
     </div>
@@ -95,7 +97,11 @@ export function Shell() {
   useEffect(() => setDrawer(false), [pathname]);
 
   return (
-    <div className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]">
+    <div
+      // Where the main column starts, so a toast centers on it.
+      style={{ "--side": collapsed ? "0px" : "224px" } as CSSProperties}
+      className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
+    >
       {/* Width animates; the inner column stays 224px so labels never rewrap mid-slide. */}
       <div
         data-testid="sidebar-slot"
@@ -150,6 +156,7 @@ export function Shell() {
         </div>
       </main>
       <ConnectionBanner />
+      <Toaster />
       <CommandBar />
       {/* Stays mounted so it can slide out; hidden and inert while closed. */}
       <div

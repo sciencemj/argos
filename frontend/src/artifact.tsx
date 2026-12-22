@@ -424,14 +424,14 @@ export function ArtifactView({
       }`}
     >
       <figcaption className="flex items-center gap-2 border-b border-line-soft px-3 py-2">
-        <span className="min-w-0 grow truncate text-[13px] font-medium text-ink">
+        <span className="min-w-0 grow truncate text-[13.5px] font-medium text-ink">
           {title}
         </span>
-        <span className="rounded-full bg-inset px-2 py-px font-mono text-[10.5px] text-meta">
+        <span className="rounded-full bg-inset px-2 py-px font-mono text-[12px] text-meta">
           {kind}
         </span>
         {save.isPending && (
-          <span className="text-[11.5px] text-meta">저장 중…</span>
+          <span className="text-[12px] text-meta">저장 중…</span>
         )}
         <button
           type="button"
@@ -450,15 +450,15 @@ export function ArtifactView({
         </button>
       </figcaption>
       {source ? (
-        <pre className="m-0 max-h-96 overflow-auto bg-inset p-3 font-mono text-[11.5px] leading-[1.55] whitespace-pre-wrap text-text-2 select-text">
+        <pre className="m-0 max-h-96 overflow-auto bg-inset p-3 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap text-text-2 select-text">
           {code}
         </pre>
       ) : error ? (
-        <p role="alert" className="m-0 p-3 text-[12.5px] text-danger">
+        <p role="alert" className="m-0 p-3 text-[12px] text-danger">
           그리지 못했어요: {error}
         </p>
       ) : navigated ? (
-        <p role="alert" className="m-0 p-3 text-[12.5px] text-danger">
+        <p role="alert" className="m-0 p-3 text-[12px] text-danger">
           아티팩트가 다른 페이지로 이동하려 해서 멈췄어요.
         </p>
       ) : doc ? (

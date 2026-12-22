@@ -84,7 +84,7 @@ function Check({
   disabled?: boolean;
 }) {
   return (
-    <label className="flex items-center gap-2 text-[13px] text-text-2">
+    <label className="flex items-center gap-2 text-[13.5px] text-text-2">
       <input
         type="checkbox"
         className="size-4 shrink-0 accent-[var(--cta)]"
@@ -123,7 +123,7 @@ function SpaceMap({
           key={row.id}
           className="grid grid-cols-[minmax(0,1fr)_minmax(0,200px)] items-center gap-3 border-b border-line-soft py-1.5 last:border-b-0"
         >
-          <span className="truncate text-[13px] text-text-2">{row.name}</span>
+          <span className="truncate text-[13.5px] text-text-2">{row.name}</span>
           <SelectMenu
             label={`${row.name} 스페이스`}
             value={value[row.id] ?? ""}
@@ -155,7 +155,7 @@ function Conflicts() {
             key={c.id}
             className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0"
           >
-            <span className="min-w-0 flex-1 text-[13px] text-text-2">
+            <span className="min-w-0 flex-1 text-[13.5px] text-text-2">
               앱: {c.app_title} · 캘린더({c.calendar}): {c.calendar_title}
             </span>
             <button
@@ -249,7 +249,7 @@ function ConnectorCard({ connector }: { connector: Connector }) {
   return (
     <li className="flex flex-col gap-3 border-b border-line-soft py-4 first:pt-0 last:border-b-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 id={id} className="m-0 text-[14px] font-medium text-ink">
+        <h3 id={id} className="m-0 text-[15px] font-medium text-ink">
           {connector.label}
         </h3>
         {status.account && <Chip>{status.account}</Chip>}
@@ -271,9 +271,9 @@ function ConnectorCard({ connector }: { connector: Connector }) {
           </Check>
         </span>
       </div>
-      <p className="m-0 text-[12.5px] text-meta">{DESCRIPTION[key]}</p>
+      <p className="m-0 text-[12px] text-meta">{DESCRIPTION[key]}</p>
       <p
-        className={`m-0 text-[12.5px] ${state === "error" ? "text-danger" : "text-text-2"}`}
+        className={`m-0 text-[12px] ${state === "error" ? "text-danger" : "text-text-2"}`}
         aria-live="polite"
       >
         {STATE[state] ?? state}

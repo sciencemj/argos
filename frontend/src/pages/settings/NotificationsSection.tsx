@@ -24,7 +24,7 @@ function ThisDevice({ vapidKey }: { vapidKey: string }) {
 
   if (!supported)
     return (
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         이 화면에서는 웹 푸시를 쓸 수 없어요. 폰에서는 홈 화면에 추가한
         Argos(https 주소)에서 켜 주세요. 데스크톱 앱은 아래 macOS 알림을 써요.
       </p>
@@ -54,7 +54,7 @@ function ThisDevice({ vapidKey }: { vapidKey: string }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="min-w-0 flex-1 text-[13px] text-text-2">
+      <span className="min-w-0 flex-1 text-[13.5px] text-text-2">
         {endpoint
           ? "이 기기는 푸시를 받아요."
           : "이 기기는 아직 푸시를 받지 않아요."}
@@ -87,7 +87,7 @@ export function NotificationsSection() {
     text: string,
     disabled = false,
   ) => (
-    <label className="flex items-center gap-2 text-[13px] text-text-2">
+    <label className="flex items-center gap-2 text-[13.5px] text-text-2">
       <input
         type="checkbox"
         className="size-4 shrink-0 accent-[var(--cta)]"
@@ -107,7 +107,7 @@ export function NotificationsSection() {
       <h2 id="notifications" className="m-0 text-[15px] font-medium text-ink">
         알림
       </h2>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         승인이 필요할 때와 하루 브리핑을 알려요. 알림에는 개수만 담고 제목이나
         내용은 넣지 않아요.
       </p>
@@ -140,7 +140,7 @@ export function NotificationsSection() {
           시험 알림 보내기
         </button>
         {result && (
-          <span className="text-[12.5px] text-text-2" aria-live="polite">
+          <span className="text-[12px] text-text-2" aria-live="polite">
             {result.push === 0 && !result.mac
               ? "보낸 곳이 없어요. 위에서 알림을 켜 주세요."
               : `푸시 ${result.push}대${result.failed ? ` (실패 ${result.failed})` : ""}${result.mac ? " · macOS 알림" : ""}`}

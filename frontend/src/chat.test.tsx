@@ -37,11 +37,11 @@ test("shows replies with the router badge and tool steps, and sends a message", 
   renderApp("/s/s-algo");
   expect(await screen.findByText("추가했어요")).toBeInTheDocument();
   // One quiet locality chip; who routed and which model sit in its tooltip.
-  expect(await screen.findByText("이 기기")).toHaveAttribute(
+  expect(await screen.findByText("이 기기에서 답함")).toHaveAttribute(
     "title",
     "Tev1 · Ollama · qwen3",
   );
-  expect(screen.getByText("도구 1번 사용")).toBeInTheDocument();
+  expect(screen.getByText("한 일: 할 일 추가")).toBeInTheDocument();
   expect(screen.getByText("할 일 추가")).toBeInTheDocument();
 
   const box = screen.getByRole("textbox", { name: "메시지" });
@@ -54,6 +54,32 @@ test("shows replies with the router badge and tool steps, and sends a message", 
       bot_id: null,
     });
   });
+});
+
+test("a sent message shows at once; a refused one gives the words back", async () => {
+  let answer: (response: Response) => void = () => {};
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+    "POST /api/v1/spaces/s-algo/messages": () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      }),
+  });
+  renderApp("/s/s-algo");
+  const box = await screen.findByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "내일 뭐 있어?" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(box).toHaveValue("");
+  const talk = screen.getByRole("region", { name: "대화" });
+  expect(await within(talk).findByText("내일 뭐 있어?")).toHaveClass("sent-in");
+  expect(within(talk).getByText("생각하는 중…")).toBeInTheDocument();
+
+  answer(Response.json({ detail: "x", code: "no_provider" }, { status: 422 }));
+  await vi.waitFor(() => expect(box).toHaveValue("내일 뭐 있어?"));
+  expect(document.querySelector(".sent-in")).toBeNull();
+  expect(screen.getByRole("alert")).toBeInTheDocument();
 });
 
 test("streams a running reply and shows its approval inline", async () => {
@@ -137,12 +163,12 @@ test("a private space on my network is not labelled as this Mac", async () => {
     "GET /api/v1/runs": [lanRun],
   });
   renderApp("/s/s-algo");
-  expect(await screen.findByText("내 네트워크")).toBeInTheDocument();
+  expect(await screen.findByText("내 네트워크에서 답함")).toBeInTheDocument();
   // The composer's chip (the space settings dialog has the same words, closed).
   expect(
     screen.getByText("비공개 · 클라우드 안 씀", { selector: "span[title]" }),
   ).toBeInTheDocument();
-  expect(screen.queryByText("이 기기")).not.toBeInTheDocument();
+  expect(screen.queryByText(/이 기기/)).not.toBeInTheDocument();
 });
 
 test("while a reply is being written the composer's send turns into stop", async () => {
@@ -183,7 +209,9 @@ test("tool arguments read as key and value, not raw JSON; the approval note show
     "GET /api/v1/runs": [doneRun],
   });
   renderApp("/s/s-algo");
-  const steps = (await screen.findByText("도구 1번 사용")).closest("details");
+  const steps = (await screen.findByText("한 일: 할 일 추가")).closest(
+    "details",
+  );
   expect(steps).not.toBeNull();
   expect(within(steps as HTMLElement).getByText("title")).toBeInTheDocument();
   expect(within(steps as HTMLElement).getByText("과제")).toBeInTheDocument();

@@ -8,10 +8,10 @@ const inline = field.replace("w-full ", "");
 const smallCta = btn.cta
   .replace("h-9", "h-7")
   .replace("px-[18px]", "px-3")
-  .replace("text-[13.5px]", "text-[12.5px]");
+  .replace("text-[13.5px]", "text-[12px]");
 const smallGhost = btn.ghost
   .replace("h-9", "h-7")
-  .replace("text-[13.5px]", "text-[12.5px]");
+  .replace("text-[13.5px]", "text-[12px]");
 
 export const isExpired = (m: Memory) =>
   m.expires_at !== null && new Date(m.expires_at) <= new Date();
@@ -23,7 +23,7 @@ function Source({ memory }: { memory: Memory }) {
   const source = memory.source;
   if (!source)
     return (
-      <span className="text-[11.5px] text-meta">
+      <span className="text-[12px] text-meta">
         {memory.source_message_id ? "출처 메시지가 지워졌어요" : "출처 미지정"}
       </span>
     );
@@ -35,19 +35,19 @@ function Source({ memory }: { memory: Memory }) {
       <button
         type="button"
         aria-expanded={open}
-        className="cursor-pointer border-0 bg-transparent p-0 text-[11.5px] text-text-3 underline-offset-2 hover:text-ink hover:underline"
+        className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-text-3 underline-offset-2 hover:text-ink hover:underline"
         onClick={() => setOpen(!open)}
       >
         출처 · {source.space_name ?? "지워진 영역"}
       </button>
       {open && (
-        <blockquote className="m-0 w-full rounded-xl bg-inset px-3 py-2 text-[12.5px] text-text-2">
+        <blockquote className="m-0 w-full rounded-xl bg-inset px-3 py-2 text-[12px] text-text-2">
           <span className="select-text whitespace-pre-wrap">
             {source.snippet}
           </span>
           <Link
             to={to}
-            className="forward-link mt-1 block text-[11.5px] text-text-3 hover:text-ink"
+            className="forward-link mt-1 block text-[12px] text-text-3 hover:text-ink"
           >
             대화 열기
             <span className="inline-block" aria-hidden="true">
@@ -117,7 +117,7 @@ export function MemoryRow({
         {retracted && <Chip>사용 중지</Chip>}
         {memory.expires_at && (
           <span
-            className={`font-mono text-[11.5px] whitespace-nowrap ${
+            className={`tabular-nums text-[12px] whitespace-nowrap ${
               expired
                 ? "rounded-full bg-danger-bg px-1.5 text-danger"
                 : "text-meta"
@@ -132,7 +132,7 @@ export function MemoryRow({
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Source memory={memory} />
-        <span className="font-mono text-[11.5px] text-meta">
+        <span className="tabular-nums text-[12px] text-meta">
           {formatTime(memory.created_at)}
         </span>
         <span className="flex-1" />

@@ -341,14 +341,14 @@ function Bar({ quick }: { quick?: Quick }) {
         <button
           type="button"
           aria-label="명령 창 닫기"
-          className="absolute inset-0 bg-black/30"
+          className="shade-in absolute inset-0 bg-black/30"
           onClick={close}
         />
       )}
       <div
         role="dialog"
         aria-label="명령"
-        className={`${popover} relative flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden`}
+        className={`${popover} pop-in relative flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden`}
       >
         <div className="flex items-center border-b border-line-soft pr-3">
           <input
@@ -421,9 +421,9 @@ function Bar({ quick }: { quick?: Quick }) {
         {voice.listening && (
           <p
             role="status"
-            className="m-0 flex items-baseline gap-2 border-b border-line-soft px-5 py-2.5 text-[13px]"
+            className="m-0 flex items-baseline gap-2 border-b border-line-soft px-5 py-2.5 text-[13.5px]"
           >
-            <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
+            <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-step-5" />
             <span className="shrink-0 text-meta">
               듣는 중… 다시 누르면 멈춰요
             </span>
@@ -433,9 +433,9 @@ function Bar({ quick }: { quick?: Quick }) {
         {voice.phase !== "idle" && (
           <p
             role="status"
-            className="m-0 flex items-center gap-2 border-b border-line-soft px-5 py-2.5 text-[13px] text-meta"
+            className="m-0 flex items-center gap-2 border-b border-line-soft px-5 py-2.5 text-[13.5px] text-meta"
           >
-            <span className="size-2 shrink-0 rounded-full bg-cta" />
+            <span className="size-2 shrink-0 rounded-full bg-step-5" />
             <span className="working-text">
               {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
             </span>
@@ -460,7 +460,7 @@ function Bar({ quick }: { quick?: Quick }) {
           </p>
         )}
         {(voice.error ?? voiceNote) && !voice.listening && (
-          <p role="status" className="m-0 px-5 pt-3 text-[12.5px] text-meta">
+          <p role="status" className="m-0 px-5 pt-3 text-[12px] text-meta">
             {voice.error ?? voiceNote}
           </p>
         )}
@@ -506,7 +506,7 @@ function Bar({ quick }: { quick?: Quick }) {
             </div>
           ))}
         </div>
-        <p className="m-0 flex gap-3 border-t border-line-soft px-5 py-2 text-[11.5px] text-meta">
+        <p className="m-0 flex gap-3 border-t border-line-soft px-5 py-2 text-[12px] text-meta">
           <span>↑↓ 고르기</span>
           <span>Enter 실행</span>
           <span>Esc 닫기</span>

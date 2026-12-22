@@ -12,12 +12,15 @@ import { UndoIcon } from "../icons";
 import {
   btn,
   Chip,
-  card,
   Empty,
   ErrorText,
   formatTime,
+  PageHeader,
+  page,
   SelectMenu,
   Skeleton,
+  segment,
+  Tabs,
 } from "../ui";
 
 const KIND = {
@@ -33,6 +36,7 @@ const OBJECT = {
   memory: "기억",
   follow_up: "후속 질문",
   message: "메시지",
+  draft: "초안",
   bot: "봇",
   approval: "승인",
   app_setting: "설정",
@@ -55,6 +59,9 @@ const JOB_KIND = {
   timer: "타이머",
   dreaming: "제안 만들기",
   indexing: "지식 색인",
+  backup: "백업",
+  sync: "동기화",
+  download: "모델 받기",
 } as Record<string, string>;
 
 // Fields that change on every write and say nothing to the reader.
@@ -68,6 +75,9 @@ function title(entry: LogEntry): string {
     state.display_name ??
     state.name ??
     state.content ??
+    state.body ??
+    state.prompt ??
+    (state.payload_json as { question?: unknown } | undefined)?.question ??
     payload.title ??
     state.key;
   return typeof name === "string" ? name : entry.object_id;
@@ -77,19 +87,6 @@ function actorLabel(value: string): string {
   if (value === "user") return "나";
   if (value === "system") return "Argos";
   return value.replace(/^agent:/, "");
-}
-
-function ActorBadge({ actor }: { actor: string }) {
-  const agent = actor.startsWith("agent:");
-  return (
-    <span
-      className={`shrink-0 rounded-full px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
-        agent ? "bg-cta/15 text-ink" : "bg-inset text-text-2"
-      }`}
-    >
-      {agent ? `에이전트 · ${actorLabel(actor)}` : actorLabel(actor)}
-    </span>
-  );
 }
 
 function show(value: unknown): string {
@@ -106,7 +103,7 @@ function Diff({ entry }: { entry: LogEntry }) {
   ].filter((k) => !HIDDEN.has(k) && show(before[k]) !== show(after[k]));
   if (fields.length === 0) return <Empty>바뀐 내용이 없어요.</Empty>;
   return (
-    <dl className="m-0 grid grid-cols-[minmax(80px,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12.5px]">
+    <dl className="m-0 grid grid-cols-[minmax(80px,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
       {fields.map((k) => (
         <div key={k} className="contents">
           <dt className="font-mono text-meta">{k}</dt>
@@ -157,19 +154,19 @@ function Processes() {
   const jobs = useJobs();
   const cancel = useCancelJob();
   const [filter, setFilter] = useState<JobFilter>("all");
-  const list = (jobs.data ?? []).filter((j) =>
-    filter === "all"
-      ? true
-      : filter === "running"
-        ? j.status === "running"
-        : j.status !== "running",
+  const all = jobs.data ?? [];
+  // Argos' own clocks (reminders, unloading an idle model) always run: they are not work.
+  const timers = all.filter(
+    (j) => j.kind === "timer" && j.status === "running",
+  );
+  const list = all.filter(
+    (j) =>
+      !timers.includes(j) &&
+      (filter === "all" || (filter === "running") === (j.status === "running")),
   );
   const now = useNow(list.some((j) => j.status === "running"));
   return (
-    <section
-      className={`${card} flex flex-col gap-3 p-5`}
-      aria-label="프로세스"
-    >
+    <section className="flex flex-col gap-4" aria-label="프로세스">
       <div className="flex flex-wrap gap-1">
         {(
           [
@@ -182,9 +179,7 @@ function Processes() {
             key={value}
             type="button"
             aria-pressed={filter === value}
-            className={
-              filter === value ? `${btn.outline} bg-inset text-ink` : btn.ghost
-            }
+            className={segment(filter === value)}
             onClick={() => setFilter(value)}
           >
             {name}
@@ -209,7 +204,7 @@ function Processes() {
               <span className="text-[12px] text-meta">
                 {JOB_KIND[job.kind] ?? job.kind}
               </span>
-              <span className="ml-auto font-mono text-[11.5px] text-meta">
+              <span className="ml-auto tabular-nums text-[12px] text-meta">
                 {formatTime(job.started_at)} · {duration(job, now)}
               </span>
               {job.status === "running" && (
@@ -224,16 +219,16 @@ function Processes() {
               )}
             </div>
             {job.error && (
-              <p className="m-0 text-[12.5px] break-all text-danger">
+              <p className="m-0 text-[12px] break-all text-danger">
                 {job.error}
               </p>
             )}
             {(job.log?.length ?? 0) > 0 && (
-              <details className="text-[12.5px] text-text-2">
+              <details className="text-[12px] text-text-2">
                 <summary className="cursor-pointer text-meta">
                   기록 {job.log?.length}줄 · {job.log?.[job.log.length - 1]}
                 </summary>
-                <ol className="m-0 mt-1.5 flex list-none flex-col gap-0.5 p-0 font-mono text-[11.5px]">
+                <ol className="m-0 mt-1.5 flex list-none flex-col gap-0.5 p-0 font-mono text-[12px]">
                   {job.log?.map((line, i) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: log lines repeat
                     <li key={i}>{line}</li>
@@ -244,6 +239,23 @@ function Processes() {
           </li>
         ))}
       </ul>
+      {timers.length > 0 && (
+        <details className="text-[12px] text-meta">
+          <summary className="cursor-pointer transition-colors hover:text-ink">
+            시스템 타이머 {timers.length}개
+          </summary>
+          <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
+            {timers.map((job) => (
+              <li key={job.id} className="flex gap-3">
+                <span className="flex-1 truncate">{job.name}</span>
+                <span className="tabular-nums">
+                  {formatTime(job.started_at)}부터
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
@@ -260,10 +272,7 @@ function Ledger() {
   const undo = useUndo();
   const entries = log.data?.pages.flat() ?? [];
   return (
-    <section
-      className={`${card} flex flex-col gap-3 p-5`}
-      aria-label="감사 · 되돌리기 원장"
-    >
+    <section className="flex flex-col gap-4" aria-label="감사 · 되돌리기 원장">
       <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
         <SelectMenu
           label="대상"
@@ -311,8 +320,10 @@ function Ledger() {
                 >
                   {title(entry)}
                 </span>
-                <ActorBadge actor={entry.actor} />
-                <span className="shrink-0 font-mono text-[11.5px] text-meta">
+                <span className="shrink-0 text-[12px] text-text-2">
+                  {actorLabel(entry.actor)}
+                </span>
+                <span className="shrink-0 tabular-nums text-[12px] text-meta">
                   {formatTime(entry.created_at)}
                 </span>
                 {entry.undone_at ? (
@@ -365,34 +376,16 @@ export function ActivityPage() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "ledger" ? "ledger" : "processes";
   return (
-    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-10 py-10 max-md:px-4 max-md:py-6">
-      <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
-        활동/프로세스
-      </h1>
-      <div
-        role="tablist"
-        aria-label="활동 보기"
-        className="flex gap-1 overflow-x-auto"
-      >
-        {TABS.map(([id, name]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={
-              tab === id ? `${btn.outline} bg-inset text-ink` : btn.ghost
-            }
-            onClick={() =>
-              setParams(id === "processes" ? {} : { tab: id }, {
-                replace: true,
-              })
-            }
-          >
-            {name}
-          </button>
-        ))}
-      </div>
+    <div className={`${page} gap-6 pb-10`}>
+      <PageHeader title="활동/프로세스" />
+      <Tabs
+        label="활동 보기"
+        value={tab}
+        tabs={TABS}
+        onChange={(id) =>
+          setParams(id === "processes" ? {} : { tab: id }, { replace: true })
+        }
+      />
       {tab === "processes" ? <Processes /> : <Ledger />}
     </div>
   );

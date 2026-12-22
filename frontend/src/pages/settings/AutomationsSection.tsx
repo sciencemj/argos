@@ -279,7 +279,7 @@ function NewRule({ onDone }: { onDone: () => void }) {
           />
         </label>
       </div>
-      <label className="flex items-center gap-2 text-[13px] text-text-2">
+      <label className="flex items-center gap-2 text-[13.5px] text-text-2">
         <input
           type="checkbox"
           className="size-4 shrink-0 accent-[var(--cta)]"
@@ -331,7 +331,7 @@ export function AutomationsSection() {
           </button>
         )}
       </div>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         정해진 시각이나 변화가 생기면 봇이 스페이스에 초안을 써요. 비공개
         스페이스의 변화는 그 스페이스의 자동화만 알아요.
       </p>

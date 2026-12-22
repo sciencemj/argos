@@ -43,7 +43,7 @@ export function BackupSection() {
           {now.isPending ? "백업하는 중…" : "지금 백업"}
         </button>
       </div>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         {data?.interval_hours ?? 24}시간마다 데이터 폴더의 backups에
         데이터베이스를 복사해요.
       </p>
@@ -60,7 +60,7 @@ export function BackupSection() {
         />
       </div>
       {data?.last_error && (
-        <p className="m-0 text-[12.5px] text-danger">
+        <p className="m-0 text-[12px] text-danger">
           마지막 자동 백업 실패: {data.last_error}
         </p>
       )}
@@ -71,9 +71,9 @@ export function BackupSection() {
           {backups.map((b) => (
             <li
               key={b.name}
-              className="flex items-center gap-3 border-b border-line-soft py-2 text-[13px] last:border-b-0"
+              className="flex items-center gap-3 border-b border-line-soft py-2 text-[13.5px] last:border-b-0"
             >
-              <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-text-2">
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text-2">
                 {b.name}
               </span>
               <span className="text-meta">{formatTime(b.created_at)}</span>

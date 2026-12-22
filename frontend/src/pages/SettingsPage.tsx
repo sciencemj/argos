@@ -1,7 +1,7 @@
 import { useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
-import { btn, card, label, Skeleton } from "../ui";
+import { card, label, PageHeader, page, Skeleton, segment, Tabs } from "../ui";
 import { AutomationsSection } from "./settings/AutomationsSection";
 import { BackupSection } from "./settings/BackupSection";
 import { BudgetSection } from "./settings/BudgetSection";
@@ -35,32 +35,16 @@ export function SettingsPage() {
   const tab: Tab =
     TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "models";
   return (
-    <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-10 py-10 max-md:px-4 max-md:py-6">
-      <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
-        설정
-      </h1>
-      <div
-        role="tablist"
-        aria-label="설정 분류"
-        className="-mx-1 flex gap-1 overflow-x-auto px-1"
-      >
-        {TABS.map(([id, name]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={
-              tab === id ? `${btn.outline} bg-inset text-ink` : btn.ghost
-            }
-            onClick={() =>
-              setParams(id === "models" ? {} : { tab: id }, { replace: true })
-            }
-          >
-            {name}
-          </button>
-        ))}
-      </div>
+    <div className={`${page} gap-6 pb-10`}>
+      <PageHeader title="설정" />
+      <Tabs
+        label="설정 분류"
+        value={tab}
+        tabs={TABS}
+        onChange={(id) =>
+          setParams(id === "models" ? {} : { tab: id }, { replace: true })
+        }
+      />
       {tab === "models" && (
         <>
           <ProvidersSection />
@@ -104,9 +88,7 @@ function SystemTab() {
             key={value}
             type="button"
             aria-pressed={theme === value}
-            className={
-              theme === value ? `${btn.outline} bg-inset text-ink` : btn.ghost
-            }
+            className={segment(theme === value)}
             onClick={() => setThemePref(value)}
           >
             {name}
@@ -115,7 +97,7 @@ function SystemTab() {
       </fieldset>
       <section className={`${card} flex flex-col gap-1 p-5`}>
         <span className={label}>버전</span>
-        <span className="font-mono text-[13px] text-text-2">
+        <span className="font-mono text-[13.5px] text-text-2">
           {isPending ? <Skeleton compact /> : (health?.version ?? "…")}
         </span>
       </section>

@@ -10,6 +10,7 @@ import { useStreamText } from "./agentStream";
 import {
   type Approval,
   type ChatMessage,
+  isUnsent,
   type PermissionMode,
   type Run,
   type RunStep,
@@ -18,6 +19,7 @@ import {
   useBots,
   useCancelRun,
   useMessages,
+  usePickOption,
   useProviders,
   useResolveApproval,
   useRouterConfig,
@@ -28,18 +30,35 @@ import {
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
-import { ArrowUpIcon, MicIcon, PaperclipIcon, StopIcon } from "./icons";
-import { Markdown } from "./markdown";
 import {
+  ArrowUpIcon,
+  CloseIcon,
+  MicIcon,
+  PaperclipIcon,
+  StopIcon,
+} from "./icons";
+import { Markdown } from "./markdown";
+import { useFollowEnd, useSmoothText } from "./motion";
+import {
+  AnswerContext,
+  type Answering,
+  type Ask,
+  DecisionTray,
+  useAnswerInComposer,
+} from "./tray";
+import {
+  BotDot,
+  botColor,
   btn,
   Chip,
-  card,
   ErrorText,
+  field,
   localityLabel,
   SelectMenu,
   Skeleton,
 } from "./ui";
 import { useVoice } from "./voice";
+import { subject } from "./when";
 
 export const TOOL_LABEL: Record<string, string> = {
   list_spaces: "스페이스 보기",
@@ -92,8 +111,8 @@ type Decision = {
   downgraded?: boolean;
 };
 
-/** Where the turn ran, as one quiet chip ("이 기기", "클라우드 · 대체"); who routed it,
- * the provider, model and reason are in the tooltip. */
+/** Where the turn ran, in quiet words ("이 기기에서 답함", "클라우드 · 대체"); who routed
+ * it, the provider, model and reason are in the tooltip. */
 export function RouterBadge({ run }: { run: Run }) {
   const d = (run.router_decision_json ?? {}) as Decision;
   const who = ADAPTER_LABEL[d.adapter ?? ""] ?? d.adapter ?? "라우터";
@@ -105,6 +124,7 @@ export function RouterBadge({ run }: { run: Run }) {
   ]
     .filter(Boolean)
     .join(" · ");
+  const place = localityLabel(d.locality ?? "") || "모델";
   const notes = [
     d.source === "fallback" && "대체",
     d.downgraded && "예산 한도로 로컬",
@@ -112,12 +132,30 @@ export function RouterBadge({ run }: { run: Run }) {
   return (
     <span
       title={title}
-      className={`self-start rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
-        d.locality === "cloud" ? "text-warn" : "text-text-2"
+      className={`text-[12px] font-normal whitespace-nowrap ${
+        d.locality === "cloud" ? "text-warn" : "text-meta"
       }`}
     >
-      {[localityLabel(d.locality ?? "") || "모델", ...notes].join(" · ")}
+      {[run.status === "done" ? `${place}에서 답함` : place, ...notes].join(
+        " · ",
+      )}
     </span>
+  );
+}
+
+/** Who wrote the reply (its bot in the bot's color, or Argos) and where it ran. */
+function Byline({ run }: { run: Run }) {
+  const { data: bots = [] } = useBots();
+  const bot = bots.find((b) => b.id === run.bot_id);
+  return (
+    <p className="m-0 flex flex-wrap items-center gap-x-2 text-[13.5px] font-medium text-ink">
+      <BotDot
+        color={botColor(bots, run.bot_id)}
+        busy={ACTIVE.has(run.status)}
+      />
+      {bot?.display_name ?? "Argos"}
+      <RouterBadge run={run} />
+    </p>
   );
 }
 
@@ -137,13 +175,20 @@ function Args({ args }: { args: unknown }) {
       {entries.map(([key, value]) => (
         <span key={key} className="min-w-0 break-all">
           {key && (
-            <span className="mr-1 font-mono text-[11px] text-meta">{key}</span>
+            <span className="mr-1 font-mono text-[12px] text-meta">{key}</span>
           )}
           <span className="text-text-2">{show(value)}</span>
         </span>
       ))}
     </span>
   );
+}
+
+/** What the turn did, in words: "한 일: 할 일 추가, 일정 보기 외 1개". */
+function stepSummary(calls: RunStep[]): string {
+  const names = [...new Set(calls.map((s) => toolLabel(s.tool_name)))];
+  const more = names.length - 2;
+  return `한 일: ${names.slice(0, 2).join(", ")}${more > 0 ? ` 외 ${more}개` : ""}`;
 }
 
 type ArtifactArgs = {
@@ -186,6 +231,9 @@ function Steps({
       ? [{ id: result.id, title: result.title ?? "초안" }]
       : [];
   });
+  const failed = results.filter(
+    (r) => (r.result_json as { error?: string } | null)?.error,
+  ).length;
   return (
     <>
       {spaceId &&
@@ -214,7 +262,7 @@ function Steps({
         drafts.map((draft) => (
           <div
             key={draft.id}
-            className="flex items-center gap-2 rounded-2xl border border-line-soft bg-card px-3 py-2 text-[13px]"
+            className="flex items-center gap-2 rounded-2xl border border-line-soft bg-card px-3 py-2 text-[13.5px]"
           >
             <Chip>초안</Chip>
             <span className="min-w-0 flex-1 truncate text-text">
@@ -227,9 +275,10 @@ function Steps({
             />
           </div>
         ))}
-      <details className="text-[12.5px] text-text-2">
-        <summary className="cursor-pointer text-meta">
-          도구 {calls.length}번 사용
+      <details className="text-[12px] text-text-2">
+        <summary className="cursor-pointer text-meta transition-colors hover:text-ink">
+          {stepSummary(calls)}
+          {failed > 0 && <span className="text-danger"> · 실패 {failed}</span>}
         </summary>
         <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
           {calls.map((step, index) => {
@@ -266,13 +315,28 @@ type DecisionPayload = {
   actor?: string;
 };
 
+/** "튜터가": the agent that asks, in its own color. */
+function Asker({ actor }: { actor?: string }) {
+  const { data: bots = [] } = useBots();
+  const name = actor?.replace(/^agent:/, "") ?? "argos";
+  const bot = bots.find((b) => b.name === name);
+  const shown =
+    bot?.display_name ?? (name.toLowerCase() === "argos" ? "Argos" : name);
+  return (
+    <span className="font-medium" style={{ color: botColor(bots, bot?.id) }}>
+      {subject(shown)}
+    </span>
+  );
+}
+
 /** An agent's question with its evidence and 2-5 choices (action "decision"). Picking
  * one posts it into the space it was asked in, where the agent carries on. */
 function DecisionCard({ approval }: { approval: Approval }) {
   const resolve = useResolveApproval();
+  const pickOption = usePickOption();
+  const answerInComposer = useAnswerInComposer();
   const [note, setNote] = useState("");
   const payload = approval.payload_json as DecisionPayload;
-  const who = payload.actor?.replace(/^agent:/, "");
   const busy = resolve.isPending;
   // One answer per card even on a fast double click (before `busy` re-renders);
   // the server refuses a second one anyway (409).
@@ -282,86 +346,120 @@ function DecisionCard({ approval }: { approval: Approval }) {
     choice?: string;
     note?: string;
   }) => {
-    if (sent.current) return;
+    if (sent.current) return Promise.resolve();
     sent.current = true;
-    resolve.mutate(
-      { id: approval.id, ...body },
-      { onError: () => (sent.current = false) },
+    return resolve.mutateAsync({ id: approval.id, ...body }).then(
+      () => undefined,
+      (error: Error) => {
+        sent.current = false;
+        throw error;
+      },
     );
   };
-  const pick = (choice: string) => answer({ approve: true, choice });
+  // Buttons show the error on the card (resolve.error).
+  const tell = (body: Parameters<typeof answer>[0]) =>
+    void answer(body).catch(() => {});
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (note.trim()) answer({ approve: true, note: note.trim() });
+    if (note.trim()) tell({ approve: true, note: note.trim() });
   };
   return (
     <section
       aria-label={`결정 요청: ${payload.question ?? ""}`}
-      className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3"
+      className="flex flex-col gap-1.5"
     >
-      <div className="flex flex-wrap items-center gap-2 text-[13px]">
-        <span className="font-medium text-cta">결정 요청</span>
-        {who && <Chip>{who}</Chip>}
+      <div className="flex min-h-5 flex-wrap items-center gap-x-2 pr-36 text-[12px] text-meta">
+        <span>
+          <Asker actor={payload.actor} /> 물어봐요
+        </span>
         {approval.task_title && payload.space_id && (
           <Link
             to={`/s/${payload.space_id}?tab=tasks`}
-            className="min-w-0 truncate text-[12.5px] text-text-3 hover:text-ink"
+            className="min-w-0 truncate text-text-3 hover:text-ink"
           >
             할 일 · {approval.task_title}
           </Link>
         )}
       </div>
-      <p className="m-0 text-[14px] font-medium text-ink">{payload.question}</p>
+      <p className="m-0 text-[15px] font-medium break-keep text-ink">
+        {payload.question}
+      </p>
       {payload.context && (
-        <p className="m-0 text-[13px] whitespace-pre-wrap text-text-2 select-text">
+        <p className="m-0 text-[13.5px] whitespace-pre-wrap text-text-2 select-text">
           {payload.context}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="mt-1.5 flex flex-wrap gap-2">
         {(payload.options ?? []).map((option, i) => {
           const recommended = i === payload.recommended;
           return (
             <button
               key={option}
               type="button"
-              className={recommended ? btn.cta : btn.outline}
+              className={recommended ? `${btn.cta} tray-choice` : btn.outline}
               disabled={busy}
-              onClick={() => pick(option)}
+              onClick={() => pickOption(approval.id, option)}
             >
               {option}
               {recommended && (
-                <span className="text-[11.5px] font-normal opacity-80">
-                  추천
-                </span>
+                <span className="text-[12px] font-normal opacity-80">추천</span>
               )}
             </button>
           );
         })}
+        {answerInComposer && (
+          <>
+            <button
+              type="button"
+              className={btn.ghost}
+              disabled={busy}
+              onClick={() =>
+                answerInComposer({
+                  id: approval.id,
+                  to: payload.question ?? "질문",
+                  send: (text) => answer({ approve: true, note: text }),
+                })
+              }
+            >
+              직접 답하기
+            </button>
+            <button
+              type="button"
+              className={btn.ghost}
+              disabled={busy}
+              onClick={() => tell({ approve: false })}
+            >
+              정하지 않음
+            </button>
+          </>
+        )}
       </div>
-      <form onSubmit={submit} className="flex items-center gap-2">
-        <input
-          aria-label="직접 답하기"
-          placeholder="직접 답하기"
-          className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-3 text-[13px] text-text outline-none focus:border-ink"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <button
-          type="submit"
-          className={`${btn.outline} h-8`}
-          disabled={busy || !note.trim()}
-        >
-          보내기
-        </button>
-        <button
-          type="button"
-          className={`${btn.ghost} h-8`}
-          disabled={busy}
-          onClick={() => answer({ approve: false })}
-        >
-          정하지 않음
-        </button>
-      </form>
+      {!answerInComposer && (
+        <form onSubmit={submit} className="mt-1.5 flex items-center gap-2">
+          <input
+            aria-label="직접 답하기"
+            placeholder="직접 답하기"
+            className={field}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <button
+            type="submit"
+            className={btn.outline}
+            disabled={busy || !note.trim()}
+          >
+            보내기
+          </button>
+          <button
+            type="button"
+            className={btn.ghost}
+            disabled={busy}
+            onClick={() => tell({ approve: false })}
+          >
+            정하지 않음
+          </button>
+        </form>
+      )}
       <ErrorText error={resolve.error} />
     </section>
   );
@@ -383,29 +481,26 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
     actor?: string;
   };
   const destructive = payload.kind === "destructive";
-  const who = payload.actor?.replace(/^agent:/, "");
   return (
-    <div className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3">
-      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+    <div className="flex flex-col gap-1.5">
+      <div className="flex min-h-5 flex-wrap items-center gap-x-2 pr-36 text-[12px] text-meta">
         <span className="font-medium text-danger">승인 대기</span>
-        <span className="text-ink">{toolLabel(payload.tool)}</span>
-        {who && <Chip>{who} 요청</Chip>}
+        {payload.actor && (
+          <span>
+            <Asker actor={payload.actor} /> 요청했어요
+          </span>
+        )}
       </div>
+      <p className="m-0 text-[15px] font-medium text-ink">
+        {toolLabel(payload.tool)}
+      </p>
       {payload.title ? (
         <p className="m-0 text-[13.5px] text-text">{payload.title}</p>
       ) : (
         <Args args={payload.args} />
       )}
       <ErrorText error={resolve.error} />
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          className={btn.ghost}
-          disabled={resolve.isPending}
-          onClick={() => resolve.mutate({ id: approval.id, approve: false })}
-        >
-          거절
-        </button>
+      <div className="mt-1.5 flex gap-2">
         <button
           type="button"
           className={destructive ? btn.danger : btn.outline}
@@ -414,24 +509,30 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
         >
           승인
         </button>
+        <button
+          type="button"
+          className={btn.ghost}
+          disabled={resolve.isPending}
+          onClick={() => resolve.mutate({ id: approval.id, approve: false })}
+        >
+          거절
+        </button>
       </div>
     </div>
   );
 }
 
 function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
-  const text = useStreamText(run.id);
+  const text = useSmoothText(useStreamText(run.id));
   const waiting = approvals.filter((a) => a.run_id === run.id);
   return (
-    <div className="flex flex-col gap-2">
-      <RouterBadge run={run} />
+    <div className="rise-in flex flex-col gap-2">
+      <Byline run={run} />
       {text ? (
-        <div className="content-in">
-          <Markdown text={text} />
-        </div>
+        <Markdown text={text} />
       ) : (
         <p
-          className="working-text m-0 self-start text-[13px] text-meta"
+          className="working-text m-0 self-start text-[13.5px] text-meta"
           aria-live="polite"
         >
           {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
@@ -439,7 +540,12 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
       )}
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       {waiting.map((a) => (
-        <ApprovalCard key={a.id} approval={a} />
+        <div
+          key={a.id}
+          className="rise-in rounded-2xl border border-line-soft bg-card p-4"
+        >
+          <ApprovalCard approval={a} />
+        </div>
       ))}
     </div>
   );
@@ -453,7 +559,7 @@ function EscalateButton({ escalate }: { escalate?: Escalate }) {
   return (
     <button
       type="button"
-      className={`${btn.ghost} h-8 self-start px-2 text-[12.5px]`}
+      className={`${btn.ghost} h-8 self-start px-2 text-[12px]`}
       title={`${escalate.label}로 다시 답해요`}
       disabled={escalate.pending}
       onClick={escalate.onClick}
@@ -480,7 +586,7 @@ function Reply({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      {run && <RouterBadge run={run} />}
+      {run && <Byline run={run} />}
       <Markdown text={message.body} />
       {run && <Steps steps={run.steps ?? []} spaceId={run.space_id} />}
       <div className="flex flex-wrap items-start gap-1">
@@ -501,9 +607,9 @@ function Reply({
 function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
   return (
     <div className="flex flex-col gap-2">
-      <RouterBadge run={run} />
+      <Byline run={run} />
       <p
-        className={`m-0 text-[13px] ${run.status === "cancelled" ? "text-meta" : "text-danger"}`}
+        className={`m-0 text-[13.5px] ${run.status === "cancelled" ? "text-meta" : "text-danger"}`}
       >
         {run.status === "cancelled"
           ? "중지했어요."
@@ -516,10 +622,10 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
 }
 
 const AUTO = "auto";
-const pill =
-  "inline-flex h-8 shrink-0 items-center rounded-full bg-inset px-3 text-[12px] font-medium whitespace-nowrap text-text-2";
+const quiet =
+  "inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[12px] whitespace-nowrap text-text-2";
 
-/** The chat composer: an elevated card with a growing textarea and a bottom bar (attach,
+/** The chat composer: a growing textarea and a bottom bar (attach,
  * who answers and how on the left; send, or stop while a reply is being written, on the
  * right). Files attached or dropped go to the space's 자료 (knowledge), where the agent
  * can search them. */
@@ -527,12 +633,17 @@ function Composer({
   space,
   active,
   placeholder,
+  send,
+  answering,
+  onAnswering,
 }: {
   space: Space;
   active?: Run;
   placeholder: string;
+  send: (message: { body: string; botId?: string }) => Promise<unknown>;
+  answering: Answering | null;
+  onAnswering: (answering: Answering | null) => void;
 }) {
-  const send = useSendMessage(space.id);
   const cancel = useCancelRun();
   const updateSpace = useUpdateSpace();
   const upload = useUploadFiles(space.id);
@@ -563,6 +674,9 @@ function Composer({
     );
     textareaRef.current?.focus();
   });
+  useEffect(() => {
+    if (answering) textareaRef.current?.focus();
+  }, [answering]);
   const swapSpoken = () => {
     if (!spoken) return;
     const showRaw = !spoken.showRaw;
@@ -607,16 +721,18 @@ function Composer({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const text = body.trim();
-    if (!text || send.isPending) return;
-    send.mutate(
-      { body: text, botId: botId === AUTO ? undefined : botId },
-      {
-        onSuccess: () => {
-          setBody("");
-          setSpoken(undefined);
-        },
-      },
-    );
+    if (!text) return;
+    setBody("");
+    setSpoken(undefined);
+    onAnswering(null);
+    const sent = answering
+      ? answering.send(text)
+      : send({ body: text, botId: botId === AUTO ? undefined : botId });
+    // Not sent: the words come back, unless something new was typed meanwhile.
+    sent.catch(() => {
+      setBody((now) => now || text);
+      if (answering) onAnswering(answering);
+    });
   };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -626,11 +742,11 @@ function Composer({
     ) {
       event.preventDefault();
       submit();
-    }
+    } else if (event.key === "Escape" && answering) onAnswering(null);
   };
   const stopping = active && !body.trim();
   const round =
-    "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-raised disabled:cursor-default disabled:opacity-40";
+    "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,scale] duration-150 active:scale-95 disabled:cursor-default disabled:bg-inset disabled:text-meta disabled:active:scale-100";
   return (
     <form
       onSubmit={submit}
@@ -648,34 +764,48 @@ function Composer({
         setDragging(false);
         attach([...event.dataTransfer.files]);
       }}
-      className={`${card} relative flex flex-col gap-2 px-4 pt-3.5 pb-2.5 shadow-lift transition-[border-color,box-shadow] focus-within:border-step-3 focus-within:ring-[3px] focus-within:ring-cta/25 ${
-        dragging ? "border-cta ring-[3px] ring-cta/25" : ""
-      }`}
+      className={`relative flex flex-col gap-1.5 px-3 pt-3 pb-2 ${dragging ? "rounded-[18px] ring-[3px] ring-cta/25" : ""}`}
     >
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-3xl bg-card/90 text-[13.5px] font-medium text-ink">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[18px] bg-card/90 text-[13.5px] font-medium text-ink">
           여기에 놓으면 #{space.name} 자료로 올려요
         </div>
+      )}
+      {answering && (
+        <p className="rise-in m-0 flex items-center gap-2 px-1 text-[12px] text-text-2">
+          <span className="min-w-0 flex-1 truncate">
+            답하는 중: {answering.to}
+          </span>
+          <button
+            type="button"
+            aria-label="답하기 그만두기"
+            title="답하기 그만두기 (Esc)"
+            className={btn.icon}
+            onClick={() => onAnswering(null)}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </p>
       )}
       <textarea
         ref={textareaRef}
         aria-label="메시지"
-        rows={Math.min(8, Math.max(2, body.split("\n").length))}
+        rows={Math.min(8, body.split("\n").length)}
         value={body}
         onChange={(e) => {
           setBody(e.target.value);
           setSpoken(undefined);
         }}
         onKeyDown={onKey}
-        placeholder={placeholder}
-        className="block w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
+        placeholder={answering ? "답을 적어 보내세요" : placeholder}
+        className="field-sizing-content block max-h-[220px] min-h-8 w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
       {voice.listening && (
         <p
           role="status"
-          className="m-0 flex items-baseline gap-2 px-1 text-[12.5px]"
+          className="m-0 flex items-baseline gap-2 px-1 text-[12px]"
         >
-          <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-cta" />
+          <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-step-5" />
           <span className="shrink-0 text-meta">
             듣는 중… 다시 누르거나 ⌘E로 멈춰요
           </span>
@@ -685,9 +815,9 @@ function Composer({
       {voice.phase !== "idle" && (
         <p
           role="status"
-          className="m-0 flex items-center gap-2 px-1 text-[12.5px] text-meta"
+          className="m-0 flex items-center gap-2 px-1 text-[12px] text-meta"
         >
-          <span className="size-2 shrink-0 rounded-full bg-cta" />
+          <span className="size-2 shrink-0 rounded-full bg-step-5" />
           <span className="working-text">
             {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
           </span>
@@ -713,9 +843,7 @@ function Composer({
           {voice.error ?? voiceNote}
         </p>
       )}
-      <ErrorText
-        error={send.error ?? cancel.error ?? updateSpace.error ?? upload.error}
-      />
+      <ErrorText error={cancel.error ?? updateSpace.error ?? upload.error} />
       {(upload.isPending || upload.data) && (
         <p className="m-0 px-1 text-[12px] text-meta" aria-live="polite">
           {upload.isPending
@@ -731,7 +859,7 @@ function Composer({
             title="파일을 자료로 올리기 (끌어다 놓아도 돼요)"
             disabled={upload.isPending}
             onClick={() => fileInput.current?.click()}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 hover:bg-inset hover:text-ink disabled:opacity-50"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-inset hover:text-ink disabled:opacity-50"
           >
             <PaperclipIcon />
           </button>
@@ -767,7 +895,7 @@ function Composer({
             type="button"
             onClick={cycleMode}
             disabled={updateSpace.isPending}
-            className={`${pill} cursor-pointer border border-line-soft transition-colors hover:text-ink disabled:opacity-50`}
+            className={`${quiet} cursor-pointer transition-colors hover:bg-inset hover:text-ink disabled:opacity-50`}
             aria-label={`도구 실행 권한: ${MODE_LABEL[currentMode]} (눌러서 전환)`}
             title="눌러서 도구 실행 권한 전환 (자동 편집 → 매번 묻기 → 전부 자동)"
           >
@@ -777,7 +905,10 @@ function Composer({
           </button>
           {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
           {space.private && (
-            <span className={pill} title="이 Mac이나 내 네트워크의 모델만 써요">
+            <span
+              className={quiet}
+              title="이 Mac이나 내 네트워크의 모델만 써요"
+            >
               비공개 · 클라우드 안 씀
             </span>
           )}
@@ -834,7 +965,7 @@ function Composer({
             aria-label="보내기"
             title="보내기 (Enter, 줄바꿈은 Shift+Enter)"
             className={`${round} bg-cta text-on-cta`}
-            disabled={!body.trim() || send.isPending}
+            disabled={!body.trim()}
           >
             <span key="send" className="icon-in">
               <ArrowUpIcon size={17} />
@@ -851,30 +982,62 @@ export function SpaceChat({
   space,
   placeholder = `#${space.name}에서 Argos에게 물어보거나 부탁해 보세요`,
   empty = "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
+  asks,
+  since,
 }: {
   space: Space;
   placeholder?: string;
   empty?: string;
+  /** What waits for the user above the composer; the space's own decisions if left out. */
+  asks?: Ask[];
+  /** Folds the messages before this time away and starts at the top of the page. */
+  since?: number;
 }) {
-  const { data: messages = [], isPending } = useMessages(space.id);
+  const { data: all = [], isPending } = useMessages(space.id);
+  const [showAll, setShowAll] = useState(false);
+  const messages =
+    since === undefined || showAll
+      ? all
+      : all.filter((m) => new Date(m.created_at).getTime() >= since);
+  const earlier = all.length - messages.length;
   const { data: runs = [] } = useRuns(space.id);
   const { data: approvals = [] } = useApprovals();
   const { data: providers } = useProviders();
   const { data: router } = useRouterConfig();
-  const resend = useSendMessage(space.id);
-  const end = useRef<HTMLDivElement>(null);
+  const send = useSendMessage(space.id);
+  const [answering, setAnswering] = useState<Answering | null>(null);
+  const follow = useFollowEnd(since === undefined);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
-  const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
+  const replied = new Set(all.map((m) => m.run_id).filter(Boolean));
   const active = runs.find((r) => !replied.has(r.id) && ACTIVE.has(r.status));
   const noModel = providers !== undefined && !providers.some((p) => p.enabled);
-  // Decision cards asked here, under the conversation (an active run shows its own).
-  const decisions = approvals.filter(
+  // An active run shows its own requests in the conversation.
+  const waiting: Ask[] = (
+    asks ??
+    approvals
+      .filter(
+        (a) =>
+          a.action === "decision" &&
+          (a.payload_json as DecisionPayload).space_id === space.id,
+      )
+      .map((a) => ({
+        id: a.id,
+        runId: a.run_id,
+        card: <ApprovalCard approval={a} />,
+      }))
+  ).filter((ask) => !ask.runId || ask.runId !== active?.id);
+  const elsewhere = approvals.filter(
     (a) =>
-      a.action === "decision" &&
-      (a.payload_json as DecisionPayload).space_id === space.id &&
-      a.run_id !== active?.id,
-  );
+      !waiting.some((ask) => ask.id === a.id) &&
+      (!a.run_id || a.run_id !== active?.id),
+  ).length;
+  const post = (message: Parameters<typeof send.mutateAsync>[0]) => {
+    const sent = send.mutateAsync(message);
+    // After the message is drawn.
+    setTimeout(follow.end);
+    return sent;
+  };
 
   // The strong tier from settings → 라우터. Not offered when the turn already ran there,
   // or when it must stay off the cloud (private space or sensitive text).
@@ -888,106 +1051,150 @@ export function SpaceChat({
       return undefined;
     if (strongProvider.locality === "cloud" && (space.private || d.private))
       return undefined;
-    const question = messages.find((m) => m.id === run.message_id)?.body;
+    const question = all.find((m) => m.id === run.message_id)?.body;
     if (!question) return undefined;
     return {
       label: `${strongProvider.name} · ${model}`,
-      pending: resend.isPending,
+      pending: send.isPending,
       onClick: () =>
-        resend.mutate({
+        void post({
           body: question,
           pin: { provider_id: strong.provider_id, model_id: strong.model_id },
-        }),
+        }).catch(() => {}),
     };
   };
 
-  // Follow the conversation as messages and runs arrive.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the counts are the trigger
-  useEffect(() => {
-    end.current?.scrollIntoView?.({ block: "end" });
-  }, [messages.length, runs.length]);
-
   return (
-    <section aria-label="대화" className="flex grow flex-col gap-4">
-      {noModel && (
-        <div
-          role="note"
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-line-soft bg-inset px-4 py-3 text-[13.5px]"
-        >
-          <span className="min-w-0 flex-1 text-balance break-keep text-text">
-            아직 연결된 모델이 없어요. 모델을 하나 연결하면 바로 대화할 수
-            있어요.
-          </span>
-          <Link to="/settings" className={`${btn.outline} forward-link h-8`}>
-            모델 연결하기
-            <span className="max-sm:hidden" aria-hidden="true">
-              →
+    <>
+      <section
+        ref={follow.content}
+        aria-label="대화"
+        className="flex grow flex-col gap-4"
+      >
+        {noModel && (
+          <div
+            role="note"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-line-soft bg-inset px-4 py-3 text-[13.5px]"
+          >
+            <span className="min-w-0 flex-1 text-balance break-keep text-text">
+              아직 연결된 모델이 없어요. 모델을 하나 연결하면 바로 대화할 수
+              있어요.
             </span>
-          </Link>
-        </div>
-      )}
-      {isPending ? (
-        <Skeleton />
-      ) : messages.length === 0 ? (
-        <p className="content-in m-0 py-6 text-center text-[13.5px] text-meta">
-          {empty}
-        </p>
-      ) : (
-        <ol className="content-in m-0 flex list-none flex-col gap-5 p-0">
-          {messages.map((message) => {
-            if (message.role === "assistant")
+            <Link to="/settings" className={`${btn.outline} forward-link h-8`}>
+              모델 연결하기
+              <span className="max-sm:hidden" aria-hidden="true">
+                →
+              </span>
+            </Link>
+          </div>
+        )}
+        {earlier > 0 && (
+          <button
+            type="button"
+            className={`${btn.ghost} self-center`}
+            onClick={() => setShowAll(true)}
+          >
+            지난 대화 {earlier}개 보기
+          </button>
+        )}
+        {isPending ? (
+          <Skeleton />
+        ) : messages.length === 0 ? (
+          <p className="content-in m-0 py-6 text-center text-[13.5px] text-meta">
+            {empty}
+          </p>
+        ) : (
+          <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
+            {messages.map((message) => {
+              if (message.role === "assistant")
+                return (
+                  <li key={message.id}>
+                    <Reply
+                      message={message}
+                      run={byId.get(message.run_id ?? "")}
+                      escalate={escalateFor(byId.get(message.run_id ?? ""))}
+                    />
+                  </li>
+                );
+              const run = byMessage.get(message.id);
               return (
-                <li key={message.id}>
-                  <Reply
-                    message={message}
-                    run={byId.get(message.run_id ?? "")}
-                    escalate={escalateFor(byId.get(message.run_id ?? ""))}
-                  />
+                <li key={message.id} className="flex flex-col gap-6">
+                  <p
+                    className={`${isUnsent(message) ? "sent-in" : ""} m-0 max-w-[80%] self-end rounded-2xl rounded-br-md bg-inset px-4 py-2.5 text-[15px] break-keep wrap-anywhere whitespace-pre-wrap text-text select-text`}
+                  >
+                    {message.body}
+                  </p>
+                  {!run && send.isPending && message === messages.at(-1) && (
+                    <p
+                      className="rise-in m-0 text-[13.5px] text-meta"
+                      aria-live="polite"
+                    >
+                      <span className="working-text">생각하는 중…</span>
+                    </p>
+                  )}
+                  {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
+                    <PendingReply run={run} approvals={approvals} />
+                  )}
+                  {run &&
+                    !replied.has(run.id) &&
+                    (run.status === "error" || run.status === "cancelled") && (
+                      <Failed
+                        run={run}
+                        escalate={
+                          run.status === "error" ? escalateFor(run) : undefined
+                        }
+                      />
+                    )}
                 </li>
               );
-            const run = byMessage.get(message.id);
-            return (
-              <li key={message.id} className="flex flex-col gap-5">
-                <p className="m-0 max-w-[80%] self-end rounded-2xl bg-inset px-4 py-2.5 text-[14px] whitespace-pre-wrap text-text select-text">
-                  {message.body}
-                </p>
-                {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
-                  <PendingReply run={run} approvals={approvals} />
-                )}
-                {run &&
-                  !replied.has(run.id) &&
-                  (run.status === "error" || run.status === "cancelled") && (
-                    <Failed
-                      run={run}
-                      escalate={
-                        run.status === "error" ? escalateFor(run) : undefined
-                      }
-                    />
-                  )}
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      {decisions.length > 0 && (
-        <div className="flex flex-col gap-2 py-2">
-          {decisions.map((a) => (
-            <ApprovalCard key={a.id} approval={a} />
-          ))}
+            })}
+          </ol>
+        )}
+      </section>
+      {/* Pinned to the bottom of the page's scroller. Outside the conversation: inside, it
+          could not rise above where the conversation starts (a phone's first screen). The 2px
+          below the edge cover the sliver that shows when the page height is fractional. */}
+      <div
+        ref={follow.dock}
+        className="sticky -bottom-0.5 z-10 -mx-2 -mt-2 flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-4 max-md:pb-3"
+      >
+        <button
+          type="button"
+          aria-label="맨 아래로"
+          title="맨 아래로"
+          hidden={!follow.away}
+          className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
+          onClick={(event) => {
+            // Chrome drops the smooth scroll when the focused button hides on the way.
+            event.currentTarget.blur();
+            follow.end();
+          }}
+        >
+          <span className="rotate-180">
+            <ArrowUpIcon size={16} />
+          </span>
+        </button>
+        <ErrorText error={send.error} />
+        <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+          <AnswerContext value={setAnswering}>
+            <DecisionTray asks={waiting} />
+          </AnswerContext>
+          <Composer
+            space={space}
+            active={active}
+            placeholder={placeholder}
+            send={post}
+            answering={answering}
+            onAnswering={setAnswering}
+          />
         </div>
-      )}
-      <div ref={end} />
-      {/* Pinned to the bottom of the page's scroller, over the conversation. */}
-      <div className="sticky bottom-0 z-10 -mx-2 mt-auto flex flex-col gap-1.5 bg-page px-2 pt-2 pb-4 max-md:pb-3">
-        <ErrorText error={resend.error} />
-        <Composer space={space} active={active} placeholder={placeholder} />
-        {approvals.length > 0 && (
-          <p className="m-0 px-2 text-[11.5px] text-meta">
-            승인을 기다리는 요청 {approvals.length}개 ·{" "}
+        {elsewhere > 0 && (
+          <p className="m-0 px-2 text-[12px] text-meta">
+            승인을 기다리는 요청 {elsewhere}개 ·{" "}
             <Link to="/approvals">승인 대기에서 보기</Link>
           </p>
         )}
       </div>
-    </section>
+    </>
   );
 }

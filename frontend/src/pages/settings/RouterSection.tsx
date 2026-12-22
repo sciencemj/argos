@@ -68,7 +68,7 @@ export function RouterSection() {
         <h2 id="router" className="m-0 text-[15px] font-medium text-ink">
           라우터
         </h2>
-        <p className="m-0 text-[12.5px] text-meta">
+        <p className="m-0 text-[12px] text-meta">
           메시지마다 어느 모델이 답할지 고릅니다. 비공개 스페이스와 민감한
           내용은 항상 로컬 모델로 갑니다.
         </p>
@@ -90,7 +90,7 @@ export function RouterSection() {
           </button>
         ))}
       </fieldset>
-      <p className="m-0 text-[12.5px] text-text-2">
+      <p className="m-0 text-[12px] text-text-2">
         {ADAPTERS.find(([value]) => value === adapter)?.[2]}
       </p>
       {adapter !== "rule" && (
@@ -128,7 +128,7 @@ export function RouterSection() {
         <div className="grid gap-4 sm:grid-cols-3">
           {TIERS.map(([tier, name]) => (
             <div key={tier} className="flex flex-col gap-1">
-              <span className="text-[12.5px] text-text-2">{name}</span>
+              <span className="text-[12px] text-text-2">{name}</span>
               <SelectMenu
                 label={name}
                 value={tiers[tier]?.provider_id ?? AUTO}

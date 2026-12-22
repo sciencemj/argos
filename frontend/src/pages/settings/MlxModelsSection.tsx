@@ -63,7 +63,7 @@ function Row({
             </button>
           )}
           {model.state === "downloading" && (
-            <span className="text-[12.5px] text-text-2">
+            <span className="text-[12px] text-text-2">
               받는 중{progress ? ` · ${progress}` : "…"}
             </span>
           )}
@@ -123,13 +123,13 @@ export function MlxModelsSection() {
         <h2 id="mlx-models" className="m-0 text-[15px] font-medium text-ink">
           앱 안 MLX 모델
         </h2>
-        <p className="m-0 text-[12.5px] text-meta">
+        <p className="m-0 text-[12px] text-meta">
           Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. 받은 뒤
           누르면 바로 연결에 추가되고, 라우터 모델은 라우터로 쓰여요.
         </p>
       </div>
       {data?.unavailable && (
-        <p role="note" className="m-0 text-[12.5px] text-text-2">
+        <p role="note" className="m-0 text-[12px] text-text-2">
           {UNAVAILABLE[data.unavailable]}
         </p>
       )}

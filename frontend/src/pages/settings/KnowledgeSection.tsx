@@ -52,7 +52,7 @@ function Status({ settings }: { settings: KnowledgeSettings }) {
     .map(([key, n]) => `${STATUS[key] ?? key} ${n}`)
     .join(" · ");
   return (
-    <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
+    <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
       <dt className="text-meta">임베딩</dt>
       <dd className="m-0 text-text-2">{EMBEDDER[status.embedder]}</dd>
       <dt className="text-meta">벡터 검색</dt>
@@ -129,7 +129,7 @@ function MlxRow({
             </button>
           )}
           {model.state === "downloading" && (
-            <span className="text-[12.5px] text-text-2">
+            <span className="text-[12px] text-text-2">
               받는 중{progress ? ` · ${progress}` : "…"}
             </span>
           )}
@@ -175,7 +175,7 @@ function Embedding({ settings }: { settings: KnowledgeSettings }) {
   return (
     <div className="flex flex-col gap-3">
       <span className={label}>임베딩 모델</span>
-      <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-text-2">
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-text-2">
         <span>지금: {current}</span>
         {config.source !== "off" && (
           <button
@@ -210,7 +210,7 @@ function Embedding({ settings }: { settings: KnowledgeSettings }) {
       {view === "mlx" ? (
         <>
           {mlx.unavailable && (
-            <p className="m-0 text-[12.5px] text-danger">
+            <p className="m-0 text-[12px] text-danger">
               {UNAVAILABLE[mlx.unavailable]}
             </p>
           )}
@@ -301,7 +301,7 @@ export function KnowledgeSection() {
       <h2 id="knowledge" className="m-0 text-[15px] font-medium text-ink">
         자료와 지식
       </h2>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         올린 파일·연결한 폴더·옵시디언 노트를 이 Mac 안에서 읽고 색인해요. 의미
         검색용 임베딩 모델은 비공개 자료도 다루므로 이 Mac이나 내 네트워크의
         모델만 쓸 수 있어요.
@@ -324,7 +324,7 @@ export function KnowledgeSection() {
         <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4 max-md:grid-cols-1">
           <input
             aria-label="옵시디언 볼트 경로"
-            className={`${field} font-mono text-[13px]`}
+            className={`${field} font-mono text-[13.5px]`}
             placeholder="/Users/나/Documents/Obsidian Vault"
             value={vault}
             onChange={(e) => setVault(e.target.value)}

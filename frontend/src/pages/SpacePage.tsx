@@ -1,17 +1,16 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
   type CalendarEvent,
   type Memory,
   type Space,
   type Task,
-  useCreateEvent,
   useCreateMemory,
-  useCreateTask,
   useDeleteEvent,
   useDeleteMemory,
   useDeleteTask,
   useEvents,
+  useFinishTask,
   useMemories,
   useSpaces,
   useTasks,
@@ -19,21 +18,39 @@ import {
 } from "../api";
 import { SpaceChat } from "../chat";
 import { DraftOpener, DraftPanel } from "../DraftPanel";
-import { CloseIcon, SettingsIcon } from "../icons";
+import {
+  BoardIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  ListIcon,
+  SettingsIcon,
+} from "../icons";
 import { isExpired, MemoryRow } from "../memories";
+import { useFlip } from "../motion";
+import { QuickAdd } from "../quickAdd";
 import { SpaceSettingsDialog } from "../spaceDialogs";
 import {
   btn,
   Chip,
   Count,
-  card,
+  DueLabel,
   Empty,
   ErrorText,
   field,
-  formatTime,
+  PageHeader,
+  page,
   Skeleton,
+  Tabs,
   TaskCheck,
 } from "../ui";
+import {
+  DUE_GROUPS,
+  daysUntil,
+  dueGroup,
+  formatClock,
+  formatDay,
+} from "../when";
 import { KnowledgeTab } from "./KnowledgeTab";
 
 const STATUS_LABEL = {
@@ -58,33 +75,27 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-const panel = `${card} flex flex-col gap-3 p-5`;
+const panel = "flex flex-col gap-4";
+const list = "m-0 flex list-none flex-col p-0";
+const groupTitle = "m-0 mb-1 text-[12px] font-medium text-text-3";
 // Form fields sized by the row (the shared field class is full width).
 const inline = field.replace("w-full ", "");
-
-/** "2026-12-07" + "14:00" in the viewer's timezone, as an ISO time with offset. */
-function localIso(day: string, time: string): string {
-  return new Date(`${day}T${time}`).toISOString();
-}
-
-function nextDay(day: string): string {
-  const d = new Date(`${day}T12:00:00`);
-  d.setDate(d.getDate() + 1);
-  return d.toLocaleDateString("sv-SE"); // YYYY-MM-DD
-}
 
 function DeleteButton({
   label,
   onClick,
+  outside,
 }: {
   label: string;
   onClick: () => void;
+  /** In the page's side margin, so the row's last column keeps the right edge. */
+  outside?: boolean;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
-      className={btn.icon}
+      className={`${btn.icon} row-tools ${outside ? "md:-mr-9 md:-ml-2" : ""}`}
       onClick={onClick}
     >
       <CloseIcon size={14} />
@@ -141,21 +152,6 @@ function TaskTitle({
   );
 }
 
-function DueBadge({ task }: { task: Task }) {
-  if (!task.due_at) return null;
-  const late = task.status !== "done" && new Date(task.due_at) < new Date();
-  return (
-    <span
-      className={`font-mono text-[11.5px] whitespace-nowrap ${
-        late ? "rounded-full bg-danger-bg px-1.5 text-danger" : "text-meta"
-      }`}
-    >
-      {late && "지남 · "}
-      {formatTime(task.due_at)}
-    </span>
-  );
-}
-
 const WAITING: Record<Task["waiting_on"], string | null> = {
   none: null,
   user: "내 결정 대기",
@@ -171,7 +167,7 @@ function Delegation({ task }: { task: Task }) {
     <>
       {label && (
         <span
-          className={`rounded-full px-1.5 text-[11.5px] font-medium whitespace-nowrap ${
+          className={`rounded-full px-1.5 text-[12px] font-medium whitespace-nowrap ${
             task.waiting_on === "user"
               ? "bg-danger-bg text-danger"
               : "bg-inset text-text-2"
@@ -183,7 +179,7 @@ function Delegation({ task }: { task: Task }) {
       {linked && (
         <Link
           to={`/s/${task.space_id}?tab=chat`}
-          className="forward-link text-[11.5px] whitespace-nowrap text-text-3 hover:text-ink"
+          className="forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink"
         >
           {task.artifact_step_id ? "초안 보기" : "대화 보기"}
           <span className="inline-block" aria-hidden="true">
@@ -195,39 +191,49 @@ function Delegation({ task }: { task: Task }) {
   );
 }
 
-function TaskItem({ task }: { task: Task }) {
+function TaskItem({
+  task,
+  onFinish,
+}: {
+  task: Task;
+  onFinish: (task: Task) => void;
+}) {
   const update = useUpdateTask();
   const remove = useDeleteTask();
+  const done = task.status === "done";
   return (
-    <li className="flex min-h-10 flex-wrap items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0">
+    <li
+      data-flip={task.id}
+      className="flex min-h-11 flex-wrap items-center gap-x-3 border-b border-line-soft text-[13.5px] last:border-b-0"
+    >
       <TaskCheck
         title={task.title}
-        checked={task.status === "done"}
+        status={task.status}
         onChange={() =>
-          update.mutate({
-            id: task.id,
-            status: task.status === "done" ? "todo" : "done",
-          })
+          done ? update.mutate({ id: task.id, status: "todo" }) : onFinish(task)
         }
       />
-      <button
-        type="button"
-        title="눌러서 상태 바꾸기"
-        className="cursor-pointer border-0 bg-transparent p-0"
-        onClick={() =>
-          update.mutate({ id: task.id, status: NEXT_STATUS[task.status] })
-        }
-      >
-        <Chip>{STATUS_LABEL[task.status]}</Chip>
-      </button>
       <TaskTitle task={task} className="truncate" />
       <Delegation task={task} />
-      <DueBadge task={task} />
+      {!done && (
+        <button
+          type="button"
+          title="눌러서 상태 바꾸기"
+          className={`shrink-0 cursor-pointer text-[12px] text-text-2 hover:text-ink ${task.status === "todo" ? "row-tools" : ""}`}
+          onClick={() =>
+            update.mutate({ id: task.id, status: NEXT_STATUS[task.status] })
+          }
+        >
+          {STATUS_LABEL[task.status]}
+        </button>
+      )}
+      <DueLabel at={task.due_at} done={done} />
       <DeleteButton
+        outside
         label={`${task.title} 지우기`}
         onClick={() => remove.mutate(task.id)}
       />
-      <ErrorText error={update.error ?? remove.error} />
+      <ErrorText error={update.error} />
     </li>
   );
 }
@@ -235,12 +241,20 @@ function TaskItem({ task }: { task: Task }) {
 const STATUSES = Object.keys(STATUS_LABEL) as Task["status"][];
 const DOT: Record<Task["status"], string> = {
   todo: "bg-step-2",
-  in_progress: "bg-cta",
+  in_progress: "bg-step-3",
   review: "bg-step-4",
   done: "bg-step-5",
 };
 
-function BoardCard({ task }: { task: Task }) {
+function BoardCard({
+  task,
+  dragged,
+  onDrag,
+}: {
+  task: Task;
+  dragged: boolean;
+  onDrag: (id: string | null) => void;
+}) {
   const update = useUpdateTask();
   const remove = useDeleteTask();
   const at = STATUSES.indexOf(task.status);
@@ -248,12 +262,15 @@ function BoardCard({ task }: { task: Task }) {
     update.mutate({ id: task.id, status: STATUSES[to] });
   return (
     <li
+      data-flip={task.id}
       draggable
+      onDragEnd={() => onDrag(null)}
       onDragStart={(e) => {
+        onDrag(task.id);
         e.dataTransfer.setData("text/x-argos-task", task.id);
         e.dataTransfer.effectAllowed = "move";
       }}
-      className="lift-card flex cursor-grab flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-3 shadow-sm active:cursor-grabbing"
+      className={`lift-card flex cursor-grab flex-col gap-1.5 rounded-xl border border-line-soft bg-card p-3 active:cursor-grabbing ${dragged ? "opacity-40" : ""}`}
     >
       <div className="flex items-start gap-1">
         <TaskTitle task={task} className="break-words" />
@@ -264,9 +281,9 @@ function BoardCard({ task }: { task: Task }) {
       </div>
       <div className="flex flex-wrap items-center gap-1">
         <Delegation task={task} />
-        <DueBadge task={task} />
+        <DueLabel at={task.due_at} done={task.status === "done"} />
         {/* Keyboard and touch: drag has no equivalent there. */}
-        <span className="ml-auto flex gap-0.5">
+        <span className="row-tools ml-auto flex gap-0.5">
           {at > 0 && (
             <button
               type="button"
@@ -274,7 +291,7 @@ function BoardCard({ task }: { task: Task }) {
               aria-label={`${task.title} ${STATUS_LABEL[STATUSES[at - 1]]}(으)로`}
               onClick={() => move(at - 1)}
             >
-              ←
+              <ChevronLeftIcon size={14} />
             </button>
           )}
           {at < STATUSES.length - 1 && (
@@ -284,12 +301,12 @@ function BoardCard({ task }: { task: Task }) {
               aria-label={`${task.title} ${STATUS_LABEL[STATUSES[at + 1]]}(으)로`}
               onClick={() => move(at + 1)}
             >
-              →
+              <ChevronRightIcon size={14} />
             </button>
           )}
         </span>
       </div>
-      <ErrorText error={update.error ?? remove.error} />
+      <ErrorText error={update.error} />
     </li>
   );
 }
@@ -297,8 +314,13 @@ function BoardCard({ task }: { task: Task }) {
 function Board({ tasks }: { tasks: Task[] }) {
   const update = useUpdateTask();
   const [over, setOver] = useState<Task["status"] | null>(null);
+  const [dragged, setDragged] = useState<string | null>(null);
+  const root = useFlip<HTMLDivElement>();
   return (
-    <div className="content-in grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+    <div
+      ref={root}
+      className="content-in relative -mx-1.5 grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1"
+    >
       {STATUSES.map((status) => {
         const list = tasks.filter((t) => t.status === status);
         return (
@@ -318,20 +340,25 @@ function Board({ tasks }: { tasks: Task[] }) {
               const task = tasks.find((t) => t.id === id);
               if (task && task.status !== status) update.mutate({ id, status });
             }}
-            className={`flex min-h-32 flex-col gap-2 rounded-2xl p-2 transition-colors motion-reduce:transition-none ${
-              over === status ? "bg-inset ring-2 ring-cta/40" : "bg-inset/60"
+            className={`flex min-h-32 flex-col gap-2 rounded-2xl p-1.5 transition-colors motion-reduce:transition-none ${
+              over === status ? "bg-inset" : ""
             }`}
           >
-            <h3 className="m-0 flex items-center gap-2 px-1 text-[12.5px] font-medium text-text-2">
+            <h3 className="m-0 flex items-center gap-2 px-1 text-[12px] font-medium text-text-2">
               <span className={`size-2 rounded-full ${DOT[status]}`} />
               {STATUS_LABEL[status]}
-              <span className="font-mono text-meta">
+              <span className="text-meta">
                 <Count value={list.length} />
               </span>
             </h3>
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {list.map((t) => (
-                <BoardCard key={t.id} task={t} />
+                <BoardCard
+                  key={t.id}
+                  task={t}
+                  dragged={dragged === t.id}
+                  onDrag={setDragged}
+                />
               ))}
             </ul>
           </section>
@@ -346,226 +373,195 @@ function TasksTab({ space }: { space: Space }) {
   const { data: tasks = [], isPending } = useTasks(space.id);
   const [params, setParams] = useSearchParams();
   const board = params.get("view") === "board";
-  const create = useCreateTask();
-  const [title, setTitle] = useState("");
-  const [day, setDay] = useState("");
-  const [time, setTime] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!title.trim()) return;
-    const due = day ? localIso(day, time || "23:59") : null;
-    create.mutate(
-      { space_id: space.id, title: title.trim(), due_at: due },
-      {
-        onSuccess: () => {
-          setTitle("");
-          setDay("");
-          setTime("");
-        },
-      },
-    );
+  const finish = useFinishTask();
+  const root = useFlip<HTMLDivElement>();
+  // The row just ticked stays a moment, so the tick is seen before it leaves.
+  const [ticked, setTicked] = useState<Task>();
+  useEffect(() => {
+    if (!ticked) return;
+    const timer = setTimeout(() => setTicked(undefined), 650);
+    return () => clearTimeout(timer);
+  }, [ticked]);
+  const onFinish = (task: Task) => {
+    setTicked(task);
+    finish(task);
   };
-  const open = tasks.filter((t) => t.status !== "done");
-  const done = tasks.filter((t) => t.status === "done");
+  const now = new Date();
+  const open = tasks
+    .filter((t) => t.status !== "done" || t.id === ticked?.id)
+    .sort((a, b) => (a.due_at ?? "9").localeCompare(b.due_at ?? "9"));
+  const done = tasks.filter((t) => t.status === "done" && t.id !== ticked?.id);
+  const show = (isBoard: boolean) => {
+    const next = new URLSearchParams(params);
+    if (isBoard) next.set("view", "board");
+    else next.delete("view");
+    setParams(next, { replace: true });
+  };
   return (
     <section aria-label="할 일" className={panel}>
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-        <input
-          aria-label="새 할 일"
-          className={`${inline} min-w-[200px] flex-1`}
-          placeholder="새 할 일"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <input
-          type="date"
-          aria-label="마감 날짜"
-          className={`${inline} w-[150px]`}
-          value={day}
-          onChange={(e) => setDay(e.target.value)}
-        />
-        <input
-          type="time"
-          aria-label="마감 시각"
-          className={`${inline} w-[110px]`}
-          value={time}
-          onChange={(e) => setTime(e.target.value)}
-        />
-        <button
-          type="submit"
-          className={btn.cta}
-          disabled={!title.trim() || create.isPending}
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <QuickAdd kind="task" spaceId={space.id} />
+        </div>
+        <fieldset
+          aria-label="보기"
+          className="m-0 flex h-[50px] items-center gap-0.5 border-0 p-0"
         >
-          추가
-        </button>
-      </form>
-      <ErrorText error={create.error} />
-      <fieldset aria-label="보기" className="m-0 flex gap-1 border-0 p-0">
-        {(
-          [
-            [false, "목록"],
-            [true, "보드"],
-          ] as const
-        ).map(([isBoard, name]) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={board === isBoard}
-            className={
-              board === isBoard ? `${btn.outline} bg-inset text-ink` : btn.ghost
-            }
-            onClick={() => {
-              const next = new URLSearchParams(params);
-              if (isBoard) next.set("view", "board");
-              else next.delete("view");
-              setParams(next, { replace: true });
-            }}
-          >
-            {name}
-          </button>
-        ))}
-      </fieldset>
+          {(
+            [
+              [false, "목록", ListIcon],
+              [true, "보드", BoardIcon],
+            ] as const
+          ).map(([isBoard, name, Icon]) => (
+            <button
+              key={name}
+              type="button"
+              aria-label={name}
+              title={name}
+              aria-pressed={board === isBoard}
+              className={`${btn.icon} ${board === isBoard ? "bg-inset text-ink" : ""}`}
+              onClick={() => show(isBoard)}
+            >
+              <Icon size={16} />
+            </button>
+          ))}
+        </fieldset>
+      </div>
       {isPending ? (
         <Skeleton />
       ) : board ? (
         <Board tasks={tasks} />
-      ) : tasks.length === 0 ? (
-        <Empty>아직 할 일이 없어요.</Empty>
       ) : (
-        <ul className="content-in m-0 flex list-none flex-col p-0">
-          {[...open, ...done].map((t) => (
-            <TaskItem key={t.id} task={t} />
-          ))}
-        </ul>
+        <div ref={root} className="content-in relative flex flex-col gap-5">
+          {open.length === 0 && (
+            <Empty>
+              {done.length ? "남은 할 일이 없어요." : "아직 할 일이 없어요."}
+            </Empty>
+          )}
+          {DUE_GROUPS.map(([id, name]) => {
+            const rows = open.filter((t) => dueGroup(t.due_at, now) === id);
+            return (
+              rows.length > 0 && (
+                <section key={id} aria-label={name}>
+                  {/* Nothing has a date: a heading would say nothing. */}
+                  {!(id === "none" && rows.length === open.length) && (
+                    <h2 className={groupTitle}>{name}</h2>
+                  )}
+                  <ul className={list}>
+                    {rows.map((t) => (
+                      <TaskItem key={t.id} task={t} onFinish={onFinish} />
+                    ))}
+                  </ul>
+                </section>
+              )
+            );
+          })}
+          {done.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
+                끝낸 일 {done.length}개
+              </summary>
+              <ul className={`${list} mt-1`}>
+                {done.map((t) => (
+                  <TaskItem key={t.id} task={t} onFinish={onFinish} />
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
       )}
     </section>
   );
 }
 
-function eventWhen(e: CalendarEvent): string {
-  if (e.starts_at) return formatTime(e.starts_at);
-  return `${e.start_date} 종일`;
-}
-
 function EventsTab({ space }: { space: Space }) {
   const { data: events = [], isPending } = useEvents(space.id);
-  const create = useCreateEvent();
   const remove = useDeleteEvent();
-  const [title, setTitle] = useState("");
-  const [day, setDay] = useState("");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!title.trim() || !day) return;
-    const base = { space_id: space.id, title: title.trim() };
-    const body = start
-      ? {
-          ...base,
-          starts_at: localIso(day, start),
-          ends_at: end ? localIso(day, end) : null,
-        }
-      : { ...base, start_date: day, end_date: nextDay(day) };
-    create.mutate(body, {
-      onSuccess: () => {
-        setTitle("");
-        setStart("");
-        setEnd("");
-      },
-    });
-  };
-  const today = new Date().toLocaleDateString("sv-SE");
+  const root = useFlip<HTMLDivElement>();
+  const now = new Date();
   const dayOf = (e: CalendarEvent) =>
-    e.start_date ??
-    (e.starts_at ? new Date(e.starts_at).toLocaleDateString("sv-SE") : "");
-  const upcoming = events.filter((e) => e.rrule || dayOf(e) >= today);
-  const past = events.filter((e) => !upcoming.includes(e)).reverse();
-  const row = (e: CalendarEvent) => (
+    e.starts_at ? new Date(e.starts_at) : new Date(`${e.start_date}T00:00:00`);
+  const byStart = [...events].sort(
+    (a, b) => dayOf(a).getTime() - dayOf(b).getTime(),
+  );
+  const repeating = byStart.filter((e) => e.rrule);
+  const once = byStart.filter((e) => !e.rrule);
+  const past = once.filter((e) => daysUntil(dayOf(e), now) < 0).reverse();
+  const days = new Map<string, CalendarEvent[]>();
+  for (const e of once.filter((e) => !past.includes(e))) {
+    const day = formatDay(dayOf(e), now);
+    days.set(day, [...(days.get(day) ?? []), e]);
+  }
+  const row = (e: CalendarEvent, when: string) => (
     <li
       key={e.id}
-      className="flex min-h-10 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0"
+      data-flip={e.id}
+      className="flex min-h-11 items-center gap-3 border-b border-line-soft text-[13.5px] last:border-b-0"
     >
-      <span className="w-[120px] shrink-0 font-mono text-[11.5px] text-meta">
-        {eventWhen(e)}
+      <span className="w-[104px] shrink-0 text-[12px] text-meta tabular-nums">
+        {when}
       </span>
       <span className="min-w-0 flex-1 truncate">{e.title}</span>
-      {e.rrule && <Chip>반복</Chip>}
-      {!e.starts_at && <Chip>종일</Chip>}
       <DeleteButton
+        outside
         label={`${e.title} 지우기`}
         onClick={() => remove.mutate(e.id)}
       />
     </li>
   );
+  const hours = (e: CalendarEvent) =>
+    e.starts_at
+      ? formatClock(new Date(e.starts_at)) +
+        (e.ends_at ? `–${formatClock(new Date(e.ends_at))}` : "")
+      : "종일";
+  const weekday = (e: CalendarEvent) =>
+    `${dayOf(e).toLocaleDateString("ko-KR", { weekday: "short" })} ${hours(e)}`;
   return (
     <section aria-label="일정" className={panel}>
-      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-        <input
-          aria-label="새 일정"
-          className={`${inline} min-w-[200px] flex-1`}
-          placeholder="새 일정"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <input
-          type="date"
-          aria-label="일정 날짜"
-          className={`${inline} w-[150px]`}
-          value={day}
-          onChange={(e) => setDay(e.target.value)}
-          required
-        />
-        <input
-          type="time"
-          aria-label="시작 시각"
-          className={`${inline} w-[110px]`}
-          value={start}
-          onChange={(e) => setStart(e.target.value)}
-        />
-        <input
-          type="time"
-          aria-label="끝 시각"
-          className={`${inline} w-[110px]`}
-          value={end}
-          disabled={!start}
-          onChange={(e) => setEnd(e.target.value)}
-        />
-        <button
-          type="submit"
-          className={btn.cta}
-          disabled={!title.trim() || !day || create.isPending}
-        >
-          추가
-        </button>
-      </form>
-      <p className="m-0 text-[12px] text-meta">
-        시각을 비우면 종일 일정이에요.
-      </p>
-      <ErrorText error={create.error ?? remove.error} />
+      <QuickAdd kind="event" spaceId={space.id} />
       {isPending ? (
         <Skeleton />
-      ) : events.length === 0 ? (
-        <Empty>아직 일정이 없어요.</Empty>
       ) : (
-        <>
-          {upcoming.length === 0 ? (
-            <Empty>다가오는 일정이 없어요.</Empty>
-          ) : (
-            <ul className="content-in m-0 flex list-none flex-col p-0">
-              {upcoming.map(row)}
-            </ul>
+        <div ref={root} className="content-in relative flex flex-col gap-5">
+          {days.size + repeating.length === 0 && (
+            <Empty>
+              {past.length ? "다가오는 일정이 없어요." : "아직 일정이 없어요."}
+            </Empty>
+          )}
+          {[...days].map(([day, rows]) => (
+            <section key={day} aria-label={day}>
+              <h2 className={groupTitle}>{day}</h2>
+              <ul className={list}>{rows.map((e) => row(e, hours(e)))}</ul>
+            </section>
+          ))}
+          {repeating.length > 0 && (
+            <section aria-label="반복 일정">
+              <h2 className={groupTitle}>반복</h2>
+              <ul className={list}>
+                {repeating.map((e) => row(e, weekday(e)))}
+              </ul>
+            </section>
           )}
           {past.length > 0 && (
-            <details className="text-[13px] text-text-2">
-              <summary className="cursor-pointer text-meta">
+            <details>
+              <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
                 지난 일정 {past.length}개
               </summary>
-              <ul className="m-0 mt-2 flex list-none flex-col p-0">
-                {past.map(row)}
+              <ul className={`${list} mt-1`}>
+                {past.map((e) =>
+                  row(
+                    e,
+                    dayOf(e).toLocaleDateString("ko-KR", {
+                      year: "numeric",
+                      month: "numeric",
+                      day: "numeric",
+                    }),
+                  ),
+                )}
               </ul>
             </details>
           )}
-        </>
+        </div>
       )}
     </section>
   );
@@ -600,7 +596,6 @@ function MemoriesTab({ space }: { space: Space }) {
       }
     />
   );
-  const list = "m-0 flex list-none flex-col p-0";
   return (
     <section aria-label="기억" className={panel}>
       <form onSubmit={submit} className="flex items-end gap-3">
@@ -619,7 +614,7 @@ function MemoriesTab({ space }: { space: Space }) {
           저장
         </button>
       </form>
-      <ErrorText error={create.error ?? remove.error} />
+      <ErrorText error={create.error} />
       {isPending ? (
         <Skeleton />
       ) : current.length === 0 ? (
@@ -630,17 +625,17 @@ function MemoriesTab({ space }: { space: Space }) {
         <>
           {pending.length > 0 && (
             <section aria-label="확인 대기" className="flex flex-col gap-1">
-              <h3 className="m-0 text-[12.5px] font-medium text-text-2">
-                확인 대기 {pending.length} · 에이전트가 짐작한 기억은 확인해야
-                쓰여요
-              </h3>
+              <h2 className={groupTitle}>
+                확인할 기억 {pending.length}개. 에이전트가 짐작한 기억은
+                확인해야 쓰여요
+              </h2>
               <ul className={list}>{pending.map(row)}</ul>
             </section>
           )}
           {inUse.length > 0 && <ul className={list}>{inUse.map(row)}</ul>}
           {off.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-[12.5px] text-text-3">
+              <summary className="cursor-pointer text-[12px] text-text-3">
                 사용 중지·만료 {off.length}
               </summary>
               <ul className={list}>{off.map(row)}</ul>
@@ -668,29 +663,39 @@ export function SpacePage() {
     setParams({ draft: id }, { replace: true });
   };
 
+  const { data: tasks = [] } = useTasks(spaceId);
+  const left = tasks.filter((t) => t.status !== "done").length;
+
   if (!space)
     return (
-      <div className="mx-auto max-w-[960px] px-10 py-10 max-md:px-4">
+      <div className={page}>
         {isPending ? <Skeleton /> : <Empty>이 영역을 찾을 수 없어요.</Empty>}
       </div>
     );
 
   return (
     <div
-      className={`mx-auto flex min-h-full w-full ${draftId ? "max-w-[1440px]" : "max-w-[960px]"} flex-col gap-6 px-10 pt-10 max-md:px-4 max-md:pt-6 ${
+      className={`${draftId ? page.replace("max-w-[840px]", "max-w-[1440px]") : page} min-h-full gap-6 ${
         tab === "chat" ? "" : "pb-10 max-md:pb-6" // the chat's composer sits on the bottom edge
       }`}
     >
-      <div className="flex items-center gap-3">
-        <h1 className="m-0 min-w-0 truncate text-[28px] font-light tracking-[-0.02em] text-ink">
-          <span className="text-hash">#</span> {space.name}
-        </h1>
-        {space.private && <Chip>비공개</Chip>}
+      <PageHeader
+        title={
+          <>
+            <span className="text-hash">#</span> {space.name}
+          </>
+        }
+      >
+        {space.private && (
+          <span className="pt-2">
+            <Chip>비공개</Chip>
+          </span>
+        )}
         <button
           type="button"
           aria-label="스페이스 설정"
           title="이름 바꾸기 · 비공개 · 삭제"
-          className={`${btn.icon} ml-auto`}
+          className={`${btn.icon} mt-0.5`}
           onClick={() => setSettings(true)}
         >
           <SettingsIcon />
@@ -700,59 +705,44 @@ export function SpacePage() {
           open={settings}
           onClose={() => setSettings(false)}
         />
-      </div>
-      <div
-        role="tablist"
-        aria-label="스페이스 보기"
-        className="flex gap-1 overflow-x-auto"
-      >
-        {TABS.map(([id, name]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={
-              tab === id ? `${btn.outline} bg-inset text-ink` : btn.ghost
-            }
-            onClick={() =>
-              setParams(id === "chat" ? {} : { tab: id }, { replace: true })
-            }
-          >
-            {name}
-          </button>
-        ))}
-      </div>
+      </PageHeader>
+      <Tabs
+        label="스페이스 보기"
+        value={tab}
+        tabs={TABS.map(
+          ([id, name]) =>
+            [
+              id,
+              id === "tasks" && left > 0 ? (
+                <>
+                  {name}{" "}
+                  <span className="font-normal text-meta">
+                    <Count value={left} />
+                  </span>
+                </>
+              ) : (
+                name
+              ),
+            ] as const,
+        )}
+        onChange={(id) =>
+          setParams(id === "chat" ? {} : { tab: id }, { replace: true })
+        }
+      />
       {tab === "chat" && (
         <DraftOpener.Provider value={openDraft}>
           {draftId ? (
             <>
-              <div
-                role="tablist"
-                aria-label="대화와 초안"
-                className="flex gap-1 md:hidden"
-              >
-                {(
-                  [
+              <div className="md:hidden">
+                <Tabs
+                  label="대화와 초안"
+                  value={mobileView}
+                  tabs={[
                     ["chat", "대화"],
                     ["draft", "초안"],
-                  ] as const
-                ).map(([id, name]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={mobileView === id}
-                    className={
-                      mobileView === id
-                        ? `${btn.outline} bg-inset text-ink`
-                        : btn.ghost
-                    }
-                    onClick={() => setMobileView(id)}
-                  >
-                    {name}
-                  </button>
-                ))}
+                  ]}
+                  onChange={setMobileView}
+                />
               </div>
               <div
                 data-testid="draft-split"
@@ -765,7 +755,7 @@ export function SpacePage() {
                 </div>
                 <aside
                   aria-label="초안 패널"
-                  className={`min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
+                  className={`panel-in min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
                 >
                   <DraftPanel
                     draftId={draftId}

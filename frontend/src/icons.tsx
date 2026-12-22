@@ -67,6 +67,30 @@ export const SunIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
+export const ChevronLeftIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m15 6-6 6 6 6" />
+  </Stroke>
+);
+
+export const ChevronRightIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m9 6 6 6-6 6" />
+  </Stroke>
+);
+
+export const ListIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Stroke>
+);
+
+export const BoardIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 5h4.500v14H4zM10 5h4.500v9H10zM16 5h4.500v11H16z" />
+  </Stroke>
+);
+
 export const CheckIcon = ({ size = 16 }: P) => (
   <Stroke size={size} width={2}>
     <path d="m5 12 5 5 9-10" />

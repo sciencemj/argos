@@ -261,6 +261,26 @@ body {
   stroke-dashoffset: 0;
 }
 
+/* Buttons that belong to a row (delete, move) show on hover or focus. Touch has no
+   hover, so there they always show. */
+@media (hover: hover) {
+  .row-tools {
+    opacity: 0;
+  }
+  :is(li, .group):is(:hover, :focus-within) > .row-tools,
+  :is(li, .group):is(:hover, :focus-within) > * > .row-tools {
+    opacity: 1;
+  }
+}
+
+/* One orange at a time: once the composer has text, sending is the main action and the
+   recommended choice above it steps back. */
+.desk:has(textarea:not(:placeholder-shown)) .tray-choice {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
 .forward-link > span {
   margin-inline-start: 0.25em;
 }
@@ -312,6 +332,42 @@ body {
     translate: -1px;
   }
 }
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes sent-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.97;
+  }
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    translate: 16px 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+    scale: 0.985;
+  }
+}
+@keyframes grow-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+@keyframes busy {
+  50% {
+    opacity: 0.35;
+  }
+}
 @keyframes sweep {
   from {
     background-position: 100% 50%;
@@ -324,6 +380,86 @@ body {
 @media (prefers-reduced-motion: no-preference) {
   .content-in:not(:empty) {
     animation: fade-in 180ms ease-out;
+  }
+  /* A new thing in the conversation or the tray. */
+  .rise-in {
+    animation: rise-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .sent-in {
+    transform-origin: bottom right;
+    animation: sent-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .panel-in {
+    animation: panel-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .pop-in {
+    animation: pop-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .shade-in {
+    animation: fade-in 170ms ease-out;
+  }
+  /* The day draws itself from morning to night, once. */
+  .day-in {
+    animation: grow-in 620ms cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+  .busy-dot {
+    animation: busy 1.8s ease-in-out infinite;
+  }
+  .row-tools {
+    transition: opacity 120ms ease-out;
+  }
+  .tray-choice {
+    transition:
+      background-color 160ms,
+      box-shadow 160ms;
+  }
+  .auto-height {
+    transition: height 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .dialog-motion {
+    transition:
+      opacity 160ms ease-out,
+      translate 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      overlay 180ms allow-discrete,
+      display 180ms allow-discrete;
+  }
+  .dialog-motion::backdrop {
+    transition:
+      opacity 180ms ease-out,
+      overlay 180ms allow-discrete,
+      display 180ms allow-discrete;
+  }
+  .dialog-motion:not([open]),
+  .dialog-motion:not([open])::backdrop {
+    opacity: 0;
+  }
+  .dialog-motion:not([open]) {
+    translate: 0 8px;
+  }
+  @starting-style {
+    .dialog-motion[open],
+    .dialog-motion[open]::backdrop {
+      opacity: 0;
+    }
+    .dialog-motion[open] {
+      translate: 0 8px;
+    }
+  }
+  /* Disclosures open smoothly where the browser can size to content. */
+  @supports (interpolate-size: allow-keywords) {
+    details {
+      interpolate-size: allow-keywords;
+    }
+    details::details-content {
+      height: 0;
+      overflow-y: clip; /* rows keep their × out in the page's side margin */
+      transition:
+        height 200ms ease-out,
+        content-visibility 200ms allow-discrete;
+    }
+    details[open]::details-content {
+      height: auto;
+    }
   }
   .swap-in {
     animation: swap-in 150ms ease-out;
@@ -406,7 +542,7 @@ body {
     scale: 0.97 0.94;
   }
   .toast-motion[hidden] {
-    transform: translateY(-6px);
+    transform: translateY(var(--toast-from, -6px));
   }
   .clear-motion[hidden] {
     scale: 0.8;
@@ -419,7 +555,7 @@ body {
     }
     .toast-motion {
       opacity: 0;
-      transform: translateY(-6px);
+      transform: translateY(var(--toast-from, -6px));
     }
     .clear-motion {
       opacity: 0;

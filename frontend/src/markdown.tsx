@@ -24,7 +24,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   };
   return (
     <div className="group relative">
-      <pre className="m-0 overflow-x-auto rounded-xl border border-line-soft bg-inset px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-text">
+      <pre className="m-0 overflow-x-auto rounded-xl border border-line-soft bg-inset px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-text">
         {children}
       </pre>
       <button
@@ -47,16 +47,16 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 const components: Components = {
   h1: ({ children }) => (
-    <h3 className="m-0 text-[17px] font-medium text-ink">{children}</h3>
+    <h3 className="m-0 text-[20px] font-medium text-ink">{children}</h3>
   ),
   h2: ({ children }) => (
-    <h3 className="m-0 text-[16px] font-medium text-ink">{children}</h3>
+    <h3 className="m-0 text-[15px] font-medium text-ink">{children}</h3>
   ),
   h3: ({ children }) => (
     <h4 className="m-0 text-[15px] font-medium text-ink">{children}</h4>
   ),
   h4: ({ children }) => (
-    <h5 className="m-0 text-[14px] font-medium text-ink">{children}</h5>
+    <h5 className="m-0 text-[15px] font-medium text-ink">{children}</h5>
   ),
   p: ({ children }) => <p className="m-0">{children}</p>,
   ul: ({ children }) => (
@@ -91,7 +91,7 @@ const components: Components = {
   ),
   table: ({ children }) => (
     <div className="overflow-x-auto">
-      <table className="border-collapse text-[13px]">{children}</table>
+      <table className="border-collapse text-[13.5px]">{children}</table>
     </div>
   ),
   th: ({ children }) => (
@@ -111,7 +111,7 @@ const components: Components = {
  * text is dropped, links open outside, images stay text (no remote loads). */
 export function Markdown({ text }: { text: string }) {
   return (
-    <div className="flex flex-col gap-2.5 text-[14px] leading-[1.65] text-text select-text">
+    <div className="flex flex-col gap-2.5 text-[15px] leading-[1.65] text-text select-text">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         skipHtml

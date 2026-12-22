@@ -226,7 +226,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
     <li className="flex flex-col gap-1 border-t border-line-soft py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className={`min-w-0 flex-1 truncate text-[14px] ${provider.enabled ? "text-ink" : "text-meta"}`}
+          className={`min-w-0 flex-1 truncate text-[15px] ${provider.enabled ? "text-ink" : "text-meta"}`}
         >
           {provider.name}
         </span>

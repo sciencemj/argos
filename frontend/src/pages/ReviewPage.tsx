@@ -15,6 +15,8 @@ import {
   ErrorText,
   field,
   formatTime,
+  PageHeader,
+  page,
   SelectMenu,
   Skeleton,
 } from "../ui";
@@ -43,9 +45,10 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className={`${card} flex flex-col gap-2 p-5`}>
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
       <h2 className="m-0 text-[13.5px] font-medium text-ink">
-        {title} <span className="font-mono text-meta">{count}</span>
+        {title}{" "}
+        <span className="font-normal text-meta tabular-nums">{count}</span>
       </h2>
       {count === 0 ? (
         <Empty>없어요.</Empty>
@@ -67,7 +70,7 @@ function Row({
     <li className="flex min-h-9 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0">
       <span className="min-w-0 flex-1 select-text">{children}</span>
       {when && (
-        <span className="shrink-0 font-mono text-[11.5px] text-meta">
+        <span className="shrink-0 tabular-nums text-[12px] text-meta">
           {formatTime(when)}
         </span>
       )}
@@ -168,22 +171,17 @@ export function ReviewPage() {
       week.open_follow_ups.length
     : 0;
   return (
-    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-10 py-10 max-md:px-4 max-md:py-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="m-0 text-[28px] font-light tracking-[-0.02em] text-ink">
-            주간 회고
-          </h1>
-          {week && (
-            <p className="m-0 font-mono text-[12px] text-meta">
-              {dayFormat.format(new Date(week.since))} –{" "}
-              {dayFormat.format(new Date(week.until))} · 지난 7일
-            </p>
-          )}
-        </div>
+    <div className={`${page} gap-8 pb-10`}>
+      <PageHeader title="주간 회고">
+        {week && (
+          <span className="shrink-0 pt-2.5 text-[13.5px] whitespace-nowrap text-meta tabular-nums max-md:hidden">
+            {dayFormat.format(new Date(week.since))} –{" "}
+            {dayFormat.format(new Date(week.until))}
+          </span>
+        )}
         <button
           type="button"
-          className={`${btn.outline} ml-auto`}
+          className={btn.outline}
           disabled={summarize.isPending}
           title="이 Mac이나 내 네트워크의 모델만 써요"
           onClick={() => summarize.mutate(undefined)}
@@ -194,7 +192,7 @@ export function ReviewPage() {
             "로컬 모델로 요약"
           )}
         </button>
-      </div>
+      </PageHeader>
 
       {(summary || summarize.error) && (
         <section
@@ -205,18 +203,18 @@ export function ReviewPage() {
           <ErrorText error={summarize.error} />
           {summary?.summary ? (
             <>
-              <p className="content-in m-0 text-[14px] leading-relaxed text-text select-text">
+              <p className="content-in m-0 text-[15px] leading-relaxed text-text select-text">
                 {summary.summary}
               </p>
               {summary.model && (
-                <p className="m-0 font-mono text-[11.5px] text-meta">
+                <p className="m-0 tabular-nums text-[12px] text-meta">
                   {summary.model}
                 </p>
               )}
             </>
           ) : (
             summary?.skipped && (
-              <p className="m-0 text-[13px] text-meta">
+              <p className="m-0 text-[13.5px] text-meta">
                 {SKIPPED[summary.skipped] ?? summary.skipped}
               </p>
             )
@@ -229,7 +227,7 @@ export function ReviewPage() {
       ) : !week ? (
         <Empty>기록을 불러오지 못했어요.</Empty>
       ) : (
-        <div className="content-in grid grid-cols-2 gap-4 max-md:grid-cols-1">
+        <div className="content-in grid grid-cols-2 gap-x-10 gap-y-8 max-md:grid-cols-1">
           <Section title="완료한 일" count={week.done_tasks.length}>
             {week.done_tasks.map((t) => (
               <Row key={t.id} when={t.updated_at}>
@@ -254,7 +252,7 @@ export function ReviewPage() {
           <Section title="남은 질문 · 미결" count={open}>
             {week.open_approvals.map((a) => (
               <Row key={a.id} when={a.created_at}>
-                <span className="text-cta">결정 대기</span> {asked(a)}
+                <span className="text-text-3">결정 대기</span> {asked(a)}
               </Row>
             ))}
             {week.overdue_tasks.map((t) => (
@@ -273,7 +271,7 @@ export function ReviewPage() {
 
       <section
         aria-label="후속 질문 약속"
-        className={`${card} flex flex-col gap-4 p-5`}
+        className="flex flex-col gap-4 border-t border-line-soft pt-6"
       >
         <h2 className="m-0 text-[13.5px] font-medium text-ink">
           후속 질문 약속
@@ -284,9 +282,14 @@ export function ReviewPage() {
             약속한 후속 질문이 없어요. 에이전트도 대화 중에 약속할 수 있어요.
           </Empty>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             {followUps.map((f) => (
-              <FollowUpCard key={f.id} followUp={f} />
+              <div
+                key={f.id}
+                className="rounded-2xl border border-line-soft bg-card p-4"
+              >
+                <FollowUpCard followUp={f} />
+              </div>
             ))}
           </div>
         )}

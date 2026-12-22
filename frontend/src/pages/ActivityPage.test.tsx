@@ -85,9 +85,7 @@ test("the ledger shows what an agent changed and pages back", async () => {
       new URL(r.url).searchParams.get("before_seq") ? [logEntry] : page,
   });
   renderApp("/activity?tab=ledger");
-  expect(
-    (await screen.findAllByText("에이전트 · claude")).length,
-  ).toBeGreaterThan(0);
+  expect((await screen.findAllByText("claude")).length).toBeGreaterThan(0);
   // The diff shows only the field that changed.
   expect(screen.getAllByText("status")[0]).toBeInTheDocument();
   expect(screen.queryByText("updated_at")).toBeNull();
@@ -98,4 +96,18 @@ test("the ledger shows what an agent changed and pages back", async () => {
       (r) => new URL(r.url).searchParams.get("before_seq") === "51",
     ),
   ).toBe(true);
+});
+
+test("Argos' own timers stay folded away and are not work", async () => {
+  stubApi({
+    "GET /api/v1/spaces": spaces,
+    "GET /api/v1/jobs": [
+      runningJob,
+      { ...runningJob, id: "j2", name: "mlx-idle", kind: "timer" },
+    ],
+  });
+  renderApp("/activity");
+  expect(await screen.findByText("시스템 타이머 1개")).toBeInTheDocument();
+  expect(screen.getByText("mlx-idle")).not.toBeVisible();
+  expect(screen.getAllByRole("button", { name: "취소" })).toHaveLength(1);
 });

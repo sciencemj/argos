@@ -68,7 +68,7 @@ export function OpenDraftButton({
     <div className="flex flex-col gap-1">
       <button
         type="button"
-        className={`${btn.ghost.replace("h-9", "h-8")} self-start px-2 text-[12.5px]`}
+        className={`${btn.ghost.replace("h-9", "h-8")} self-start px-2 text-[12px]`}
         title="대화 옆에 초안을 나란히 열어요"
         disabled={create.isPending}
         onClick={() => {
@@ -113,7 +113,7 @@ function CommentCard({
       expected_revision: status === "applied" ? revision : undefined,
     });
   return (
-    <div className="flex flex-col gap-2 rounded-2xl border border-line-soft bg-page p-3 text-[13px]">
+    <div className="flex flex-col gap-2 rounded-2xl border border-line-soft bg-page p-3 text-[13.5px]">
       <p className="m-0 text-text-2">
         <span className="text-meta">요청 · </span>
         {comment.body || "수정 제안"}
@@ -123,7 +123,7 @@ function CommentCard({
           <del className="rounded-lg bg-danger-bg px-3 py-2 whitespace-pre-wrap text-danger">
             {before}
           </del>
-          <ins className="rounded-lg border-l-2 border-cta bg-inset px-3 py-2 whitespace-pre-wrap text-text no-underline">
+          <ins className="rounded-lg border-l-2 border-step-4 bg-inset px-3 py-2 whitespace-pre-wrap text-text no-underline">
             {comment.proposed_text}
           </ins>
         </div>
@@ -196,14 +196,14 @@ function HandoffDialog({
   return (
     <section
       aria-label="검토 봇에 보내기"
-      className="flex flex-col gap-3 rounded-2xl border border-line bg-page p-4 text-[13px]"
+      className="flex flex-col gap-3 rounded-2xl border border-line bg-page p-4 text-[13.5px]"
     >
       <p className="m-0 text-text-2">
         <span className="text-meta">전달 내용 · </span>
         {draft.title} · {draft.revision}판 전체
       </p>
       {isPrivate && (
-        <p role="note" className="m-0 text-[12.5px] text-warn">
+        <p role="note" className="m-0 text-[12px] text-warn">
           비공개 스페이스 — 로컬 봇만 선택 가능
         </p>
       )}
@@ -278,7 +278,7 @@ export function DraftPanel({
           </button>
         </div>
         {isPending ? (
-          <p className="m-0 text-[13px] text-meta">불러오는 중…</p>
+          <p className="m-0 text-[13.5px] text-meta">불러오는 중…</p>
         ) : (
           <ErrorText error={error} />
         )}
@@ -315,7 +315,7 @@ export function DraftPanel({
   return (
     <section aria-label="초안" className="flex flex-col gap-4">
       <header className="flex items-center gap-2">
-        <h2 className="m-0 min-w-0 flex-1 truncate text-[17px] font-medium text-ink">
+        <h2 className="m-0 min-w-0 flex-1 truncate text-[20px] font-medium text-ink">
           {draft.title}
         </h2>
         <Chip>{draft.revision}판</Chip>
@@ -358,7 +358,7 @@ export function DraftPanel({
         <div className="flex flex-col gap-2">
           <textarea
             aria-label="초안 내용"
-            className="min-h-[50vh] w-full resize-y rounded-2xl border border-line bg-card p-3 font-mono text-[13px] text-text outline-none focus:border-ink"
+            className="min-h-[50vh] w-full resize-y rounded-2xl border border-line bg-card p-3 font-mono text-[13.5px] text-text outline-none focus:border-ink"
             value={editing.text}
             onChange={(e) => setEditing({ ...editing, text: e.target.value })}
           />
@@ -396,7 +396,7 @@ export function DraftPanel({
       ) : (
         <ol className="m-0 flex list-none flex-col gap-1 p-0">
           {blocks.length === 0 && (
-            <li className="text-[13px] text-meta">
+            <li className="text-[13.5px] text-meta">
               빈 초안이에요. 직접 고치기로 내용을 적어 보세요.
             </li>
           )}

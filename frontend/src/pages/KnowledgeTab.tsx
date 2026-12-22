@@ -12,9 +12,10 @@ import {
   useUploadFiles,
 } from "../api";
 import { CloseIcon, PlusIcon } from "../icons";
-import { btn, Chip, card, Empty, ErrorText, field } from "../ui";
+import { showToast } from "../toast";
+import { btn, Chip, Empty, ErrorText, field } from "../ui";
 
-const panel = `${card} flex flex-col gap-3 p-5`;
+const panel = "flex flex-col gap-3";
 const inline = field.replace("w-full ", "");
 const ACCEPT = ".pdf,.docx,.pptx,.xlsx,.md,.markdown,.txt";
 
@@ -34,7 +35,7 @@ const STATUS: Record<KnowledgeDoc["status"], string> = {
 function Status({ doc }: { doc: KnowledgeDoc }) {
   if (doc.status === "error")
     return (
-      <span className="shrink-0 rounded-full bg-danger-bg px-[9px] py-0.5 text-[11.5px] font-medium text-danger">
+      <span className="shrink-0 rounded-full bg-danger-bg px-[9px] py-0.5 text-[12px] font-medium text-danger">
         {STATUS.error}
       </span>
     );
@@ -51,6 +52,9 @@ function details(doc: KnowledgeDoc): string {
 
 function DocRow({ doc }: { doc: KnowledgeDoc }) {
   const remove = useDeleteDoc();
+  // The file itself goes, so it waits for the toast: 되돌리기 only cancels.
+  const [gone, setGone] = useState(false);
+  if (gone && !remove.error) return null;
   return (
     <li className="flex flex-col gap-1 border-b border-line-soft py-2 text-[13.5px] last:border-b-0">
       <div className="flex min-h-9 flex-wrap items-center gap-2">
@@ -63,9 +67,16 @@ function DocRow({ doc }: { doc: KnowledgeDoc }) {
           <button
             type="button"
             aria-label={`${doc.title} 지우기`}
-            className={btn.icon}
+            className={`${btn.icon} row-tools`}
             disabled={remove.isPending}
-            onClick={() => remove.mutate(doc.id)}
+            onClick={() => {
+              setGone(true);
+              showToast({
+                text: "자료를 지웠어요",
+                undo: () => setGone(false),
+                commit: () => remove.mutate(doc.id),
+              });
+            }}
           >
             <CloseIcon size={14} />
           </button>
@@ -87,7 +98,7 @@ function CitationCard({ hit }: { hit: Citation }) {
   ].filter(Boolean);
   return (
     <li className="flex flex-col gap-1.5 rounded-2xl bg-inset p-3">
-      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
         <span className="font-medium text-ink">{hit.rel_path}</span>
         {where.length > 0 && (
           <span className="text-meta">· {where.join(" · ")}</span>
@@ -98,7 +109,7 @@ function CitationCard({ hit }: { hit: Citation }) {
           ))}
         </span>
       </div>
-      <p className="m-0 text-[12.5px] whitespace-pre-line text-text-2">
+      <p className="m-0 text-[12px] whitespace-pre-line text-text-2">
         {hit.snippet}
       </p>
     </li>
@@ -125,7 +136,7 @@ function Search({ space }: { space: Space }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
-        <label className="flex items-center gap-1.5 text-[12.5px] text-text-2">
+        <label className="flex items-center gap-1.5 text-[12px] text-text-2">
           <input
             type="checkbox"
             className="size-4 accent-[var(--cta)]"
@@ -167,13 +178,13 @@ function Folders({ space }: { space: Space }) {
   return (
     <section className={panel} aria-label="연결한 폴더">
       <h2 className="m-0 text-[15px] font-medium text-ink">연결한 폴더</h2>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         이 Mac의 폴더를 읽기 전용으로 색인해요. 파일이 바뀌면 다시 색인해요.
       </p>
       <form className="flex flex-wrap items-center gap-3" onSubmit={submit}>
         <input
           aria-label="연결할 폴더 경로"
-          className={`${inline} min-w-0 flex-1 font-mono text-[13px]`}
+          className={`${inline} min-w-0 flex-1 font-mono text-[13.5px]`}
           placeholder="/Users/나/Documents/강의자료"
           value={path}
           onChange={(e) => setPath(e.target.value)}
@@ -192,7 +203,7 @@ function Folders({ space }: { space: Space }) {
           {folders.map((f) => (
             <li
               key={f.id}
-              className="flex min-h-10 items-center gap-2 border-b border-line-soft text-[13px] last:border-b-0"
+              className="flex min-h-10 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0"
             >
               <span className="min-w-0 flex-1 truncate font-mono text-text-2">
                 {f.path}
@@ -225,7 +236,7 @@ export function KnowledgeTab({ space }: { space: Space }) {
     (d) => d.status === "pending" || d.status === "indexing",
   ).length;
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-10">
       <section className={panel} aria-label="파일">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="m-0 flex-1 text-[15px] font-medium text-ink">파일</h2>
@@ -260,7 +271,7 @@ export function KnowledgeTab({ space }: { space: Space }) {
             }}
           />
         </div>
-        <p className="m-0 text-[12.5px] text-meta">
+        <p className="m-0 text-[12px] text-meta">
           PDF·DOCX·PPTX·XLSX·Markdown·TXT. 이 Mac 안에서 읽고 색인해요
           {working > 0 ? ` · ${working}개 색인 대기 중` : ""}.
         </p>

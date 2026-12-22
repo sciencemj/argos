@@ -59,7 +59,7 @@ function Row({
             </>
           )}
           {model.state === "downloading" && (
-            <span className="text-[12.5px] text-text-2">
+            <span className="text-[12px] text-text-2">
               받는 중{progress ? ` · ${progress}` : "…"}
             </span>
           )}
@@ -137,17 +137,17 @@ export function VoiceSection() {
         <h2 id="voice-models" className="m-0 text-[15px] font-medium text-ink">
           음성 인식 (로컬 MLX)
         </h2>
-        <p className="m-0 text-[12.5px] text-meta">
+        <p className="m-0 text-[12px] text-meta">
           명령 창 마이크를 누르는 동안 녹음해 이 Mac 안에서 받아써요. 소리는
           저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.
         </p>
       </div>
       {data?.unavailable && (
-        <p role="note" className="m-0 text-[12.5px] text-text-2">
+        <p role="note" className="m-0 text-[12px] text-text-2">
           {UNAVAILABLE[data.unavailable]}
         </p>
       )}
-      <label className="flex items-center gap-2 text-[13px] text-text-2">
+      <label className="flex items-center gap-2 text-[13.5px] text-text-2">
         <input
           type="checkbox"
           className="size-4 shrink-0 accent-[var(--cta)]"

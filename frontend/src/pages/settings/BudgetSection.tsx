@@ -45,7 +45,7 @@ function Meter({
   const ratio = limit == null ? 0 : limit === 0 ? 1 : Math.min(1, used / limit);
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline justify-between gap-2 text-[12.5px]">
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
         <span className="text-text-2">{text}</span>
         <span className="font-mono text-[12px] text-meta">
           {limit == null ? "제한 없음" : `${Math.round(ratio * 100)}%`}
@@ -105,7 +105,7 @@ function BudgetForm({ policy }: { policy: Budget }) {
         {patch.isSuccess && (
           <span
             role="status"
-            className="content-in inline-flex items-center gap-1 text-[12.5px] text-meta"
+            className="content-in inline-flex items-center gap-1 text-[12px] text-meta"
           >
             <span className="success-check">
               <CheckIcon size={14} />
@@ -138,7 +138,7 @@ export function BudgetSection() {
         <h2 id="budgets" className="m-0 text-[15px] font-medium text-ink">
           예산과 자원
         </h2>
-        <p className="m-0 text-[12.5px] text-meta">
+        <p className="m-0 text-[12px] text-meta">
           클라우드 한도를 넘으면 빠른 로컬 모델로 바꿔 답합니다. 로컬 모델은
           세지 않아요.
         </p>

@@ -1,9 +1,8 @@
 import { type FormEvent, useRef, useState } from "react";
 import { type FollowUp, useSpaces, useUpdateFollowUp } from "./api";
-import { btn, Chip, ErrorText, formatTime } from "./ui";
-
-const small = (base: string) =>
-  base.replace("h-9", "h-8").replace("text-[13.5px]", "text-[12.5px]");
+import { useAnswerInComposer } from "./tray";
+import { btn, Chip, ErrorText, field } from "./ui";
+import { formatWhen } from "./when";
 
 const STATUS: Record<FollowUp["status"], string> = {
   scheduled: "예정",
@@ -23,17 +22,22 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
   const sent = useRef(false); // one answer even on a fast double click
   const space = spaces.find((s) => s.id === followUp.space_id);
   const busy = update.isPending;
-  const act = (body: {
+  const answerInComposer = useAnswerInComposer();
+  const write = async (body: {
     status: "answered" | "snoozed" | "dismissed";
     answer?: string;
   }) => {
     if (sent.current) return;
     sent.current = true;
-    update.mutate(
-      { id: followUp.id, ...body },
-      { onSettled: () => (sent.current = false) },
-    );
+    try {
+      await update.mutateAsync({ id: followUp.id, ...body });
+    } finally {
+      sent.current = false;
+    }
   };
+  // Buttons show the error on the card (update.error).
+  const act = (body: Parameters<typeof write>[0]) =>
+    void write(body).catch(() => {});
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (answer.trim()) act({ status: "answered", answer: answer.trim() });
@@ -41,23 +45,23 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
   return (
     <section
       aria-label={`후속 질문: ${followUp.prompt}`}
-      className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3"
+      className="flex flex-col gap-1.5"
     >
-      <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-        <span className="font-medium text-cta">후속 질문</span>
-        {space && <span className="text-text-3">#{space.name}</span>}
-        <span className="font-mono text-[11.5px] text-meta">
-          {formatTime(followUp.due_at)}
-        </span>
+      <div className="flex min-h-5 flex-wrap items-center gap-2 pr-36 text-[12px] text-meta">
+        <span className="font-medium text-text-2">후속 질문</span>
+        {space && <span>#{space.name}</span>}
+        <span className="tabular-nums">{formatWhen(followUp.due_at)}</span>
         {followUp.status !== "asked" && <Chip>{STATUS[followUp.status]}</Chip>}
       </div>
-      <p className="m-0 text-[14px] text-ink">{followUp.prompt}</p>
+      <p className="m-0 text-[15px] font-medium break-keep text-ink">
+        {followUp.prompt}
+      </p>
       {answering ? (
         <form onSubmit={submit} className="flex items-center gap-2">
           <input
             aria-label="후속 질문에 답하기"
             placeholder="답을 적으면 그 영역 대화로 이어져요"
-            className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-3 text-[13px] text-text outline-none focus:border-ink"
+            className={field}
             value={answer}
             // biome-ignore lint/a11y/noAutofocus: opened by the user's click
             autoFocus
@@ -65,24 +69,32 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
           />
           <button
             type="submit"
-            className={small(btn.cta)}
+            className={btn.cta}
             disabled={busy || !answer.trim()}
           >
             보내기
           </button>
         </form>
       ) : (
-        <div className="flex flex-wrap gap-1">
+        <div className="mt-1.5 flex flex-wrap gap-1">
           <button
             type="button"
-            className={small(btn.outline)}
-            onClick={() => setAnswering(true)}
+            className={btn.outline}
+            onClick={() =>
+              answerInComposer
+                ? answerInComposer({
+                    id: followUp.id,
+                    to: followUp.prompt,
+                    send: (text) => write({ status: "answered", answer: text }),
+                  })
+                : setAnswering(true)
+            }
           >
             {followUp.status === "asked" ? "답하기" : "지금 답하기"}
           </button>
           <button
             type="button"
-            className={small(btn.ghost)}
+            className={btn.ghost}
             disabled={busy}
             onClick={() => act({ status: "snoozed" })}
           >
@@ -90,7 +102,7 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
           </button>
           <button
             type="button"
-            className={small(btn.ghost)}
+            className={btn.ghost}
             disabled={busy}
             onClick={() => act({ status: "dismissed" })}
           >

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   type CalendarEvent,
   type Dream,
@@ -7,32 +7,32 @@ import {
   useAcceptDream,
   useDismissDream,
   useDreamNow,
+  useFinishTask,
   useSpaces,
   useToday,
-  useUpdateTask,
 } from "../api";
 import { ApprovalCard, SpaceChat } from "../chat";
 import { FollowUpCard } from "../followUps";
-import { ChevronDownIcon } from "../icons";
 import { MemoryRow } from "../memories";
-import { btn, Chip, Count, card, ErrorText, Skeleton, TaskCheck } from "../ui";
+import { calm } from "../motion";
+import { DayRibbon } from "../ribbon";
+import type { Ask } from "../tray";
+import {
+  btn,
+  Count,
+  DueLabel,
+  ErrorText,
+  PageHeader,
+  page,
+  Skeleton,
+  TaskCheck,
+} from "../ui";
+import { countWord, formatSpan } from "../when";
 
 const dayFormat = new Intl.DateTimeFormat("ko-KR", {
   month: "long",
   day: "numeric",
   weekday: "long",
-});
-const clock = new Intl.DateTimeFormat("ko-KR", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-const due = new Intl.DateTimeFormat("ko-KR", {
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
 });
 
 const SKIPPED: Record<string, string> = {
@@ -42,90 +42,140 @@ const SKIPPED: Record<string, string> = {
   none_new: "새로 제안할 일이 없어요.",
 };
 
-/** One list in the briefing strip. */
-function Block({
-  title,
-  empty,
-  children,
-}: {
-  title: string;
-  empty: string | false;
-  children: ReactNode;
-}) {
+/** The current minute, so countdowns and the ribbon keep up. */
+function useMinute(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setNow(new Date()),
+      60_000 - (now.getTime() % 60_000),
+    );
+    return () => clearTimeout(timer);
+  }, [now]);
+  return now;
+}
+
+/** The day in at most two sentences: what is next, then what is due. */
+export function headline(
+  events: CalendarEvent[],
+  tasks: Task[],
+  now: Date,
+): string {
+  const at = (iso: string | null) => (iso ? new Date(iso).getTime() : 0);
+  const next = events.find((e) => at(e.starts_at) > now.getTime());
+  const current = events.find(
+    (e) => at(e.starts_at) <= now.getTime() && at(e.ends_at) > now.getTime(),
+  );
+  const late = tasks.filter((t) => at(t.due_at) < now.getTime()).length;
+  const left = tasks.length - late;
+  const first = current
+    ? `${current.title}, ${formatSpan(at(current.ends_at) - now.getTime())} 뒤에 끝나요.`
+    : next
+      ? `${next.title}까지 ${formatSpan(at(next.starts_at) - now.getTime())}.`
+      : "";
+  const second = left
+    ? `오늘 마감은 ${countWord(left)} 남았어요.`
+    : late
+      ? `지난 마감이 ${countWord(late)} 있어요.`
+      : "";
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col gap-1">
-      <h3 className="m-0 text-[12.5px] font-medium text-text-3">{title}</h3>
-      {empty ? (
-        <p className="m-0 py-1.5 text-[13px] text-meta">{empty}</p>
-      ) : (
-        children
-      )}
-    </section>
+    [first, second].filter(Boolean).join(" ") ||
+    (events.length
+      ? "오늘 일정은 다 끝났어요."
+      : "오늘은 일정도 마감도 없어요.")
   );
 }
 
-function EventRow({ event }: { event: CalendarEvent }) {
+/** Stays at the top once the headline has scrolled away; a click goes back up. */
+function SlimBar({ children }: { children: ReactNode }) {
+  const mark = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    if (!mark.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setAway(!entry.isIntersecting && entry.boundingClientRect.top < 0),
+    );
+    observer.observe(mark.current);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <li className="flex min-h-9 items-center gap-3 text-[13.5px]">
-      <span className="w-[92px] shrink-0 font-mono text-[12px] text-meta">
-        {event.starts_at
-          ? `${clock.format(new Date(event.starts_at))}${
-              event.ends_at ? `–${clock.format(new Date(event.ends_at))}` : ""
-            }`
-          : "종일"}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-text">{event.title}</span>
-      {event.rrule && <Chip>반복</Chip>}
-    </li>
+    <>
+      <div ref={mark} aria-hidden="true" className="absolute top-24 h-px" />
+      <div className="sticky top-0 z-20 -mb-6 h-0">
+        <button
+          type="button"
+          hidden={!away}
+          title="맨 위로"
+          className="toast-motion absolute -inset-x-2 top-0 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
+          onClick={(event) => {
+            event.currentTarget.blur(); // hiding a focused button stops the scroll
+            mark.current
+              ?.closest("main")
+              ?.scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" });
+          }}
+        >
+          <span className="truncate">{children}</span>
+        </button>
+      </div>
+    </>
   );
 }
 
-function TaskRow({ task, overdue }: { task: Task; overdue: boolean }) {
-  const update = useUpdateTask();
+function TaskRow({ task, now }: { task: Task; now: Date }) {
+  const finish = useFinishTask();
+  const done = task.status === "done";
   return (
-    <li className="flex min-h-9 items-center gap-3 text-[13.5px]">
+    <li className="flex min-h-10 items-center gap-3 border-b border-line-soft text-[13.5px] last:border-b-0">
       <TaskCheck
         title={task.title}
-        checked={task.status === "done" || update.isPending}
-        disabled={update.isPending}
-        onChange={() => update.mutate({ id: task.id, status: "done" })}
+        status={task.status}
+        disabled={done}
+        onChange={() => finish(task)}
       />
-      <span className="min-w-0 flex-1 truncate text-text">{task.title}</span>
-      {overdue && (
-        <span className="shrink-0 rounded-full bg-danger-bg px-[9px] py-0.5 text-[11.5px] font-medium text-danger">
-          지남
-        </span>
-      )}
-      {task.due_at && (
-        <span className="shrink-0 font-mono text-[11.5px] text-meta">
-          {due.format(new Date(task.due_at))}
-        </span>
-      )}
+      <span
+        className={`min-w-0 flex-1 truncate transition-colors duration-200 ${done ? "text-meta" : "text-text"}`}
+      >
+        {task.title}
+      </span>
+      <DueLabel at={task.due_at} done={done} now={now} />
     </li>
   );
 }
 
 function DreamCard({
   dream,
-  onAccept,
-  accepting,
+  accept,
 }: {
   dream: Dream;
-  onAccept: (dream: Dream) => void;
-  accepting: boolean;
+  accept: ReturnType<typeof useAcceptDream>;
 }) {
   const dismiss = useDismissDream();
   return (
-    <div className="lift-card flex flex-col gap-2 rounded-2xl bg-inset p-3">
-      <div className="flex flex-wrap items-center gap-2 text-[13px]">
-        <Chip>제안</Chip>
-        <span className="font-medium text-ink">{dream.title}</span>
-      </div>
+    <div className="flex flex-col gap-1.5">
+      <span className="flex min-h-5 items-center pr-36 text-[12px] font-medium text-text-2">
+        Argos의 제안
+      </span>
+      <p className="m-0 text-[15px] font-medium break-keep text-ink">
+        {dream.title}
+      </p>
       {dream.body && (
-        <p className="m-0 text-[12.5px] text-text-2">{dream.body}</p>
+        <p className="m-0 text-[13.5px] break-keep text-text-2">{dream.body}</p>
       )}
-      <ErrorText error={dismiss.error} />
-      <div className="flex justify-end gap-2">
+      <ErrorText
+        error={
+          dismiss.error ?? (accept.variables === dream.id ? accept.error : null)
+        }
+      />
+      <div className="mt-1.5 flex gap-1">
+        {/* The server starts the #today turn; a refused one leaves this pending. */}
+        <button
+          type="button"
+          className={`${btn.cta} tray-choice`}
+          disabled={accept.isPending}
+          onClick={() => accept.mutate(dream.id)}
+        >
+          수락
+        </button>
         <button
           type="button"
           className={btn.ghost}
@@ -134,238 +184,197 @@ function DreamCard({
         >
           넘기기
         </button>
-        <button
-          type="button"
-          className={btn.outline}
-          disabled={accepting}
-          onClick={() => onAccept(dream)}
-        >
-          수락
-        </button>
       </div>
     </div>
   );
 }
 
-/** Today companion, chat first: a one-line briefing bar that opens to the day's lists
- * (with the "make suggestions" action on it), what waits for a decision only when
- * something does, then the #today conversation with its composer pinned to the bottom. */
+const list = "m-0 flex list-none flex-col p-0";
+
+/** Today: the day in a sentence and on a ribbon, what is due, then the #today
+ * conversation. What waits for a decision sits on the composer, one at a time. */
 export function TodayPage() {
   const { data: today, error, isPending } = useToday();
   const { data: spaces = [] } = useSpaces();
   const todaySpace = spaces.find((s) => s.id === today?.today_space_id);
   const accept = useAcceptDream();
   const dream = useDreamNow();
-  const [open, setOpen] = useState(false);
-  const now = Date.now();
-
-  // The server starts the #today turn; a refused turn leaves the suggestion pending.
-  const onAccept = (suggestion: Dream) => accept.mutate(suggestion.id);
+  const lastRun = dream.data as DreamRun | undefined;
+  const now = useMinute();
 
   const events = today?.events ?? [];
-  const tasks = today?.due_tasks ?? [];
-  const overdue = (t: Task) => !!t.due_at && new Date(t.due_at).getTime() < now;
-  const lateCount = tasks.filter(overdue).length;
-  const decide =
-    (today?.approvals.length ?? 0) +
-    (today?.suggestions.length ?? 0) +
-    (today?.follow_ups.length ?? 0);
-  const next = events.find(
-    (e) => e.starts_at && new Date(e.starts_at).getTime() > now,
+  // A task ticked here stays in its place, done, until the page is left.
+  const [listed, setListed] = useState<string[]>([]);
+  const due = today?.due_tasks ?? [];
+  const doneHere = (today?.done_tasks ?? []).filter((t) =>
+    listed.includes(t.id),
   );
-  const lastRun = dream.data as DreamRun | undefined;
+  const tasks = [...due, ...doneHere].sort((a, b) =>
+    (a.due_at ?? "").localeCompare(b.due_at ?? ""),
+  );
+  const missing = due.some((t) => !listed.includes(t.id));
+  useEffect(() => {
+    if (missing) setListed((ids) => [...ids, ...due.map((t) => t.id)]);
+  }, [missing, due]);
+
+  const open = due.filter((t) => t.status !== "done");
+  const allDay = events.filter((e) => !e.starts_at);
+  const sentence = headline(events, open, now);
+  const done = today?.done_tasks ?? [];
+  const memories = today?.memories ?? [];
+  const pending = today?.pending_memories ?? [];
+  const more = [
+    done.length && `끝낸 일 ${done.length}`,
+    memories.length && `기억 ${memories.length}`,
+    pending.length && `확인할 기억 ${pending.length}`,
+  ].filter(Boolean);
+
+  const date = today && dayFormat.format(new Date(`${today.day}T12:00:00`));
+
+  const asks: Ask[] = [
+    ...(today?.approvals ?? []).map((a) => ({
+      id: a.id,
+      runId: a.run_id,
+      card: <ApprovalCard approval={a} />,
+    })),
+    ...(today?.follow_ups ?? []).map((f) => ({
+      id: f.id,
+      card: <FollowUpCard followUp={f} />,
+    })),
+    ...(today?.suggestions ?? []).map((s) => ({
+      id: s.id,
+      card: <DreamCard dream={s} accept={accept} />,
+    })),
+  ];
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[920px] flex-col gap-4 px-10 pt-8 max-md:gap-3 max-md:px-4 max-md:pt-5">
-      <header className="flex flex-col gap-0.5">
-        <span className="text-[13px] text-meta">
-          {today ? dayFormat.format(new Date(`${today.day}T12:00:00`)) : " "}
+    <div className={`${page} relative min-h-full gap-6`}>
+      <SlimBar>{sentence}</SlimBar>
+      <PageHeader
+        title={
+          today ? (
+            <span key={sentence} className="content-in">
+              {sentence}
+            </span>
+          ) : (
+            "오늘"
+          )
+        }
+      >
+        <span className="shrink-0 pt-2.5 text-[13.5px] whitespace-nowrap text-meta max-md:hidden">
+          {date}
         </span>
-        <h1 className="m-0 text-[clamp(24px,2.6vw,30px)] leading-[1.25] font-light tracking-[-0.03em] text-ink">
-          오늘
-        </h1>
-      </header>
+      </PageHeader>
+      <p className="m-0 -mt-4 text-[13.5px] text-meta md:hidden">{date}</p>
       <ErrorText error={error} />
-
-      <div className={`${card} rounded-2xl`}>
-        <div className="flex min-h-12 items-center gap-2 py-1.5 pr-2 pl-1.5">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls="today-briefing"
-            onClick={() => setOpen(!open)}
-            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl border-0 bg-transparent px-2.5 text-left hover:bg-inset"
-          >
-            <span className="shrink-0 text-[13.5px] font-medium text-ink">
-              오늘 브리핑
-            </span>
-            <span className="min-w-0 flex-1 truncate text-[13px] text-text-2">
-              {isPending ? (
-                <Skeleton compact />
-              ) : (
-                <span className="content-in">
-                  {next?.starts_at
-                    ? `다음 일정 ${clock.format(new Date(next.starts_at))} ${next.title}`
-                    : events.length
-                      ? "남은 시간 약속이 없어요"
-                      : "오늘은 일정이 없어요"}
-                  {tasks.length > 0 && (
-                    <>
-                      {" "}
-                      · 마감 <Count value={tasks.length} />개
-                      {lateCount > 0 && (
-                        <>
-                          {" "}
-                          (지난 <Count value={lateCount} />
-                          개)
-                        </>
-                      )}
-                    </>
-                  )}
-                </span>
-              )}
-            </span>
-            <span
-              className={`shrink-0 text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-            >
-              <ChevronDownIcon />
-            </span>
-          </button>
-          <button
-            type="button"
-            className={`${btn.ghost} h-8 max-md:px-2`}
-            title="지금 데이터를 보고 같이 정할 일을 제안해요"
-            disabled={dream.isPending}
-            onClick={() => dream.mutate()}
-          >
-            {dream.isPending ? (
-              <span className="working-text">제안 만드는 중…</span>
-            ) : (
-              "지금 제안 생성"
-            )}
-          </button>
-        </div>
-        <div
-          id="today-briefing"
-          hidden={!open}
-          className="grid grid-cols-2 gap-x-8 gap-y-5 border-t border-line-soft px-4 pt-3.5 pb-4 max-md:grid-cols-1"
-        >
-          <Block
-            title="오늘 일정"
-            empty={!events.length && "오늘은 일정이 없어요."}
-          >
-            <ol className="m-0 flex list-none flex-col p-0">
-              {events.map((e) => (
-                <EventRow
-                  key={`${e.id}-${e.starts_at ?? e.start_date}`}
-                  event={e}
-                />
-              ))}
-            </ol>
-          </Block>
-          <Block
-            title="마감"
-            empty={!tasks.length && "오늘까지 마감인 할 일이 없어요."}
-          >
-            <ul className="m-0 flex list-none flex-col p-0">
-              {tasks.map((t) => (
-                <TaskRow key={t.id} task={t} overdue={overdue(t)} />
-              ))}
-            </ul>
-          </Block>
-          <Block
-            title="먼저 해 둔 일"
-            empty={
-              !today?.done_tasks.length && "지난 하루 동안 끝낸 일이 없어요."
-            }
-          >
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
-              {today?.done_tasks.map((t) => (
-                <li key={t.id} className="truncate text-[13.5px] text-text-2">
-                  {t.title}
-                </li>
-              ))}
-            </ul>
-          </Block>
-          <Block
-            title="기억"
-            empty={
-              !today?.memories.length &&
-              !today?.pending_memories.length &&
-              "아직 기억이 없어요."
-            }
-          >
-            {!!today?.pending_memories.length && (
-              <section aria-label="확인 대기" className="flex flex-col gap-1">
-                <h3 className="m-0 text-[12.5px] font-medium text-text-2">
-                  확인 대기 <Count value={today.pending_memories.length} />
-                </h3>
-                <ul className="m-0 flex list-none flex-col p-0">
-                  {today.pending_memories.map((m) => (
-                    <MemoryRow key={m.id} memory={m} />
-                  ))}
-                </ul>
-              </section>
-            )}
-            <ul className="m-0 flex list-none flex-col p-0">
-              {today?.memories.map((m) => (
-                <MemoryRow key={m.id} memory={m} />
-              ))}
-            </ul>
-          </Block>
-        </div>
-      </div>
-      {(dream.error || lastRun?.skipped) && (
-        <div className="flex flex-col gap-1 px-1" aria-live="polite">
-          <ErrorText error={dream.error} />
-          {lastRun?.skipped && (
-            <p className="m-0 text-[12.5px] text-meta">
-              {SKIPPED[lastRun.skipped] ?? lastRun.skipped}
+      {isPending ? (
+        <Skeleton />
+      ) : (
+        <>
+          {allDay.length > 0 && (
+            <p className="m-0 -mt-3 text-[13.5px] text-text-2">
+              종일 {allDay.map((e) => e.title).join(", ")}
             </p>
           )}
-        </div>
-      )}
-
-      {decide > 0 && (
-        <section
-          aria-label="같이 정할 일"
-          className={`${card} flex flex-col gap-2 rounded-2xl px-4 pt-3 pb-4`}
-        >
-          <h2
-            key={decide}
-            className="content-in m-0 text-[13.5px] font-medium text-ink"
-          >
-            같이 정할 일 {decide}개
-          </h2>
-          <ErrorText error={accept.error} />
-          {today?.approvals.map((a) => (
-            <ApprovalCard key={a.id} approval={a} />
-          ))}
-          {today?.follow_ups.map((f) => (
-            <FollowUpCard key={f.id} followUp={f} />
-          ))}
-          {today?.suggestions.map((s) => (
-            <DreamCard
-              key={s.id}
-              dream={s}
-              onAccept={onAccept}
-              accepting={accept.isPending}
-            />
-          ))}
-        </section>
-      )}
-
-      {todaySpace && (
-        <section
-          aria-label="메인 채팅"
-          className="flex grow flex-col gap-3 pt-2"
-        >
-          <SpaceChat
-            space={todaySpace}
-            placeholder="Argos에게 말 걸기. 오늘 할 일을 묻거나 메모만 남겨도 정리해요"
-            empty="오늘 무엇이든 물어보세요. 일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
+          <DayRibbon
+            events={events}
+            tasks={tasks.filter(
+              (t) =>
+                t.due_at &&
+                new Date(t.due_at).toDateString() === now.toDateString(),
+            )}
+            now={now}
           />
-        </section>
+          {tasks.length > 0 && (
+            <section aria-label="마감">
+              <ul className={list}>
+                {tasks.map((t) => (
+                  <TaskRow key={t.id} task={t} now={now} />
+                ))}
+              </ul>
+            </section>
+          )}
+          <details className="group/more text-[13.5px]">
+            <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
+              {more.length ? more.join(", ") : "끝낸 일과 기억"}
+            </summary>
+            <div className="flex flex-col gap-5 pt-4">
+              {done.length > 0 && (
+                <section aria-label="끝낸 일">
+                  <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
+                    끝낸 일
+                  </h2>
+                  <ul className={`${list} gap-1`}>
+                    {done.map((t) => (
+                      <li key={t.id} className="truncate text-text-2">
+                        {t.title}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {pending.length > 0 && (
+                <section aria-label="확인 대기">
+                  <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
+                    확인할 기억 <Count value={pending.length} />
+                  </h2>
+                  <ul className={list}>
+                    {pending.map((m) => (
+                      <MemoryRow key={m.id} memory={m} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {memories.length > 0 && (
+                <section aria-label="기억">
+                  <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
+                    기억
+                  </h2>
+                  <ul className={list}>
+                    {memories.map((m) => (
+                      <MemoryRow key={m.id} memory={m} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {more.length === 0 && (
+                <p className="m-0 text-meta">
+                  지난 하루 동안 끝낸 일도, 남긴 기억도 없어요.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className={btn.outline}
+                  title="지금 데이터를 보고 같이 정할 일을 제안해요"
+                  disabled={dream.isPending}
+                  onClick={() => dream.mutate()}
+                >
+                  {dream.isPending ? (
+                    <span className="working-text">제안 만드는 중…</span>
+                  ) : (
+                    "지금 제안 생성"
+                  )}
+                </button>
+                <span className="text-[12px] text-meta" aria-live="polite">
+                  {lastRun?.skipped &&
+                    (SKIPPED[lastRun.skipped] ?? lastRun.skipped)}
+                </span>
+                <ErrorText error={dream.error} />
+              </div>
+            </div>
+          </details>
+        </>
+      )}
+
+      {todaySpace && today && (
+        <SpaceChat
+          space={todaySpace}
+          asks={asks}
+          since={new Date(`${today.day}T00:00:00`).getTime()}
+          placeholder="Argos에게 말 걸기. 메모만 남겨도 정리해요"
+          empty="일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
+        />
       )}
     </div>
   );

@@ -56,7 +56,7 @@ function ShortcutToken({ hasToken }: { hasToken: boolean }) {
   return (
     <div className="flex flex-col gap-2 rounded-2xl border border-line-soft p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="grow text-[13px] text-text-2">
+        <span className="grow text-[13.5px] text-text-2">
           단축어 토큰 {hasToken ? "(저장됨)" : "(없음)"}
         </span>
         <button
@@ -70,7 +70,7 @@ function ShortcutToken({ hasToken }: { hasToken: boolean }) {
       </div>
       {token && (
         <>
-          <p className="m-0 text-[12.5px] text-warn">
+          <p className="m-0 text-[12px] text-warn">
             이 토큰은 지금 한 번만 보여요. 단축어의 "URL 내용 가져오기" 머리글에
             넣어 주세요. 바꾸면 예전 토큰은 바로 못 써요.
           </p>
@@ -89,7 +89,7 @@ function ShortcutToken({ hasToken }: { hasToken: boolean }) {
               {copied === "token" ? "복사함" : "복사"}
             </button>
           </div>
-          <pre className="m-0 overflow-x-auto rounded-xl bg-inset p-3 font-mono text-[11.5px] whitespace-pre-wrap break-all text-text-2 select-text">
+          <pre className="m-0 overflow-x-auto rounded-xl bg-inset p-3 font-mono text-[12px] whitespace-pre-wrap break-all text-text-2 select-text">
             {curl}
           </pre>
           <div className="flex justify-end">
@@ -177,7 +177,7 @@ export function PerceptionSection() {
       <h2 id="perception" className="m-0 text-[15px] font-medium text-ink">
         맥락 감지
       </h2>
-      <p className="m-0 text-[12.5px] text-meta">
+      <p className="m-0 text-[12px] text-meta">
         모두 꺼져 있으면 아무것도 읽지 않아요. 읽은 내용은
         키·토큰·비밀번호·연락처를 가린 뒤 이 Mac에만 두고, 클라우드 모델과
         MCP로는 보내지 않아요.
@@ -215,7 +215,7 @@ export function PerceptionSection() {
           )}
           <Denylist current={data} />
           <div className="flex flex-wrap items-center gap-2 border-t border-line-soft pt-3">
-            <span className="grow text-[13px] font-medium text-ink">
+            <span className="grow text-[13.5px] font-medium text-ink">
               최근 감지한 맥락
             </span>
             <button
@@ -243,7 +243,7 @@ export function PerceptionSection() {
               {data.recent.slice(0, 5).map((item) => (
                 <li
                   key={item.at}
-                  className="flex flex-col gap-1 rounded-xl bg-inset px-3 py-2 text-[12.5px]"
+                  className="flex flex-col gap-1 rounded-xl bg-inset px-3 py-2 text-[12px]"
                 >
                   <span className="text-meta">
                     {formatTime(item.at)}

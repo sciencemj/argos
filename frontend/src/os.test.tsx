@@ -1,11 +1,19 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Bot, Dream, FollowUp, Memory, Today, WeeklyReview } from "./api";
 import { setCommandBar } from "./commandBar";
 import { pendingApproval, spaces } from "./fixtures";
+import { headline } from "./pages/TodayPage";
+import { lanes } from "./ribbon";
 import { renderApp, stubApi } from "./test-utils";
 
+const leave = () =>
+  act(() => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+
 afterEach(() => {
+  leave(); // no toast (or the write it holds) crosses into the next test
   vi.unstubAllGlobals();
   setCommandBar(false);
 });
@@ -122,17 +130,19 @@ test("Today shows the briefing; accepting starts the #today turn on the server",
   });
   renderApp("/today");
   expect(await screen.findByText("알고리즘 수업")).toBeInTheDocument();
-  // The briefing bar sums the day up; its lists open below it.
-  expect(screen.getByRole("button", { name: /오늘 브리핑/ })).toHaveTextContent(
-    "마감 1개 (지난 1개)",
+  // The headline sums the day up; what is done and remembered opens below.
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    "지난 마감이 하나 있어요.",
   );
   expect(screen.getByText("커피는 디카페인")).not.toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: /오늘 브리핑/ }));
+  fireEvent.click(screen.getByText("기억 1"));
   expect(screen.getByText("커피는 디카페인")).toBeVisible();
   expect(screen.getByText("지남")).toBeInTheDocument();
-  expect(screen.getByText("커피는 디카페인")).toBeInTheDocument();
+  // One decision at a time: the approval, then the suggestion.
   const decide = screen.getByRole("region", { name: "같이 정할 일" });
   expect(within(decide).getByText("승인 대기")).toBeInTheDocument();
+  expect(within(decide).getByText("1/2")).toBeInTheDocument();
+  fireEvent.click(within(decide).getByRole("button", { name: "다음 정할 일" }));
 
   fireEvent.click(screen.getByRole("button", { name: "수락" }));
   await vi.waitFor(() =>
@@ -152,7 +162,7 @@ test("Today shows the briefing; accepting starts the #today turn on the server",
 test("a refused accept keeps the suggestion and shows why", async () => {
   stubApi({
     ...base,
-    "GET /api/v1/today": today,
+    "GET /api/v1/today": { ...today, approvals: [] },
     "POST /api/v1/today/dream/d1/accept": () =>
       Response.json(
         { detail: "no model connection is enabled", code: "no_provider" },
@@ -228,12 +238,14 @@ test("⌘K opens the command bar: search hits jump, slash commands run", async (
   await vi.waitFor(() =>
     expect(router.state.location.search).toBe("?tab=tasks"),
   );
-  const ran = requests.filter((r) => r.url.endsWith("/command"));
-  expect(await ran[ran.length - 1].clone().json()).toMatchObject({
-    text: "/task 숙제 내일",
-    space_id: "s-algo",
-    run: true,
-  });
+  const bodies = await Promise.all(
+    requests
+      .filter((r) => r.url.endsWith("/command"))
+      .map((r) => r.clone().json()),
+  );
+  expect(bodies.filter((b) => b.run)).toEqual([
+    { text: "/task 숙제 내일", space_id: "s-algo", run: true },
+  ]);
 
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   fireEvent.keyDown(await screen.findByRole("combobox"), { key: "Escape" });
@@ -513,7 +525,7 @@ test("an inferred memory on Today waits for 확인 and shows where it came from"
     },
   });
   renderApp("/today");
-  fireEvent.click(await screen.findByRole("button", { name: /오늘 브리핑/ }));
+  await screen.findByText("확인할 기억 1");
   const waiting = screen.getByRole("region", { name: "확인 대기" });
   expect(within(waiting).getByText("아침형 인간")).toBeInTheDocument();
   fireEvent.click(
@@ -642,7 +654,14 @@ test("a decision card shows the evidence and sends the picked option once", asyn
   await vi.waitFor(() =>
     expect(screen.queryByRole("region", { name: /결정 요청/ })).toBeNull(),
   );
-  expect(sent).toEqual([{ approve: true, choice: "A4 3쪽" }]);
+  // Still time to think: 되돌리기 brings the card back and nothing was sent.
+  fireEvent.click(screen.getByRole("button", { name: "되돌리기" }));
+  fireEvent.click(await screen.findByRole("button", { name: /슬라이드 10장/ }));
+  expect(sent).toEqual([]);
+  leave(); // closing the page sends what was picked
+  await vi.waitFor(() =>
+    expect(sent).toEqual([{ approve: true, choice: "슬라이드 10장" }]),
+  );
 });
 
 test("tasks show who acts next and link back to the conversation", async () => {
@@ -718,13 +737,16 @@ test("an asked follow-up on Today is answered, snoozed or dismissed", async () =
     name: "후속 질문: 발표는 어땠어?",
   });
   expect(within(card).getByText("#알고리즘")).toBeInTheDocument();
-  expect(screen.getByText("같이 정할 일 1개")).toBeInTheDocument();
+  // The answer is typed in the composer, which says so and can be let go.
   fireEvent.click(within(card).getByRole("button", { name: "답하기" }));
-  const input = within(card).getByRole("textbox", {
-    name: "후속 질문에 답하기",
-  });
+  const input = screen.getByRole("textbox", { name: "메시지" });
+  expect(input).toHaveFocus();
+  expect(screen.getByText("답하는 중: 발표는 어땠어?")).toBeInTheDocument();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByText(/답하는 중:/)).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { name: "답하기" }));
   fireEvent.change(input, { target: { value: "잘 끝났어" } });
-  fireEvent.click(within(card).getByRole("button", { name: "보내기" }));
+  fireEvent.keyDown(input, { key: "Enter" });
   await vi.waitFor(() =>
     expect(screen.queryByRole("region", { name: /후속 질문:/ })).toBeNull(),
   );
@@ -816,4 +838,139 @@ test("the weekly review shows the week, a local summary and promised follow-ups"
   expect(within(card).getByText("예정")).toBeInTheDocument();
   fireEvent.click(within(card).getByRole("button", { name: "내일로 미루기" }));
   await vi.waitFor(() => expect(snoozed).toEqual([{ status: "snoozed" }]));
+});
+
+test("a date typed with a task is read before saving, and can be left as words", async () => {
+  const bodies: { text: string; run: boolean }[] = [];
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/tasks": [],
+    "POST /api/v1/command": async (r: Request) => {
+      const body = await r.clone().json();
+      bodies.push(body);
+      return body.run
+        ? {
+            kind: "created",
+            created: {
+              object_type: "task",
+              id: "t9",
+              title: "보고서",
+              space_id: "s-algo",
+            },
+          }
+        : {
+            kind: "preview",
+            hits: [],
+            action: "할 일 만들기 · 보고서 · 12월 24일 18:00 마감",
+          };
+    },
+    "POST /api/v1/tasks": today.due_tasks[0],
+  });
+  renderApp("/s/s-algo?tab=tasks");
+  const box = await screen.findByRole("textbox", { name: "새 할 일" });
+  fireEvent.change(box, { target: { value: "보고서 내일 18:00까지" } });
+  expect(await screen.findByText("12월 24일 18:00 마감")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  await vi.waitFor(() =>
+    expect(bodies.filter((b) => b.run)).toEqual([
+      { text: "/task 보고서 내일 18:00까지", space_id: "s-algo", run: true },
+    ]),
+  );
+
+  fireEvent.change(box, { target: { value: "영화 내일 보기" } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "날짜로 읽지 않기" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  const posted = () =>
+    requests.find((r) => r.method === "POST" && r.url.endsWith("/tasks"));
+  await vi.waitFor(() => expect(posted()).toBeDefined());
+  expect(await posted()?.clone().json()).toMatchObject({
+    title: "영화 내일 보기",
+    due_at: null,
+  });
+});
+
+test("an event without a day opens the date fields instead of failing", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/events": [],
+    "POST /api/v1/events": today.events[0],
+  });
+  renderApp("/s/s-algo?tab=events");
+  fireEvent.change(await screen.findByRole("textbox", { name: "새 일정" }), {
+    target: { value: "면담" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  fireEvent.change(await screen.findByLabelText("일정 날짜"), {
+    target: { value: "2026-12-24" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "추가" }));
+  const posted = () => requests.find((r) => r.method === "POST");
+  await vi.waitFor(() => expect(posted()).toBeDefined());
+  expect(await posted()?.clone().json()).toMatchObject({
+    title: "면담",
+    start_date: "2026-12-24",
+    end_date: "2026-12-25",
+  });
+});
+
+test("a deleted task is gone at once and 되돌리기 reverts it through the log", async () => {
+  let rows = [{ ...today.due_tasks[0], title: "보고서" }];
+  const saved = rows;
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/tasks": () => rows,
+    "DELETE /api/v1/tasks/t1": () => {
+      rows = [];
+      return new Response(null, { status: 204 });
+    },
+    "GET /api/v1/events-log": [
+      { id: "e8", object_id: "t1", kind: "object.updated", undone_at: null },
+      { id: "e9", object_id: "t1", kind: "object.deleted", undone_at: null },
+    ],
+    "POST /api/v1/events-log/e9/undo": () => {
+      rows = saved;
+      return {};
+    },
+  });
+  renderApp("/s/s-algo?tab=tasks");
+  fireEvent.click(await screen.findByRole("button", { name: "보고서 지우기" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("checkbox", { name: "보고서 끝냄" })).toBeNull(),
+  );
+  expect(await screen.findByText("할 일을 지웠어요")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "되돌리기" }));
+  expect(
+    await screen.findByRole("checkbox", { name: "보고서 끝냄" }),
+  ).toBeInTheDocument();
+  expect(requests.some((r) => r.url.endsWith("/events-log/e9/undo"))).toBe(
+    true,
+  );
+});
+
+test("the headline says what is next, then what is due", () => {
+  const now = new Date("2026-12-06T00:00:00Z");
+  const [lecture] = today.events; // 01:00Z–02:15Z
+  const due = { ...today.due_tasks[0], due_at: "2026-12-06T09:00:00Z" };
+  expect(headline([lecture], [due], now)).toBe(
+    "알고리즘 수업까지 1시간. 오늘 마감은 하나 남았어요.",
+  );
+  expect(headline([lecture], [], new Date("2026-12-06T02:00:00Z"))).toBe(
+    "알고리즘 수업, 15분 뒤에 끝나요.",
+  );
+  expect(headline([lecture], [], new Date("2026-12-06T05:00:00Z"))).toBe(
+    "오늘 일정은 다 끝났어요.",
+  );
+  expect(headline([], [], now)).toBe("오늘은 일정도 마감도 없어요.");
+});
+
+test("a ribbon label sits above every later one it would touch", () => {
+  const spans: [number, number][] = [
+    [0, 100],
+    [50, 100],
+    [120, 60],
+    [300, 60],
+  ];
+  expect(lanes(spans)).toEqual([2, 1, 0, 0]);
 });

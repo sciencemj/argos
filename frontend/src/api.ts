@@ -6,7 +6,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
+import { useSyncExternalStore } from "react";
 import type { components, paths } from "./api-types";
+import { showToast } from "./toast";
 
 type Schemas = components["schemas"];
 export type Space = Schemas["SpaceOut"];
@@ -538,9 +540,38 @@ export const useRuns = (spaceId?: string) =>
       ),
   });
 
+/** A message shown before the server has it (its id until the saved one arrives). */
+export const isUnsent = (message: ChatMessage) =>
+  message.id.startsWith("unsent-");
+let unsent = 0;
+
+/** Optimistic: the message is in the conversation at once, and leaves it on failure. */
 export function useSendMessage(spaceId: string) {
   const queryClient = useQueryClient();
+  const key = keys.messages(spaceId);
   return useMutation({
+    onMutate: async ({ body }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      unsent += 1;
+      const message: ChatMessage = {
+        id: `unsent-${unsent}`,
+        space_id: spaceId,
+        thread_id: null,
+        role: "user",
+        body,
+        run_id: null,
+        created_at: new Date().toISOString(),
+      };
+      queryClient.setQueryData<ChatMessage[]>(key, (list) => [
+        ...(list ?? []),
+        message,
+      ]);
+      return message.id;
+    },
+    onError: (_error, _vars, id) =>
+      queryClient.setQueryData<ChatMessage[]>(key, (list) =>
+        list?.filter((m) => m.id !== id),
+      ),
     mutationFn: ({
       body,
       botId,
@@ -557,8 +588,8 @@ export function useSendMessage(spaceId: string) {
           body: { body, bot_id: botId ?? null, ...pin },
         }),
       ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: keys.messages(spaceId) });
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: key });
       queryClient.invalidateQueries({ queryKey: ["runs"] });
     },
   });
@@ -575,8 +606,29 @@ export const useCancelRun = () =>
     ["runs"],
   );
 
-export const useApprovals = () =>
-  useQuery({
+// Decisions the user just made, not sent yet (되돌리기 still works): every list of what
+// waits leaves them out, whatever a refetch brings back.
+let held: ReadonlySet<string> = new Set();
+const heldListeners = new Set<() => void>();
+function hold(id: string, on: boolean) {
+  const next = new Set(held);
+  if (on) next.add(id);
+  else next.delete(id);
+  held = next;
+  for (const listener of heldListeners) listener();
+}
+const useHeld = () =>
+  useSyncExternalStore(
+    (listener) => {
+      heldListeners.add(listener);
+      return () => heldListeners.delete(listener);
+    },
+    () => held,
+  );
+
+export const useApprovals = () => {
+  const away = useHeld();
+  return useQuery({
     queryKey: keys.approvals,
     queryFn: () =>
       data(
@@ -584,7 +636,9 @@ export const useApprovals = () =>
           params: { query: { status: "pending" } },
         }),
       ),
+    select: (list) => list.filter((a) => !away.has(a.id)),
   });
+};
 
 /** A decision card also sends the option picked (`choice`) or the user's own `note`. */
 export const useResolveApproval = () => {
@@ -598,14 +652,37 @@ export const useResolveApproval = () => {
         api.POST("/api/v1/approvals/{approval_id}/resolve", {
           params: { path: { approval_id: id } },
           body,
+          keepalive: true, // a choice sent as the page closes still arrives
         }),
       ),
-    onSuccess: () => {
-      for (const queryKey of [keys.approvals, keys.today, ["tasks"]])
-        queryClient.invalidateQueries({ queryKey });
-    },
+    onSuccess: () =>
+      Promise.all(
+        [keys.approvals, keys.today, ["tasks"]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
   });
 };
+
+/** Picks an option of a decision card. The card goes away at once; the choice is sent
+ * when its toast leaves, so 되돌리기 takes it back before any agent has seen it. */
+export function usePickOption() {
+  const { mutateAsync } = useResolveApproval();
+  return (id: string, choice: string) => {
+    if (held.has(id)) return;
+    hold(id, true);
+    showToast({
+      text: `‘${choice}’, 5초 뒤에 전해요`,
+      undo: () => hold(id, false),
+      commit: () =>
+        void mutateAsync({ id, approve: true, choice })
+          .catch((error: Error) =>
+            showToast({ text: `전하지 못했어요. ${error.message}` }),
+          )
+          .finally(() => hold(id, false)),
+    });
+  };
+}
 
 // Tasks & events ----------------------------------------------------------------------
 
@@ -628,29 +705,109 @@ export function useUpdateTask() {
       ),
     onMutate: async ({ id, ...body }) => {
       await qc.cancelQueries({ queryKey: ["tasks"] });
+      await qc.cancelQueries({ queryKey: keys.today });
       const before = qc.getQueriesData<Task[]>({ queryKey: ["tasks"] });
-      qc.setQueriesData<Task[]>({ queryKey: ["tasks"] }, (tasks) =>
-        tasks?.map((t) => (t.id === id ? ({ ...t, ...body } as Task) : t)),
+      const today = qc.getQueryData<Today>(keys.today);
+      const patch = (tasks: Task[]) =>
+        tasks.map((t) => (t.id === id ? ({ ...t, ...body } as Task) : t));
+      qc.setQueriesData<Task[]>(
+        { queryKey: ["tasks"] },
+        (tasks) => tasks && patch(tasks),
+      );
+      if (today)
+        qc.setQueryData<Today>(keys.today, {
+          ...today,
+          due_tasks: patch(today.due_tasks),
+          done_tasks: patch(today.done_tasks),
+        });
+      return { before, today };
+    },
+    onError: (_error, _vars, saved) => {
+      for (const [key, tasks] of saved?.before ?? [])
+        qc.setQueryData(key, tasks);
+      if (saved?.today) qc.setQueryData(keys.today, saved.today);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: keys.today });
+    },
+  });
+}
+
+/** Ticks a task off, with a way back to the state it was in. */
+export function useFinishTask() {
+  const { mutateAsync } = useUpdateTask();
+  const set = (id: string, status: Task["status"]) =>
+    mutateAsync({ id, status }).catch((error: Error) =>
+      showToast({ text: `바꾸지 못했어요. ${error.message}` }),
+    );
+  return (task: Task) => {
+    void set(task.id, "done");
+    showToast({
+      text: `‘${task.title}’ 끝냈어요`,
+      undo: () => void set(task.id, task.status),
+    });
+  };
+}
+
+/** Deletes with a way back: gone from every cached list at once, and 되돌리기 reverts the
+ * deletion through the event log (the same undo as in 활동). */
+function useUndoableDelete(
+  objectType: "task" | "event" | "memory",
+  done: string,
+  remove: (id: string) => Promise<unknown>,
+) {
+  const qc = useQueryClient();
+  const queryKey = objectQueries[objectType][0];
+  const restore = async (id: string) => {
+    try {
+      const entries = await data(
+        api.GET("/api/v1/events-log", {
+          params: { query: { object_type: objectType, limit: 50 } },
+        }),
+      );
+      const entry = entries.find(
+        (e) =>
+          e.object_id === id && e.kind === "object.deleted" && !e.undone_at,
+      );
+      if (!entry) throw new Error(ERROR_TEXT.not_found);
+      await data(
+        api.POST("/api/v1/events-log/{entry_id}/undo", {
+          params: { path: { entry_id: entry.id } },
+        }),
+      );
+      invalidateFor(qc, objectType);
+    } catch (error) {
+      showToast({ text: `되돌리지 못했어요. ${(error as Error).message}` });
+    }
+  };
+  return useMutation({
+    mutationFn: remove,
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey });
+      const before = qc.getQueriesData<{ id: string }[]>({ queryKey });
+      qc.setQueriesData<{ id: string }[]>({ queryKey }, (list) =>
+        list?.filter((row) => row.id !== id),
       );
       return before;
     },
-    onError: (_error, _vars, before) =>
-      before?.forEach(([key, tasks]) => {
-        qc.setQueryData(key, tasks);
-      }),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
+    onSuccess: (_data, id) =>
+      showToast({ text: done, undo: () => void restore(id) }),
+    onError: (error, _id, before) => {
+      for (const [key, list] of before ?? []) qc.setQueryData(key, list);
+      showToast({ text: `지우지 못했어요. ${error.message}` });
+    },
+    onSettled: () => invalidateFor(qc, objectType),
   });
 }
 
 export const useDeleteTask = () =>
-  useWrite(
-    (id: string) =>
-      data(
-        api.DELETE("/api/v1/tasks/{task_id}", {
-          params: { path: { task_id: id } },
-        }),
-      ),
-    ["tasks"],
+  useUndoableDelete("task", "할 일을 지웠어요", (id) =>
+    data(
+      api.DELETE("/api/v1/tasks/{task_id}", {
+        params: { path: { task_id: id } },
+      }),
+    ),
   );
 
 export const useCreateEvent = () =>
@@ -660,14 +817,12 @@ export const useCreateEvent = () =>
   );
 
 export const useDeleteEvent = () =>
-  useWrite(
-    (id: string) =>
-      data(
-        api.DELETE("/api/v1/events/{event_id}", {
-          params: { path: { event_id: id } },
-        }),
-      ),
-    ["events"],
+  useUndoableDelete("event", "일정을 지웠어요", (id) =>
+    data(
+      api.DELETE("/api/v1/events/{event_id}", {
+        params: { path: { event_id: id } },
+      }),
+    ),
   );
 
 // Bots & memories ---------------------------------------------------------------------
@@ -747,14 +902,12 @@ export const useCreateMemory = () =>
   );
 
 export const useDeleteMemory = () =>
-  useWrite(
-    (id: string) =>
-      data(
-        api.DELETE("/api/v1/memories/{memory_id}", {
-          params: { path: { memory_id: id } },
-        }),
-      ),
-    ["memories"],
+  useUndoableDelete("memory", "기억을 지웠어요", (id) =>
+    data(
+      api.DELETE("/api/v1/memories/{memory_id}", {
+        params: { path: { memory_id: id } },
+      }),
+    ),
   );
 
 // Weekly review & follow-ups ----------------------------------------------------------
@@ -934,11 +1087,17 @@ export const useHandoffDraft = () => {
 
 // Today & Dreaming --------------------------------------------------------------------
 
-export const useToday = () =>
-  useQuery({
+export const useToday = () => {
+  const away = useHeld();
+  return useQuery({
     queryKey: keys.today,
     queryFn: () => data(api.GET("/api/v1/today")),
+    select: (today) => ({
+      ...today,
+      approvals: today.approvals.filter((a) => !away.has(a.id)),
+    }),
   });
+};
 
 export const useDreamNow = () =>
   useWrite(() => data(api.POST("/api/v1/today/dream")), keys.today);
@@ -1005,6 +1164,8 @@ export function useRunCommand() {
         }),
       ),
     onSuccess: (result) => {
+      if (result.created)
+        invalidateFor(queryClient, result.created.object_type);
       if (result.kind === "agent") {
         queryClient.invalidateQueries({ queryKey: ["messages"] });
         queryClient.invalidateQueries({ queryKey: ["runs"] });

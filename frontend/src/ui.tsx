@@ -3,22 +3,24 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { CheckIcon, ChevronDownIcon } from "./icons";
+import { formatWhen } from "./when";
 
 // Shared class strings (docs/design-system.md 5): pill buttons, 24px cards, orange only
 // on the one main action. Buttons never shrink or wrap ("내려받기" must not break).
+const press =
+  "inline-flex shrink-0 whitespace-nowrap items-center cursor-pointer transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97] disabled:cursor-default disabled:active:scale-100";
 export const btn = {
-  cta: "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full bg-cta px-[18px] text-[13.5px] font-medium text-on-cta shadow-raised cursor-pointer disabled:opacity-50",
-  outline:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-line bg-card px-4 text-[13.5px] font-medium text-text cursor-pointer disabled:opacity-50",
-  ghost:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 cursor-pointer hover:text-ink disabled:opacity-50",
-  icon: "inline-flex shrink-0 whitespace-nowrap size-8 items-center justify-center rounded-full text-text-3 cursor-pointer hover:bg-inset hover:text-ink",
-  danger:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger cursor-pointer disabled:opacity-50",
+  // Off, it is a quiet grey, not a washed-out orange.
+  cta: `${press} h-9 gap-1.5 rounded-full bg-cta px-[18px] text-[13.5px] font-medium text-on-cta shadow-raised disabled:bg-inset disabled:text-meta disabled:shadow-none`,
+  outline: `${press} h-9 gap-1.5 rounded-full border border-line bg-card px-4 text-[13.5px] font-medium text-text hover:border-step-3 disabled:opacity-50`,
+  ghost: `${press} h-9 gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 hover:text-ink disabled:opacity-50`,
+  icon: `${press} size-8 justify-center rounded-lg text-text-3 hover:bg-inset hover:text-ink`,
+  danger: `${press} h-9 gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger disabled:opacity-50`,
 };
 
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
@@ -27,15 +29,126 @@ export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
 export const popover = "rounded-2xl border border-line bg-card shadow-lift";
 
 export const field =
-  "h-10 w-full border-0 border-b border-line bg-transparent px-0.5 text-[14px] text-text outline-none placeholder:text-meta focus:border-ink";
+  "h-10 w-full border-0 border-b border-line bg-transparent px-0.5 text-[15px] text-text outline-none placeholder:text-meta focus:border-ink";
 
-export const label = "text-[11.5px] font-medium text-meta";
+export const label = "text-[12px] font-medium text-meta";
 
 export function Chip({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap text-text-2">
+    <span className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2">
       {children}
     </span>
+  );
+}
+
+/** Every page sits in this one column, so titles never jump between screens. */
+export const page =
+  "mx-auto flex w-full max-w-[840px] flex-col px-10 pt-10 max-md:px-4 max-md:pt-6";
+
+/** The page's title line; `children` is the quiet slot on its right. */
+export function PageHeader({
+  title,
+  children,
+}: {
+  title: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-9 items-start gap-4 max-md:gap-3">
+      <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-light tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
+        {title}
+      </h1>
+      {children}
+    </div>
+  );
+}
+
+/** Tabs with one underline that slides to the chosen one. */
+export function Tabs<T extends string>({
+  label: name,
+  value,
+  tabs,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  tabs: readonly (readonly [T, ReactNode])[];
+  onChange: (value: T) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [line, setLine] = useState<{ left: number; width: number }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: value moves the line
+  useLayoutEffect(() => {
+    const root = list.current;
+    if (!root) return;
+    const measure = () => {
+      const tab = root.querySelector<HTMLElement>("[aria-selected=true]");
+      if (tab) setLine({ left: tab.offsetLeft, width: tab.offsetWidth });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    // Fonts arriving and counts changing resize the tabs too.
+    const observer = new ResizeObserver(measure);
+    for (const tab of root.children) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [value]);
+  return (
+    <div
+      ref={list}
+      role="tablist"
+      aria-label={name}
+      className="relative flex shrink-0 gap-5 overflow-x-auto border-b border-line-soft [scrollbar-width:none]"
+    >
+      {tabs.map(([id, text]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={value === id}
+          className={`h-10 shrink-0 cursor-pointer text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
+            value === id ? "font-medium text-ink" : "text-text-3 hover:text-ink"
+          }`}
+          onClick={() => onChange(id)}
+        >
+          {text}
+        </button>
+      ))}
+      {line && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-0 left-0 h-0.5 rounded-full bg-ink transition-[translate,width] duration-200 ease-out"
+          style={{ width: line.width, translate: `${line.left}px 0` }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** One of a few, side by side (theme, filters): the chosen one sits on a quiet plate. */
+export const segment = (on: boolean) =>
+  `${press} h-8 gap-1.5 rounded-lg px-3 text-[13.5px] ${
+    on ? "bg-inset font-medium text-ink" : "text-text-3 hover:text-ink"
+  }`;
+
+// Agents' own muted colors, in the order the bots are listed; Argos itself is ink.
+const BOT_COLORS = [
+  "var(--tutor)",
+  "var(--hermes-text)",
+  "var(--codex-text)",
+  "var(--claude-text)",
+];
+export function botColor(bots: { id: string }[], id?: string | null): string {
+  const at = bots.findIndex((b) => b.id === id);
+  return at < 0 ? "var(--ink)" : BOT_COLORS[at % BOT_COLORS.length];
+}
+
+export function BotDot({ color, busy }: { color: string; busy?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`size-[7px] shrink-0 rounded-full ${busy ? "busy-dot" : ""}`}
+      style={{ background: color }}
+    />
   );
 }
 
@@ -62,29 +175,40 @@ export function Count({ value }: { value: number }) {
   );
 }
 
+/** A task's state as one mark that fills up: waiting, in progress, in review, done. */
 export function TaskCheck({
   title,
-  checked,
+  status,
   disabled,
   onChange,
 }: {
   title: string;
-  checked: boolean;
+  status: "todo" | "in_progress" | "review" | "done";
   disabled?: boolean;
   onChange: () => void;
 }) {
   return (
-    <span className="relative inline-flex size-4 shrink-0">
+    <span className="relative inline-flex size-[18px] shrink-0">
       <input
         type="checkbox"
         aria-label={`${title} 끝냄`}
-        className="task-check size-full cursor-pointer appearance-none rounded-[5px] border border-hash bg-card checked:border-cta checked:bg-cta hover:border-text-2 forced-colors:appearance-auto"
-        checked={checked}
+        // The ring is 18px; the ::before makes 34px of it clickable.
+        className="task-check relative size-full cursor-pointer appearance-none rounded-full border-[1.5px] border-step-3 before:absolute before:-inset-2 before:content-[''] checked:border-step-5 checked:bg-step-5 hover:border-ink forced-colors:appearance-auto"
+        checked={status === "done"}
         disabled={disabled}
         onChange={onChange}
       />
-      <span className="task-tick pointer-events-none absolute inset-0 text-on-cta forced-colors:hidden">
-        <CheckIcon />
+      {(status === "in_progress" || status === "review") && (
+        <span
+          className={`pointer-events-none absolute inset-1 rounded-full forced-colors:hidden ${
+            status === "review"
+              ? "bg-[conic-gradient(var(--step-3)_75%,transparent_0)]"
+              : "bg-[conic-gradient(var(--step-3)_50%,transparent_0)]"
+          }`}
+        />
+      )}
+      <span className="task-tick pointer-events-none absolute inset-0 grid place-items-center text-on-dark forced-colors:hidden">
+        <CheckIcon size={12} />
       </span>
     </span>
   );
@@ -93,7 +217,7 @@ export function TaskCheck({
 export function ErrorText({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <p role="alert" className="error-in m-0 text-[12.5px] text-danger">
+    <p role="alert" className="error-in m-0 text-[12px] text-danger">
       {error instanceof Error ? error.message : String(error)}
     </p>
   );
@@ -123,9 +247,9 @@ export function Dialog({
       ref={ref}
       onClose={onClose}
       aria-label={title}
-      className="m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
+      className="dialog-motion m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
     >
-      <h2 className="m-0 mb-5 text-[22px] font-light tracking-[-0.02em] text-ink">
+      <h2 className="m-0 mb-5 text-[20px] font-light tracking-[-0.02em] text-ink">
         {title}
       </h2>
       {children}
@@ -135,7 +259,7 @@ export function Dialog({
 
 /** Empty state: one quiet line (docs/design-system.md 5.8). */
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="m-0 text-[13px] text-meta">{children}</p>;
+  return <p className="m-0 text-[13.5px] text-meta">{children}</p>;
 }
 
 const timeFormat = new Intl.DateTimeFormat("ko-KR", {
@@ -149,6 +273,28 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", {
 /** Viewer's local time, e.g. "12. 6. 17:30". */
 export function formatTime(iso: string): string {
   return timeFormat.format(new Date(iso));
+}
+
+/** When a task is due, the way people say it; red once it has passed. */
+export function DueLabel({
+  at,
+  done,
+  now = new Date(),
+}: {
+  at: string | null;
+  done?: boolean;
+  now?: Date;
+}) {
+  if (!at) return null;
+  const late = !done && new Date(at) < now;
+  return (
+    <span
+      className={`shrink-0 text-[12px] whitespace-nowrap tabular-nums ${late ? "text-danger" : "text-meta"}`}
+    >
+      {late && <span className="sr-only">지남 </span>}
+      {formatWhen(at, now)}
+    </span>
+  );
 }
 
 const LOCALITY_LABEL = {
@@ -167,7 +313,7 @@ export function localityLabel(locality: string): string {
 export function LocalityBadge({ locality }: { locality: string }) {
   return (
     <span
-      className={`rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap ${
+      className={`rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap ${
         locality === "cloud" ? "text-warn" : "text-text-2"
       }`}
     >
@@ -281,7 +427,7 @@ export function SelectMenu<T extends string>({
         onClick={() => (open ? setOpen(false) : show())}
         className={`${
           pill
-            ? "h-8 rounded-full border border-line-soft bg-inset px-3 text-[12.5px] font-medium text-text-2 hover:text-ink"
+            ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
             : field
         } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
       >
