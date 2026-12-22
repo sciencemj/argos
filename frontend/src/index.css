@@ -589,6 +589,14 @@ body {
   }
 }
 
+/* Only while theme.ts swaps the colours. */
+.theme-switch,
+.theme-switch *,
+.theme-switch *::before,
+.theme-switch *::after {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .view-in,
   *,
