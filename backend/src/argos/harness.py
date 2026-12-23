@@ -150,11 +150,19 @@ async def run_loop(
             Msg("assistant", completion.text, completion.tool_calls, raw=completion.raw)
         )
         for call in completion.tool_calls:
-            await hooks.step("tool_call", call.name, call.arguments)
             tool = registry.get(call.name)
+            label: str | None = None
+            if tool is not None and tool.confirm is not None:
+                # Argos's word for what is being pressed, never the model's.
+                call.arguments.pop("target", None)
+                if label := await tool.confirm(ctx, call.arguments):
+                    call.arguments["target"] = label
+            await hooks.step("tool_call", call.name, call.arguments)
             if tool is None or (ctx.cloud and tool.local_only):
                 output: Any = {"error": f"unknown tool {call.name}"}
-            elif (gate := await hooks.gate(call, tool, decide(tool.kind, mode))) == "refuse":
+            elif (
+                gate := await hooks.gate(call, tool, "ask" if label else decide(tool.kind, mode))
+            ) == "refuse":
                 output = {
                     "error": "the OS context this run read was cleared: no more tool calls",
                     "code": "context_cleared",

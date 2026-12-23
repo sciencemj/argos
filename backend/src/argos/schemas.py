@@ -1126,3 +1126,17 @@ class DeadlineDelete(BaseModel):
 
 class DeadlineDeleted(BaseModel):
     deleted: int
+
+
+# The agent's browser -------------------------------------------------------------------
+
+
+class BrowserOut(BaseModel):
+    installed: bool
+    installing: bool
+    open: bool
+    url: str
+    title: str
+    action: str
+    controlled: bool
+    run_id: str | None

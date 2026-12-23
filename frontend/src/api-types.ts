@@ -1636,6 +1636,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Browser */
+        get: operations["get_browser_api_v1_browser_get"];
+        put?: never;
+        post?: never;
+        /** Close Browser */
+        delete: operations["close_browser_api_v1_browser_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/browser/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install Browser */
+        post: operations["install_browser_api_v1_browser_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1907,6 +1942,25 @@ export interface components {
             model?: string | null;
             /** Permission Mode */
             permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+        };
+        /** BrowserOut */
+        BrowserOut: {
+            /** Installed */
+            installed: boolean;
+            /** Installing */
+            installing: boolean;
+            /** Open */
+            open: boolean;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Action */
+            action: string;
+            /** Controlled */
+            controlled: boolean;
+            /** Run Id */
+            run_id: string | null;
         };
         /** BudgetOut */
         BudgetOut: {
@@ -7142,6 +7196,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_browser_api_v1_browser_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserOut"];
+                };
+            };
+        };
+    };
+    close_browser_api_v1_browser_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserOut"];
+                };
+            };
+        };
+    };
+    install_browser_api_v1_browser_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserOut"];
                 };
             };
         };

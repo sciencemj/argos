@@ -11,6 +11,7 @@ from argos import (
     __version__,
     api,
     api_agents,
+    api_browser,
     api_integrations,
     api_knowledge,
     api_os,
@@ -22,6 +23,7 @@ from argos import (
     services,
     ws,
 )
+from argos.agent_browser import AgentBrowser
 from argos.automation import Automations, actor_for
 from argos.backup import Backups
 from argos.caldav_sync import CalDAVConnector
@@ -105,6 +107,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
             mlx_embedder=lambda key: app.state.mlx_embeddings.embedder(key),
         )
         app.state.knowledge = knowledge
+        browser = AgentBrowser(config.data_dir, supervisor)
+        app.state.browser = browser
         runner = Runner(
             sessionmaker,
             hub,
@@ -113,6 +117,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
             lambda p, m: app.state.llm_factory(p, m),
             where=locality,
             embed_query=knowledge.embed_query,
+            browser=browser,
         )
         app.state.runner = runner
         dreamer = Dreamer(
@@ -192,12 +197,14 @@ def create_app(config: Settings | None = None) -> FastAPI:
             supervisor.start("알림", restarting(notifier.loop), kind="timer")
             supervisor.start("후속 질문", restarting(follow_up_timer.loop), kind="timer")
             supervisor.start("DB 백업 주기 확인", restarting(backups.loop), kind="timer")
+            supervisor.start("브라우저 유휴 확인", restarting(browser.idle_loop), kind="timer")
             async with mcp.session_manager.run():
                 yield
         finally:
             # Background work first: it may still write through the engine.
             await api_agents.drain(approval_work, config.shutdown_grace)
             await supervisor.stop(config.shutdown_grace)
+            await app.state.browser.close()
             hub.close()
             await engine.dispose()
 
@@ -210,6 +217,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(api_perception.router)
     app.include_router(api_voice.router)
     app.include_router(api_setup.router)
+    app.include_router(api_browser.router)
     app.include_router(ws.router)
     # MCP over Streamable HTTP at /mcp (stateless JSON; DNS-rebinding protection on).
     mcp = build_mcp(app)

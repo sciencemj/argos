@@ -1,0 +1,400 @@
+"""The agent's own browser: one headless Chromium with an empty profile, whose screen
+the app shows live. The agent reads and acts through it; the user watches and can take
+over, and while they do the agent waits."""
+
+import asyncio
+import contextlib
+import os
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol, cast
+
+from argos.browser_proxy import PublicProxy
+from argos.supervisor import Job, JobSupervisor
+
+VIEWPORT = (1000, 700)
+IDLE_CLOSE = 15 * 60  # seconds without use
+CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
+MAX_PAGE_CHARS = 12_000
+# Pressing something like this can't be taken back: always ask first.
+RISKY = re.compile(
+    r"제출|결제|구매|주문|삭제|탈퇴|전송|보내|송금|이체|신청|확정|동의|해지|취소|"
+    r"submit|pay|buy|order|delete|remove|send|confirm|purchase|checkout|transfer|apply|agree",
+    re.IGNORECASE,
+)
+
+
+class BrowserError(Exception):
+    """A message safe to give the model and the user."""
+
+
+@dataclass(frozen=True)
+class Element:
+    name: str
+    password: bool = False
+    submits: bool = False  # sends a form
+
+    @property
+    def risky(self) -> bool:
+        return self.submits or bool(RISKY.search(self.name))
+
+
+class Driver(Protocol):
+    async def start(self, on_frame: Callable[[str], None]) -> None: ...
+    async def goto(self, url: str) -> None: ...
+    async def back(self) -> None: ...
+    async def snapshot(self) -> str: ...
+    async def describe(self, ref: str) -> Element: ...
+    async def click(self, ref: str) -> None: ...
+    async def fill(self, ref: str, text: str) -> None: ...
+    async def mouse(self, x: float, y: float) -> None: ...
+    async def key(self, key: str) -> None: ...
+    async def insert(self, text: str) -> None: ...
+    async def scroll(self, dy: float) -> None: ...
+    async def current(self) -> tuple[str, str]: ...  # (url, title)
+    async def close(self) -> None: ...
+
+
+_DESCRIBE = """node => {
+  const el = node.closest('button, a, input, select, textarea, [role=button]') || node;
+  const type = (el.type || '').toLowerCase();
+  const button = el.tagName === 'BUTTON' || type === 'submit' || type === 'button'
+    || type === 'image';
+  const name = el.getAttribute('aria-label') || el.innerText
+    || (button ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt')
+    || el.getAttribute('placeholder') || el.getAttribute('name') || el.tagName;
+  return {
+    name: String(name).replace(/\\s+/g, ' ').trim().slice(0, 120),
+    password: type === 'password',
+    submits: !!el.form && (type === 'submit' || type === 'image'),
+  };
+}"""
+
+
+class PlaywrightDriver:
+    def __init__(self, browsers: Path) -> None:
+        self.browsers = browsers
+        self._proxy = PublicProxy()
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._closers: list[Callable[[], Awaitable[Any]]] = []
+        self._page: Any = None
+        self._cdp: Any = None
+        self._on_frame: Callable[[str], None] = lambda _data: None
+
+    async def start(self, on_frame: Callable[[str], None]) -> None:
+        from playwright.async_api import async_playwright
+
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(self.browsers)
+        self._on_frame = on_frame
+        server = await self._proxy.start()
+        self._closers.append(self._proxy.close)
+        playwright = await async_playwright().start()
+        self._closers.append(playwright.stop)
+        browser = await playwright.chromium.launch(
+            # "<-loopback>": Chromium would otherwise reach localhost without the proxy.
+            proxy={"server": server, "bypass": "<-loopback>"},
+            args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+        )
+        self._closers.append(browser.close)
+        context = await browser.new_context(
+            viewport={"width": VIEWPORT[0], "height": VIEWPORT[1]},
+            accept_downloads=False,
+            service_workers="block",
+        )
+        await self._watch(await context.new_page())
+        # A link that opens a new tab: that tab is the one to work in.
+        context.on("page", lambda page: self._spawn(self._watch(page)))
+
+    def _spawn(self, work: Awaitable[Any]) -> None:
+        task = asyncio.ensure_future(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _watch(self, page: Any) -> None:
+        if page is self._page:
+            return
+        self._page = page
+        cdp = await page.context.new_cdp_session(page)
+
+        def frame(event: dict[str, Any]) -> None:
+            if cdp is self._cdp:
+                self._on_frame(event["data"])
+            self._spawn(cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]}))
+
+        cdp.on("Page.screencastFrame", frame)
+        self._cdp = cdp
+        await cdp.send(
+            "Page.startScreencast",
+            {"format": "jpeg", "quality": 60, "maxWidth": VIEWPORT[0], "maxHeight": VIEWPORT[1]},
+        )
+
+    async def goto(self, url: str) -> None:
+        await self._page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+
+    async def back(self) -> None:
+        await self._page.go_back(wait_until="domcontentloaded", timeout=30_000)
+
+    async def snapshot(self) -> str:
+        return await self._page.aria_snapshot(mode="ai", timeout=10_000)
+
+    def _ref(self, ref: str) -> Any:
+        if not re.fullmatch(r"[a-z0-9]+", ref):
+            raise BrowserError("that ref is not on the page; read it again")
+        return self._page.locator(f"aria-ref={ref}")
+
+    async def describe(self, ref: str) -> Element:
+        return Element(**await self._ref(ref).evaluate(_DESCRIBE, timeout=5_000))
+
+    async def click(self, ref: str) -> None:
+        await self._ref(ref).click(timeout=10_000)
+
+    async def fill(self, ref: str, text: str) -> None:
+        await self._ref(ref).fill(text, timeout=10_000)
+
+    async def mouse(self, x: float, y: float) -> None:
+        await self._page.mouse.click(x, y)
+
+    async def key(self, key: str) -> None:
+        await self._page.keyboard.press(key)
+
+    async def insert(self, text: str) -> None:
+        await self._page.keyboard.insert_text(text)
+
+    async def scroll(self, dy: float) -> None:
+        await self._page.mouse.wheel(0, dy)
+
+    async def current(self) -> tuple[str, str]:
+        return self._page.url, await self._page.title()
+
+    async def close(self) -> None:
+        for close in reversed(self._closers):
+            with contextlib.suppress(Exception):
+                await close()
+        self._closers.clear()
+
+
+Installer = Callable[[Path, Callable[[str], None]], Awaitable[None]]
+
+
+async def install_chromium(browsers: Path, note: Callable[[str], None]) -> None:
+    """`playwright install` for the headless Chromium alone, with Playwright's own driver
+    (there is no `playwright` command in the packaged app)."""
+    from playwright._impl._driver import (
+        compute_driver_executable,
+        get_driver_env,  # pyright: ignore[reportUnknownVariableType]
+    )
+
+    node, cli = compute_driver_executable()
+    driver_env = cast(dict[str, str], get_driver_env())  # pyright: ignore[reportUnknownMemberType]
+    process = await asyncio.create_subprocess_exec(
+        node,
+        cli,
+        "install",
+        "chromium-headless-shell",
+        env={**driver_env, "PLAYWRIGHT_BROWSERS_PATH": str(browsers)},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    assert process.stdout is not None
+    try:
+        async for line in process.stdout:
+            if text := line.decode(errors="replace").strip():
+                note(text[:200])
+        if await process.wait() != 0:
+            raise BrowserError("브라우저를 내려받지 못했어요")
+    finally:
+        if process.returncode is None:
+            process.kill()
+
+
+class AgentBrowser:
+    def __init__(
+        self,
+        data_dir: Path,
+        supervisor: JobSupervisor,
+        driver: Callable[[Path], Driver] = PlaywrightDriver,
+        installer: Installer = install_chromium,
+    ) -> None:
+        self.browsers = data_dir / "browsers"
+        self.supervisor = supervisor
+        self.make_driver = driver
+        self.installer = installer
+        self._driver: Driver | None = None
+        self._lock = asyncio.Lock()
+        self._free = asyncio.Event()  # cleared while the user has the browser
+        self._free.set()
+        self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._frame: str | None = None
+        self._install: Job | None = None
+        self._used = 0.0
+        self.url = ""
+        self.title = ""
+        self.action = ""
+        self.run_id: str | None = None
+
+    # State and watchers -------------------------------------------------------------------
+
+    @property
+    def installed(self) -> bool:
+        return any(self.browsers.glob("chromium_headless_shell-*"))
+
+    def state(self) -> dict[str, Any]:
+        return {
+            "installed": self.installed,
+            "installing": self._install is not None and not self._install.task.done(),
+            "open": self._driver is not None,
+            "url": self.url,
+            "title": self.title,
+            "action": self.action,
+            "controlled": not self._free.is_set(),
+            "run_id": self.run_id,
+        }
+
+    def watch(self) -> asyncio.Queue[dict[str, Any]]:
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(8)
+        self._watchers.add(queue)
+        queue.put_nowait({"type": "state", **self.state()})
+        if self._frame:
+            queue.put_nowait({"type": "frame", "data": self._frame})
+        return queue
+
+    def unwatch(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        self._watchers.discard(queue)
+
+    def _send(self, message: dict[str, Any]) -> None:
+        for queue in self._watchers:
+            if queue.full():  # a slow screen skips frames, never falls behind
+                queue.get_nowait()
+            queue.put_nowait(message)
+
+    def _changed(self) -> None:
+        self._send({"type": "state", **self.state()})
+
+    def _on_frame(self, data: str) -> None:
+        self._frame = data
+        self._send({"type": "frame", "data": data})
+
+    # Using it ----------------------------------------------------------------------------
+
+    async def _open(self) -> Driver:
+        if self._driver is None:
+            if not self.installed:
+                raise BrowserError(
+                    "the browser is not downloaded yet: ask the user to download it in "
+                    "Settings → 시스템 → 에이전트 브라우저"
+                )
+            driver = self.make_driver(self.browsers)
+            try:
+                await driver.start(self._on_frame)
+            except Exception:
+                await driver.close()
+                raise
+            self._driver = driver
+        return self._driver
+
+    async def _refresh(self, driver: Driver) -> None:
+        with contextlib.suppress(Exception):
+            self.url, self.title = await driver.current()
+
+    async def use[T](
+        self,
+        run_id: str | None,
+        action: str,
+        work: Callable[[Driver], Awaitable[T]],
+        wait: float = CONTROL_WAIT,
+    ) -> T:
+        """One agent step, after the user (if they took over) hands the browser back."""
+        try:
+            await asyncio.wait_for(self._free.wait(), wait)
+        except TimeoutError:
+            raise BrowserError("the user is using the browser; end your turn and ask") from None
+        async with self._lock:
+            driver = await self._open()
+            self.run_id, self.action, self._used = run_id, action, asyncio.get_running_loop().time()
+            self._changed()
+            try:
+                return await work(driver)
+            except BrowserError:
+                raise
+            except Exception as exc:
+                reason = str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__
+                raise BrowserError(f"the browser could not do that: {reason}") from None
+            finally:
+                await self._refresh(driver)
+                self.action = ""
+                self._changed()
+
+    async def describe(self, ref: str) -> Element | None:
+        """What a ref points at, to decide whether to ask first. None: not on the page."""
+        if self._driver is None:
+            return None
+        try:
+            return await self._driver.describe(ref)
+        except Exception:
+            return None
+
+    # The user ----------------------------------------------------------------------------
+
+    def control(self, on: bool) -> None:
+        if on:
+            self._free.clear()
+        else:
+            self._free.set()
+        self._changed()
+
+    async def input(self, message: dict[str, Any]) -> None:
+        """A click, a key, text or a scroll from the panel. Only while the user has it."""
+        if self._free.is_set():
+            return
+        async with self._lock:
+            kind = message.get("type")
+            if kind == "goto":
+                driver = await self._open()
+                url = str(message.get("url", ""))
+                await driver.goto(url if "://" in url else f"https://{url}")
+            elif (driver := self._driver) is None:
+                return
+            elif kind == "click":
+                await driver.mouse(float(message["x"]), float(message["y"]))
+            elif kind == "key":
+                await driver.key(str(message["key"])[:40])
+            elif kind == "text":
+                await driver.insert(str(message["text"])[:2000])
+            elif kind == "scroll":
+                await driver.scroll(float(message["dy"]))
+            else:
+                return
+            self._used = asyncio.get_running_loop().time()
+            await self._refresh(driver)
+            self._changed()
+
+    async def close(self) -> None:
+        driver, self._driver = self._driver, None
+        self._frame, self.url, self.title, self.action, self.run_id = None, "", "", "", None
+        self._free.set()
+        if driver is not None:
+            await driver.close()
+        self._changed()
+
+    def install(self) -> None:
+        if self.installed or (self._install and not self._install.task.done()):
+            return
+
+        async def work() -> None:
+            try:
+                await self.installer(self.browsers, lambda line: self.supervisor.note(job, line))
+            finally:
+                asyncio.get_running_loop().call_soon(self._changed)
+
+        job = self.supervisor.start("에이전트 브라우저 내려받기", work(), kind="download")
+        self._install = job
+        self._changed()
+
+    async def idle_loop(self, every: float = 60) -> None:
+        while True:
+            await asyncio.sleep(every)
+            idle = asyncio.get_running_loop().time() - self._used
+            if self._driver is not None and self._free.is_set() and idle > IDLE_CLOSE:
+                await self.close()

@@ -1,0 +1,83 @@
+"""The agent's browser for the app: its state, the download, closing it, and the live
+screen with the user's own input over `/ws/browser`."""
+
+import asyncio
+import contextlib
+import logging
+from typing import Annotated, Any, cast
+
+from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+
+from argos.agent_browser import AgentBrowser
+from argos.schemas import BrowserOut
+from argos.ws import origin_allowed
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+def _browser(request: Request) -> AgentBrowser:
+    return request.app.state.browser
+
+
+BrowserDep = Annotated[AgentBrowser, Depends(_browser)]
+
+
+@router.get("/api/v1/browser")
+async def get_browser(browser: BrowserDep) -> BrowserOut:
+    return BrowserOut(**browser.state())
+
+
+@router.post("/api/v1/browser/install", status_code=202)
+async def install_browser(browser: BrowserDep) -> BrowserOut:
+    browser.install()
+    return BrowserOut(**browser.state())
+
+
+@router.delete("/api/v1/browser")
+async def close_browser(browser: BrowserDep) -> BrowserOut:
+    await browser.close()
+    return BrowserOut(**browser.state())
+
+
+@router.websocket("/ws/browser")
+async def browser_socket(websocket: WebSocket) -> None:
+    """Out: {type: state|frame}. In: control, and while the user has the browser, click,
+    key, text, scroll and goto."""
+    extra: list[str] = websocket.app.state.settings.ws_allowed_origins
+    if not origin_allowed(websocket.headers.get("origin"), extra):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    browser: AgentBrowser = websocket.app.state.browser
+    queue = browser.watch()
+
+    async def send() -> None:
+        while True:
+            await websocket.send_json(await queue.get())
+
+    sender = asyncio.create_task(send())
+    took = False
+    try:
+        while True:
+            received: Any = await websocket.receive_json()
+            if not isinstance(received, dict):
+                continue
+            message = cast(dict[str, Any], received)
+            if message.get("type") == "control":
+                took = bool(message.get("on"))
+                browser.control(took)
+                continue
+            try:
+                await browser.input(message)
+            except Exception:  # a page that moved on, a bad address: keep the screen up
+                log.info("browser input failed", exc_info=True)
+    except (WebSocketDisconnect, ValueError):
+        pass
+    finally:
+        if took:  # a closed panel hands the browser back
+            browser.control(False)
+        browser.unwatch(queue)
+        sender.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await sender

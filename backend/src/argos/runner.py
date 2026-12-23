@@ -15,6 +15,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, perception, services
+from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
 from argos.knowledge import QueryEmbed
@@ -142,9 +143,11 @@ class Runner:
         registry: ToolRegistry | None = None,
         where: LocalityProbe | None = None,
         embed_query: QueryEmbed | None = None,
+        browser: AgentBrowser | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.embed_query = embed_query
+        self.browser = browser
         self.hub = hub
         self.supervisor = supervisor
         self.settings = settings
@@ -406,6 +409,7 @@ class Runner:
             message_id=run.message_id,
             run_id=run.id,
             bot_id=run.bot_id,
+            browser=self.browser,
         )
         hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
