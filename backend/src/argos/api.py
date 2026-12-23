@@ -49,8 +49,9 @@ Supervisor = Annotated[JobSupervisor, Depends(_supervisor)]
 
 
 @router.get("/health")
-async def health() -> Health:
-    return Health(version=__version__)
+async def health(request: Request) -> Health:
+    legacy = request.app.state.settings.data_dir / "argos.db"
+    return Health(version=__version__, legacy_db=legacy.is_file())
 
 
 # Spaces ------------------------------------------------------------------------------

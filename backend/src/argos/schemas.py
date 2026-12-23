@@ -41,6 +41,8 @@ class Out(BaseModel):
 class Health(BaseModel):
     status: Literal["ok"] = "ok"
     version: str
+    # A v0.3 database sits in the data folder: the screen says it was not imported.
+    legacy_db: bool = False
 
 
 class SpaceIn(BaseModel):
@@ -275,6 +277,16 @@ class MessageIn(BaseModel):
     provider_id: str | None = None
     model_id: str | None = None
     bot_id: str | None = None
+    # The conversation (its first message's id); None: the space's default one.
+    thread_id: str | None = None
+    # Start a conversation with this message.
+    new_thread: bool = False
+
+
+class ThreadOut(BaseModel):
+    id: str
+    title: str
+    last_at: datetime
 
 
 class MessageOut(Out):

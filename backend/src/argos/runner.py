@@ -375,9 +375,15 @@ class Runner:
                     "this turn must stay local, but its model now runs in the cloud",
                     "private_cloud_blocked",
                 )
+            asked = await session.get(Message, run.message_id or "")
+            thread = asked.thread_id if asked else None
             rows = await session.scalars(
                 select(Message)
-                .where(Message.space_id == space.id, Message.role.in_(("user", "assistant")))
+                .where(
+                    Message.space_id == space.id,
+                    Message.thread_id == thread,
+                    Message.role.in_(("user", "assistant")),
+                )
                 .order_by(Message.created_at.desc())
                 .limit(HISTORY)
             )
@@ -417,6 +423,7 @@ class Runner:
                 self.hub,
                 Message,
                 {
+                    "thread_id": thread,
                     "space_id": space.id,
                     "role": "assistant",
                     "body": perception.CLEARED_REPLY if cleared else result.text or "(빈 답변)",

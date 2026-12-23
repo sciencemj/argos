@@ -17,6 +17,7 @@ from argos.api_agents import (
     fresh_write,
     post_answer,
     start_turn,
+    thread_of,
     wait_on_run,
 )
 from argos.dreaming import Dreamer
@@ -324,7 +325,10 @@ async def comment_draft(
     )
     if body.request_revision:
         text = drafts.revision_request(draft, row)
-        await post_answer(request.app.state, session, hub, runner, draft.space_id, text)
+        thread = await thread_of(session, draft.source_message_id, draft.space_id)
+        await post_answer(
+            request.app.state, session, hub, runner, draft.space_id, text, thread_id=thread
+        )
     return DraftCommentOut.model_validate(row)
 
 
@@ -367,7 +371,8 @@ async def handoff_draft(
         raise services.NotFoundError(f"bot {body.bot_id} not found")
     await drafts.check_handoff(session, space, bot, state.locality)
     text = drafts.handoff_text(draft, bot, body.instruction)
-    message = MessageIn(body=text, bot_id=bot.id)
+    thread = await thread_of(session, draft.source_message_id, space.id)
+    message = MessageIn(body=text, bot_id=bot.id, thread_id=thread)
     posted = await begin_turn(state, session, hub, runner, space.id, message)
     if body.include_task and draft.task_id:
         await wait_on_run(session, hub, draft.task_id, posted.run.id)

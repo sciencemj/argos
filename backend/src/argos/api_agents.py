@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, services, today
@@ -26,6 +26,7 @@ from argos.models import (
     ModelProvider,
     Space,
     Task,
+    new_id,
 )
 from argos.providers import locality
 from argos.router import RouterConfig, TierTarget, load_config, route, save_config
@@ -48,6 +49,7 @@ from argos.schemas import (
     ProviderPatch,
     RunOut,
     StepOut,
+    ThreadOut,
 )
 from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
 from argos.ws import Hub
@@ -342,16 +344,38 @@ async def budget_usage(
 
 @router.get("/spaces/{space_id}/messages")
 async def list_messages(
-    space_id: str, session: Session, limit: Annotated[int, Query(ge=1, le=500)] = 100
+    space_id: str,
+    session: Session,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    thread: str | None = None,
 ) -> list[MessageOut]:
-    """The latest `limit` messages, oldest first."""
+    """The latest `limit` messages of one conversation (`thread`, else the default one),
+    oldest first."""
     rows = await session.scalars(
         select(Message)
-        .where(Message.space_id == space_id)
+        .where(Message.space_id == space_id, Message.thread_id == thread)
         .order_by(Message.created_at.desc())
         .limit(limit)
     )
     return [MessageOut.model_validate(m) for m in list(rows)[::-1]]
+
+
+@router.get("/spaces/{space_id}/threads")
+async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
+    """The space's conversations, the one written in last first."""
+    last = (
+        select(Message.thread_id, func.max(Message.created_at).label("at"))
+        .where(Message.space_id == space_id, Message.thread_id.is_not(None))
+        .group_by(Message.thread_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(Message.id, Message.body, last.c.at)
+        .join(last, last.c.thread_id == Message.id)
+        .order_by(last.c.at.desc())
+        .limit(100)
+    )
+    return [ThreadOut(id=i, title=" ".join(body.split())[:60], last_at=at) for i, body, at in rows]
 
 
 @router.post("/spaces/{space_id}/messages", status_code=201)
@@ -417,6 +441,10 @@ async def begin_turn(
         pin = TierTarget(provider_id=body.provider_id, model_id=body.model_id)
     elif bot is not None and bot.provider_id:
         pin = TierTarget(provider_id=bot.provider_id, model_id=bot.model)
+    if body.thread_id is not None:
+        root = await session.get(Message, body.thread_id)
+        if root is None or root.space_id != space_id or root.thread_id != root.id:
+            raise services.NotFoundError("conversation not found", "no_thread")
     settings = state.settings
     decision = await route(
         session,
@@ -431,8 +459,11 @@ async def begin_turn(
         where=state.locality,
         sessionmaker=state.sessionmaker,
     )
-    data = {"space_id": space.id, "role": "user", "body": body.body}
-    if message_id is not None:
+    data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
+    data["thread_id"] = body.thread_id
+    if body.new_thread:  # a conversation's first message points at itself
+        data["id"] = data["thread_id"] = message_id or new_id()
+    elif message_id is not None:
         data["id"] = message_id
     message = await services.create(session, hub, Message, data, actor)
     try:
@@ -577,6 +608,12 @@ def _decision_answer(approval: Approval, body: ApprovalResolve) -> dict[str, Any
     return {"choice": body.choice, "note": (body.note or "").strip() or None}
 
 
+async def thread_of(session: AsyncSession, message_id: str | None, space_id: str) -> str | None:
+    """The conversation of a message, so a follow-up lands where it was asked."""
+    message = await session.get(Message, message_id) if message_id else None
+    return message.thread_id if message and message.space_id == space_id else None
+
+
 async def post_answer(
     state: Any,
     session: AsyncSession,
@@ -585,6 +622,7 @@ async def post_answer(
     space_id: str,
     text: str,
     bot_id: str | None = None,
+    thread_id: str | None = None,
 ) -> str | None:
     """The user's answer (to a decision card or a follow-up question) as their message in
     `space_id`, starting a fresh turn (with `bot_id` if it still exists). If no turn can
@@ -596,11 +634,16 @@ async def post_answer(
         bot_id = None
     try:
         posted = await begin_turn(
-            state, session, hub, runner, space_id, MessageIn(body=text, bot_id=bot_id)
+            state,
+            session,
+            hub,
+            runner,
+            space_id,
+            MessageIn(body=text, bot_id=bot_id, thread_id=thread_id),
         )
         return posted.run.id
     except services.KernelError:
-        data = {"space_id": space_id, "role": "user", "body": text}
+        data = {"space_id": space_id, "role": "user", "body": text, "thread_id": thread_id}
         await services.create(session, hub, Message, data, USER)
         return None
 
@@ -627,8 +670,17 @@ async def _follow_up(
     run_id: str | None = None
     if approval.status == "approved" and space_id:
         text = _decision_text(payload)
+        asking = await session.get(AgentRun, approval.run_id) if approval.run_id else None
+        thread = await thread_of(session, asking.message_id if asking else None, space_id)
         run_id = await post_answer(
-            state, session, hub, runner, space_id, text, payload.get("bot_id")
+            state,
+            session,
+            hub,
+            runner,
+            space_id,
+            text,
+            payload.get("bot_id"),
+            thread,
         )
     task_id: str | None = payload.get("task_id")
     if task_id is not None:

@@ -384,12 +384,33 @@ export interface paths {
         };
         /**
          * List Messages
-         * @description The latest `limit` messages, oldest first.
+         * @description The latest `limit` messages of one conversation (`thread`, else the default one),
+         *     oldest first.
          */
         get: operations["list_messages_api_v1_spaces__space_id__messages_get"];
         put?: never;
         /** Post Message */
         post: operations["post_message_api_v1_spaces__space_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Threads
+         * @description The space's conversations, the one written in last first.
+         */
+        get: operations["list_threads_api_v1_spaces__space_id__threads_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2462,6 +2483,11 @@ export interface components {
             status?: "ok";
             /** Version */
             version: string;
+            /**
+             * Legacy Db
+             * @default false
+             */
+            legacy_db?: boolean;
         };
         /** IndexReport */
         IndexReport: {
@@ -2707,6 +2733,13 @@ export interface components {
             model_id?: string | null;
             /** Bot Id */
             bot_id?: string | null;
+            /** Thread Id */
+            thread_id?: string | null;
+            /**
+             * New Thread
+             * @default false
+             */
+            new_thread?: boolean;
         };
         /** MessageOut */
         MessageOut: {
@@ -3353,6 +3386,18 @@ export interface components {
             position?: number | null;
             /** Waiting On */
             waiting_on?: ("none" | "user" | "bot") | null;
+        };
+        /** ThreadOut */
+        ThreadOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Last At
+             * Format: date-time
+             */
+            last_at: string;
         };
         /** TierTarget */
         TierTarget: {
@@ -4405,6 +4450,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                thread?: string | null;
             };
             header?: never;
             path: {
@@ -4456,6 +4502,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PostedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_threads_api_v1_spaces__space_id__threads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"][];
                 };
             };
             /** @description Validation Error */
