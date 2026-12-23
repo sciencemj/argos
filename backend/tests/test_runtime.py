@@ -578,8 +578,23 @@ def test_a_cancelled_prefill_stops_between_chunks_and_keeps_nothing() -> None:
     assert steps == [100] and memo.kept == [] and memo.model_id is None
 
 
+def test_a_prefill_cancelled_during_its_last_chunk_keeps_nothing() -> None:
+    stop = threading.Event()
+
+    def step(_chunk: list[int]) -> None:
+        stop.set()
+
+    memo = PromptMemo()
+    with pytest.raises(runtime_module._Skipped):  # pyright: ignore[reportPrivateUsage]
+        memo.cache_for(
+            "m", list(range(1100)), 0, list[int], lambda _c, part: prefill(part, step, stop)
+        )
+    assert memo.kept == [] and memo.model_id is None
+
+
+@pytest.mark.parametrize("keep_prompt", [True, False])  # False: router, rewrites
 def test_mlx_long_prompts_get_8_bit_kv_from_the_first_token_over_the_limit(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, keep_prompt: bool
 ) -> None:
     """Prompts of 8192..8199 tokens too: the memo leaves the last TAIL tokens to mlx-lm."""
 
@@ -635,7 +650,7 @@ def test_mlx_long_prompts_get_8_bit_kv_from_the_first_token_over_the_limit(
     }
     monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
     loaded: Any = runtime_module._mlx_load("m")  # pyright: ignore[reportPrivateUsage]
-    loaded.memo = PromptMemo()
+    loaded.memo = PromptMemo() if keep_prompt else None
     for length in (8190, 8192, 8199):  # prompt tokens: "u" + the text
         list(loaded.generate([{"role": "user", "content": "x" * (length - 1)}], []))
     assert [type(c[0]).__name__ for c in caches] == [

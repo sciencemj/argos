@@ -409,6 +409,9 @@ def _mlx_load(model_id: str) -> MlxModel:
                     lambda: caches.make_prompt_cache(model),
                     lambda cache, part: feed(cache, part, self.stop),
                 )
+            else:  # nothing kept, but quantized and stopped like the chat's own reads
+                done = max(len(tokens) - TAIL, 0)
+                feed(cache, tokens[:done], self.stop)
             for response in mlx_lm.stream_generate(
                 model, tokenizer, tokens[done:], max_tokens=4096, prompt_cache=cache
             ):
@@ -432,6 +435,8 @@ def prefill(
         if stop is not None and stop.is_set():
             raise _Skipped
         step(tokens[start : start + PREFILL_CHUNK])
+    if stop is not None and stop.is_set():  # gone during the last chunk: still keep nothing
+        raise _Skipped
 
 
 class MlxLocalRuntime:
