@@ -767,6 +767,7 @@ class MlxModelOut(BaseModel):
     repo: str
     role: Literal["chat", "router"]
     size: int  # bytes
+    fit: Literal["ok", "tight", "too_big"]  # against this Mac's memory; only a warning
     license: str
     note: str
     state: Literal["absent", "downloading", "ready"]

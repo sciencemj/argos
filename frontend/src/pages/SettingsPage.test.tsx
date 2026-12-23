@@ -174,6 +174,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     repo: "mlx-community/Qwen3.5-2B-4bit",
     role: "chat",
     size: 1_749_079_691,
+    fit: "ok",
     license: "Apache-2.0",
     note: "한국어 대화",
     state: "ready",

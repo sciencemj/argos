@@ -17,6 +17,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
+from argos.prompt_memo import PromptMemo, common_prefix
+
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
     from openai import AsyncOpenAI, AsyncStream
@@ -323,6 +325,9 @@ ToolSyntax = tuple[str, str, Callable[[str, list[dict[str, Any]]], Any] | None]
 HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
 
 
+KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
+
+
 class MlxModel(Protocol):
     def generate(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
@@ -333,6 +338,8 @@ def _mlx_load(model_id: str) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
+        caches: Any = importlib.import_module("mlx_lm.models.cache")
+        mx: Any = importlib.import_module("mlx.core")
     except ImportError as exc:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
     loaded: tuple[Any, Any] = mlx_lm.load(model_id)
@@ -340,7 +347,25 @@ def _mlx_load(model_id: str) -> MlxModel:
     # Gemma writes its reasoning into the text between channel tags: keep it off.
     channels = "<|channel>" in str(tokenizer.chat_template)
 
+    def shrink(cache: list[Any]) -> None:
+        """8-bit K/V for long prompts. mlx-lm's own switch fails on sliding windows
+        (Gemma), so only the plain layers are done, which hold the whole length."""
+        for i, layer in enumerate(cache):
+            if type(layer) is caches.KVCache and layer.offset >= KV_QUANTIZE_AT:
+                # Quantizing works in groups of 64; other head sizes stay as they are.
+                if not (layer.keys.shape[-1] % 64 or layer.values.shape[-1] % 64):
+                    cache[i] = layer.to_quantized(bits=8)
+
+    def feed(cache: list[Any], tokens: list[int]) -> None:
+        for start in range(0, len(tokens), 2048):
+            model(mx.array(tokens[start : start + 2048])[None], cache=cache)
+            shrink(cache)
+            mx.eval([layer.state for layer in cache])
+            mx.clear_cache()  # as mlx-lm does between its own prefill chunks
+
     class _Loaded:
+        memo: PromptMemo | None = None  # set by the runtime that holds this model
+
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
         tool_syntax: ToolSyntax | None = (
@@ -355,10 +380,30 @@ def _mlx_load(model_id: str) -> MlxModel:
             options: dict[str, Any] = {"tools": tools} if tools else {}
             if channels or not thinking:  # other templates may ignore the variable
                 options["enable_thinking"] = False
-            prompt = tokenizer.apply_chat_template(
-                messages, add_generation_prompt=True, tokenize=False, **options
-            )
-            for response in mlx_lm.stream_generate(model, tokenizer, prompt, max_tokens=4096):
+
+            def encode(chat: list[dict[str, Any]]) -> list[int]:
+                text = tokenizer.apply_chat_template(
+                    chat, add_generation_prompt=True, tokenize=False, **options
+                )
+                bos = tokenizer.bos_token
+                add = bos is None or not text.startswith(bos)
+                return tokenizer.encode(text, add_special_tokens=add)
+
+            tokens = encode(messages)
+            cache: list[Any] = caches.make_prompt_cache(model)
+            done = 0
+            if self.memo is not None:
+                # Where the tools and system prompt end: the same for every conversation.
+                system = [m for m in messages if m["role"] == "system"]
+                root = common_prefix(
+                    *(encode([*system, {"role": "user", "content": c}]) for c in ("a", "b"))
+                )
+                cache, done = self.memo.cache_for(
+                    model_id, tokens, root, lambda: caches.make_prompt_cache(model), feed
+                )
+            for response in mlx_lm.stream_generate(
+                model, tokenizer, tokens[done:], max_tokens=4096, prompt_cache=cache
+            ):
                 yield str(response.text)
 
     return _Loaded()
@@ -386,6 +431,8 @@ class MlxLocalRuntime:
         self.resolve: Callable[[str], str] = lambda model_id: model_id
         self.last_used = 0.0
         self.lock = asyncio.Lock()  # held for each load + generation
+        # What the chat model already read; outlives a swap to the router or embeddings.
+        self.memo = PromptMemo()
 
     async def run[M, T](
         self,
@@ -414,7 +461,7 @@ class MlxLocalRuntime:
             if stop.is_set():
                 raise _Skipped
             if self._model is None or self.model_id != model_id:
-                self.unload()
+                self.unload(keep_prompts=True)
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
             return work(self._model)
@@ -433,7 +480,9 @@ class MlxLocalRuntime:
         except _Skipped:
             raise asyncio.CancelledError from None
 
-    def unload(self) -> None:
+    def unload(self, keep_prompts: bool = False) -> None:
+        if not keep_prompts:
+            self.memo.clear()
         if self._model is not None:
             log.info("unloading MLX model %s", self.model_id)
         self._model = None
@@ -444,7 +493,7 @@ class MlxLocalRuntime:
 
     def unload_if_idle(self, idle_seconds: float) -> bool:
         if (
-            self._model is None
+            (self._model is None and not self.memo.kept)
             or self.lock.locked()
             or self.clock() - self.last_used < idle_seconds
         ):
@@ -518,6 +567,8 @@ class MlxChatLLM:
         def produce(loaded: MlxModel) -> None:
             nonlocal syntax  # set before the first piece is queued
             syntax = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS
+            if hasattr(loaded, "memo"):
+                setattr(loaded, "memo", self.runtime.memo)  # noqa: B010
             options = {} if self.thinking else {"thinking": False}
             for piece in loaded.generate(_template_messages(messages), specs, **options):
                 if stop.is_set():  # the caller went away: end the thread early

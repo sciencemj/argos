@@ -175,7 +175,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         async def idle_seconds() -> float:
             async with sessionmaker() as session:
                 minutes = (await budgets.global_policy(session, hub)).idle_unload_minutes
-            return 60.0 * (1.0 if minutes is None else minutes)
+            return 60.0 * (5.0 if minutes is None else minutes)
 
         try:
             async with sessionmaker() as session:

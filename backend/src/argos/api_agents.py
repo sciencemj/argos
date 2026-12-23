@@ -16,7 +16,7 @@ from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
-from argos.mlx_models import MlxChatModels
+from argos.mlx_models import MlxChatModels, fit, ram_bytes
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -249,6 +249,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 repo=m.repo,
                 role=m.role,
                 size=m.size,
+                fit=fit(m.size, ram_bytes()),
                 license=m.license,
                 note=m.note,
                 state=store.state(m.key),

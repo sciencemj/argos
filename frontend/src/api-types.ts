@@ -3089,6 +3089,11 @@ export interface components {
             role: "chat" | "router";
             /** Size */
             size: number;
+            /**
+             * Fit
+             * @enum {string}
+             */
+            fit: "ok" | "tight" | "too_big";
             /** License */
             license: string;
             /** Note */

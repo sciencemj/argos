@@ -115,8 +115,14 @@ def stricter(*modes: str | None) -> str | None:
     return min(set_modes, key=lambda m: STRICTNESS.get(m, 0)) if set_modes else None
 
 
-def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
+def now_note(timezone: str) -> str:
+    """Put after the newest message, not in the system prompt: a clock there would change
+    the start of every prompt, and nothing a model already read could be reused."""
     now = datetime.now(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M (%a)")
+    return f"(Now: {now}, timezone {timezone})"
+
+
+def system_prompt(space: Space, bot: Bot | None) -> str:
     base = (
         bot.system_prompt
         if bot and bot.system_prompt
@@ -126,7 +132,7 @@ def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
         )
     )
     return (
-        f"{base}\n\nNow: {now}, timezone {timezone}. Current space: {space.name} "
+        f"{base}\n\nCurrent space: {space.name} "
         f"(id {space.id}). Use the tools to read or change tasks and events instead of "
         "guessing; times you pass need a timezone offset."
     )
@@ -395,8 +401,12 @@ class Runner:
                 history = await shareable(session, history)
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
-        messages = [Msg("system", system_prompt(space, bot, self.settings.timezone))]
+        messages = [Msg("system", system_prompt(space, bot))]
         messages += [Msg("user" if m.role == "user" else "assistant", m.body) for m in history]
+        for message in reversed(messages):
+            if message.role == "user":
+                message.content += f"\n\n{now_note(self.settings.timezone)}"
+                break
         llm = await self.llm_factory(provider, model_id)
         guarded = self.guarded_sessions(run_id)
         ctx = ToolContext(

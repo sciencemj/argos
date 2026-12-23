@@ -19,6 +19,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import shutil
 import sys
@@ -98,7 +99,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
             size=9_036_397_453,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요. 16GB Mac에서는 빠듯하니 다른 앱을 닫고 쓰세요",
+            note="가장 똑똑하지만 커요",
             role="chat",
         ),
         ChatModel(
@@ -135,6 +136,21 @@ CHAT_CATALOG: dict[str, ChatModel] = {
         ),
     )
 }
+
+
+Fit = Literal["ok", "tight", "too_big"]
+
+
+def ram_bytes() -> int:
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
+def fit(size: int, ram: int) -> Fit:
+    """Whether a model of `size` bytes of weights sits well in `ram` of unified memory.
+    The GPU may hold about 3/4 of it, and the K/V cache and macOS need room too."""
+    if size > ram * 0.7:
+        return "too_big"
+    return "tight" if size > ram * 0.45 else "ok"
 
 
 def unavailable(module: str) -> Unavailable | None:
@@ -304,6 +320,8 @@ class MlxDownloads[E: Entry]:
         async with self.runtime.lock:  # never removed under a running call
             if self.runtime.model_id == self.runtime_id(target):
                 self.runtime.unload()
+            if self.runtime.memo.model_id == self.runtime_id(target):
+                self.runtime.memo.clear()
             await _in_thread(shutil.rmtree, target, True)
 
     async def _download(self, model: E, note: Callable[[str], None]) -> None:

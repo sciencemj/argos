@@ -25,7 +25,7 @@ const FIELDS: [Field, string, string][] = [
   [
     "idle_unload_minutes",
     "앱 안 모델 내리기 (분)",
-    "쓰지 않으면 메모리에서 내림, 기본 1분",
+    "쓰지 않으면 메모리에서 내림, 기본 5분",
   ],
   ["max_concurrent_jobs", "동시에 실행할 작업 수", "비우면 제한 없음"],
 ];

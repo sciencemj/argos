@@ -276,3 +276,10 @@ def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
     assert "".join(e.text for e in events[:-1]).strip() == "좋아요"
     # Chat templates read the arguments as an object, not as OpenAI's JSON text.
     assert seen[0]["tool_calls"][0]["function"]["arguments"] == {"title": "빵"}
+
+
+def test_the_fit_warning_follows_the_macs_memory() -> None:
+    gib = 1024**3
+    gemma, small = CHAT_CATALOG["gemma-4-12b"].size, CHAT_CATALOG[QWEN].size
+    assert [mlx_models.fit(gemma, n * gib) for n in (8, 16, 32)] == ["too_big", "tight", "ok"]
+    assert mlx_models.fit(small, 8 * gib) == "ok"
