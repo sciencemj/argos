@@ -117,8 +117,7 @@ def read(path: Path) -> Legacy | None:
         return None
     try:
         settings: dict[str, Any] = {
-            r["key"]: _value(r["value"])
-            for r in _rows(path, "SELECT key, value FROM app_setting")
+            r["key"]: _value(r["value"]) for r in _rows(path, "SELECT key, value FROM app_setting")
         }
         canvas: dict[str, Any] = settings.get("lms_canvas") or {}
         found = Legacy(
