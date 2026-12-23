@@ -15,8 +15,10 @@ from argos import (
     api_knowledge,
     api_os,
     api_perception,
+    api_setup,
     api_voice,
     budgets,
+    legacy,
     services,
     ws,
 )
@@ -73,6 +75,11 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.hub = hub
         app.state.supervisor = supervisor
         app.state.secrets = secrets
+        app.state.legacy_keys = (
+            legacy.NoLegacyKeys()
+            if config.secret_backend == "memory"
+            else legacy.KeyringLegacyKeys()
+        )
         app.state.mlx = mlx
         # Tests swap these for fakes; the runner reads app.state.llm_factory at each run.
         app.state.llm_factory = llm_factory
@@ -202,6 +209,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
     app.include_router(api_integrations.router)
     app.include_router(api_perception.router)
     app.include_router(api_voice.router)
+    app.include_router(api_setup.router)
     app.include_router(ws.router)
     # MCP over Streamable HTTP at /mcp (stateless JSON; DNS-rebinding protection on).
     mcp = build_mcp(app)

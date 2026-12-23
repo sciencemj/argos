@@ -12,7 +12,6 @@ import {
   useToday,
 } from "../api";
 import { ApprovalCard, SpaceChat } from "../chat";
-import { FirstRun } from "../firstRun";
 import { FollowUpCard } from "../followUps";
 import { MemoryRow } from "../memories";
 import { calm } from "../motion";
@@ -268,7 +267,6 @@ export function TodayPage() {
       </PageHeader>
       <p className="m-0 -mt-4 text-[13.5px] text-meta md:hidden">{date}</p>
       <ErrorText error={error} />
-      <FirstRun />
       {isPending ? (
         <Skeleton />
       ) : (

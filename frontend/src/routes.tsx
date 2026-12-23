@@ -7,9 +7,11 @@ import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SpacePage } from "./pages/SpacePage";
 import { TodayPage } from "./pages/TodayPage";
+import { SetupPage } from "./setup";
 
 export const routes: RouteObject[] = [
   { path: "quick", element: <QuickCommand /> },
+  { path: "setup", element: <SetupPage /> },
   {
     element: <Shell />,
     children: [

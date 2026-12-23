@@ -1055,3 +1055,74 @@ class ShortcutOut(BaseModel):
 
 class ShortcutToken(BaseModel):
     token: str  # shown once, after a rotate
+
+
+# First-run setup ------------------------------------------------------------------------
+
+
+class LegacyCalendar(BaseModel):
+    username: str
+
+
+class LegacyLms(BaseModel):
+    url: str
+    user: str | None
+
+
+class LegacyProvider(BaseModel):
+    id: str
+    name: str
+    kind: ProviderKind
+    model_id: str | None
+
+
+class LegacyOut(BaseModel):
+    calendar: LegacyCalendar | None
+    lms: LegacyLms | None
+    providers: list[LegacyProvider]
+
+
+class SetupOut(BaseModel):
+    done: bool
+    legacy: LegacyOut | None
+
+
+class SetupIn(BaseModel):
+    done: bool
+
+
+class ImportProvider(BaseModel):
+    id: str
+    model_id: str = Field(min_length=1, max_length=200)
+
+
+class ImportIn(BaseModel):
+    calendar: bool = False
+    lms: bool = False
+    providers: list[ImportProvider] = []
+
+
+class ImportResult(BaseModel):
+    item: str
+    label: str
+    ok: bool
+    message: str
+
+
+class ImportOut(BaseModel):
+    results: list[ImportResult]
+
+
+class DeadlineOut(BaseModel):
+    href: str
+    title: str
+    due_at: datetime | None
+    calendar: str
+
+
+class DeadlineDelete(BaseModel):
+    hrefs: list[str]
+
+
+class DeadlineDeleted(BaseModel):
+    deleted: int

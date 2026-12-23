@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
 import { card, label, PageHeader, page, Skeleton, segment, Tabs } from "../ui";
@@ -77,6 +77,9 @@ function SystemTab() {
   const { data: health, isPending } = useHealth();
   return (
     <>
+      <Link to="/setup" className={`${card} p-5 text-[13.5px] text-ink`}>
+        처음 설정 다시 열기
+      </Link>
       <PerceptionSection />
       <BackupSection />
       <fieldset
