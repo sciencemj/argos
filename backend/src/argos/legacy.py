@@ -89,6 +89,11 @@ def _rows(path: Path, sql: str) -> Iterator[sqlite3.Row]:
         yield from db.execute(sql).fetchall()
 
 
+def _value(stored: Any) -> Any:
+    """A JSON column has numeric affinity: a bare number comes back as a number."""
+    return json.loads(stored) if isinstance(stored, str) else stored
+
+
 def _provider(row: sqlite3.Row, settings: dict[str, Any]) -> OldProvider | None:
     kind, base_url = str(row["kind"]), str(row["base_url"]).rstrip("/")
     if kind == "google":  # no Google kind here: Gemini speaks the OpenAI API at this path
@@ -112,7 +117,7 @@ def read(path: Path) -> Legacy | None:
         return None
     try:
         settings: dict[str, Any] = {
-            r["key"]: json.loads(r["value"] or "null")
+            r["key"]: _value(r["value"])
             for r in _rows(path, "SELECT key, value FROM app_setting")
         }
         canvas: dict[str, Any] = settings.get("lms_canvas") or {}

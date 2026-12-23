@@ -34,6 +34,7 @@ def make_legacy(settings: Settings, links: list[tuple[str, str, str, str]] | Non
         db.executescript(
             "CREATE TABLE channel (id TEXT);"
             "CREATE TABLE app_setting (key TEXT, value JSON);"
+            "INSERT INTO app_setting VALUES ('morning_digest_hour', 8);"
             "CREATE TABLE model_provider (id TEXT, name TEXT, kind TEXT, base_url TEXT,"
             " has_api_key INTEGER, created_at TEXT);"
             "CREATE TABLE task (id TEXT, title TEXT, due_at TEXT);"
