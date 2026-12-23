@@ -4474,6 +4474,7 @@ export interface operations {
             query?: {
                 space_id?: string | null;
                 limit?: number;
+                steps?: boolean;
             };
             header?: never;
             path?: never;

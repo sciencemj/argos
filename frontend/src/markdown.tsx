@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CheckIcon, CopyIcon } from "./icons";
@@ -109,7 +109,7 @@ const components: Components = {
 
 /** An assistant reply as Markdown (GFM: tables, lists, fenced code). Raw HTML in the
  * text is dropped, links open outside, images stay text (no remote loads). */
-export function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="flex flex-col gap-2.5 text-[15px] leading-[1.65] text-text select-text">
       <ReactMarkdown
@@ -121,4 +121,4 @@ export function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

@@ -10,7 +10,7 @@ from argos import services, tools
 from argos.automation import Automations
 from argos.config import Settings
 from argos.main import create_app
-from argos.models import AutomationRule, AutomationRun, Event, utcnow
+from argos.models import AgentRun, AgentRunStep, AutomationRule, AutomationRun, Event, utcnow
 from argos.runtime import MlxLocalRuntime
 from argos.supervisor import restarting
 
@@ -105,3 +105,19 @@ def test_the_automation_loop_prunes_old_runs(settings: Settings) -> None:
             return left
 
         assert client.portal.call(scenario) == 0  # pyright: ignore[reportOptionalMemberAccess]
+
+
+def test_the_run_list_can_leave_the_steps_out(settings: Settings) -> None:
+    app: Any = create_app(settings)
+    with TestClient(app) as client:
+
+        async def scenario() -> None:
+            async with app.state.sessionmaker() as session, services.write_lock(session):
+                run = AgentRun(status="done")
+                session.add(run)
+                await session.flush()
+                session.add(AgentRunStep(run_id=run.id, seq=1, kind="status"))
+
+        client.portal.call(scenario)  # pyright: ignore[reportOptionalMemberAccess]
+        assert len(client.get("/api/v1/runs").json()[0]["steps"]) == 1
+        assert client.get("/api/v1/runs", params={"steps": False}).json()[0]["steps"] == []

@@ -2,17 +2,25 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
 import { connectRealtime, handleMessage } from "./realtime";
 
-test("object events invalidate that type's queries, Today, the log and search", () => {
+test("a burst of object events invalidates each query once, a moment later", () => {
+  vi.useFakeTimers();
   const queryClient = new QueryClient();
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-  handleMessage(queryClient, { type: "object.updated", object_type: "task" });
+  for (const object_type of ["task", "task", "memory"])
+    handleMessage(queryClient, { type: "object.updated", object_type });
+  handleMessage(queryClient, { type: "agent.step", run_id: "r" });
+  expect(invalidate).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(100);
   expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
     ["tasks"],
     ["today"],
     ["review"],
+    ["memories"],
+    ["runs"],
     ["events-log"],
     ["command"],
   ]);
+  vi.useRealTimers();
 });
 
 test("job events invalidate the job list", () => {

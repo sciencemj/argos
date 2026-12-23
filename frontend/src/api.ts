@@ -284,12 +284,22 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   agent_run: [["runs"]],
 };
 
-export function invalidateFor(queryClient: QueryClient, objectType: string) {
-  for (const queryKey of objectQueries[objectType] ?? [])
+/** Each query the written types show up in, invalidated once. */
+export function invalidateFor(
+  queryClient: QueryClient,
+  ...objectTypes: string[]
+) {
+  const found = new Map<string, readonly string[]>();
+  const add = (key: readonly string[]) => found.set(JSON.stringify(key), key);
+  for (const type of objectTypes)
+    for (const key of objectQueries[type] ?? []) add(key);
+  // Every write but a run's own record is an event_log entry; search may have changed.
+  if (objectTypes.some((type) => type !== "agent_run")) {
+    add(keys.log);
+    add(["command"]);
+  }
+  for (const queryKey of found.values())
     queryClient.invalidateQueries({ queryKey });
-  // Every write is an event_log entry; search results may have changed too.
-  queryClient.invalidateQueries({ queryKey: keys.log });
-  queryClient.invalidateQueries({ queryKey: ["command"] });
 }
 
 export const useHealth = () =>
@@ -531,12 +541,15 @@ export const useMessages = (spaceId: string) =>
       ),
   });
 
-export const useRuns = (spaceId?: string) =>
+/** `steps: false` leaves the tool steps out (the sidebar only needs who is busy). */
+export const useRuns = (spaceId?: string, steps = true) =>
   useQuery({
-    queryKey: keys.runs(spaceId),
+    queryKey: [...keys.runs(spaceId), steps],
     queryFn: () =>
       data(
-        api.GET("/api/v1/runs", { params: { query: { space_id: spaceId } } }),
+        api.GET("/api/v1/runs", {
+          params: { query: { space_id: spaceId, steps } },
+        }),
       ),
   });
 

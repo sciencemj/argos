@@ -35,6 +35,27 @@ export function useRealtimeStatus(): RealtimeStatus {
   );
 }
 
+// A burst of writes (indexing a folder, a run's steps) refetches each query once.
+const BATCH_MS = 100;
+const queued = new WeakMap<QueryClient, Set<string>>();
+
+function flush(queryClient: QueryClient) {
+  const types = queued.get(queryClient);
+  if (!types) return;
+  queued.delete(queryClient);
+  invalidateFor(queryClient, ...types);
+}
+
+function invalidateSoon(queryClient: QueryClient, objectType: string) {
+  let types = queued.get(queryClient);
+  if (!types) {
+    types = new Set();
+    queued.set(queryClient, types);
+    setTimeout(() => flush(queryClient), BATCH_MS);
+  }
+  types.add(objectType);
+}
+
 export function handleMessage(queryClient: QueryClient, message: Message) {
   switch (message.type) {
     case "job.updated":
@@ -61,6 +82,7 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       return;
     case "agent.done":
     case "agent.error":
+      flush(queryClient); // the reply's own event must not wait behind this one
       // The saved reply (agent.done) arrives with its own object.created event.
       void queryClient
         .invalidateQueries({ queryKey: ["runs"] })
@@ -69,13 +91,14 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       return;
     case "agent.step":
     case "agent.status":
-      queryClient.invalidateQueries({ queryKey: ["runs"] });
+      invalidateSoon(queryClient, "agent_run");
       return;
     case "budget.downgraded":
       queryClient.invalidateQueries({ queryKey: keys.usage });
       return;
   }
-  if ("object_type" in message) invalidateFor(queryClient, message.object_type);
+  if ("object_type" in message)
+    invalidateSoon(queryClient, message.object_type);
 }
 
 /** One /ws connection for the app; reconnects with backoff and refetches everything

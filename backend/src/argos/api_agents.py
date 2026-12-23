@@ -460,6 +460,7 @@ async def list_runs(
     session: Session,
     space_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    steps: bool = True,
 ) -> list[RunOut]:
     query = (
         select(AgentRun)
@@ -470,16 +471,17 @@ async def list_runs(
     if space_id is not None:
         query = query.where(AgentRun.space_id == space_id)
     runs = list(await session.scalars(query))
-    steps: dict[str, list[StepOut]] = {r.id: [] for r in runs}
-    rows = await session.scalars(
-        select(AgentRunStep).where(AgentRunStep.run_id.in_(steps)).order_by(AgentRunStep.seq)
-    )
-    for step in rows:
-        steps[step.run_id].append(StepOut.model_validate(step))
+    found: dict[str, list[StepOut]] = {r.id: [] for r in runs}
+    if steps:
+        rows = await session.scalars(
+            select(AgentRunStep).where(AgentRunStep.run_id.in_(found)).order_by(AgentRunStep.seq)
+        )
+        for step in rows:
+            found[step.run_id].append(StepOut.model_validate(step))
     out: list[RunOut] = []
     for run in runs:
         item = RunOut.model_validate(run)
-        item.steps = steps[run.id]
+        item.steps = found[run.id]
         out.append(item)
     return out
 

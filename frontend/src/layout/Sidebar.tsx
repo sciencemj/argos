@@ -90,7 +90,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   ).length;
   const pending = approvals.length;
   const { data: tasks = [] } = useTasks();
-  const { data: runs = [] } = useRuns();
+  const { data: runs = [] } = useRuns(undefined, false);
   const busy = new Set(
     runs
       .filter((r) => r.status === "running" || r.status === "queued")
