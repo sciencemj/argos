@@ -283,3 +283,22 @@ def test_the_fit_warning_follows_the_macs_memory() -> None:
     gemma, small = CHAT_CATALOG["gemma-4-12b"].size, CHAT_CATALOG[QWEN].size
     assert [mlx_models.fit(gemma, n * gib) for n in (8, 16, 32)] == ["too_big", "tight", "ok"]
     assert mlx_models.fit(small, 8 * gib) == "ok"
+
+
+def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    """An outdated copy (an older revision) is replaced in place: what the runtime holds
+    for that path came from the old weights."""
+    app, client = mlx_app
+    store, runtime = app.state.mlx_models, app.state.mlx
+    folder = store.model_dir(QWEN)
+    folder.mkdir(parents=True)
+    (folder / "model.safetensors").write_bytes(b"old")  # no manifest: not downloaded
+    runtime.model_id = runtime.memo.model_id = store.runtime_id(folder)
+    runtime._model = object()
+    runtime.memo.kept = [([1, 2], object())]
+    store.transport, _ = fake_hub(FILES)
+    assert client.post(f"{API}/mlx/models/{QWEN}/download").status_code == 200
+    assert wait_download(client, QWEN)["state"] == "ready"
+    assert runtime.model_id is None and runtime.memo.kept == []

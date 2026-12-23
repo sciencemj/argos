@@ -318,11 +318,16 @@ class MlxDownloads[E: Entry]:
             raise services.ConflictError("the model is still downloading", "mlx_downloading")
         target = self.model_dir(model.key)
         async with self.runtime.lock:  # never removed under a running call
-            if self.runtime.model_id == self.runtime_id(target):
-                self.runtime.unload()
-            if self.runtime.memo.model_id == self.runtime_id(target):
-                self.runtime.memo.clear()
+            self._forget(target)
             await _in_thread(shutil.rmtree, target, True)
+
+    def _forget(self, target: Path) -> None:
+        """Drops the loaded weights and kept prompt cache of the model in `target`, whose
+        files are about to go or be replaced (the runtime lock is held)."""
+        if self.runtime.model_id == self.runtime_id(target):
+            self.runtime.unload()
+        if self.runtime.memo.model_id == self.runtime_id(target):
+            self.runtime.memo.clear()
 
     async def _download(self, model: E, note: Callable[[str], None]) -> None:
         partial = self.root() / f".partial-{model.key}"
@@ -372,7 +377,9 @@ class MlxDownloads[E: Entry]:
                         raise LLMError(f"{file.name} does not match its published checksum")
                     done += size
             target = self.model_dir(model.key)
-            await _in_thread(_install, partial, target, model, files)
+            async with self.runtime.lock:  # new weights at the same path: old K/V is stale
+                self._forget(target)
+                await _in_thread(_install, partial, target, model, files)
             if not await _in_thread(self.downloaded, model.key):
                 raise LLMError("the downloaded files did not check out")
             note("완료: 검증한 파일만 설치")

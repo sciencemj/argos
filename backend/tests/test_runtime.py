@@ -1,7 +1,9 @@
 import asyncio
 import json
+import threading
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -9,8 +11,10 @@ import pytest
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
+from argos import runtime as runtime_module
 from argos.keychain import MemoryStore, provider_key
 from argos.models import ModelProvider
+from argos.prompt_memo import PromptMemo
 from argos.providers import LocalityProbe, locality, make_llm_factory, price
 from argos.runtime import (
     AnthropicLLM,
@@ -27,6 +31,7 @@ from argos.runtime import (
     ToolSpec,
     anthropic_messages,
     complete,
+    prefill,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -540,3 +545,101 @@ async def test_mlx_chat_can_turn_thinking_off_for_short_rewrites() -> None:
     llm.thinking = False
     await complete(llm, [Msg("user", "b")])
     assert model.thinking == [True, False]
+
+
+async def test_mlx_side_calls_do_not_replace_the_kept_prompt_cache() -> None:
+    class Memoed(FakeMlx):
+        memo: object = None
+        stop: object = None
+
+    loaded = Memoed(["ok"])
+    runtime = MlxLocalRuntime(lambda _m: loaded)
+    await collect(MlxChatLLM(runtime, "m").stream([Msg("user", "hi")], []))
+    assert loaded.memo is runtime.memo
+    side = MlxChatLLM(runtime, "m")  # the router, a rewrite
+    side.keep_prompt = False
+    await collect(side.stream([Msg("user", "hi")], []))
+    assert loaded.memo is None
+
+
+def test_a_cancelled_prefill_stops_between_chunks_and_keeps_nothing() -> None:
+    stop = threading.Event()
+    steps: list[int] = []
+
+    def step(chunk: list[int]) -> None:
+        steps.append(len(chunk))
+        stop.set()  # the caller goes away during the first chunk
+
+    memo = PromptMemo()
+    with pytest.raises(runtime_module._Skipped):  # pyright: ignore[reportPrivateUsage]
+        memo.cache_for(
+            "m", list(range(5000)), 100, list[int], lambda _c, part: prefill(part, step, stop)
+        )
+    assert steps == [100] and memo.kept == [] and memo.model_id is None
+
+
+def test_mlx_long_prompts_get_8_bit_kv_from_the_first_token_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prompts of 8192..8199 tokens too: the memo leaves the last TAIL tokens to mlx-lm."""
+
+    class KVCache:
+        def __init__(self) -> None:
+            self.offset = 0
+            self.keys = self.values = SimpleNamespace(shape=(1, 1, 1, 64))
+            self.state = None
+
+        def to_quantized(self, bits: int) -> SimpleNamespace:
+            return SimpleNamespace(offset=self.offset, state=None, bits=bits)
+
+    class Chunk(list[int]):
+        def __getitem__(self, _key: Any) -> Any:
+            return self  # mx.array(chunk)[None]: a batch of one
+
+    def model(chunk: Chunk, cache: list[Any]) -> None:
+        for layer in cache:
+            layer.offset += len(chunk)
+
+    def render(chat: list[dict[str, str]], **_: Any) -> str:
+        return "".join(m["role"][0] + m["content"] for m in chat)
+
+    def encode(text: str, **_: Any) -> list[int]:
+        return [ord(c) for c in text]
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    def load(*_: Any) -> tuple[Any, Any]:
+        return model, tokenizer
+
+    def new_cache(*_: Any) -> list[Any]:
+        return [KVCache()]
+
+    tokenizer = SimpleNamespace(
+        chat_template="",
+        has_tool_calling=False,
+        bos_token=None,
+        apply_chat_template=render,
+        encode=encode,
+    )
+    caches: list[list[Any]] = []
+
+    def stream_generate(*_args: Any, prompt_cache: list[Any], **_kw: Any) -> list[Any]:
+        caches.append(prompt_cache)
+        return []
+
+    fakes = {
+        "mlx_lm": SimpleNamespace(load=load, stream_generate=stream_generate),
+        "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
+        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+    }
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    loaded: Any = runtime_module._mlx_load("m")  # pyright: ignore[reportPrivateUsage]
+    loaded.memo = PromptMemo()
+    for length in (8190, 8192, 8199):  # prompt tokens: "u" + the text
+        list(loaded.generate([{"role": "user", "content": "x" * (length - 1)}], []))
+    assert [type(c[0]).__name__ for c in caches] == [
+        "KVCache",
+        "SimpleNamespace",
+        "SimpleNamespace",
+    ]

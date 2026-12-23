@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from argos.prompt_memo import PromptMemo, common_prefix
+from argos.prompt_memo import TAIL, PromptMemo, common_prefix
 
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
@@ -351,20 +351,24 @@ def _mlx_load(model_id: str) -> MlxModel:
         """8-bit K/V for long prompts. mlx-lm's own switch fails on sliding windows
         (Gemma), so only the plain layers are done, which hold the whole length."""
         for i, layer in enumerate(cache):
-            if type(layer) is caches.KVCache and layer.offset >= KV_QUANTIZE_AT:
+            # + TAIL: the last prompt tokens are read by mlx-lm's pass, which does not shrink.
+            if type(layer) is caches.KVCache and layer.offset + TAIL >= KV_QUANTIZE_AT:
                 # Quantizing works in groups of 64; other head sizes stay as they are.
                 if not (layer.keys.shape[-1] % 64 or layer.values.shape[-1] % 64):
                     cache[i] = layer.to_quantized(bits=8)
 
-    def feed(cache: list[Any], tokens: list[int]) -> None:
-        for start in range(0, len(tokens), 2048):
-            model(mx.array(tokens[start : start + 2048])[None], cache=cache)
+    def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
+        def step(chunk: list[int]) -> None:
+            model(mx.array(chunk)[None], cache=cache)
             shrink(cache)
             mx.eval([layer.state for layer in cache])
             mx.clear_cache()  # as mlx-lm does between its own prefill chunks
 
+        prefill(tokens, step, stop)
+
     class _Loaded:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
+        stop: threading.Event | None = None  # set: the caller went away
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -399,7 +403,11 @@ def _mlx_load(model_id: str) -> MlxModel:
                     *(encode([*system, {"role": "user", "content": c}]) for c in ("a", "b"))
                 )
                 cache, done = self.memo.cache_for(
-                    model_id, tokens, root, lambda: caches.make_prompt_cache(model), feed
+                    model_id,
+                    tokens,
+                    root,
+                    lambda: caches.make_prompt_cache(model),
+                    lambda cache, part: feed(cache, part, self.stop),
                 )
             for response in mlx_lm.stream_generate(
                 model, tokenizer, tokens[done:], max_tokens=4096, prompt_cache=cache
@@ -411,6 +419,19 @@ def _mlx_load(model_id: str) -> MlxModel:
 
 class _Skipped(Exception):
     """A queued MLX call whose caller went away before its turn."""
+
+
+PREFILL_CHUNK = 2048
+
+
+def prefill(
+    tokens: list[int], step: Callable[[list[int]], None], stop: threading.Event | None
+) -> None:
+    """Reads `tokens` in chunks; a caller gone between chunks ends it (nothing is kept)."""
+    for start in range(0, len(tokens), PREFILL_CHUNK):
+        if stop is not None and stop.is_set():
+            raise _Skipped
+        step(tokens[start : start + PREFILL_CHUNK])
 
 
 class MlxLocalRuntime:
@@ -545,6 +566,8 @@ class MlxChatLLM:
         self.model = model
         # Off for short rewrites: small models otherwise reason at length in plain text.
         self.thinking = True
+        # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
+        self.keep_prompt = True
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -568,7 +591,8 @@ class MlxChatLLM:
             nonlocal syntax  # set before the first piece is queued
             syntax = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS
             if hasattr(loaded, "memo"):
-                setattr(loaded, "memo", self.runtime.memo)  # noqa: B010
+                setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
+                setattr(loaded, "stop", stop)  # noqa: B010
             options = {} if self.thinking else {"thinking": False}
             for piece in loaded.generate(_template_messages(messages), specs, **options):
                 if stop.is_set():  # the caller went away: end the thread early
@@ -604,7 +628,7 @@ class MlxChatLLM:
                     shown = safe
             await worker
         finally:
-            stop.set()  # a call still queued for the runtime ends without loading
+            stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
             worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
         text = "".join(parts)
         start, end, parser = syntax

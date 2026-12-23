@@ -50,6 +50,7 @@ async def polish(
         llm = await llm_factory(provider, model_id)
         if isinstance(llm, MlxChatLLM):
             llm.thinking = False
+            llm.keep_prompt = False
         answer = await asyncio.wait_for(
             complete(llm, [Msg("system", SYSTEM), Msg("user", raw)]), TIMEOUT
         )
