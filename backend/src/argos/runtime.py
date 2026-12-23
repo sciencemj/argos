@@ -328,8 +328,8 @@ HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
 
 KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
 ANSWER_TOKENS = 4096
-# Reasoning longer than this is closed by force, so the answer keeps its ANSWER_TOKENS;
-# the line before the end marker is the one Qwen's docs use for a thinking budget.
+# Reasoning (with its forced close) never takes more than this, so the answer keeps its
+# ANSWER_TOKENS; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
 WRAP_UP = (
     "\n\nConsidering the limited time by the user, I have to give the solution based on "
@@ -343,7 +343,9 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
     "mlx_local": ("off", "on"),
     "strata": ("off", "low", "medium", "high"),  # off: reasoning_effort "none"
     "claude_code": ("low", "medium", "high", "xhigh", "max"),  # `claude --help`, 2.1
-    "codex": ("low", "medium", "high"),  # `codex exec --effort`, 0.180
+    # `codex exec --effort`: the docs (developers.openai.com/codex/config-reference) leave
+    # the levels to the model; only the common three, not the newer xhigh/max/ultra.
+    "codex": ("low", "medium", "high"),
 }
 
 
@@ -356,69 +358,77 @@ def thinking_switch(folder: str) -> bool:
 
 class Reasoning:
     """Drops a model's reasoning (between `start` and `end`) from its streamed text, also
-    when a marker is split across pieces. `inside`: the prompt already opened it."""
+    when a marker is split across pieces or reasoning is nested. `inside`: the prompt
+    already opened it."""
 
     def __init__(self, start: str, end: str, inside: bool) -> None:
-        self.start, self.end, self.inside = start, end, inside
+        self.start, self.end = start, end
+        self.depth = int(inside)  # open reasoning blocks; the answer is at 0
         self.held = ""
         self.trim = False  # the answer after reasoning starts with blank lines
 
     def feed(self, piece: str) -> str:
         text, out = self.held + piece, ""
-        while True:
-            # Outside, a stray end marker (reasoning it never opened) is dropped too.
-            markers = (self.end,) if self.inside else (self.start, self.end)
-            hits = [(at, m) for m in markers if (at := text.find(m)) >= 0]
-            if hits:
-                at, marker = min(hits)
-                out += "" if self.inside else text[:at]
-                text = text[at + len(marker) :]
-                self.inside = marker == self.start
-                self.trim = self.trim or not self.inside
-                continue
-            keep = max(
-                next((k for k in range(len(m) - 1, 0, -1) if text.endswith(m[:k])), 0)
-                for m in markers
-            )
-            self.held = text[len(text) - keep :]
-            out += "" if self.inside else text[: len(text) - keep]
-            if self.trim and out.strip():
-                out, self.trim = out.lstrip(), False
-            return "" if self.trim else out
+        while hits := [(at, m) for m in (self.start, self.end) if (at := text.find(m)) >= 0]:
+            at, marker = min(hits)
+            out += "" if self.depth else text[:at]
+            text = text[at + len(marker) :]
+            if marker == self.start:
+                self.depth += 1
+            elif self.depth:  # outside, a stray end marker is dropped too
+                self.depth -= 1
+            self.trim = self.trim or not self.depth
+        keep = max(
+            next((k for k in range(len(m) - 1, 0, -1) if text.endswith(m[:k])), 0)
+            for m in (self.start, self.end)
+        )
+        self.held = text[len(text) - keep :]
+        out += "" if self.depth else text[: len(text) - keep]
+        if self.trim and out.strip():
+            out, self.trim = out.lstrip(), False
+        return "" if self.trim else out
 
     def flush(self) -> str:
-        rest, self.held = ("" if self.inside else self.held), ""
+        rest, self.held = ("" if self.depth else self.held), ""
         return rest
 
 
 def close_reasoning(
-    start: list[int], end: list[int], close: list[int], inside: bool, offset: int, budget: int
+    start: list[int],
+    end: list[int],
+    wrap: list[int],
+    tail: list[int],
+    inside: bool,
+    offset: int,
+    budget: int,
 ) -> Callable[[Any, Any], Any]:
-    """An mlx-lm logits processor: reasoning still open after `budget` tokens is ended by
-    writing `close` (a wrap-up line and the `end` marker). `offset`: prompt tokens at the
-    head of what it is shown."""
+    """An mlx-lm logits processor: reasoning that would pass `budget` tokens is ended by
+    writing `wrap`, an `end` per open block and `tail`, counted inside the budget.
+    `offset`: prompt tokens at the head of what it is shown."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
-    state = {"inside": inside, "since": 0, "done": False, "forced": 0}
+    closing: list[int] = []
+    state = {"depth": int(inside), "since": 0, "forced": False}
 
     def process(tokens: Any, logits: Any) -> Any:
         new: list[int] = tokens[offset + len(seen) :].tolist()
         for token in new:
             seen.append(token)
-            if not state["inside"]:
-                state["inside"] = seen[-len(start) :] == start
-                state["since"] = len(seen)
-            elif seen[-len(end) :] == end:
-                state["done"] = True
-        if state["done"] and not state["forced"]:
-            return logits
-        if not state["inside"] or len(seen) - state["since"] < budget:
-            return logits
-        if state["forced"] == len(close):
-            return logits
-        token = close[state["forced"]]
-        state["forced"] += 1
-        return mx.where(mx.arange(logits.shape[-1]) == token, logits, -mx.inf)
+            if seen[-len(start) :] == start:
+                if not state["depth"]:
+                    state["since"] = len(seen)
+                state["depth"] += 1
+            elif state["depth"] and seen[-len(end) :] == end:
+                state["depth"] -= 1
+        if not closing:
+            depth = state["depth"]
+            close = [*wrap, *end * depth, *tail]
+            if state["forced"] or not depth or len(seen) - state["since"] + len(close) < budget:
+                return logits
+            state["forced"] = True
+            closing.extend(close)
+        forced = mx.arange(logits.shape[-1]) == closing.pop(0)
+        return mx.where(forced, logits, -mx.inf)
 
     return process
 
@@ -516,23 +526,28 @@ def _mlx_load(model_id: str) -> MlxModel:
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra: dict[str, Any] = {}
+            limit = ANSWER_TOKENS
             if hidden and thinking:
+                start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
-                close = [*tokenizer.encode(WRAP_UP, add_special_tokens=False), *end]
                 closer = close_reasoning(
-                    list(tokenizer.think_start_tokens),
+                    start,
                     end,
-                    close + tokenizer.encode("\n\n", add_special_tokens=False),
-                    hidden.inside,
+                    tokenizer.encode(WRAP_UP, add_special_tokens=False),
+                    tokenizer.encode("\n\n", add_special_tokens=False),
+                    bool(hidden.depth),
                     len(tokens) - done,
                     THINK_TOKENS,
                 )
                 extra = {"logits_processors": [closer]}
+                # The opening the model may write, its reasoning with the forced close,
+                # and one end marker of slack (a block opened just as the close begins).
+                limit += len(start) + THINK_TOKENS + len(end)
             for response in mlx_lm.stream_generate(
                 model,
                 tokenizer,
                 tokens[done:],
-                max_tokens=ANSWER_TOKENS + (THINK_TOKENS if extra else 0),
+                max_tokens=limit,
                 prompt_cache=cache,
                 **extra,
             ):

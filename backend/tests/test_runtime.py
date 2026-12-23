@@ -692,6 +692,14 @@ def test_mlx_long_prompts_get_8_bit_kv_from_the_first_token_over_the_limit(
         ("<|channel>thought", "<channel|>", False, "<|channel>thought\n2+2<channel|>4 입니다."),
         # A stray end marker (reasoning it never opened) is dropped too.
         ("<think>", "</think>", False, "</think>4 입니다."),
+        # Nested reasoning stays hidden until its outer block ends, tool syntax included.
+        (
+            "<think>",
+            "</think>",
+            True,
+            'a<think>b</think><tool_call>{"x"}</tool_call></think>4 입니다.',
+        ),
+        ("<think>", "</think>", False, "<think>a<think>b</think>c</think>4 입니다."),
     ],
 )
 def test_reasoning_never_reaches_the_answer_even_split_across_pieces(
@@ -717,7 +725,9 @@ async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
 
     def stream_generate(_m: Any, _t: Any, tokens: list[int], **kw: Any) -> Iterator[Any]:
         prompts.append(tokens)
-        assert "logits_processors" in kw and kw["max_tokens"] > runtime_module.ANSWER_TOKENS
+        # The answer keeps its own tokens: reasoning, its forced close, start and end aside.
+        budget = runtime_module.ANSWER_TOKENS + runtime_module.THINK_TOKENS + 2
+        assert "logits_processors" in kw and kw["max_tokens"] == budget
         yield from (SimpleNamespace(text=t) for t in out)
 
     think = {"think_start": "<think>", "think_end": "</think>"}
@@ -738,7 +748,7 @@ async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
 
 
 class Logits(list[float]):
-    shape = (1, 4)
+    shape = (1, 5)
 
 
 class Ids(list[int]):
@@ -749,8 +759,19 @@ class Ids(list[int]):
         return Ids(cast(list[int], list(self)[key]))  # tokens[offset:]: still a token array
 
 
-def test_reasoning_past_its_budget_is_closed_by_force(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line."""
+@pytest.mark.parametrize(
+    ("wants", "budget", "picked"),
+    [
+        # 2 reasoning tokens + wrap-up, end, tail = the budget of 5; then the model is free.
+        ([0] * 6, 5, [0, 0, 3, 2, 4, 0]),
+        # A nested block is open when the close begins: one end marker per block.
+        ([1] + [0] * 6, 6, [1, 0, 3, 2, 2, 4, 0]),
+    ],
+)
+def test_reasoning_past_its_budget_is_closed_by_force_within_it(
+    monkeypatch: pytest.MonkeyPatch, wants: list[int], budget: int, picked: list[int]
+) -> None:
+    """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line, 4 the blank line."""
 
     class Arange:
         def __init__(self, _size: int) -> None: ...
@@ -763,15 +784,13 @@ def test_reasoning_past_its_budget_is_closed_by_force(monkeypatch: pytest.Monkey
 
     mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
     monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)
-    process = close_reasoning([1], [2], [3, 2], inside=True, offset=2, budget=3)
-    tokens, picked = Ids([9, 9]), list[int]()
-    for _ in range(6):
-        logits = process(tokens, Logits([0.0, 0.0, 0.0, 0.0]))
-        best = next(i for i, v in enumerate(logits) if v == max(logits))
-        picked.append(best)
-        tokens = Ids([*tokens, best])
-    # 3 reasoning tokens, then the wrap-up and end are written; then the model is free.
-    assert picked == [0, 0, 0, 3, 2, 0]
+    process = close_reasoning([1], [2], [3], [4], inside=True, offset=2, budget=budget)
+    tokens, got = Ids([9, 9]), list[int]()
+    for want in wants:  # the model's own pick at each step
+        logits = process(tokens, Logits([1.0 if i == want else 0.0 for i in range(5)]))
+        got.append(next(i for i, v in enumerate(logits) if v == max(logits)))
+        tokens = Ids([*tokens, got[-1]])
+    assert got == picked
 
 
 def test_effort_is_offered_only_where_the_connection_takes_it(tmp_path: Path) -> None:

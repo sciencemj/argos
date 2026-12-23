@@ -1,6 +1,7 @@
 import json
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -952,3 +953,22 @@ def test_the_composer_effort_reaches_only_a_model_that_takes_it(
     # Ollama takes no effort: the choice is dropped, the turn runs as configured.
     run = post(client, target["id"], "hi", provider_id=local["id"], effort="high").json()["run"]
     assert run["router_decision_json"]["effort"] is None
+
+
+def test_a_bots_effort_follows_its_own_model(
+    app_client: tuple[Any, TestClient], tmp_path: Path
+) -> None:
+    """The connection's default model has no thinking switch; the bot's override does."""
+    _, client = app_client
+    switch, plain = tmp_path / "qwen", tmp_path / "phi"
+    for folder, template in ((switch, "{{ enable_thinking }}"), (plain, "{{ messages }}")):
+        folder.mkdir()
+        (folder / "chat_template.jinja").write_text(template)
+    mlx = provider(client, "mlx_local", str(plain))
+    assert mlx["efforts"] == []
+    body = {"name": "thinker", "display_name": "생각", "provider_id": mlx["id"]}
+    bot = client.post(f"{API}/bots", json={**body, "model": str(switch)}).json()
+    assert bot["efforts"] == ["off", "on"]
+    plain_bot = client.post(f"{API}/bots", json={**body, "name": "plain"}).json()
+    routed = client.post(f"{API}/bots", json={"name": "auto", "display_name": "자동"}).json()
+    assert (plain_bot["efforts"], routed["efforts"]) == ([], None)

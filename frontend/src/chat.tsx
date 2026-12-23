@@ -684,16 +684,15 @@ function Composer({
     if (botParam) setBotId(botParam);
   }, [botParam]);
   const [effort, setEffort] = useState<Effort | "">("");
-  // A bot with its own connection: what that one takes. Otherwise the router picks the
-  // model, so everything an enabled connection takes, applied only where it is taken.
-  const pinned = providers.find(
-    (p) => p.id === bots.find((b) => b.id === botId)?.provider_id,
-  );
+  // A bot with its own connection: what its model takes (the server checks its model
+  // override too). Otherwise the router picks the model, so everything an enabled
+  // connection takes, applied only where it is taken.
+  const picked = bots.find((b) => b.id === botId);
+  const pinned = picked?.provider_id ? (picked.efforts ?? []) : undefined;
   const routed = !pinned;
   const taken = new Set(
-    (pinned ? [pinned] : providers.filter((p) => p.enabled)).flatMap(
-      (p) => p.efforts ?? [],
-    ),
+    pinned ??
+      providers.filter((p) => p.enabled).flatMap((p) => p.efforts ?? []),
   );
   const efforts = (Object.keys(EFFORT_LABEL) as Effort[]).filter((e) =>
     taken.has(e),

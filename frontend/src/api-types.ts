@@ -1978,6 +1978,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Efforts */
+            efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
         };
         /** BotPatch */
         BotPatch: {

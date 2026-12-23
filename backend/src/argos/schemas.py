@@ -411,6 +411,8 @@ class BotOut(Out):
     permission_mode: PermissionMode | None
     created_at: datetime
     updated_at: datetime
+    # What the composer may ask of its own connection and model; None: routed.
+    efforts: list[Effort] | None = None
 
 
 class MemoryIn(BaseModel):
