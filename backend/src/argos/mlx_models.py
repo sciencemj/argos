@@ -63,7 +63,8 @@ class ChatModel(Entry):
 
 
 # Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API,
-# 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12).
+# 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
+# Gemma 4 12B 2026-12-24).
 # LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
 CHAT_CATALOG: dict[str, ChatModel] = {
     m.key: m
@@ -86,6 +87,18 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=3_061_129_077,
             license="Apache-2.0",
             note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            role="chat",
+        ),
+        # Mixed 4/8-bit copy: the plain 4-bit one is 11 GB (the QAT source keeps more
+        # layers wide), too much for a 16 GB Mac.
+        ChatModel(
+            key="gemma-4-12b",
+            label="Gemma 4 12B (QAT)",
+            repo="mlx-community/gemma-4-12B-it-qat-OptiQ-4bit",
+            revision="5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
+            size=9_036_397_453,
+            license="Apache-2.0",
+            note="가장 똑똑하지만 커요. 16GB Mac에서는 빠듯하니 다른 앱을 닫고 쓰세요",
             role="chat",
         ),
         ChatModel(

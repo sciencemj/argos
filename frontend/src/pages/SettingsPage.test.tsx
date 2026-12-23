@@ -64,6 +64,36 @@ test("lists providers with locality badges and adds one", async () => {
   );
 });
 
+test("connects Strata with the model it has loaded", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/strata/models": { models: ["Inkling-2-Mini"] },
+    "POST /api/v1/providers": localProvider,
+  });
+  renderApp("/settings");
+  const providers = await screen.findByRole("region", { name: "모델 연결" });
+  fireEvent.click(within(providers).getByRole("button", { name: "추가하기" }));
+  const dialog = await screen.findByRole("dialog", { name: "모델 연결 추가" });
+  await pickOption("종류", "Strata");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "켜진 모델 불러오기" }),
+  );
+  await vi.waitFor(() =>
+    expect(within(dialog).getByLabelText("모델")).toHaveValue("Inkling-2-Mini"),
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "추가하기" }));
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "POST /api/v1/providers")).toEqual([
+      expect.objectContaining({
+        kind: "strata",
+        model_id: "Inkling-2-Mini",
+        base_url: null,
+        config_json: { reasoning_effort: "low" },
+      }),
+    ]),
+  );
+});
+
 test("switches the router and maps a tier", async () => {
   const requests = stubApi({
     ...base,

@@ -148,10 +148,17 @@ def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
 class OpenAIChatLLM:
     """chat.completions streaming with tool calls and usage."""
 
-    def __init__(self, client: "AsyncOpenAI", model: str, max_tokens: int | None = None) -> None:
+    def __init__(
+        self,
+        client: "AsyncOpenAI",
+        model: str,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+    ) -> None:
         self.client = client
         self.model = model
         self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         import openai
@@ -176,6 +183,8 @@ class OpenAIChatLLM:
             ]
         if self.max_tokens:
             params["max_tokens"] = self.max_tokens
+        if self.reasoning_effort:
+            params["reasoning_effort"] = self.reasoning_effort
         text: list[str] = []
         slots: dict[int, dict[str, str]] = {}
         usage = (0, 0)
@@ -309,6 +318,11 @@ class AnthropicLLM:
 # In-app MLX ------------------------------------------------------------------------------
 
 
+# (start tag, end tag, parser of the text between them); parser None: JSON {name, arguments}
+ToolSyntax = tuple[str, str, Callable[[str, list[dict[str, Any]]], Any] | None]
+HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
+
+
 class MlxModel(Protocol):
     def generate(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
@@ -323,13 +337,23 @@ def _mlx_load(model_id: str) -> MlxModel:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
     loaded: tuple[Any, Any] = mlx_lm.load(model_id)
     model, tokenizer = loaded
+    # Gemma writes its reasoning into the text between channel tags: keep it off.
+    channels = "<|channel>" in str(tokenizer.chat_template)
 
     class _Loaded:
+        # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
+        # from the chat template.
+        tool_syntax: ToolSyntax | None = (
+            (tokenizer.tool_call_start, tokenizer.tool_call_end, tokenizer.tool_parser)
+            if tokenizer.has_tool_calling
+            else None
+        )
+
         def generate(
             self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
         ) -> Iterator[str]:
             options: dict[str, Any] = {"tools": tools} if tools else {}
-            if not thinking:  # Qwen-style templates; others ignore the variable
+            if channels or not thinking:  # other templates may ignore the variable
                 options["enable_thinking"] = False
             prompt = tokenizer.apply_chat_template(
                 messages, add_generation_prompt=True, tokenize=False, **options
@@ -435,12 +459,35 @@ class MlxLocalRuntime:
             self.unload_if_idle(await idle_seconds())
 
 
-TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
+def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[ToolCall]:
+    """The calls in one tool-call block; an unreadable block becomes a call with an error."""
+    if parser is None:
+        parsed, error = _parse_args(body)
+    else:
+        try:
+            parsed, error = parser(body, specs), None
+        except Exception:  # each mlx-lm parser fails in its own way
+            parsed, error = {}, "the tool call could not be read"
+    items = cast(list[Any], parsed) if isinstance(parsed, list) else [parsed]
+    return [
+        ToolCall("", str(c.get("name", "")), _obj(c.get("arguments", {})), error)
+        for c in map(_obj, items)
+    ]
+
+
+def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
+    """OpenAI-shaped messages for a chat template, which wants arguments as an object."""
+    out = openai_messages(messages)
+    for message in out:
+        for call in message.get("tool_calls", []):
+            call["function"]["arguments"] = _parse_args(call["function"]["arguments"])[0]
+    return out
 
 
 class MlxChatLLM:
-    """Chat through the in-app runtime. Tool calls come back the Qwen/Hermes way, as
-    <tool_call>{"name": …, "arguments": …}</tool_call> in the text."""
+    """Chat through the in-app runtime. Tool calls come back in the text, in the model's
+    own format (`tool_syntax`), else the Qwen/Hermes way:
+    <tool_call>{"name": …, "arguments": …}</tool_call>."""
 
     vision = False  # text only: screenshot tools are not offered
 
@@ -466,9 +513,13 @@ class MlxChatLLM:
         loop = asyncio.get_running_loop()
         stop = threading.Event()
 
+        syntax = HERMES_TOOLS
+
         def produce(loaded: MlxModel) -> None:
+            nonlocal syntax  # set before the first piece is queued
+            syntax = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS
             options = {} if self.thinking else {"thinking": False}
-            for piece in loaded.generate(openai_messages(messages), specs, **options):
+            for piece in loaded.generate(_template_messages(messages), specs, **options):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
@@ -488,15 +539,12 @@ class MlxChatLLM:
                 parts.append(piece)
                 text = "".join(parts)
                 # Show text up to a tool call; hold back what may be the start of one.
-                cut = text.find("<tool_call>")
+                start = syntax[0]
+                cut = text.find(start)
                 safe = len(text) if cut < 0 else cut
                 if cut < 0:
                     tail = next(
-                        (
-                            k
-                            for k in range(len("<tool_call>") - 1, 0, -1)
-                            if text.endswith("<tool_call>"[:k])
-                        ),
+                        (k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])),
                         0,
                     )
                     safe -= tail
@@ -508,19 +556,11 @@ class MlxChatLLM:
             stop.set()  # a call still queued for the runtime ends without loading
             worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
         text = "".join(parts)
-        calls: list[ToolCall] = []
-        for index, match in enumerate(TOOL_CALL.finditer(text)):
-            body, error = _parse_args(match.group(1))
-            args = body.get("arguments", {})
-            calls.append(
-                ToolCall(
-                    f"call_{index}",
-                    str(body.get("name", "")),
-                    _obj(args),
-                    error,
-                )
-            )
-        answer = TOOL_CALL.sub("", text).strip()
+        start, end, parser = syntax
+        tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
+        calls = [c for m in tagged.finditer(text) for c in _mlx_calls(m.group(1), parser, specs)]
+        calls = [replace(c, id=f"call_{i}") for i, c in enumerate(calls)]
+        answer = tagged.sub("", text).strip()
         if shown < len(answer):
             yield TextDelta(answer[shown:])
         yield Completion(answer, calls)

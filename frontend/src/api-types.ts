@@ -265,6 +265,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/strata/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Strata Models
+         * @description The model a Strata server has loaded, so a connection needs no typed model name.
+         *     Only this Mac or my network is asked.
+         */
+        get: operations["strata_models_api_v1_strata_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/router": {
         parameters: {
             query?: never;
@@ -2906,7 +2927,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Model Id */
             model_id: string | null;
         };
@@ -3226,7 +3247,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Base Url */
             base_url?: string | null;
             /** Model Id */
@@ -3256,7 +3277,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Base Url */
             base_url: string | null;
             /** Model Id */
@@ -3564,6 +3585,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** StrataModels */
+        StrataModels: {
+            /** Models */
+            models: string[];
         };
         /** TaskIn */
         TaskIn: {
@@ -4497,6 +4523,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AntStatus"];
+                };
+            };
+        };
+    };
+    strata_models_api_v1_strata_models_get: {
+        parameters: {
+            query?: {
+                base_url?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrataModels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

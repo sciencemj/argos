@@ -200,7 +200,9 @@ class JobOut(Out):
 
 # Runtime: providers, router, budgets ---------------------------------------------------
 
-ProviderKind = Literal["mlx_local", "ollama", "openai", "anthropic", "claude_code", "codex"]
+ProviderKind = Literal[
+    "mlx_local", "ollama", "openai", "anthropic", "claude_code", "codex", "strata"
+]
 Locality = Literal["device", "lan", "cloud"]
 
 
@@ -237,6 +239,10 @@ class ProviderOut(Out):
     has_key: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class StrataModels(BaseModel):
+    models: list[str]  # what the server has loaded
 
 
 class AntStatus(BaseModel):

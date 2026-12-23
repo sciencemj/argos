@@ -7,6 +7,7 @@ import {
   useCreateProvider,
   useDeleteProvider,
   useProviders,
+  useStrataModels,
   useUpdateProvider,
 } from "../../api";
 import { PlusIcon } from "../../icons";
@@ -35,6 +36,11 @@ export const KIND_OPTIONS: Option<Kind>[] = [
   },
   { value: "ollama", label: "Ollama", hint: "Ollama 서버 (기본 이 Mac)" },
   {
+    value: "strata",
+    label: "Strata",
+    hint: "메모리보다 큰 모델 (Inkling·Muse 등)",
+  },
+  {
     value: "openai",
     label: "OpenAI 호환",
     hint: "OpenAI·vLLM·LM Studio 등 주소",
@@ -55,8 +61,12 @@ export const KIND_OPTIONS: Option<Kind>[] = [
 const kindLabel = (kind: string) =>
   KIND_OPTIONS.find((o) => o.value === kind)?.label ?? kind;
 
-const URL_KINDS: Kind[] = ["ollama", "openai", "anthropic"];
-const KEY_KINDS: Kind[] = ["openai", "anthropic"];
+const URL_KINDS: Kind[] = ["ollama", "openai", "anthropic", "strata"];
+const KEY_KINDS: Kind[] = ["openai", "anthropic", "strata"];
+const URL_PLACEHOLDER: Partial<Record<Kind, string>> = {
+  ollama: "http://127.0.0.1:11434/v1",
+  strata: "http://127.0.0.1:8080/v1",
+};
 const PLACEHOLDER: Record<Kind, string> = {
   mlx_local: "Tev1-0.8B",
   ollama: "qwen3:8b",
@@ -64,7 +74,51 @@ const PLACEHOLDER: Record<Kind, string> = {
   anthropic: "claude-opus-5-6",
   claude_code: "sonnet",
   codex: "gpt-5-codex",
+  strata: "Inkling-2-Mini",
 };
+
+type Effort = "" | "none" | "low" | "medium" | "high";
+const EFFORT_OPTIONS: Option<Effort>[] = [
+  { value: "", label: "모델 기본값", hint: "모델에 따라 아주 오래 걸려요" },
+  { value: "none", label: "생각 안 함" },
+  { value: "low", label: "낮게" },
+  { value: "medium", label: "보통" },
+  { value: "high", label: "높게" },
+];
+
+/** Asks the running Strata server which model it has, so nobody types the name. */
+function StrataFind({
+  url,
+  onFound,
+}: {
+  url: string;
+  onFound: (model: string) => void;
+}) {
+  const find = useStrataModels();
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <button
+        type="button"
+        className={btn.ghost}
+        disabled={find.isPending}
+        onClick={() =>
+          find.mutate(url, {
+            onSuccess: ({ models }) => models[0] && onFound(models[0]),
+          })
+        }
+      >
+        켜진 모델 불러오기
+      </button>
+      <span className="break-keep text-[12px] text-meta">
+        먼저 Strata 앱이나 <code>strata launch</code>로 모델을 켜 두세요.
+      </span>
+      {find.data && !find.data.models.length && (
+        <p className="m-0 text-[13.5px] text-text-2">켜진 모델이 없어요.</p>
+      )}
+      <ErrorText error={find.error} />
+    </div>
+  );
+}
 
 type Auth = "key" | "ant";
 const AUTH_OPTIONS: Option<Auth>[] = [
@@ -142,6 +196,10 @@ function ProviderDialog({
     provider?.config_json?.auth === "ant" ? "ant" : "key",
   );
   const withAnt = kind === "anthropic" && auth === "ant";
+  const [effort, setEffort] = useState<Effort>(
+    (provider?.config_json?.reasoning_effort as Effort | undefined) ??
+      (provider ? "" : "low"),
+  );
   const [prices, setPrices] = useState<Prices>(priceOf(provider));
   const mutation = provider ? update : create;
 
@@ -150,6 +208,7 @@ function ProviderDialog({
     const config = {
       ...(provider?.config_json ?? {}),
       auth: withAnt ? "ant" : undefined,
+      reasoning_effort: (kind === "strata" && effort) || undefined,
       prices: prices.input || prices.output ? { "*": prices } : undefined,
     };
     const common = {
@@ -212,6 +271,20 @@ function ProviderDialog({
             onChange={(e) => setModel(e.target.value)}
           />
         </label>
+        {kind === "strata" && (
+          <>
+            <StrataFind url={url.trim()} onFound={setModel} />
+            <div className="flex flex-col gap-1">
+              <span className={label}>생각 깊이</span>
+              <SelectMenu
+                label="생각 깊이"
+                value={effort}
+                options={EFFORT_OPTIONS}
+                onChange={setEffort}
+              />
+            </div>
+          </>
+        )}
         <label className="flex flex-col gap-1">
           <span className={label}>이름 (선택)</span>
           <input
@@ -240,9 +313,7 @@ function ProviderDialog({
               className={field}
               value={url}
               inputMode="url"
-              placeholder={
-                kind === "ollama" ? "http://127.0.0.1:11434/v1" : "https://…"
-              }
+              placeholder={URL_PLACEHOLDER[kind] ?? "https://…"}
               onChange={(e) => setUrl(e.target.value)}
             />
           </label>
@@ -250,7 +321,8 @@ function ProviderDialog({
         {KEY_KINDS.includes(kind) && !withAnt && (
           <label className="flex flex-col gap-1">
             <span className={label}>
-              API 키{provider?.has_key ? " (저장됨, 바꿀 때만 입력)" : ""}
+              API 키{kind === "strata" ? " (선택)" : ""}
+              {provider?.has_key ? " (저장됨, 바꿀 때만 입력)" : ""}
             </span>
             <input
               className={field}
@@ -264,7 +336,7 @@ function ProviderDialog({
             </span>
           </label>
         )}
-        {kind !== "mlx_local" && kind !== "ollama" && (
+        {!["mlx_local", "ollama", "strata"].includes(kind) && (
           <div className="flex gap-4">
             {priceField("input", "입력 가격 ($/100만 토큰)")}
             {priceField("output", "출력 가격 ($/100만 토큰)")}

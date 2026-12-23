@@ -141,6 +141,9 @@ const ERROR_TEXT: Record<string, string> = {
   folder_link:
     "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
   mlx_model: "카탈로그에 없는 모델이에요.",
+  strata_address: "Strata는 이 Mac이나 내 네트워크 주소만 연결할 수 있어요.",
+  strata_unreachable:
+    "Strata 서버가 응답하지 않아요. 모델을 켰는지 확인해 주세요.",
   mlx_not_downloaded: "먼저 모델을 받아 주세요.",
   mlx_in_use:
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
@@ -480,6 +483,17 @@ export const useAntStatus = (enabled: boolean) =>
     queryFn: () => data(api.GET("/api/v1/anthropic/login")),
     enabled,
     refetchInterval: (query) => (query.state.data?.running ? 2000 : false),
+  });
+
+/** The model a running Strata server has loaded; "" asks the default address. */
+export const useStrataModels = () =>
+  useMutation({
+    mutationFn: (url: string) =>
+      data(
+        api.GET("/api/v1/strata/models", {
+          params: { query: url ? { base_url: url } : {} },
+        }),
+      ),
   });
 
 export const useAntLogin = () =>

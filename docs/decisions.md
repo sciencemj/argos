@@ -48,7 +48,7 @@
 
 ## 모델 연결
 
-- 모델 연결은 여러 개 등록한다. 종류는 Ollama, OpenAI 호환, Anthropic, Google(Gemini API 키), 그리고 내장 "이 Mac (MLX)"·Claude Code·Codex.
+- 모델 연결은 여러 개 등록한다. 종류는 Ollama, OpenAI 호환, Anthropic, Google(Gemini API 키), 그리고 내장 "이 Mac (MLX)"·Claude Code·Codex, 그리고 Strata(따로 설치한 로컬 서버, 기본 `http://127.0.0.1:8080/v1`, 켜진 모델 조회·생각 깊이).
 - AI OS 리뉴얼(`feat/ai-os-renewal`)은 9개 핵심 기능(LLM 라우터, 글로벌 Command Bar, Process Manager, Undo/Audit Ledger, Resource Budgets, Durable Event Bus + 자동화, Connector 모듈화 + Web Push, Docling + Hybrid RAG, Opt-in OS Perception + Dynamic Canvas)을 4단계로 구현하며, 기존 결합 코드는 무리하게 삭제하지 않고 동결·승격한다([ai-os-plan.md](ai-os-plan.md)).
 - 연결 위치(이 기기 / 내 네트워크 / 클라우드)는 주소로 계산하고, 사용자는 더 엄격하게만 표시할 수 있다.
 - 비공개 대화와 주기적 제안 자동 실행은 이 기기·내 네트워크 모델에서만 켜진다.
@@ -111,7 +111,7 @@
 
 ## AI OS 런타임·라우터·예산 (단계 1: 런타임과 네이티브 하네스, `feat/ai-os-renewal`)
 
-- 모델 연결은 `model_provider` 행(종류 `openai`·`ollama`·`anthropic`·`mlx_local`·`claude_code`·`codex`). API 키는 키체인(`keychain.py`, 서비스 이름 `Argos`, 테스트는 `ARGOS_SECRET_BACKEND=memory`)에만 두고, 환경 변수 `ANTHROPIC_API_KEY`·`OPENAI_API_KEY`는 읽지 않으며 Claude Code·Codex CLI를 띄울 때 환경에서 지운다.
+- 모델 연결은 `model_provider` 행(종류 `openai`·`ollama`·`anthropic`·`mlx_local`·`claude_code`·`codex`·`strata`). API 키는 키체인(`keychain.py`, 서비스 이름 `Argos`, 테스트는 `ARGOS_SECRET_BACKEND=memory`)에만 두고, 환경 변수 `ANTHROPIC_API_KEY`·`OPENAI_API_KEY`는 읽지 않으며 Claude Code·Codex CLI를 띄울 때 환경에서 지운다.
 - 위치(이 기기/내 네트워크/클라우드)는 쓸 때마다 종류와 현재 주소로 계산한다(저장된 `locality` 열은 화면 표시용, `providers.LocalityProbe`). Ollama 모델은 서버의 `/api/tags`가 그 서버에서 도는 모델(`remote_host` 없음)로 보여 줄 때만 로컬이고, `remote_host`가 있거나 이름이 `*-cloud`·`*:cloud`이거나 목록에 없거나(별칭 포함) 서버에 묻지 못하면 클라우드로 본다(실패는 닫힘, 목록은 60초 캐시, 못 받은 목록은 다음에 바로 다시 물음). 러너는 실행 직전에 다시 확인해 그새 클라우드가 된 연결로 로컬 전용 턴을 돌리지 않는다.
 - 라우터는 교체 가능한 어댑터(`router.py`): Tev1(기본, 작은 로컬 판단 모델), 직접 고른 모델(JSON 답), 규칙 기반. Tev1은 글을 쓰지 못해 질문(단계·민감 여부·도구 필요)마다 글자 보기 하나를 고른다: Ollama 연결은 `/v1/systemone` 한 번, 그 밖(앱 안 MLX, OpenAI 호환)은 모델 카드의 판단 지시문 + JSON 과제로 질문마다 한 턴. 설정은 `app_setting`의 `router` 키, 화면에서 바꾸면 바로 저장한다.
 - 라우터 불변식: 모델을 직접 고르면 라우터를 건너뛰되 `source: "pinned"`로 남기고, 보호 규칙은 그대로 받는다(클라우드 모델이면 비공개 스페이스 403 `private_cloud_blocked`, 민감한 내용 403 `sensitive_cloud_blocked`, 예산 초과 429, 다른 모델로 몰래 바꾸지 않음). 라우터 모델이 시간 초과(`ARGOS_ROUTER_TIMEOUT`, 기본 8초)·알 수 없는 답·오류면 규칙으로 대신 정한다(`source: "fallback"`). 비공개 스페이스(`space.private`)와 민감한 내용(규칙의 낱말 검사를 어떤 모델보다 먼저)은 클라우드 모델로 가지 않고, 클라우드 라우터 모델에 보내지도 않는다(결정의 `local_only`).
@@ -120,7 +120,7 @@
 - 클라우드 모델 run은 비공개 스페이스를 못 본다: 앞선 로컬 전용 턴(사용자 메시지와 그 답)과 규칙상 민감한 사용자 메시지는 대화 기록에서 빼고, 도구 목록에서 비공개 스페이스를 빼며 그 안의 id는 403 `private_space`로 거절한다. 쓰기 도구는 이 검사와 쓰기를 한 쓰기 잠금(`write_lock`, 중첩 가능) 안에서, 목록 도구는 `space.private = false` 조인을 읽는 쿼리 자체에 넣어 그사이 스페이스가 비공개로 바뀌어도 새지 않는다.
 - 툴 권한 `decide()`: `ask`는 쓰기도 승인, `auto_edit`(기본)는 삭제만 승인, `full_auto`도 삭제는 항상 `approval` 행(`action="tool"`, `run_id`)을 만든다. run은 프로세스 안 future + 5초 DB 재확인으로 기다리고, 기다리는 동안 동시 실행 슬롯(`max_concurrent_jobs`)을 돌려준다. 시간 초과·취소·재시작 때 남은 툴 승인은 `expired`(사용자 결정과 같은 쓰기 잠금 안에서 `pending`일 때만, 먼저 내린 승인·거절을 덮지 않음). 슬롯은 run이 실제로 잡고 있을 때만 돌려준다.
 - 실행은 `JobSupervisor` 작업으로 돌고 `/ws`로 `agent.token|step|status|done|error`를 보낸다. 앱 안 MLX 모델은 하나만 올린다: 불러오기와 생성이 한 잠금 안에서 하나씩 돌고, 호출한 쪽이 취소돼도 스레드가 끝날 때까지 잠금을 놓지 않고, 차례를 기다리던 호출이 취소되면 잠금 전후·스레드 안에서 취소 표시를 보고 모델을 불러오지 않고 끝난다. 유휴 시간(기본 1분)이 지나면 타이머 작업(`kind="timer"`)이 내린다. 타이머는 화면의 "실행 중" 수에 넣지 않는다.
-- 앱 안 MLX 대화·라우터 모델은 고른 목록(`mlx_models.py`의 `CHAT_CATALOG`: 대화 Qwen3.5-4B(추천)·Qwen3.5-2B·Phi-4-mini-instruct, 라우터 Tev1-0.8B·Tev1-4B)만 설정 → 모델 · 라우터의 "앱 안 MLX 모델"에서 받고 지운다(`GET /mlx/models`, `POST /mlx/models/{key}/download`, `DELETE /mlx/models/{key}`). 받기·검증·취소는 임베딩 모델과 같은 엔진(`MlxDownloads`)이고 폴더는 `data_dir/models/mlx/<key>`. "연결에 추가"·"라우터로 사용"(`POST /mlx/models/{key}/use`)은 그 저장소를 가리키는 `mlx_local` 연결(`이 Mac · 이름`)을 만들거나 다시 켜고, 라우터 모델이면 라우터를 Tev1 어댑터 + 그 연결·모델로 바꾼다. 켜진 연결이 쓰거나 라우터·단계가 가리키는 모델은 지울 수 없고(409 `mlx_in_use`), 받는 중이면 409 `mlx_downloading`. 받아 둔 목록 저장소를 쓰는 연결은 검증한 로컬 폴더에서 불러온다(`MlxLocalRuntime.resolve`). `mlx-lm`은 기본 의존성(플랫폼 표시로 Apple Silicon Mac에만 설치, Linux CI는 건너뜀)이고 없거나 다른 기기면 이유를 보여 주고 받기·사용을 막는다. LFM3는 mlx-lm이 아직 못 읽어 목록에서 뺐다.
+- 앱 안 MLX 대화·라우터 모델은 고른 목록(`mlx_models.py`의 `CHAT_CATALOG`: 대화 Qwen3.5-4B(추천)·Qwen3.5-2B·Gemma 4 12B QAT·Phi-4-mini-instruct, 라우터 Tev1-0.8B·Tev1-4B)만 설정 → 모델 · 라우터의 "앱 안 MLX 모델"에서 받고 지운다(`GET /mlx/models`, `POST /mlx/models/{key}/download`, `DELETE /mlx/models/{key}`). 받기·검증·취소는 임베딩 모델과 같은 엔진(`MlxDownloads`)이고 폴더는 `data_dir/models/mlx/<key>`. "연결에 추가"·"라우터로 사용"(`POST /mlx/models/{key}/use`)은 그 저장소를 가리키는 `mlx_local` 연결(`이 Mac · 이름`)을 만들거나 다시 켜고, 라우터 모델이면 라우터를 Tev1 어댑터 + 그 연결·모델로 바꾼다. 켜진 연결이 쓰거나 라우터·단계가 가리키는 모델은 지울 수 없고(409 `mlx_in_use`), 받는 중이면 409 `mlx_downloading`. 받아 둔 목록 저장소를 쓰는 연결은 검증한 로컬 폴더에서 불러온다(`MlxLocalRuntime.resolve`). `mlx-lm`은 기본 의존성(플랫폼 표시로 Apple Silicon Mac에만 설치, Linux CI는 건너뜀)이고 없거나 다른 기기면 이유를 보여 주고 받기·사용을 막는다. LFM3는 mlx-lm이 아직 못 읽어 목록에서 뺐다.
 - 단계 1의 Claude Code·Codex 어댑터는 텍스트 답만(툴 없이, `--tools ""`·`--sandbox read-only`). Anthropic은 `messages.stream()`, OpenAI 호환은 `chat.completions` 스트리밍.
 - Alembic(SQLite)은 마이그레이션 동안 외래 키를 끄고(batch 모드가 다른 행이 가리키는 표를 다시 만들 수 있게) 커밋 전에 `PRAGMA foreign_key_check`로 전체를 검사한다. 드라이버 자동 트랜잭션 대신 명시적 `BEGIN` + `transactional_ddl`이라 실패한 실행은 DDL까지 통째로 되돌아간다(`alembic/env.py`).
 - `SelectMenu`는 기본으로 아래로 열리고, 화면 아래에 붙은 채팅 입력창 막대에서는 위로(`up`) 연다(위치 계산은 하지 않음).

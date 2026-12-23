@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
+import httpx2
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -29,7 +30,7 @@ from argos.models import (
     Task,
     new_id,
 )
-from argos.providers import locality
+from argos.providers import DEFAULT_URLS, locality
 from argos.router import RouterConfig, TierTarget, load_config, route, save_config
 from argos.runner import Runner
 from argos.schemas import (
@@ -51,6 +52,7 @@ from argos.schemas import (
     ProviderPatch,
     RunOut,
     StepOut,
+    StrataModels,
     ThreadOut,
 )
 from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
@@ -159,6 +161,27 @@ async def ant_login(request: Request) -> AntStatus:
         ant.running, ant.failed = True, False
         request.app.state.supervisor.start("Anthropic 로그인", ant.login())
     return await _ant_out(ant)
+
+
+# Strata -----------------------------------------------------------------------------------
+
+
+@router.get("/strata/models")
+async def strata_models(request: Request, base_url: str | None = None) -> StrataModels:
+    """The model a Strata server has loaded, so a connection needs no typed model name.
+    Only this Mac or my network is asked."""
+    url = (base_url or DEFAULT_URLS["strata"]).rstrip("/")
+    if not url.startswith(("http://", "https://")) or locality("strata", url) == "cloud":
+        raise services.InvalidError("Strata runs on this Mac or my network", "strata_address")
+    transport = request.app.state.locality.transport  # tests give it a fake
+    try:
+        async with httpx2.AsyncClient(transport=transport, timeout=3.0) as http:
+            response = await http.get(f"{url}/models")
+        response.raise_for_status()
+        names = [str(row["id"]) for row in response.json()["data"]]
+    except Exception as exc:
+        raise services.InvalidError("no Strata server answered", "strata_unreachable") from exc
+    return StrataModels(models=names)
 
 
 # Router -----------------------------------------------------------------------------------
