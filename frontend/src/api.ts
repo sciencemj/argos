@@ -267,7 +267,8 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   event: [["events"], keys.today, keys.conflicts],
   memory: [["memories"], keys.today, ["review"]],
   bot: [keys.bots],
-  model_provider: [keys.providers, keys.mlxModels],
+  // Bots too: a bot on the default model offers what that model takes.
+  model_provider: [keys.providers, keys.mlxModels, keys.bots],
   app_setting: [
     keys.router,
     keys.mlxModels,

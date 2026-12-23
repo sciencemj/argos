@@ -762,10 +762,13 @@ class Ids(list[int]):
 @pytest.mark.parametrize(
     ("wants", "budget", "picked"),
     [
-        # 2 reasoning tokens + wrap-up, end, tail = the budget of 5; then the model is free.
-        ([0] * 6, 5, [0, 0, 3, 2, 4, 0]),
+        # 2 reasoning tokens + wrap-up, end, tail = the budget of 5; then the model is free,
+        # but cannot open reasoning again (its pick 1 becomes 0).
+        ([0, 0, 0, 0, 0, 1], 5, [0, 0, 3, 2, 4, 0]),
         # A nested block is open when the close begins: one end marker per block.
         ([1] + [0] * 6, 6, [1, 0, 3, 2, 2, 4, 0]),
+        # Closed by itself, then opened again: the budget counts both blocks.
+        ([0, 2, 1, 0, 0, 0, 0], 6, [0, 2, 1, 3, 2, 4, 0]),
     ],
 )
 def test_reasoning_past_its_budget_is_closed_by_force_within_it(
@@ -776,11 +779,14 @@ def test_reasoning_past_its_budget_is_closed_by_force_within_it(
     class Arange:
         def __init__(self, _size: int) -> None: ...
 
-        def __eq__(self, token: object) -> Any:  # mx.arange(n) == token: the forced id
+        def __eq__(self, token: object) -> Any:  # mx.arange(n) == token: that id's mask
             return token
 
-    def where(token: int, logits: list[float], other: float) -> list[float]:
-        return [v if i == token else other for i, v in enumerate(logits)]
+    def where(token: int, yes: float | list[float], no: float | list[float]) -> list[float]:
+        def at(v: float | list[float], i: int) -> float:
+            return v[i] if isinstance(v, list) else v
+
+        return [at(yes, i) if i == token else at(no, i) for i in range(5)]
 
     mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
     monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)

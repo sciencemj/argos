@@ -402,28 +402,34 @@ def close_reasoning(
     offset: int,
     budget: int,
 ) -> Callable[[Any, Any], Any]:
-    """An mlx-lm logits processor: reasoning that would pass `budget` tokens is ended by
-    writing `wrap`, an `end` per open block and `tail`, counted inside the budget.
+    """An mlx-lm logits processor: reasoning, counted over every block of the generation,
+    that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
+    `tail` (counted inside the budget); after that, reasoning cannot open again.
     `offset`: prompt tokens at the head of what it is shown."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
     closing: list[int] = []
-    state = {"depth": int(inside), "since": 0, "forced": False}
+    state = {"depth": int(inside), "used": 0, "forced": False}
 
     def process(tokens: Any, logits: Any) -> Any:
         new: list[int] = tokens[offset + len(seen) :].tolist()
         for token in new:
             seen.append(token)
-            if seen[-len(start) :] == start:
-                if not state["depth"]:
-                    state["since"] = len(seen)
+            opened = seen[-len(start) :] == start
+            if state["depth"]:
+                state["used"] += 1
+            elif opened:  # its opening tokens were not counted while they came
+                state["used"] += len(start)
+            if opened:
                 state["depth"] += 1
             elif state["depth"] and seen[-len(end) :] == end:
                 state["depth"] -= 1
         if not closing:
             depth = state["depth"]
             close = [*wrap, *end * depth, *tail]
-            if state["forced"] or not depth or len(seen) - state["since"] + len(close) < budget:
+            if state["forced"]:  # the budget is spent: no new reasoning
+                return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
+            if not depth or state["used"] + len(close) < budget:
                 return logits
             state["forced"] = True
             closing.extend(close)
@@ -540,8 +546,8 @@ def _mlx_load(model_id: str) -> MlxModel:
                     THINK_TOKENS,
                 )
                 extra = {"logits_processors": [closer]}
-                # The opening the model may write, its reasoning with the forced close,
-                # and one end marker of slack (a block opened just as the close begins).
+                # All reasoning with its forced close, and slack for a block opened just as
+                # the close begins (its opening and one more end marker).
                 limit += len(start) + THINK_TOKENS + len(end)
             for response in mlx_lm.stream_generate(
                 model,

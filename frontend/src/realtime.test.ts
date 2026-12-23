@@ -1,5 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
+import { keys } from "./api";
 import { connectRealtime, handleMessage } from "./realtime";
 
 test("a burst of object events invalidates each query once, a moment later", () => {
@@ -109,4 +110,17 @@ test("an initial load in flight when the socket opens is cancelled and loaded ag
   unsubscribe();
   stop();
   vi.unstubAllGlobals();
+});
+
+test("a changed connection refreshes the bots, whose thinking menu follows its model", () => {
+  vi.useFakeTimers();
+  const queryClient = new QueryClient();
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  handleMessage(queryClient, {
+    type: "object.updated",
+    object_type: "model_provider",
+  });
+  vi.advanceTimersByTime(100);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.bots });
+  vi.useRealTimers();
 });
