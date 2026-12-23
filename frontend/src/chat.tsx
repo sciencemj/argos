@@ -10,6 +10,7 @@ import { useStreamText } from "./agentStream";
 import {
   type Approval,
   type ChatMessage,
+  type Effort,
   isUnsent,
   type PermissionMode,
   type Run,
@@ -118,6 +119,18 @@ type Decision = {
   model_id?: string;
   reason?: string;
   downgraded?: boolean;
+  effort?: Effort | null;
+};
+
+// Order and words of the composer's thinking choice ("" keeps the connection's own).
+const EFFORT_LABEL: Record<Effort, string> = {
+  off: "생각 안 함",
+  on: "생각함",
+  low: "생각 낮게",
+  medium: "생각 보통",
+  high: "생각 높게",
+  xhigh: "생각 아주 높게",
+  max: "생각 최대",
 };
 
 /** Where the turn ran, in quiet words ("이 기기에서 답함", "클라우드 · 대체"); who routed
@@ -137,6 +150,7 @@ export function RouterBadge({ run }: { run: Run }) {
   const notes = [
     d.source === "fallback" && "대체",
     d.downgraded && "예산 한도로 로컬",
+    d.effort && EFFORT_LABEL[d.effort],
   ].filter(Boolean);
   return (
     <span
@@ -649,7 +663,11 @@ function Composer({
   space: Space;
   active?: Run;
   placeholder: string;
-  send: (message: { body: string; botId?: string }) => Promise<unknown>;
+  send: (message: {
+    body: string;
+    botId?: string;
+    effort?: Effort;
+  }) => Promise<unknown>;
   answering: Answering | null;
   onAnswering: (answering: Answering | null) => void;
 }) {
@@ -657,6 +675,7 @@ function Composer({
   const updateSpace = useUpdateSpace();
   const upload = useUploadFiles(space.id);
   const { data: bots = [] } = useBots();
+  const { data: providers = [] } = useProviders();
   const [params] = useSearchParams();
   // ?bot=<id> (the command bar, a bot in the sidebar) picks that bot.
   const botParam = params.get("bot");
@@ -664,6 +683,22 @@ function Composer({
   useEffect(() => {
     if (botParam) setBotId(botParam);
   }, [botParam]);
+  const [effort, setEffort] = useState<Effort | "">("");
+  // A bot with its own connection: what that one takes. Otherwise the router picks the
+  // model, so everything an enabled connection takes, applied only where it is taken.
+  const pinned = providers.find(
+    (p) => p.id === bots.find((b) => b.id === botId)?.provider_id,
+  );
+  const routed = !pinned;
+  const taken = new Set(
+    (pinned ? [pinned] : providers.filter((p) => p.enabled)).flatMap(
+      (p) => p.efforts ?? [],
+    ),
+  );
+  const efforts = (Object.keys(EFFORT_LABEL) as Effort[]).filter((e) =>
+    taken.has(e),
+  );
+  const chosen = effort && efforts.includes(effort) ? effort : undefined;
   const [body, setBody] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [spoken, setSpoken] = useState<{
@@ -736,7 +771,11 @@ function Composer({
     onAnswering(null);
     const sent = answering
       ? answering.send(text)
-      : send({ body: text, botId: botId === AUTO ? undefined : botId });
+      : send({
+          body: text,
+          botId: botId === AUTO ? undefined : botId,
+          effort: chosen,
+        });
     // Not sent: the words come back, unless something new was typed meanwhile.
     sent.catch(() => {
       setBody((now) => now || text);
@@ -900,6 +939,30 @@ function Composer({
               ]}
             />
           </div>
+          {efforts.length > 0 && (
+            <div className="max-w-[140px] min-w-0 shrink">
+              <SelectMenu<Effort | "">
+                label="생각"
+                pill
+                up
+                value={chosen ?? ""}
+                onChange={setEffort}
+                options={[
+                  {
+                    value: "",
+                    label: "생각 기본",
+                    hint: "연결에 정해 둔 대로",
+                  },
+                  ...efforts.map((e) => ({
+                    value: e,
+                    label: EFFORT_LABEL[e],
+                    // The router may pick a model that cannot take it: then it is skipped.
+                    hint: routed ? "받는 모델에만 적용" : undefined,
+                  })),
+                ]}
+              />
+            </div>
+          )}
           <button
             type="button"
             onClick={cycleMode}

@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from argos import budgets, services
 from argos.models import AgentRun, ModelProvider, Space, utcnow
 from argos.providers import LLMFactory, LocalityProbe, ollama_root, price
-from argos.runtime import LLM, Completion, MlxChatLLM, Msg, complete
+from argos.runtime import LLM, Completion, Effort, MlxChatLLM, Msg, complete
 from argos.ws import Hub
 
 Tier = Literal["fast_local", "balanced", "strong_cloud"]
@@ -71,6 +71,8 @@ class RouteDecision(BaseModel):
     local_only: bool = False
     # The cloud router call's own metered row (agent_run kind="router"), if there was one.
     router_run_id: str | None = None
+    # The composer's thinking choice, kept only if the chosen model takes it.
+    effort: Effort | None = None
 
 
 class RouterAdapter(Protocol):

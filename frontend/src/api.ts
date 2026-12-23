@@ -13,6 +13,8 @@ import { showToast } from "./toast";
 
 type Schemas = components["schemas"];
 export type Space = Schemas["SpaceOut"];
+// The composer's thinking choice; a connection takes only some (`ProviderOut.efforts`).
+export type Effort = NonNullable<Schemas["MessageIn"]["effort"]>;
 export type Task = Schemas["TaskOut"];
 export type CalendarEvent = Schemas["EventOut"];
 export type LogEntry = Schemas["EventLogOut"];
@@ -662,9 +664,11 @@ export function useSendMessage(spaceId: string) {
       body,
       botId,
       pin,
+      effort,
     }: {
       body: string;
       botId?: string;
+      effort?: Effort;
       // A model to answer with, bypassing the router (the escalation button).
       pin?: { provider_id: string; model_id?: string | null };
     }) =>
@@ -674,6 +678,7 @@ export function useSendMessage(spaceId: string) {
           body: {
             body,
             bot_id: botId ?? null,
+            ...(effort ? { effort } : {}),
             ...pin,
             ...(thread === "new"
               ? { new_thread: true }

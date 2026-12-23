@@ -15,6 +15,7 @@ import {
   spaces,
 } from "./fixtures";
 import { handleMessage } from "./realtime";
+import { pickOption } from "./test-select";
 import { renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -396,4 +397,47 @@ test("attached or dropped files go to the space's knowledge with feedback", asyn
     .map((r) => new URL(r.url).searchParams.get("name"));
   expect(names).toEqual(["notes.md", "a.pdf", "b.txt"]);
   expect(await requests[requests.length - 1].clone().text()).toBe("b");
+});
+
+test("the thinking choice offers what the models take and says what was applied", async () => {
+  const mlx = {
+    ...localProvider,
+    id: "p-mlx",
+    kind: "mlx_local" as const,
+    efforts: ["off" as const, "on" as const],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/providers": [localProvider, mlx],
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        router_decision_json: {
+          ...doneRun.router_decision_json,
+          effort: "on",
+        },
+      },
+    ],
+    "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
+  });
+  renderApp("/s/s-algo");
+  // Applied on the reply that took it.
+  expect(
+    await screen.findByText(/이 기기에서 답함 · 생각함/),
+  ).toBeInTheDocument();
+  // Auto routing: only what an enabled connection takes, and only where it is taken.
+  await pickOption("생각", "생각함");
+  expect(screen.queryByRole("option", { name: /생각 높게/ })).toBeNull();
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "풀어서 생각해 줘" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await vi.waitFor(async () => {
+    const sent = requests.find((r) => r.method === "POST");
+    expect(await sent?.clone().json()).toEqual({
+      body: "풀어서 생각해 줘",
+      bot_id: null,
+      effort: "on",
+    });
+  });
 });

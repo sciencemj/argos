@@ -6,11 +6,12 @@ from typing import Any
 import pytest
 from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
+from test_runtime import fixture_runner
 
 from argos.config import Settings
 from argos.main import create_app
 from argos.router import DECISION_SYSTEM
-from argos.runtime import Completion
+from argos.runtime import CodexAdapter, Completion
 
 API = "/api/v1"
 
@@ -930,3 +931,24 @@ def test_remote_systemone_is_skipped_under_a_cloud_budget(
     run = post(client, target["id"], "안녕").json()["run"]
     assert run["router_decision_json"]["source"] == "router"
     assert asked == ["https://ollama.example.com/v1/systemone"]
+
+
+def test_the_composer_effort_reaches_only_a_model_that_takes_it(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    _, local, _ = two_tiers(client)
+    codex = provider(client, "codex", "gpt-5-codex")
+    target = space(client, "work")
+    record: list[tuple[list[str], str]] = []
+    cli = CodexAdapter("gpt-5-codex", fixture_runner("codex_exec.jsonl", record))
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")), gpt_5_codex=cli)
+    efforts = {p["id"]: p["efforts"] for p in client.get(f"{API}/providers").json()}
+    assert efforts[codex["id"]] == ["low", "medium", "high"] and efforts[local["id"]] == []
+    run = post(client, target["id"], "hi", provider_id=codex["id"], effort="high").json()["run"]
+    assert run["router_decision_json"]["effort"] == "high"
+    wait_run(client, run["id"])
+    assert record[0][0][-3:] == ["--effort", "high", "-"]
+    # Ollama takes no effort: the choice is dropped, the turn runs as configured.
+    run = post(client, target["id"], "hi", provider_id=local["id"], effort="high").json()["run"]
+    assert run["router_decision_json"]["effort"] is None

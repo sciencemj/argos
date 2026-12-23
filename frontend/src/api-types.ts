@@ -3016,6 +3016,8 @@ export interface components {
              * @default false
              */
             new_thread?: boolean;
+            /** Effort */
+            effort?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
         };
         /** MessageOut */
         MessageOut: {
@@ -3303,6 +3305,11 @@ export interface components {
              * @default false
              */
             has_key?: boolean;
+            /**
+             * Efforts
+             * @default []
+             */
+            efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
             /**
              * Created At
              * Format: date-time

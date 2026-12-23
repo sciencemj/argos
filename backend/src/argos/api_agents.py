@@ -33,6 +33,7 @@ from argos.models import (
 from argos.providers import DEFAULT_URLS, locality
 from argos.router import RouterConfig, TierTarget, load_config, route, save_config
 from argos.runner import Runner
+from argos.runtime import MlxLocalRuntime, efforts_for
 from argos.schemas import (
     AntStatus,
     ApprovalOut,
@@ -69,7 +70,12 @@ def _runner(request: Request) -> Runner:
     return request.app.state.runner
 
 
+def _runtime(request: Request) -> MlxLocalRuntime:
+    return request.app.state.mlx
+
+
 Secrets = Annotated[SecretStore, Depends(_secrets)]
+RuntimeDep = Annotated[MlxLocalRuntime, Depends(_runtime)]
 RunnerDep = Annotated[Runner, Depends(_runner)]
 
 
@@ -78,9 +84,12 @@ def _check_url(url: str | None) -> None:
         raise services.InvalidError("base_url must be an http(s) URL", "bad_url")
 
 
-async def _provider_out(provider: ModelProvider, secrets: SecretStore) -> ProviderOut:
+async def _provider_out(
+    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime
+) -> ProviderOut:
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
+    out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
     return out
 
 
@@ -88,14 +97,14 @@ async def _provider_out(provider: ModelProvider, secrets: SecretStore) -> Provid
 
 
 @router.get("/providers")
-async def list_providers(session: Session, secrets: Secrets) -> list[ProviderOut]:
+async def list_providers(session: Session, secrets: Secrets, mlx: RuntimeDep) -> list[ProviderOut]:
     rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
-    return [await _provider_out(p, secrets) for p in rows]
+    return [await _provider_out(p, secrets, mlx) for p in rows]
 
 
 @router.post("/providers", status_code=201)
 async def create_provider(
-    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets
+    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets, mlx: RuntimeDep
 ) -> ProviderOut:
     _check_url(body.base_url)
     data = body.model_dump(exclude={"api_key"})
@@ -103,12 +112,17 @@ async def create_provider(
     provider = await services.create(session, hub, ModelProvider, data, USER)
     if body.api_key:
         await secrets.set(provider_key(provider.id), body.api_key)
-    return await _provider_out(provider, secrets)
+    return await _provider_out(provider, secrets, mlx)
 
 
 @router.patch("/providers/{provider_id}")
 async def update_provider(
-    provider_id: str, body: ProviderPatch, session: Session, hub: HubDep, secrets: Secrets
+    provider_id: str,
+    body: ProviderPatch,
+    session: Session,
+    hub: HubDep,
+    secrets: Secrets,
+    mlx: RuntimeDep,
 ) -> ProviderOut:
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
     if "base_url" in changes:
@@ -123,7 +137,7 @@ async def update_provider(
             await secrets.set(provider_key(provider_id), body.api_key)
         else:
             await secrets.delete(provider_key(provider_id))
-    return await _provider_out(provider, secrets)
+    return await _provider_out(provider, secrets, mlx)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
@@ -514,6 +528,10 @@ async def begin_turn(
         where=state.locality,
         sessionmaker=state.sessionmaker,
     )
+    if body.effort is not None:
+        chosen = await session.get(ModelProvider, decision.provider_id)
+        if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
+            decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
     data["thread_id"] = body.thread_id
     if body.new_thread:  # a conversation's first message points at itself

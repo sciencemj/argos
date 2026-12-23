@@ -33,7 +33,7 @@ from argos.models import (
 )
 from argos.providers import LLMFactory, LocalityProbe, price
 from argos.router import SENSITIVE, RouteDecision
-from argos.runtime import Completion, Msg, ToolCall
+from argos.runtime import Completion, Msg, ToolCall, apply_effort
 from argos.supervisor import JobSupervisor
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
 from argos.ws import Hub
@@ -408,6 +408,7 @@ class Runner:
                 message.content += f"\n\n{now_note(self.settings.timezone)}"
                 break
         llm = await self.llm_factory(provider, model_id)
+        apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         guarded = self.guarded_sessions(run_id)
         ctx = ToolContext(
             guarded,

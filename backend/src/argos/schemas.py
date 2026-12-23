@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from argos.runtime import Effort
+
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
 TaskStatus = Literal["todo", "in_progress", "review", "done"]
@@ -237,6 +239,7 @@ class ProviderOut(Out):
     enabled: bool
     config_json: dict[str, Any]
     has_key: bool = False
+    efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
     created_at: datetime
     updated_at: datetime
 
@@ -294,6 +297,8 @@ class MessageIn(BaseModel):
     thread_id: str | None = None
     # Start a conversation with this message.
     new_thread: bool = False
+    # The composer's thinking choice; applied only where the chosen model takes it.
+    effort: Effort | None = None
 
 
 class ThreadOut(BaseModel):

@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
@@ -326,6 +327,100 @@ HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
 
 
 KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
+ANSWER_TOKENS = 4096
+# Reasoning longer than this is closed by force, so the answer keeps its ANSWER_TOKENS;
+# the line before the end marker is the one Qwen's docs use for a thinking budget.
+THINK_TOKENS = 2048
+WRAP_UP = (
+    "\n\nConsidering the limited time by the user, I have to give the solution based on "
+    "the thinking directly now.\n"
+)
+
+# What the composer can ask for. Each connection kind takes only some (`EFFORTS`); in-app
+# MLX takes on/off only when the model's chat template has the switch.
+Effort = Literal["off", "on", "low", "medium", "high", "xhigh", "max"]
+EFFORTS: dict[str, tuple[Effort, ...]] = {
+    "mlx_local": ("off", "on"),
+    "strata": ("off", "low", "medium", "high"),  # off: reasoning_effort "none"
+    "claude_code": ("low", "medium", "high", "xhigh", "max"),  # `claude --help`, 2.1
+    "codex": ("low", "medium", "high"),  # `codex exec --effort`, 0.180
+}
+
+
+def thinking_switch(folder: str) -> bool:
+    """The installed chat template reads `enable_thinking` (Qwen3.5, LFM, Gemma 4)."""
+    root = Path(folder)
+    texts = [root / "chat_template.jinja", root / "tokenizer_config.json"]
+    return any(f.is_file() and "enable_thinking" in f.read_text(errors="replace") for f in texts)
+
+
+class Reasoning:
+    """Drops a model's reasoning (between `start` and `end`) from its streamed text, also
+    when a marker is split across pieces. `inside`: the prompt already opened it."""
+
+    def __init__(self, start: str, end: str, inside: bool) -> None:
+        self.start, self.end, self.inside = start, end, inside
+        self.held = ""
+        self.trim = False  # the answer after reasoning starts with blank lines
+
+    def feed(self, piece: str) -> str:
+        text, out = self.held + piece, ""
+        while True:
+            # Outside, a stray end marker (reasoning it never opened) is dropped too.
+            markers = (self.end,) if self.inside else (self.start, self.end)
+            hits = [(at, m) for m in markers if (at := text.find(m)) >= 0]
+            if hits:
+                at, marker = min(hits)
+                out += "" if self.inside else text[:at]
+                text = text[at + len(marker) :]
+                self.inside = marker == self.start
+                self.trim = self.trim or not self.inside
+                continue
+            keep = max(
+                next((k for k in range(len(m) - 1, 0, -1) if text.endswith(m[:k])), 0)
+                for m in markers
+            )
+            self.held = text[len(text) - keep :]
+            out += "" if self.inside else text[: len(text) - keep]
+            if self.trim and out.strip():
+                out, self.trim = out.lstrip(), False
+            return "" if self.trim else out
+
+    def flush(self) -> str:
+        rest, self.held = ("" if self.inside else self.held), ""
+        return rest
+
+
+def close_reasoning(
+    start: list[int], end: list[int], close: list[int], inside: bool, offset: int, budget: int
+) -> Callable[[Any, Any], Any]:
+    """An mlx-lm logits processor: reasoning still open after `budget` tokens is ended by
+    writing `close` (a wrap-up line and the `end` marker). `offset`: prompt tokens at the
+    head of what it is shown."""
+    mx: Any = importlib.import_module("mlx.core")
+    seen: list[int] = []
+    state = {"inside": inside, "since": 0, "done": False, "forced": 0}
+
+    def process(tokens: Any, logits: Any) -> Any:
+        new: list[int] = tokens[offset + len(seen) :].tolist()
+        for token in new:
+            seen.append(token)
+            if not state["inside"]:
+                state["inside"] = seen[-len(start) :] == start
+                state["since"] = len(seen)
+            elif seen[-len(end) :] == end:
+                state["done"] = True
+        if state["done"] and not state["forced"]:
+            return logits
+        if not state["inside"] or len(seen) - state["since"] < budget:
+            return logits
+        if state["forced"] == len(close):
+            return logits
+        token = close[state["forced"]]
+        state["forced"] += 1
+        return mx.where(mx.arange(logits.shape[-1]) == token, logits, -mx.inf)
+
+    return process
 
 
 class MlxModel(Protocol):
@@ -344,8 +439,10 @@ def _mlx_load(model_id: str) -> MlxModel:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
     loaded: tuple[Any, Any] = mlx_lm.load(model_id)
     model, tokenizer = loaded
-    # Gemma writes its reasoning into the text between channel tags: keep it off.
-    channels = "<|channel>" in str(tokenizer.chat_template)
+    # Reasoning markers as mlx-lm reads them from the vocabulary (Gemma: channel tags).
+    think: tuple[str, str] | None = (
+        (tokenizer.think_start, tokenizer.think_end) if tokenizer.has_thinking else None
+    )
 
     def shrink(cache: list[Any]) -> None:
         """8-bit K/V for long prompts. mlx-lm's own switch fails on sliding windows
@@ -382,17 +479,21 @@ def _mlx_load(model_id: str) -> MlxModel:
             self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
         ) -> Iterator[str]:
             options: dict[str, Any] = {"tools": tools} if tools else {}
-            if channels or not thinking:  # other templates may ignore the variable
-                options["enable_thinking"] = False
+            # Always said: left out, mlx-lm turns it on for every model that can think.
+            options["enable_thinking"] = thinking
 
-            def encode(chat: list[dict[str, Any]]) -> list[int]:
-                text = tokenizer.apply_chat_template(
+            def render(chat: list[dict[str, Any]]) -> str:
+                return tokenizer.apply_chat_template(
                     chat, add_generation_prompt=True, tokenize=False, **options
                 )
+
+            def encode(chat: list[dict[str, Any]]) -> list[int]:
+                text = render(chat)
                 bos = tokenizer.bos_token
                 add = bos is None or not text.startswith(bos)
                 return tokenizer.encode(text, add_special_tokens=add)
 
+            prompt = render(messages)
             tokens = encode(messages)
             cache: list[Any] = caches.make_prompt_cache(model)
             done = 0
@@ -412,10 +513,33 @@ def _mlx_load(model_id: str) -> MlxModel:
             else:  # nothing kept, but quantized and stopped like the chat's own reads
                 done = max(len(tokens) - TAIL, 0)
                 feed(cache, tokens[:done], self.stop)
+            # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
+            hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
+            extra: dict[str, Any] = {}
+            if hidden and thinking:
+                end = list(tokenizer.think_end_tokens)
+                close = [*tokenizer.encode(WRAP_UP, add_special_tokens=False), *end]
+                closer = close_reasoning(
+                    list(tokenizer.think_start_tokens),
+                    end,
+                    close + tokenizer.encode("\n\n", add_special_tokens=False),
+                    hidden.inside,
+                    len(tokens) - done,
+                    THINK_TOKENS,
+                )
+                extra = {"logits_processors": [closer]}
             for response in mlx_lm.stream_generate(
-                model, tokenizer, tokens[done:], max_tokens=4096, prompt_cache=cache
+                model,
+                tokenizer,
+                tokens[done:],
+                max_tokens=ANSWER_TOKENS + (THINK_TOKENS if extra else 0),
+                prompt_cache=cache,
+                **extra,
             ):
-                yield str(response.text)
+                text = str(response.text)
+                yield hidden.feed(text) if hidden else text
+            if hidden:
+                yield hidden.flush()
 
     return _Loaded()
 
@@ -569,8 +693,8 @@ class MlxChatLLM:
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
-        # Off for short rewrites: small models otherwise reason at length in plain text.
-        self.thinking = True
+        # Off unless the composer turns it on; its reasoning is never shown or saved.
+        self.thinking = False
         # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
         self.keep_prompt = True
 
@@ -598,8 +722,7 @@ class MlxChatLLM:
             if hasattr(loaded, "memo"):
                 setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
                 setattr(loaded, "stop", stop)  # noqa: B010
-            options = {} if self.thinking else {"thinking": False}
-            for piece in loaded.generate(_template_messages(messages), specs, **options):
+            for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
@@ -644,6 +767,25 @@ class MlxChatLLM:
         if shown < len(answer):
             yield TextDelta(answer[shown:])
         yield Completion(answer, calls)
+
+
+def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
+    """What a connection takes from the composer (in-app MLX: its installed template)."""
+    if kind == "mlx_local" and not thinking_switch(mlx.resolve(model_id)):
+        return []
+    return list(EFFORTS.get(kind, ()))
+
+
+def apply_effort(llm: object, effort: str | None) -> None:
+    """The composer's choice, already checked against `efforts_for`; None: as configured."""
+    if effort is None:
+        return
+    if isinstance(llm, MlxChatLLM):
+        llm.thinking = effort == "on"
+    elif isinstance(llm, OpenAIChatLLM):  # Strata
+        llm.reasoning_effort = "none" if effort == "off" else effort
+    elif isinstance(llm, ClaudeCodeAdapter | CodexAdapter):
+        llm.effort = effort
 
 
 # Agent CLIs (Claude Code, Codex): text only in this phase --------------------------------
@@ -703,6 +845,7 @@ class ClaudeCodeAdapter:
     def __init__(self, model: str, runner: CliRunner = subprocess_runner) -> None:
         self.model = model
         self.runner = runner
+        self.effort: str | None = None  # `--effort`; None: the CLI's own default
 
     def argv(self, system: str) -> list[str]:
         argv = [
@@ -718,6 +861,7 @@ class ClaudeCodeAdapter:
             "--model",
             self.model,
         ]
+        argv += ["--effort", self.effort] if self.effort else []
         return argv + (["--system-prompt", system] if system else [])
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
@@ -755,8 +899,10 @@ class CodexAdapter:
     def __init__(self, model: str, runner: CliRunner = subprocess_runner) -> None:
         self.model = model
         self.runner = runner
+        self.effort: str | None = None  # `--effort`; None: the CLI's own default
 
     def argv(self) -> list[str]:
+        effort = ["--effort", self.effort] if self.effort else []
         return [
             "codex",
             "exec",
@@ -768,6 +914,7 @@ class CodexAdapter:
             "read-only",
             "-m",
             self.model,
+            *effort,
             "-",
         ]
 
