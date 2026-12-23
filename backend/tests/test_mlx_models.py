@@ -26,7 +26,7 @@ from argos.main import create_app
 from argos.mlx_models import CHAT_CATALOG, MANIFEST
 from argos.models import ModelProvider
 from argos.providers import make_llm_factory
-from argos.runtime import MlxChatLLM, MlxLocalRuntime
+from argos.runtime import MlxChatLLM, MlxLocalRuntime, Msg, ToolCall, ToolSyntax
 
 API = "/api/v1"
 QWEN, TEV = "qwen3.5-2b", "tev1-0.8b"
@@ -83,7 +83,7 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
         assert re.fullmatch(r"[0-9a-f]{40}", model.revision), model.key
         assert model.size > 0 and model.note and model.license
     chat = {m.key for m in CHAT_CATALOG.values() if m.role == "chat"}
-    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini"}
+    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini", "gemma-4-12b"}
     assert {m.key for m in CHAT_CATALOG.values() if m.role == "router"} == {TEV, "tev1-4b"}
     assert all("tev" in m.repo.lower() for m in CHAT_CATALOG.values() if m.role == "router")
 
@@ -246,3 +246,59 @@ def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -
     runtime.model_id, runtime._model = str(app.state.mlx_models.model_dir(QWEN)), object()  # pyright: ignore[reportPrivateUsage]
     assert client.delete(f"{API}/mlx/models/{QWEN}").status_code == 200
     assert runtime.model_id is None
+
+
+def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def parse(body: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"name": "add_task", "arguments": {"title": body}}
+
+    class Gemma:
+        tool_syntax: ToolSyntax = ("<|tool_call>", "<tool_call|>", parse)
+
+        def generate(
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
+        ) -> Iterator[str]:
+            seen.extend(messages)
+            yield from ["좋아요 <|tool", "_call>우유<tool_", "call|>"]
+
+    llm = MlxChatLLM(MlxLocalRuntime(loader=lambda _: Gemma()), "gemma")
+    before = Msg("assistant", "", tool_calls=[ToolCall("c1", "add_task", {"title": "빵"})])
+
+    async def read() -> list[Any]:
+        return [event async for event in llm.stream([before], [])]
+
+    events = asyncio.run(read())
+    done = events[-1]
+    assert done.text == "좋아요"
+    assert [(c.name, c.arguments) for c in done.tool_calls] == [("add_task", {"title": "우유"})]
+    assert "".join(e.text for e in events[:-1]).strip() == "좋아요"
+    # Chat templates read the arguments as an object, not as OpenAI's JSON text.
+    assert seen[0]["tool_calls"][0]["function"]["arguments"] == {"title": "빵"}
+
+
+def test_the_fit_warning_follows_the_macs_memory() -> None:
+    gib = 1024**3
+    gemma, small = CHAT_CATALOG["gemma-4-12b"].size, CHAT_CATALOG[QWEN].size
+    assert [mlx_models.fit(gemma, n * gib) for n in (8, 16, 32)] == ["too_big", "tight", "ok"]
+    assert mlx_models.fit(small, 8 * gib) == "ok"
+
+
+def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    """An outdated copy (an older revision) is replaced in place: what the runtime holds
+    for that path came from the old weights."""
+    app, client = mlx_app
+    store, runtime = app.state.mlx_models, app.state.mlx
+    folder = store.model_dir(QWEN)
+    folder.mkdir(parents=True)
+    (folder / "model.safetensors").write_bytes(b"old")  # no manifest: not downloaded
+    runtime.model_id = runtime.memo.model_id = store.runtime_id(folder)
+    runtime._model = object()
+    runtime.memo.kept = [([1, 2], object())]
+    store.transport, _ = fake_hub(FILES)
+    assert client.post(f"{API}/mlx/models/{QWEN}/download").status_code == 200
+    assert wait_download(client, QWEN)["state"] == "ready"
+    assert runtime.model_id is None and runtime.memo.kept == []

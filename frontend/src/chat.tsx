@@ -10,6 +10,7 @@ import { useStreamText } from "./agentStream";
 import {
   type Approval,
   type ChatMessage,
+  type Effort,
   isUnsent,
   type PermissionMode,
   type Run,
@@ -31,6 +32,7 @@ import {
   useUploadFiles,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
+import { BrowserMini, useBrowserMini } from "./browserPanel";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import {
   ArrowUpIcon,
@@ -79,6 +81,12 @@ export const TOOL_LABEL: Record<string, string> = {
   os_context: "최근 맥락 보기",
   create_draft: "초안 만들기",
   propose_draft_edit: "초안 수정 제안",
+  browser_open: "웹 열기",
+  browser_read: "웹 읽기",
+  browser_back: "웹 뒤로 가기",
+  browser_screenshot: "웹 화면 보기",
+  browser_click: "웹에서 누르기",
+  browser_type: "웹에 입력",
 };
 
 const toolLabel = (name?: string | null) =>
@@ -111,6 +119,18 @@ type Decision = {
   model_id?: string;
   reason?: string;
   downgraded?: boolean;
+  effort?: Effort | null;
+};
+
+// Order and words of the composer's thinking choice ("" keeps the connection's own).
+const EFFORT_LABEL: Record<Effort, string> = {
+  off: "생각 안 함",
+  on: "생각함",
+  low: "생각 낮게",
+  medium: "생각 보통",
+  high: "생각 높게",
+  xhigh: "생각 아주 높게",
+  max: "생각 최대",
 };
 
 /** Where the turn ran, in quiet words ("이 기기에서 답함", "클라우드 · 대체"); who routed
@@ -130,6 +150,7 @@ export function RouterBadge({ run }: { run: Run }) {
   const notes = [
     d.source === "fallback" && "대체",
     d.downgraded && "예산 한도로 로컬",
+    d.effort && EFFORT_LABEL[d.effort],
   ].filter(Boolean);
   return (
     <span
@@ -642,7 +663,11 @@ function Composer({
   space: Space;
   active?: Run;
   placeholder: string;
-  send: (message: { body: string; botId?: string }) => Promise<unknown>;
+  send: (message: {
+    body: string;
+    botId?: string;
+    effort?: Effort;
+  }) => Promise<unknown>;
   answering: Answering | null;
   onAnswering: (answering: Answering | null) => void;
 }) {
@@ -650,6 +675,7 @@ function Composer({
   const updateSpace = useUpdateSpace();
   const upload = useUploadFiles(space.id);
   const { data: bots = [] } = useBots();
+  const { data: providers = [] } = useProviders();
   const [params] = useSearchParams();
   // ?bot=<id> (the command bar, a bot in the sidebar) picks that bot.
   const botParam = params.get("bot");
@@ -657,6 +683,21 @@ function Composer({
   useEffect(() => {
     if (botParam) setBotId(botParam);
   }, [botParam]);
+  const [effort, setEffort] = useState<Effort | "">("");
+  // A bot with its own connection: what its model takes (the server checks its model
+  // override too). Otherwise the router picks the model, so everything an enabled
+  // connection takes, applied only where it is taken.
+  const picked = bots.find((b) => b.id === botId);
+  const pinned = picked?.provider_id ? (picked.efforts ?? []) : undefined;
+  const routed = !pinned;
+  const taken = new Set(
+    pinned ??
+      providers.filter((p) => p.enabled).flatMap((p) => p.efforts ?? []),
+  );
+  const efforts = (Object.keys(EFFORT_LABEL) as Effort[]).filter((e) =>
+    taken.has(e),
+  );
+  const chosen = effort && efforts.includes(effort) ? effort : undefined;
   const [body, setBody] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [spoken, setSpoken] = useState<{
@@ -729,7 +770,11 @@ function Composer({
     onAnswering(null);
     const sent = answering
       ? answering.send(text)
-      : send({ body: text, botId: botId === AUTO ? undefined : botId });
+      : send({
+          body: text,
+          botId: botId === AUTO ? undefined : botId,
+          effort: chosen,
+        });
     // Not sent: the words come back, unless something new was typed meanwhile.
     sent.catch(() => {
       setBody((now) => now || text);
@@ -893,6 +938,30 @@ function Composer({
               ]}
             />
           </div>
+          {efforts.length > 0 && (
+            <div className="max-w-[140px] min-w-0 shrink">
+              <SelectMenu<Effort | "">
+                label="생각"
+                pill
+                up
+                value={chosen ?? ""}
+                onChange={setEffort}
+                options={[
+                  {
+                    value: "",
+                    label: "생각 기본",
+                    hint: "연결에 정해 둔 대로",
+                  },
+                  ...efforts.map((e) => ({
+                    value: e,
+                    label: EFFORT_LABEL[e],
+                    // The router may pick a model that cannot take it: then it is skipped.
+                    hint: routed ? "받는 모델에만 적용" : undefined,
+                  })),
+                ]}
+              />
+            </div>
+          )}
           <button
             type="button"
             onClick={cycleMode}
@@ -1011,6 +1080,7 @@ export function SpaceChat({
   const send = useSendMessage(space.id);
   const [answering, setAnswering] = useState<Answering | null>(null);
   const follow = useFollowEnd(since === undefined);
+  const laptop = useBrowserMini(space.id);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(all.map((m) => m.run_id).filter(Boolean));
@@ -1188,6 +1258,8 @@ export function SpaceChat({
             })}
           </ol>
         )}
+        {/* Room under the last message for the laptop floating above the composer. */}
+        {laptop && <div aria-hidden="true" className="h-40" />}
       </section>
       {/* Pinned to the bottom of the page's scroller. Outside the conversation: inside, it
           could not rise above where the conversation starts (a phone's first screen). The 2px
@@ -1196,6 +1268,7 @@ export function SpaceChat({
         ref={follow.dock}
         className="sticky -bottom-0.5 z-10 -mx-2 -mt-2 flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-4 max-md:pb-3"
       >
+        <BrowserMini spaceId={space.id} />
         <button
           type="button"
           aria-label="맨 아래로"

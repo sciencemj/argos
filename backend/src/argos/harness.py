@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from pydantic import ValidationError
 
@@ -126,7 +126,7 @@ async def run_loop(
     max_steps: int = 8,
 ) -> Result:
     result = Result("")
-    specs = registry.specs(cloud=ctx.cloud)
+    specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
     for _ in range(max_steps):
         completion: Completion | None = None
         await hooks.before_call()
@@ -150,11 +150,19 @@ async def run_loop(
             Msg("assistant", completion.text, completion.tool_calls, raw=completion.raw)
         )
         for call in completion.tool_calls:
-            await hooks.step("tool_call", call.name, call.arguments)
             tool = registry.get(call.name)
+            label: str | None = None
+            if tool is not None and tool.confirm is not None:
+                # Argos's word for what is being pressed, never the model's.
+                call.arguments.pop("target", None)
+                if label := await tool.confirm(ctx, call.arguments):
+                    call.arguments["target"] = label
+            await hooks.step("tool_call", call.name, call.arguments)
             if tool is None or (ctx.cloud and tool.local_only):
                 output: Any = {"error": f"unknown tool {call.name}"}
-            elif (gate := await hooks.gate(call, tool, decide(tool.kind, mode))) == "refuse":
+            elif (
+                gate := await hooks.gate(call, tool, "ask" if label else decide(tool.kind, mode))
+            ) == "refuse":
                 output = {
                     "error": "the OS context this run read was cleared: no more tool calls",
                     "code": "context_cleared",
@@ -163,8 +171,15 @@ async def run_loop(
                 output = {"error": "the user did not approve this action"}
             else:
                 output = await run_tool(tool, call, ctx)
+            # A picture goes to the model only: never into the stored step.
+            image = (
+                cast(dict[str, Any], output).pop("_image", None)
+                if isinstance(output, dict)
+                else None
+            )
             await hooks.step("tool_result", call.name, result=output)
             content = json.dumps(output, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS]
-            messages.append(Msg("tool", content, tool_call_id=call.id))
+            images = [str(image)] if image else []
+            messages.append(Msg("tool", content, tool_call_id=call.id, images=images))
     result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()
     return result

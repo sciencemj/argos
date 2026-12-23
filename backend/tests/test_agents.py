@@ -1,16 +1,18 @@
 import json
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
+from test_runtime import fixture_runner
 
 from argos.config import Settings
 from argos.main import create_app
 from argos.router import DECISION_SYSTEM
-from argos.runtime import Completion
+from argos.runtime import CodexAdapter, Completion
 
 API = "/api/v1"
 
@@ -497,7 +499,9 @@ def test_local_only_turns_stay_out_of_later_cloud_history(
     run = post(client, target["id"], "오늘 날씨 어때?", provider_id=cloud["id"]).json()["run"]
     assert wait_run(client, run["id"])["status"] == "done"
     sent = [m.content for m in remote.calls[0][1:]]  # after the system prompt
-    assert sent == ["고마워", "좋아요", "오늘 날씨 어때?"]  # no sensitive turn, no reply to it
+    # no sensitive turn, no reply to it; the clock follows the newest message only
+    assert sent[:2] == ["고마워", "좋아요"] and len(sent) == 3
+    assert sent[2].startswith("오늘 날씨 어때?\n\n(Now: ")
 
 
 def test_cloud_tools_cannot_see_or_touch_private_spaces(
@@ -928,3 +932,43 @@ def test_remote_systemone_is_skipped_under_a_cloud_budget(
     run = post(client, target["id"], "안녕").json()["run"]
     assert run["router_decision_json"]["source"] == "router"
     assert asked == ["https://ollama.example.com/v1/systemone"]
+
+
+def test_the_composer_effort_reaches_only_a_model_that_takes_it(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    _, local, _ = two_tiers(client)
+    codex = provider(client, "codex", "gpt-5-codex")
+    target = space(client, "work")
+    record: list[tuple[list[str], str]] = []
+    cli = CodexAdapter("gpt-5-codex", fixture_runner("codex_exec.jsonl", record))
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")), gpt_5_codex=cli)
+    efforts = {p["id"]: p["efforts"] for p in client.get(f"{API}/providers").json()}
+    assert efforts[codex["id"]] == ["low", "medium", "high"] and efforts[local["id"]] == []
+    run = post(client, target["id"], "hi", provider_id=codex["id"], effort="high").json()["run"]
+    assert run["router_decision_json"]["effort"] == "high"
+    wait_run(client, run["id"])
+    assert record[0][0][-3:] == ["--effort", "high", "-"]
+    # Ollama takes no effort: the choice is dropped, the turn runs as configured.
+    run = post(client, target["id"], "hi", provider_id=local["id"], effort="high").json()["run"]
+    assert run["router_decision_json"]["effort"] is None
+
+
+def test_a_bots_effort_follows_its_own_model(
+    app_client: tuple[Any, TestClient], tmp_path: Path
+) -> None:
+    """The connection's default model has no thinking switch; the bot's override does."""
+    _, client = app_client
+    switch, plain = tmp_path / "qwen", tmp_path / "phi"
+    for folder, template in ((switch, "{{ enable_thinking }}"), (plain, "{{ messages }}")):
+        folder.mkdir()
+        (folder / "chat_template.jinja").write_text(template)
+    mlx = provider(client, "mlx_local", str(plain))
+    assert mlx["efforts"] == []
+    body = {"name": "thinker", "display_name": "생각", "provider_id": mlx["id"]}
+    bot = client.post(f"{API}/bots", json={**body, "model": str(switch)}).json()
+    assert bot["efforts"] == ["off", "on"]
+    plain_bot = client.post(f"{API}/bots", json={**body, "name": "plain"}).json()
+    routed = client.post(f"{API}/bots", json={"name": "auto", "display_name": "자동"}).json()
+    assert (plain_bot["efforts"], routed["efforts"]) == ([], None)

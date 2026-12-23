@@ -19,6 +19,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import shutil
 import sys
@@ -63,7 +64,8 @@ class ChatModel(Entry):
 
 
 # Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API,
-# 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12).
+# 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
+# Gemma 4 12B 2026-12-24).
 # LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
 CHAT_CATALOG: dict[str, ChatModel] = {
     m.key: m
@@ -86,6 +88,18 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=3_061_129_077,
             license="Apache-2.0",
             note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            role="chat",
+        ),
+        # Mixed 4/8-bit copy: the plain 4-bit one is 11 GB (the QAT source keeps more
+        # layers wide), too much for a 16 GB Mac.
+        ChatModel(
+            key="gemma-4-12b",
+            label="Gemma 4 12B (QAT)",
+            repo="mlx-community/gemma-4-12B-it-qat-OptiQ-4bit",
+            revision="5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
+            size=9_036_397_453,
+            license="Apache-2.0",
+            note="가장 똑똑하지만 커요",
             role="chat",
         ),
         ChatModel(
@@ -122,6 +136,21 @@ CHAT_CATALOG: dict[str, ChatModel] = {
         ),
     )
 }
+
+
+Fit = Literal["ok", "tight", "too_big"]
+
+
+def ram_bytes() -> int:
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
+def fit(size: int, ram: int) -> Fit:
+    """Whether a model of `size` bytes of weights sits well in `ram` of unified memory.
+    The GPU may hold about 3/4 of it, and the K/V cache and macOS need room too."""
+    if size > ram * 0.7:
+        return "too_big"
+    return "tight" if size > ram * 0.45 else "ok"
 
 
 def unavailable(module: str) -> Unavailable | None:
@@ -289,9 +318,16 @@ class MlxDownloads[E: Entry]:
             raise services.ConflictError("the model is still downloading", "mlx_downloading")
         target = self.model_dir(model.key)
         async with self.runtime.lock:  # never removed under a running call
-            if self.runtime.model_id == self.runtime_id(target):
-                self.runtime.unload()
+            self._forget(target)
             await _in_thread(shutil.rmtree, target, True)
+
+    def _forget(self, target: Path) -> None:
+        """Drops the loaded weights and kept prompt cache of the model in `target`, whose
+        files are about to go or be replaced (the runtime lock is held)."""
+        if self.runtime.model_id == self.runtime_id(target):
+            self.runtime.unload()
+        if self.runtime.memo.model_id == self.runtime_id(target):
+            self.runtime.memo.clear()
 
     async def _download(self, model: E, note: Callable[[str], None]) -> None:
         partial = self.root() / f".partial-{model.key}"
@@ -341,7 +377,9 @@ class MlxDownloads[E: Entry]:
                         raise LLMError(f"{file.name} does not match its published checksum")
                     done += size
             target = self.model_dir(model.key)
-            await _in_thread(_install, partial, target, model, files)
+            async with self.runtime.lock:  # new weights at the same path: old K/V is stale
+                self._forget(target)
+                await _in_thread(_install, partial, target, model, files)
             if not await _in_thread(self.downloaded, model.key):
                 raise LLMError("the downloaded files did not check out")
             note("완료: 검증한 파일만 설치")

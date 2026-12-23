@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
+from argos import ant_login
 from argos.keychain import SecretStore, provider_key
 from argos.models import ModelProvider
 from argos.runtime import (
@@ -28,11 +29,12 @@ from argos.runtime import (
     subprocess_runner,
 )
 
-Kind = Literal["mlx_local", "ollama", "openai", "anthropic", "claude_code", "codex"]
+Kind = Literal["mlx_local", "ollama", "openai", "anthropic", "claude_code", "codex", "strata"]
 Locality = Literal["device", "lan", "cloud"]
 
 DEFAULT_URLS: dict[str, str] = {
     "ollama": "http://127.0.0.1:11434/v1",
+    "strata": "http://127.0.0.1:8080/v1",  # github.com/Niko1221/Strata
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
 }
@@ -157,7 +159,7 @@ def make_llm_factory(
     async def build(provider: ModelProvider, model_id: str) -> LLM:
         config = provider.config_json or {}
         max_tokens = config.get("max_tokens")
-        if provider.kind in ("openai", "ollama"):
+        if provider.kind in ("openai", "ollama", "strata"):
             from openai import AsyncOpenAI
 
             key = await secrets.get(provider_key(provider.id))
@@ -166,10 +168,17 @@ def make_llm_factory(
                 api_key=key or "unused",
                 base_url=provider.base_url or DEFAULT_URLS[provider.kind],
             )
-            return OpenAIChatLLM(client, model_id, max_tokens)
+            # Strata thinks at its model's own depth (Muse: very deep) unless told.
+            effort = config.get("reasoning_effort") if provider.kind == "strata" else None
+            return OpenAIChatLLM(client, model_id, max_tokens, effort)
         if provider.kind == "anthropic":
             from anthropic import AsyncAnthropic
 
+            if config.get("auth") == "ant":
+                signed = await asyncio.to_thread(ant_login.credentials)
+                # The sign-in token only ever goes to Anthropic, never to a typed address.
+                client = AsyncAnthropic(credentials=signed, base_url=DEFAULT_URLS["anthropic"])
+                return AnthropicLLM(client, model_id, int(max_tokens or 16000))
             key = await secrets.get(provider_key(provider.id))
             if not key:
                 raise LLMError("no API key saved for this connection")

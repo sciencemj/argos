@@ -6,15 +6,17 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
+import httpx2
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, services, today
+from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
-from argos.mlx_models import MlxChatModels
+from argos.mlx_models import MlxChatModels, fit, ram_bytes
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -28,10 +30,12 @@ from argos.models import (
     Task,
     new_id,
 )
-from argos.providers import locality
+from argos.providers import DEFAULT_URLS, locality
 from argos.router import RouterConfig, TierTarget, load_config, route, save_config
 from argos.runner import Runner
+from argos.runtime import MlxLocalRuntime, efforts_for
 from argos.schemas import (
+    AntStatus,
     ApprovalOut,
     ApprovalResolve,
     ArtifactStateIn,
@@ -49,6 +53,7 @@ from argos.schemas import (
     ProviderPatch,
     RunOut,
     StepOut,
+    StrataModels,
     ThreadOut,
 )
 from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
@@ -65,7 +70,12 @@ def _runner(request: Request) -> Runner:
     return request.app.state.runner
 
 
+def _runtime(request: Request) -> MlxLocalRuntime:
+    return request.app.state.mlx
+
+
 Secrets = Annotated[SecretStore, Depends(_secrets)]
+RuntimeDep = Annotated[MlxLocalRuntime, Depends(_runtime)]
 RunnerDep = Annotated[Runner, Depends(_runner)]
 
 
@@ -74,9 +84,12 @@ def _check_url(url: str | None) -> None:
         raise services.InvalidError("base_url must be an http(s) URL", "bad_url")
 
 
-async def _provider_out(provider: ModelProvider, secrets: SecretStore) -> ProviderOut:
+async def _provider_out(
+    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime
+) -> ProviderOut:
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
+    out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
     return out
 
 
@@ -84,14 +97,14 @@ async def _provider_out(provider: ModelProvider, secrets: SecretStore) -> Provid
 
 
 @router.get("/providers")
-async def list_providers(session: Session, secrets: Secrets) -> list[ProviderOut]:
+async def list_providers(session: Session, secrets: Secrets, mlx: RuntimeDep) -> list[ProviderOut]:
     rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
-    return [await _provider_out(p, secrets) for p in rows]
+    return [await _provider_out(p, secrets, mlx) for p in rows]
 
 
 @router.post("/providers", status_code=201)
 async def create_provider(
-    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets
+    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets, mlx: RuntimeDep
 ) -> ProviderOut:
     _check_url(body.base_url)
     data = body.model_dump(exclude={"api_key"})
@@ -99,12 +112,17 @@ async def create_provider(
     provider = await services.create(session, hub, ModelProvider, data, USER)
     if body.api_key:
         await secrets.set(provider_key(provider.id), body.api_key)
-    return await _provider_out(provider, secrets)
+    return await _provider_out(provider, secrets, mlx)
 
 
 @router.patch("/providers/{provider_id}")
 async def update_provider(
-    provider_id: str, body: ProviderPatch, session: Session, hub: HubDep, secrets: Secrets
+    provider_id: str,
+    body: ProviderPatch,
+    session: Session,
+    hub: HubDep,
+    secrets: Secrets,
+    mlx: RuntimeDep,
 ) -> ProviderOut:
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
     if "base_url" in changes:
@@ -119,7 +137,7 @@ async def update_provider(
             await secrets.set(provider_key(provider_id), body.api_key)
         else:
             await secrets.delete(provider_key(provider_id))
-    return await _provider_out(provider, secrets)
+    return await _provider_out(provider, secrets, mlx)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
@@ -128,6 +146,56 @@ async def delete_provider(
 ) -> None:
     await services.delete(session, hub, ModelProvider, provider_id, USER)
     await secrets.delete(provider_key(provider_id))
+
+
+# Claude API sign-in through the `ant` CLI -------------------------------------------------
+
+
+async def _ant_out(ant: AntLogin) -> AntStatus:
+    return AntStatus(
+        installed=ant.installed(),
+        signed_in=await ant.signed_in(),
+        running=ant.running,
+        failed=ant.failed,
+    )
+
+
+@router.get("/anthropic/login")
+async def ant_status(request: Request) -> AntStatus:
+    return await _ant_out(request.app.state.ant)
+
+
+@router.post("/anthropic/login")
+async def ant_login(request: Request) -> AntStatus:
+    """Opens the browser with `ant auth login`; the status is asked again until it ends."""
+    ant: AntLogin = request.app.state.ant
+    if not ant.installed():
+        raise services.InvalidError("the ant CLI is not installed", "ant_missing")
+    if not ant.running:
+        ant.running, ant.failed = True, False
+        request.app.state.supervisor.start("Anthropic 로그인", ant.login())
+    return await _ant_out(ant)
+
+
+# Strata -----------------------------------------------------------------------------------
+
+
+@router.get("/strata/models")
+async def strata_models(request: Request, base_url: str | None = None) -> StrataModels:
+    """The model a Strata server has loaded, so a connection needs no typed model name.
+    Only this Mac or my network is asked."""
+    url = (base_url or DEFAULT_URLS["strata"]).rstrip("/")
+    if not url.startswith(("http://", "https://")) or locality("strata", url) == "cloud":
+        raise services.InvalidError("Strata runs on this Mac or my network", "strata_address")
+    transport = request.app.state.locality.transport  # tests give it a fake
+    try:
+        async with httpx2.AsyncClient(transport=transport, timeout=3.0) as http:
+            response = await http.get(f"{url}/models")
+        response.raise_for_status()
+        names = [str(row["id"]) for row in response.json()["data"]]
+    except Exception as exc:
+        raise services.InvalidError("no Strata server answered", "strata_unreachable") from exc
+    return StrataModels(models=names)
 
 
 # Router -----------------------------------------------------------------------------------
@@ -195,6 +263,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 repo=m.repo,
                 role=m.role,
                 size=m.size,
+                fit=fit(m.size, ram_bytes()),
                 license=m.license,
                 note=m.note,
                 state=store.state(m.key),
@@ -459,6 +528,10 @@ async def begin_turn(
         where=state.locality,
         sessionmaker=state.sessionmaker,
     )
+    if body.effort is not None:
+        chosen = await session.get(ModelProvider, decision.provider_id)
+        if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
+            decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
     data["thread_id"] = body.thread_id
     if body.new_thread:  # a conversation's first message points at itself

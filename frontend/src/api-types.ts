@@ -244,6 +244,48 @@ export interface paths {
         patch: operations["update_provider_api_v1_providers__provider_id__patch"];
         trace?: never;
     };
+    "/api/v1/anthropic/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ant Status */
+        get: operations["ant_status_api_v1_anthropic_login_get"];
+        put?: never;
+        /**
+         * Ant Login
+         * @description Opens the browser with `ant auth login`; the status is asked again until it ends.
+         */
+        post: operations["ant_login_api_v1_anthropic_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strata/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Strata Models
+         * @description The model a Strata server has loaded, so a connection needs no typed model name.
+         *     Only this Mac or my network is asked.
+         */
+        get: operations["strata_models_api_v1_strata_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/router": {
         parameters: {
             query?: never;
@@ -1636,6 +1678,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Browser */
+        get: operations["get_browser_api_v1_browser_get"];
+        put?: never;
+        post?: never;
+        /** Close Browser */
+        delete: operations["close_browser_api_v1_browser_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/browser/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install Browser */
+        post: operations["install_browser_api_v1_browser_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1646,6 +1723,17 @@ export interface components {
             /** Space Id */
             space_id: string;
             posted: components["schemas"]["PostedOut"];
+        };
+        /** AntStatus */
+        AntStatus: {
+            /** Installed */
+            installed: boolean;
+            /** Signed In */
+            signed_in: boolean;
+            /** Running */
+            running: boolean;
+            /** Failed */
+            failed: boolean;
         };
         /** ApprovalOut */
         ApprovalOut: {
@@ -1890,6 +1978,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Efforts */
+            efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
         };
         /** BotPatch */
         BotPatch: {
@@ -1907,6 +1997,27 @@ export interface components {
             model?: string | null;
             /** Permission Mode */
             permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+        };
+        /** BrowserOut */
+        BrowserOut: {
+            /** Installed */
+            installed: boolean;
+            /** Installing */
+            installing: boolean;
+            /** Open */
+            open: boolean;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Action */
+            action: string;
+            /** Controlled */
+            controlled: boolean;
+            /** Run Id */
+            run_id: string | null;
+            /** Space Id */
+            space_id: string | null;
         };
         /** BudgetOut */
         BudgetOut: {
@@ -2818,7 +2929,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Model Id */
             model_id: string | null;
         };
@@ -2907,6 +3018,8 @@ export interface components {
              * @default false
              */
             new_thread?: boolean;
+            /** Effort */
+            effort?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
         };
         /** MessageOut */
         MessageOut: {
@@ -2980,6 +3093,11 @@ export interface components {
             role: "chat" | "router";
             /** Size */
             size: number;
+            /**
+             * Fit
+             * @enum {string}
+             */
+            fit: "ok" | "tight" | "too_big";
             /** License */
             license: string;
             /** Note */
@@ -3138,7 +3256,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Base Url */
             base_url?: string | null;
             /** Model Id */
@@ -3168,7 +3286,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Base Url */
             base_url: string | null;
             /** Model Id */
@@ -3189,6 +3307,11 @@ export interface components {
              * @default false
              */
             has_key?: boolean;
+            /**
+             * Efforts
+             * @default []
+             */
+            efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
             /**
              * Created At
              * Format: date-time
@@ -3476,6 +3599,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** StrataModels */
+        StrataModels: {
+            /** Models */
+            models: string[];
         };
         /** TaskIn */
         TaskIn: {
@@ -4360,6 +4488,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ant_status_api_v1_anthropic_login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntStatus"];
+                };
+            };
+        };
+    };
+    ant_login_api_v1_anthropic_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntStatus"];
+                };
+            };
+        };
+    };
+    strata_models_api_v1_strata_models_get: {
+        parameters: {
+            query?: {
+                base_url?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrataModels"];
                 };
             };
             /** @description Validation Error */
@@ -7142,6 +7341,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_browser_api_v1_browser_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserOut"];
+                };
+            };
+        };
+    };
+    close_browser_api_v1_browser_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserOut"];
+                };
+            };
+        };
+    };
+    install_browser_api_v1_browser_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserOut"];
                 };
             };
         };

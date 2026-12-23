@@ -14,8 +14,11 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+
+from argos.prompt_memo import TAIL, PromptMemo, common_prefix
 
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
@@ -53,6 +56,8 @@ class Msg:
     tool_call_id: str | None = None
     # The provider's own form of this assistant turn, sent back as is within a tool loop.
     raw: Any = None
+    # Base64 JPEGs a tool result shows the model; kept in memory for this turn only.
+    images: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -103,10 +108,26 @@ def _parse_args(raw: str) -> tuple[dict[str, Any], str | None]:
 
 def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    images: list[str] = []
+
+    def show_images() -> None:
+        # A tool message carries text only: pictures follow the tool results as a user turn.
+        if images:
+            parts: list[dict[str, Any]] = [{"type": "text", "text": "Screenshot from the tool:"}]
+            parts += [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}}
+                for data in images
+            ]
+            out.append({"role": "user", "content": parts})
+            images.clear()
+
     for m in messages:
         if m.role == "tool":
             out.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.content})
-        elif m.role == "assistant" and m.tool_calls:
+            images.extend(m.images)
+            continue
+        show_images()
+        if m.role == "assistant" and m.tool_calls:
             out.append(
                 {
                     "role": "assistant",
@@ -123,16 +144,24 @@ def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
             )
         else:
             out.append({"role": m.role, "content": m.content})
+    show_images()
     return out
 
 
 class OpenAIChatLLM:
     """chat.completions streaming with tool calls and usage."""
 
-    def __init__(self, client: "AsyncOpenAI", model: str, max_tokens: int | None = None) -> None:
+    def __init__(
+        self,
+        client: "AsyncOpenAI",
+        model: str,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+    ) -> None:
         self.client = client
         self.model = model
         self.max_tokens = max_tokens
+        self.reasoning_effort = reasoning_effort
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         import openai
@@ -157,14 +186,28 @@ class OpenAIChatLLM:
             ]
         if self.max_tokens:
             params["max_tokens"] = self.max_tokens
+        if self.reasoning_effort:
+            params["reasoning_effort"] = self.reasoning_effort
         text: list[str] = []
         slots: dict[int, dict[str, str]] = {}
         usage = (0, 0)
+
         try:
-            stream = cast(
-                "AsyncStream[ChatCompletionChunk]",
-                await self.client.chat.completions.create(**params),
-            )
+            try:
+                response = cast(Any, await self.client.chat.completions.create(**params))
+            except openai.APIStatusError:
+                if not any(m.images for m in messages):
+                    raise
+                # A model that cannot take pictures refuses the request: ask again without.
+                note = "\n(The screenshot could not be shown to this model. Use browser_read.)"
+                params["messages"] = openai_messages(
+                    [
+                        replace(m, content=m.content + note, images=[]) if m.images else m
+                        for m in messages
+                    ]
+                )
+                response = cast(Any, await self.client.chat.completions.create(**params))
+            stream = cast("AsyncStream[ChatCompletionChunk]", response)
             async for chunk in stream:
                 if chunk.usage is not None:
                     usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
@@ -202,7 +245,16 @@ def anthropic_messages(messages: list[Msg]) -> tuple[str, list[dict[str, Any]]]:
         if m.role == "system":
             continue
         if m.role == "tool":
-            block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.content}
+            content: Any = m.content
+            if m.images:
+                content = [{"type": "text", "text": m.content}] + [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
+                    }
+                    for data in m.images
+                ]
+            block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": content}
             last = out[-1] if out else None
             if last and last["role"] == "user" and isinstance(last["content"], list):
                 cast(list[dict[str, Any]], last["content"]).append(block)
@@ -269,6 +321,124 @@ class AnthropicLLM:
 # In-app MLX ------------------------------------------------------------------------------
 
 
+# (start tag, end tag, parser of the text between them); parser None: JSON {name, arguments}
+ToolSyntax = tuple[str, str, Callable[[str, list[dict[str, Any]]], Any] | None]
+HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
+
+
+KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
+ANSWER_TOKENS = 4096
+# Reasoning (with its forced close) never takes more than this, so the answer keeps its
+# ANSWER_TOKENS; the line before the end marker is the one Qwen's docs use for a budget.
+THINK_TOKENS = 2048
+WRAP_UP = (
+    "\n\nConsidering the limited time by the user, I have to give the solution based on "
+    "the thinking directly now.\n"
+)
+
+# What the composer can ask for. Each connection kind takes only some (`EFFORTS`); in-app
+# MLX takes on/off only when the model's chat template has the switch.
+Effort = Literal["off", "on", "low", "medium", "high", "xhigh", "max"]
+EFFORTS: dict[str, tuple[Effort, ...]] = {
+    "mlx_local": ("off", "on"),
+    "strata": ("off", "low", "medium", "high"),  # off: reasoning_effort "none"
+    "claude_code": ("low", "medium", "high", "xhigh", "max"),  # `claude --help`, 2.1
+    # `codex exec --effort`: the docs (developers.openai.com/codex/config-reference) leave
+    # the levels to the model; only the common three, not the newer xhigh/max/ultra.
+    "codex": ("low", "medium", "high"),
+}
+
+
+def thinking_switch(folder: str) -> bool:
+    """The installed chat template reads `enable_thinking` (Qwen3.5, LFM, Gemma 4)."""
+    root = Path(folder)
+    texts = [root / "chat_template.jinja", root / "tokenizer_config.json"]
+    return any(f.is_file() and "enable_thinking" in f.read_text(errors="replace") for f in texts)
+
+
+class Reasoning:
+    """Drops a model's reasoning (between `start` and `end`) from its streamed text, also
+    when a marker is split across pieces or reasoning is nested. `inside`: the prompt
+    already opened it."""
+
+    def __init__(self, start: str, end: str, inside: bool) -> None:
+        self.start, self.end = start, end
+        self.depth = int(inside)  # open reasoning blocks; the answer is at 0
+        self.held = ""
+        self.trim = False  # the answer after reasoning starts with blank lines
+
+    def feed(self, piece: str) -> str:
+        text, out = self.held + piece, ""
+        while hits := [(at, m) for m in (self.start, self.end) if (at := text.find(m)) >= 0]:
+            at, marker = min(hits)
+            out += "" if self.depth else text[:at]
+            text = text[at + len(marker) :]
+            if marker == self.start:
+                self.depth += 1
+            elif self.depth:  # outside, a stray end marker is dropped too
+                self.depth -= 1
+            self.trim = self.trim or not self.depth
+        keep = max(
+            next((k for k in range(len(m) - 1, 0, -1) if text.endswith(m[:k])), 0)
+            for m in (self.start, self.end)
+        )
+        self.held = text[len(text) - keep :]
+        out += "" if self.depth else text[: len(text) - keep]
+        if self.trim and out.strip():
+            out, self.trim = out.lstrip(), False
+        return "" if self.trim else out
+
+    def flush(self) -> str:
+        rest, self.held = ("" if self.depth else self.held), ""
+        return rest
+
+
+def close_reasoning(
+    start: list[int],
+    end: list[int],
+    wrap: list[int],
+    tail: list[int],
+    inside: bool,
+    offset: int,
+    budget: int,
+) -> Callable[[Any, Any], Any]:
+    """An mlx-lm logits processor: reasoning, counted over every block of the generation,
+    that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
+    `tail` (counted inside the budget); after that, reasoning cannot open again.
+    `offset`: prompt tokens at the head of what it is shown."""
+    mx: Any = importlib.import_module("mlx.core")
+    seen: list[int] = []
+    closing: list[int] = []
+    state = {"depth": int(inside), "used": 0, "forced": False}
+
+    def process(tokens: Any, logits: Any) -> Any:
+        new: list[int] = tokens[offset + len(seen) :].tolist()
+        for token in new:
+            seen.append(token)
+            opened = seen[-len(start) :] == start
+            if state["depth"]:
+                state["used"] += 1
+            elif opened:  # its opening tokens were not counted while they came
+                state["used"] += len(start)
+            if opened:
+                state["depth"] += 1
+            elif state["depth"] and seen[-len(end) :] == end:
+                state["depth"] -= 1
+        if not closing:
+            depth = state["depth"]
+            close = [*wrap, *end * depth, *tail]
+            if state["forced"]:  # the budget is spent: no new reasoning
+                return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
+            if not depth or state["used"] + len(close) < budget:
+                return logits
+            state["forced"] = True
+            closing.extend(close)
+        forced = mx.arange(logits.shape[-1]) == closing.pop(0)
+        return mx.where(forced, logits, -mx.inf)
+
+    return process
+
+
 class MlxModel(Protocol):
     def generate(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
@@ -279,29 +449,139 @@ def _mlx_load(model_id: str) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
+        caches: Any = importlib.import_module("mlx_lm.models.cache")
+        mx: Any = importlib.import_module("mlx.core")
     except ImportError as exc:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
     loaded: tuple[Any, Any] = mlx_lm.load(model_id)
     model, tokenizer = loaded
+    # Reasoning markers as mlx-lm reads them from the vocabulary (Gemma: channel tags).
+    think: tuple[str, str] | None = (
+        (tokenizer.think_start, tokenizer.think_end) if tokenizer.has_thinking else None
+    )
+
+    def shrink(cache: list[Any]) -> None:
+        """8-bit K/V for long prompts. mlx-lm's own switch fails on sliding windows
+        (Gemma), so only the plain layers are done, which hold the whole length."""
+        for i, layer in enumerate(cache):
+            # + TAIL: the last prompt tokens are read by mlx-lm's pass, which does not shrink.
+            if type(layer) is caches.KVCache and layer.offset + TAIL >= KV_QUANTIZE_AT:
+                # Quantizing works in groups of 64; other head sizes stay as they are.
+                if not (layer.keys.shape[-1] % 64 or layer.values.shape[-1] % 64):
+                    cache[i] = layer.to_quantized(bits=8)
+
+    def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
+        def step(chunk: list[int]) -> None:
+            model(mx.array(chunk)[None], cache=cache)
+            shrink(cache)
+            mx.eval([layer.state for layer in cache])
+            mx.clear_cache()  # as mlx-lm does between its own prefill chunks
+
+        prefill(tokens, step, stop)
 
     class _Loaded:
+        memo: PromptMemo | None = None  # set by the runtime that holds this model
+        stop: threading.Event | None = None  # set: the caller went away
+
+        # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
+        # from the chat template.
+        tool_syntax: ToolSyntax | None = (
+            (tokenizer.tool_call_start, tokenizer.tool_call_end, tokenizer.tool_parser)
+            if tokenizer.has_tool_calling
+            else None
+        )
+
         def generate(
             self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
         ) -> Iterator[str]:
             options: dict[str, Any] = {"tools": tools} if tools else {}
-            if not thinking:  # Qwen-style templates; others ignore the variable
-                options["enable_thinking"] = False
-            prompt = tokenizer.apply_chat_template(
-                messages, add_generation_prompt=True, tokenize=False, **options
-            )
-            for response in mlx_lm.stream_generate(model, tokenizer, prompt, max_tokens=4096):
-                yield str(response.text)
+            # Always said: left out, mlx-lm turns it on for every model that can think.
+            options["enable_thinking"] = thinking
+
+            def render(chat: list[dict[str, Any]]) -> str:
+                return tokenizer.apply_chat_template(
+                    chat, add_generation_prompt=True, tokenize=False, **options
+                )
+
+            def encode(chat: list[dict[str, Any]]) -> list[int]:
+                text = render(chat)
+                bos = tokenizer.bos_token
+                add = bos is None or not text.startswith(bos)
+                return tokenizer.encode(text, add_special_tokens=add)
+
+            prompt = render(messages)
+            tokens = encode(messages)
+            cache: list[Any] = caches.make_prompt_cache(model)
+            done = 0
+            if self.memo is not None:
+                # Where the tools and system prompt end: the same for every conversation.
+                system = [m for m in messages if m["role"] == "system"]
+                root = common_prefix(
+                    *(encode([*system, {"role": "user", "content": c}]) for c in ("a", "b"))
+                )
+                cache, done = self.memo.cache_for(
+                    model_id,
+                    tokens,
+                    root,
+                    lambda: caches.make_prompt_cache(model),
+                    lambda cache, part: feed(cache, part, self.stop),
+                )
+            else:  # nothing kept, but quantized and stopped like the chat's own reads
+                done = max(len(tokens) - TAIL, 0)
+                feed(cache, tokens[:done], self.stop)
+            # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
+            hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
+            extra: dict[str, Any] = {}
+            limit = ANSWER_TOKENS
+            if hidden and thinking:
+                start = list(tokenizer.think_start_tokens)
+                end = list(tokenizer.think_end_tokens)
+                closer = close_reasoning(
+                    start,
+                    end,
+                    tokenizer.encode(WRAP_UP, add_special_tokens=False),
+                    tokenizer.encode("\n\n", add_special_tokens=False),
+                    bool(hidden.depth),
+                    len(tokens) - done,
+                    THINK_TOKENS,
+                )
+                extra = {"logits_processors": [closer]}
+                # All reasoning with its forced close, and slack for a block opened just as
+                # the close begins (its opening and one more end marker).
+                limit += len(start) + THINK_TOKENS + len(end)
+            for response in mlx_lm.stream_generate(
+                model,
+                tokenizer,
+                tokens[done:],
+                max_tokens=limit,
+                prompt_cache=cache,
+                **extra,
+            ):
+                text = str(response.text)
+                yield hidden.feed(text) if hidden else text
+            if hidden:
+                yield hidden.flush()
 
     return _Loaded()
 
 
 class _Skipped(Exception):
     """A queued MLX call whose caller went away before its turn."""
+
+
+PREFILL_CHUNK = 2048
+
+
+def prefill(
+    tokens: list[int], step: Callable[[list[int]], None], stop: threading.Event | None
+) -> None:
+    """Reads `tokens` in chunks; a caller gone between chunks ends it (nothing is kept)."""
+    for start in range(0, len(tokens), PREFILL_CHUNK):
+        if stop is not None and stop.is_set():
+            raise _Skipped
+        step(tokens[start : start + PREFILL_CHUNK])
+    if stop is not None and stop.is_set():  # gone during the last chunk: still keep nothing
+        raise _Skipped
 
 
 class MlxLocalRuntime:
@@ -322,6 +602,8 @@ class MlxLocalRuntime:
         self.resolve: Callable[[str], str] = lambda model_id: model_id
         self.last_used = 0.0
         self.lock = asyncio.Lock()  # held for each load + generation
+        # What the chat model already read; outlives a swap to the router or embeddings.
+        self.memo = PromptMemo()
 
     async def run[M, T](
         self,
@@ -350,7 +632,7 @@ class MlxLocalRuntime:
             if stop.is_set():
                 raise _Skipped
             if self._model is None or self.model_id != model_id:
-                self.unload()
+                self.unload(keep_prompts=True)
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
             return work(self._model)
@@ -369,7 +651,9 @@ class MlxLocalRuntime:
         except _Skipped:
             raise asyncio.CancelledError from None
 
-    def unload(self) -> None:
+    def unload(self, keep_prompts: bool = False) -> None:
+        if not keep_prompts:
+            self.memo.clear()
         if self._model is not None:
             log.info("unloading MLX model %s", self.model_id)
         self._model = None
@@ -380,7 +664,7 @@ class MlxLocalRuntime:
 
     def unload_if_idle(self, idle_seconds: float) -> bool:
         if (
-            self._model is None
+            (self._model is None and not self.memo.kept)
             or self.lock.locked()
             or self.clock() - self.last_used < idle_seconds
         ):
@@ -395,18 +679,45 @@ class MlxLocalRuntime:
             self.unload_if_idle(await idle_seconds())
 
 
-TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
+def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[ToolCall]:
+    """The calls in one tool-call block; an unreadable block becomes a call with an error."""
+    if parser is None:
+        parsed, error = _parse_args(body)
+    else:
+        try:
+            parsed, error = parser(body, specs), None
+        except Exception:  # each mlx-lm parser fails in its own way
+            parsed, error = {}, "the tool call could not be read"
+    items = cast(list[Any], parsed) if isinstance(parsed, list) else [parsed]
+    return [
+        ToolCall("", str(c.get("name", "")), _obj(c.get("arguments", {})), error)
+        for c in map(_obj, items)
+    ]
+
+
+def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
+    """OpenAI-shaped messages for a chat template, which wants arguments as an object."""
+    out = openai_messages(messages)
+    for message in out:
+        for call in message.get("tool_calls", []):
+            call["function"]["arguments"] = _parse_args(call["function"]["arguments"])[0]
+    return out
 
 
 class MlxChatLLM:
-    """Chat through the in-app runtime. Tool calls come back the Qwen/Hermes way, as
-    <tool_call>{"name": …, "arguments": …}</tool_call> in the text."""
+    """Chat through the in-app runtime. Tool calls come back in the text, in the model's
+    own format (`tool_syntax`), else the Qwen/Hermes way:
+    <tool_call>{"name": …, "arguments": …}</tool_call>."""
+
+    vision = False  # text only: screenshot tools are not offered
 
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
-        # Off for short rewrites: small models otherwise reason at length in plain text.
-        self.thinking = True
+        # Off unless the composer turns it on; its reasoning is never shown or saved.
+        self.thinking = False
+        # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
+        self.keep_prompt = True
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -424,9 +735,15 @@ class MlxChatLLM:
         loop = asyncio.get_running_loop()
         stop = threading.Event()
 
+        syntax = HERMES_TOOLS
+
         def produce(loaded: MlxModel) -> None:
-            options = {} if self.thinking else {"thinking": False}
-            for piece in loaded.generate(openai_messages(messages), specs, **options):
+            nonlocal syntax  # set before the first piece is queued
+            syntax = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS
+            if hasattr(loaded, "memo"):
+                setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
+                setattr(loaded, "stop", stop)  # noqa: B010
+            for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
@@ -446,15 +763,12 @@ class MlxChatLLM:
                 parts.append(piece)
                 text = "".join(parts)
                 # Show text up to a tool call; hold back what may be the start of one.
-                cut = text.find("<tool_call>")
+                start = syntax[0]
+                cut = text.find(start)
                 safe = len(text) if cut < 0 else cut
                 if cut < 0:
                     tail = next(
-                        (
-                            k
-                            for k in range(len("<tool_call>") - 1, 0, -1)
-                            if text.endswith("<tool_call>"[:k])
-                        ),
+                        (k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])),
                         0,
                     )
                     safe -= tail
@@ -463,25 +777,36 @@ class MlxChatLLM:
                     shown = safe
             await worker
         finally:
-            stop.set()  # a call still queued for the runtime ends without loading
+            stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
             worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
         text = "".join(parts)
-        calls: list[ToolCall] = []
-        for index, match in enumerate(TOOL_CALL.finditer(text)):
-            body, error = _parse_args(match.group(1))
-            args = body.get("arguments", {})
-            calls.append(
-                ToolCall(
-                    f"call_{index}",
-                    str(body.get("name", "")),
-                    _obj(args),
-                    error,
-                )
-            )
-        answer = TOOL_CALL.sub("", text).strip()
+        start, end, parser = syntax
+        tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
+        calls = [c for m in tagged.finditer(text) for c in _mlx_calls(m.group(1), parser, specs)]
+        calls = [replace(c, id=f"call_{i}") for i, c in enumerate(calls)]
+        answer = tagged.sub("", text).strip()
         if shown < len(answer):
             yield TextDelta(answer[shown:])
         yield Completion(answer, calls)
+
+
+def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
+    """What a connection takes from the composer (in-app MLX: its installed template)."""
+    if kind == "mlx_local" and not thinking_switch(mlx.resolve(model_id)):
+        return []
+    return list(EFFORTS.get(kind, ()))
+
+
+def apply_effort(llm: object, effort: str | None) -> None:
+    """The composer's choice, already checked against `efforts_for`; None: as configured."""
+    if effort is None:
+        return
+    if isinstance(llm, MlxChatLLM):
+        llm.thinking = effort == "on"
+    elif isinstance(llm, OpenAIChatLLM):  # Strata
+        llm.reasoning_effort = "none" if effort == "off" else effort
+    elif isinstance(llm, ClaudeCodeAdapter | CodexAdapter):
+        llm.effort = effort
 
 
 # Agent CLIs (Claude Code, Codex): text only in this phase --------------------------------
@@ -541,6 +866,7 @@ class ClaudeCodeAdapter:
     def __init__(self, model: str, runner: CliRunner = subprocess_runner) -> None:
         self.model = model
         self.runner = runner
+        self.effort: str | None = None  # `--effort`; None: the CLI's own default
 
     def argv(self, system: str) -> list[str]:
         argv = [
@@ -556,6 +882,7 @@ class ClaudeCodeAdapter:
             "--model",
             self.model,
         ]
+        argv += ["--effort", self.effort] if self.effort else []
         return argv + (["--system-prompt", system] if system else [])
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
@@ -593,8 +920,10 @@ class CodexAdapter:
     def __init__(self, model: str, runner: CliRunner = subprocess_runner) -> None:
         self.model = model
         self.runner = runner
+        self.effort: str | None = None  # `--effort`; None: the CLI's own default
 
     def argv(self) -> list[str]:
+        effort = ["--effort", self.effort] if self.effort else []
         return [
             "codex",
             "exec",
@@ -606,6 +935,7 @@ class CodexAdapter:
             "read-only",
             "-m",
             self.model,
+            *effort,
             "-",
         ]
 

@@ -49,6 +49,13 @@ function Row({
         </span>
         <Chip>{role}</Chip>
         <Chip>{size(model.size)}</Chip>
+        {model.fit !== "ok" && (
+          <span className="text-[12px] text-warn">
+            {model.fit === "tight"
+              ? "이 Mac에는 빠듯해요"
+              : "이 Mac의 메모리로는 어려워요"}
+          </span>
+        )}
         <span className="ml-auto flex flex-wrap items-center gap-2">
           {model.state === "absent" && <Chip>없음</Chip>}
           {model.state === "ready" && !model.in_use && <Chip>설치됨</Chip>}

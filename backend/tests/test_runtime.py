@@ -1,16 +1,20 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx2
 import pytest
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
+from argos import runtime as runtime_module
 from argos.keychain import MemoryStore, provider_key
 from argos.models import ModelProvider
+from argos.prompt_memo import PromptMemo
 from argos.providers import LocalityProbe, locality, make_llm_factory, price
 from argos.runtime import (
     AnthropicLLM,
@@ -22,11 +26,16 @@ from argos.runtime import (
     MlxLocalRuntime,
     Msg,
     OpenAIChatLLM,
+    Reasoning,
     TextDelta,
     ToolCall,
     ToolSpec,
     anthropic_messages,
+    apply_effort,
+    close_reasoning,
     complete,
+    efforts_for,
+    prefill,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -532,11 +541,280 @@ async def test_mlx_cancelled_queued_call_never_loads_its_model() -> None:
     assert not runtime.lock.locked()
 
 
-async def test_mlx_chat_can_turn_thinking_off_for_short_rewrites() -> None:
+async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
     model = FakeMlx(["정리한 글"])
     runtime = MlxLocalRuntime(lambda _m: model)
     llm = MlxChatLLM(runtime, "m")
     assert (await complete(llm, [Msg("user", "a")])).text == "정리한 글"
-    llm.thinking = False
+    apply_effort(llm, "on")
     await complete(llm, [Msg("user", "b")])
-    assert model.thinking == [True, False]
+    assert model.thinking == [False, True]
+
+
+async def test_mlx_side_calls_do_not_replace_the_kept_prompt_cache() -> None:
+    class Memoed(FakeMlx):
+        memo: object = None
+        stop: object = None
+
+    loaded = Memoed(["ok"])
+    runtime = MlxLocalRuntime(lambda _m: loaded)
+    await collect(MlxChatLLM(runtime, "m").stream([Msg("user", "hi")], []))
+    assert loaded.memo is runtime.memo
+    side = MlxChatLLM(runtime, "m")  # the router, a rewrite
+    side.keep_prompt = False
+    await collect(side.stream([Msg("user", "hi")], []))
+    assert loaded.memo is None
+
+
+def test_a_cancelled_prefill_stops_between_chunks_and_keeps_nothing() -> None:
+    stop = threading.Event()
+    steps: list[int] = []
+
+    def step(chunk: list[int]) -> None:
+        steps.append(len(chunk))
+        stop.set()  # the caller goes away during the first chunk
+
+    memo = PromptMemo()
+    with pytest.raises(runtime_module._Skipped):  # pyright: ignore[reportPrivateUsage]
+        memo.cache_for(
+            "m", list(range(5000)), 100, list[int], lambda _c, part: prefill(part, step, stop)
+        )
+    assert steps == [100] and memo.kept == [] and memo.model_id is None
+
+
+def test_a_prefill_cancelled_during_its_last_chunk_keeps_nothing() -> None:
+    stop = threading.Event()
+
+    def step(_chunk: list[int]) -> None:
+        stop.set()
+
+    memo = PromptMemo()
+    with pytest.raises(runtime_module._Skipped):  # pyright: ignore[reportPrivateUsage]
+        memo.cache_for(
+            "m", list(range(1100)), 0, list[int], lambda _c, part: prefill(part, step, stop)
+        )
+    assert memo.kept == [] and memo.model_id is None
+
+
+class KVCache:
+    def __init__(self) -> None:
+        self.offset = 0
+        self.keys = self.values = SimpleNamespace(shape=(1, 1, 1, 64))
+        self.state = None
+
+    def to_quantized(self, bits: int) -> SimpleNamespace:
+        return SimpleNamespace(offset=self.offset, state=None, bits=bits)
+
+
+class Chunk(list[int]):
+    def __getitem__(self, _key: Any) -> Any:
+        return self  # mx.array(chunk)[None]: a batch of one
+
+
+def fake_mlx_lm(
+    monkeypatch: pytest.MonkeyPatch, stream_generate: Callable[..., Any], **tokenizer: Any
+) -> Any:
+    """`_mlx_load` over fake mlx-lm modules: one character per token, a plain template
+    (with `think`: a Qwen-style one that opens reasoning when thinking is on)."""
+
+    def model(chunk: Chunk, cache: list[Any]) -> None:
+        for layer in cache:
+            layer.offset += len(chunk)
+
+    def render(chat: list[dict[str, str]], **options: Any) -> str:
+        text = "".join(m["role"][0] + m["content"] for m in chat)
+        if not tokenizer.get("has_thinking"):
+            return text
+        return text + ("<think>\n" if options["enable_thinking"] else "<think>\n\n</think>\n\n")
+
+    def encode(text: str, **_: Any) -> list[int]:
+        return [ord(c) for c in text]
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    def new_cache(*_: Any) -> list[Any]:
+        return [KVCache()]
+
+    wrapper = SimpleNamespace(
+        **{
+            "chat_template": "",
+            "has_tool_calling": False,
+            "has_thinking": False,
+            "bos_token": None,
+            "apply_chat_template": render,
+            "encode": encode,
+            **tokenizer,
+        }
+    )
+
+    def load(*_: Any) -> tuple[Any, Any]:
+        return model, wrapper
+
+    fakes = {
+        "mlx_lm": SimpleNamespace(load=load, stream_generate=stream_generate),
+        "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
+        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+    }
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    return runtime_module._mlx_load("m")  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("keep_prompt", [True, False])  # False: router, rewrites
+def test_mlx_long_prompts_get_8_bit_kv_from_the_first_token_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch, keep_prompt: bool
+) -> None:
+    """Prompts of 8192..8199 tokens too: the memo leaves the last TAIL tokens to mlx-lm."""
+
+    caches: list[list[Any]] = []
+
+    def stream_generate(*_args: Any, prompt_cache: list[Any], **_kw: Any) -> list[Any]:
+        caches.append(prompt_cache)
+        return []
+
+    loaded = fake_mlx_lm(monkeypatch, stream_generate)
+    loaded.memo = PromptMemo() if keep_prompt else None
+    for length in (8190, 8192, 8199):  # prompt tokens: "u" + the text
+        list(loaded.generate([{"role": "user", "content": "x" * (length - 1)}], []))
+    assert [type(c[0]).__name__ for c in caches] == [
+        "KVCache",
+        "SimpleNamespace",
+        "SimpleNamespace",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "inside", "text"),
+    [
+        # Qwen/LFM with thinking on: the prompt opened it, the model only ends it.
+        ("<think>", "</think>", True, "Let me add 2 and 2.</think>\n\n4 입니다."),
+        # Gemma: the model opens its thought channel itself.
+        ("<|channel>thought", "<channel|>", False, "<|channel>thought\n2+2<channel|>4 입니다."),
+        # A stray end marker (reasoning it never opened) is dropped too.
+        ("<think>", "</think>", False, "</think>4 입니다."),
+        # Nested reasoning stays hidden until its outer block ends, tool syntax included.
+        (
+            "<think>",
+            "</think>",
+            True,
+            'a<think>b</think><tool_call>{"x"}</tool_call></think>4 입니다.',
+        ),
+        ("<think>", "</think>", False, "<think>a<think>b</think>c</think>4 입니다."),
+    ],
+)
+def test_reasoning_never_reaches_the_answer_even_split_across_pieces(
+    start: str, end: str, inside: bool, text: str
+) -> None:
+    for size in (1, 2, 3, 5, len(text)):
+        hidden = Reasoning(start, end, inside)
+        pieces = [text[i : i + size] for i in range(0, len(text), size)]
+        shown = [hidden.feed(p) for p in pieces] + [hidden.flush()]
+        assert "".join(shown) == "4 입니다.", size
+
+
+async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompts: list[list[int]] = []
+    out = (
+        "Lookin",
+        "g up tasks.</th",
+        "ink>\n\n볼게요 <tool_call>",
+        '{"name": "list_tasks"}</tool_call>',
+    )
+
+    def stream_generate(_m: Any, _t: Any, tokens: list[int], **kw: Any) -> Iterator[Any]:
+        prompts.append(tokens)
+        # The answer keeps its own tokens: reasoning, its forced close, start and end aside.
+        budget = runtime_module.ANSWER_TOKENS + runtime_module.THINK_TOKENS + 2
+        assert "logits_processors" in kw and kw["max_tokens"] == budget
+        yield from (SimpleNamespace(text=t) for t in out)
+
+    think = {"think_start": "<think>", "think_end": "</think>"}
+    ids = {"think_start_tokens": (1,), "think_end_tokens": (2,)}
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(monkeypatch, stream_generate, has_thinking=True, **think, **ids)
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: loaded), "m")
+    apply_effort(llm, "on")
+    text, final = await collect(llm.stream([Msg("user", "할 일?")], [TOOL]))
+    assert text.strip() == final.text == "볼게요" and [c.name for c in final.tool_calls] == [
+        "list_tasks"
+    ]
+    assert "".join(map(chr, prompts[0])).endswith("<think>\n")
+
+
+class Logits(list[float]):
+    shape = (1, 5)
+
+
+class Ids(list[int]):
+    def tolist(self) -> list[int]:
+        return list(self)
+
+    def __getitem__(self, key: Any) -> Any:
+        return Ids(cast(list[int], list(self)[key]))  # tokens[offset:]: still a token array
+
+
+@pytest.mark.parametrize(
+    ("wants", "budget", "picked"),
+    [
+        # 2 reasoning tokens + wrap-up, end, tail = the budget of 5; then the model is free,
+        # but cannot open reasoning again (its pick 1 becomes 0).
+        ([0, 0, 0, 0, 0, 1], 5, [0, 0, 3, 2, 4, 0]),
+        # A nested block is open when the close begins: one end marker per block.
+        ([1] + [0] * 6, 6, [1, 0, 3, 2, 2, 4, 0]),
+        # Closed by itself, then opened again: the budget counts both blocks.
+        ([0, 2, 1, 0, 0, 0, 0], 6, [0, 2, 1, 3, 2, 4, 0]),
+    ],
+)
+def test_reasoning_past_its_budget_is_closed_by_force_within_it(
+    monkeypatch: pytest.MonkeyPatch, wants: list[int], budget: int, picked: list[int]
+) -> None:
+    """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line, 4 the blank line."""
+
+    class Arange:
+        def __init__(self, _size: int) -> None: ...
+
+        def __eq__(self, token: object) -> Any:  # mx.arange(n) == token: that id's mask
+            return token
+
+    def where(token: int, yes: float | list[float], no: float | list[float]) -> list[float]:
+        def at(v: float | list[float], i: int) -> float:
+            return v[i] if isinstance(v, list) else v
+
+        return [at(yes, i) if i == token else at(no, i) for i in range(5)]
+
+    mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
+    monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)
+    process = close_reasoning([1], [2], [3], [4], inside=True, offset=2, budget=budget)
+    tokens, got = Ids([9, 9]), list[int]()
+    for want in wants:  # the model's own pick at each step
+        logits = process(tokens, Logits([1.0 if i == want else 0.0 for i in range(5)]))
+        got.append(next(i for i, v in enumerate(logits) if v == max(logits)))
+        tokens = Ids([*tokens, got[-1]])
+    assert got == picked
+
+
+def test_effort_is_offered_only_where_the_connection_takes_it(tmp_path: Path) -> None:
+    switch, plain = tmp_path / "qwen", tmp_path / "phi"
+    switch.mkdir()
+    plain.mkdir()
+    (switch / "chat_template.jinja").write_text("{% if enable_thinking %}<think>{% endif %}")
+    (plain / "tokenizer_config.json").write_text('{"chat_template": "{{ messages }}"}')
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]))
+    assert efforts_for("mlx_local", str(switch), runtime) == ["off", "on"]
+    assert efforts_for("mlx_local", str(plain), runtime) == []
+    assert efforts_for("ollama", "qwen3", runtime) == []
+    assert efforts_for("strata", "m", runtime) == ["off", "low", "medium", "high"]
+    strata = OpenAIChatLLM(Any, "m", reasoning_effort="high")  # pyright: ignore[reportArgumentType]
+    apply_effort(strata, "off")
+    codex, claude = CodexAdapter("gpt-5"), ClaudeCodeAdapter("sonnet")
+    apply_effort(codex, "low")
+    apply_effort(claude, "max")
+    assert strata.reasoning_effort == "none"
+    assert codex.argv()[-3:] == ["--effort", "low", "-"]
+    assert claude.argv("")[-2:] == ["--effort", "max"]

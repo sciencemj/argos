@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from argos import budgets, services
 from argos.models import AgentRun, ModelProvider, Space, utcnow
 from argos.providers import LLMFactory, LocalityProbe, ollama_root, price
-from argos.runtime import LLM, Completion, Msg, complete
+from argos.runtime import LLM, Completion, Effort, MlxChatLLM, Msg, complete
 from argos.ws import Hub
 
 Tier = Literal["fast_local", "balanced", "strong_cloud"]
@@ -71,6 +71,8 @@ class RouteDecision(BaseModel):
     local_only: bool = False
     # The cloud router call's own metered row (agent_run kind="router"), if there was one.
     router_run_id: str | None = None
+    # The composer's thinking choice, kept only if the chosen model takes it.
+    effort: Effort | None = None
 
 
 class RouterAdapter(Protocol):
@@ -551,11 +553,15 @@ async def route(
                     adapter = TevRouterAdapter(
                         model, ollama=root, transport=where.transport, meter=meter
                     )
-                elif config.adapter == "tev":
-                    llm = await llm_factory(provider, model)
-                    adapter = TevRouterAdapter(model, llm=llm, meter=meter)
                 else:
-                    adapter = ModelRouterAdapter(await llm_factory(provider, model), meter)
+                    llm = await llm_factory(provider, model)
+                    if isinstance(llm, MlxChatLLM):
+                        llm.keep_prompt = False  # never replaces the chat model's kept cache
+                    adapter = (
+                        TevRouterAdapter(model, llm=llm, meter=meter)
+                        if config.adapter == "tev"
+                        else ModelRouterAdapter(llm, meter)
+                    )
                 classification = await asyncio.wait_for(adapter.classify(text), router_timeout)
             except Exception as exc:  # timeout, bad answer, model down, budget: any of them
                 # Never block a chat turn on the router: rules decide instead.

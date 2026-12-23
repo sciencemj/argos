@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from argos.runtime import Effort
+
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
 TaskStatus = Literal["todo", "in_progress", "review", "done"]
@@ -200,7 +202,9 @@ class JobOut(Out):
 
 # Runtime: providers, router, budgets ---------------------------------------------------
 
-ProviderKind = Literal["mlx_local", "ollama", "openai", "anthropic", "claude_code", "codex"]
+ProviderKind = Literal[
+    "mlx_local", "ollama", "openai", "anthropic", "claude_code", "codex", "strata"
+]
 Locality = Literal["device", "lan", "cloud"]
 
 
@@ -235,8 +239,20 @@ class ProviderOut(Out):
     enabled: bool
     config_json: dict[str, Any]
     has_key: bool = False
+    efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
     created_at: datetime
     updated_at: datetime
+
+
+class StrataModels(BaseModel):
+    models: list[str]  # what the server has loaded
+
+
+class AntStatus(BaseModel):
+    installed: bool
+    signed_in: bool
+    running: bool  # a browser sign-in is waiting for the user
+    failed: bool  # the last one did not finish
 
 
 class BudgetPatch(BaseModel):
@@ -281,6 +297,8 @@ class MessageIn(BaseModel):
     thread_id: str | None = None
     # Start a conversation with this message.
     new_thread: bool = False
+    # The composer's thinking choice; applied only where the chosen model takes it.
+    effort: Effort | None = None
 
 
 class ThreadOut(BaseModel):
@@ -393,6 +411,8 @@ class BotOut(Out):
     permission_mode: PermissionMode | None
     created_at: datetime
     updated_at: datetime
+    # What the composer may ask of its own connection and model; None: routed.
+    efforts: list[Effort] | None = None
 
 
 class MemoryIn(BaseModel):
@@ -754,6 +774,7 @@ class MlxModelOut(BaseModel):
     repo: str
     role: Literal["chat", "router"]
     size: int  # bytes
+    fit: Literal["ok", "tight", "too_big"]  # against this Mac's memory; only a warning
     license: str
     note: str
     state: Literal["absent", "downloading", "ready"]
@@ -1126,3 +1147,18 @@ class DeadlineDelete(BaseModel):
 
 class DeadlineDeleted(BaseModel):
     deleted: int
+
+
+# The agent's browser -------------------------------------------------------------------
+
+
+class BrowserOut(BaseModel):
+    installed: bool
+    installing: bool
+    open: bool
+    url: str
+    title: str
+    action: str
+    controlled: bool
+    run_id: str | None
+    space_id: str | None

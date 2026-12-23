@@ -13,6 +13,7 @@ from argos import command, drafts, dreaming, follow_ups, review, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import (
     RunnerDep,
+    RuntimeDep,
     begin_turn,
     fresh_write,
     post_answer,
@@ -33,6 +34,7 @@ from argos.models import (
     Task,
     utcnow,
 )
+from argos.runtime import MlxLocalRuntime, efforts_for
 from argos.schemas import (
     AcceptedDream,
     BotIn,
@@ -84,25 +86,35 @@ async def _check_provider(session: Session, provider_id: str | None) -> None:
         raise services.NotFoundError("model connection not found", "no_provider")
 
 
+async def _bot_out(session: Session, mlx: MlxLocalRuntime, bot: Bot) -> BotOut:
+    out = BotOut.model_validate(bot)
+    provider = await session.get(ModelProvider, bot.provider_id or "")
+    if provider is not None:  # its model override decides (an MLX template may differ)
+        out.efforts = efforts_for(provider.kind, bot.model or provider.model_id, mlx)
+    return out
+
+
 @router.get("/bots")
-async def list_bots(session: Session) -> list[BotOut]:
+async def list_bots(session: Session, mlx: RuntimeDep) -> list[BotOut]:
     rows = await session.scalars(select(Bot).order_by(Bot.created_at))
-    return [BotOut.model_validate(b) for b in rows]
+    return [await _bot_out(session, mlx, b) for b in rows]
 
 
 @router.post("/bots", status_code=201)
-async def create_bot(body: BotIn, session: Session, hub: HubDep) -> BotOut:
+async def create_bot(body: BotIn, session: Session, hub: HubDep, mlx: RuntimeDep) -> BotOut:
     await _check_provider(session, body.provider_id)
     bot = await services.create(session, hub, Bot, body.model_dump(), USER)
-    return BotOut.model_validate(bot)
+    return await _bot_out(session, mlx, bot)
 
 
 @router.patch("/bots/{bot_id}")
-async def update_bot(bot_id: str, body: BotPatch, session: Session, hub: HubDep) -> BotOut:
+async def update_bot(
+    bot_id: str, body: BotPatch, session: Session, hub: HubDep, mlx: RuntimeDep
+) -> BotOut:
     changes = body.model_dump(exclude_unset=True)
     await _check_provider(session, changes.get("provider_id"))
     bot = await services.update(session, hub, Bot, bot_id, changes, USER)
-    return BotOut.model_validate(bot)
+    return await _bot_out(session, mlx, bot)
 
 
 @router.delete("/bots/{bot_id}", status_code=204)

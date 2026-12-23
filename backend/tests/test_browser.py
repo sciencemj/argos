@@ -1,0 +1,275 @@
+"""The agent's browser: what may be reached, what is asked first, and the hand-over."""
+
+import asyncio
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx2
+import openai
+import pytest
+from fastapi.testclient import TestClient
+
+from argos.agent_browser import AgentBrowser, BrowserError, Element
+from argos.browser_proxy import PublicProxy, public
+from argos.config import Settings
+from argos.harness import run_loop
+from argos.main import create_app
+from argos.runtime import (
+    Completion,
+    Msg,
+    OpenAIChatLLM,
+    ToolCall,
+    anthropic_messages,
+    complete,
+    openai_messages,
+)
+from argos.supervisor import JobSupervisor
+from argos.tools import ToolContext, ToolDef, core_tools
+
+
+class FakeDriver:
+    def __init__(self) -> None:
+        self.elements = {
+            "e1": Element("자세히 보기"),
+            "e2": Element("과제 제출", submits=True),
+            "e3": Element("암호", password=True),
+        }
+        self.done: list[tuple[str, Any]] = []
+        self.url = "about:blank"
+
+    async def start(self, on_frame: Callable[[str], None]) -> None:
+        on_frame("Zm9v")
+
+    async def goto(self, url: str) -> None:
+        self.url = url
+
+    async def back(self) -> None:
+        self.done.append(("back", None))
+
+    async def snapshot(self) -> str:
+        return "- button [ref=e1]"
+
+    async def screenshot(self) -> str:
+        return "anBn"
+
+    async def describe(self, ref: str) -> Element:
+        return self.elements[ref]
+
+    async def click(self, ref: str) -> tuple[float, float] | None:
+        self.done.append(("click", ref))
+        return (1, 2)
+
+    async def fill(self, ref: str, text: str) -> None:
+        self.done.append(("fill", text))
+
+    async def mouse(self, x: float, y: float) -> None:
+        self.done.append(("mouse", (x, y)))
+
+    async def key(self, key: str) -> None:
+        self.done.append(("key", key))
+
+    async def insert(self, text: str) -> None:
+        self.done.append(("text", text))
+
+    async def scroll(self, dy: float) -> None:
+        self.done.append(("scroll", dy))
+
+    async def current(self) -> tuple[str, str]:
+        return self.url, "Page"
+
+    async def close(self) -> None:
+        self.done.append(("close", None))
+
+
+def make(tmp_path: Path, driver: FakeDriver) -> AgentBrowser:
+    (tmp_path / "browsers" / "chromium_headless_shell-1").mkdir(parents=True)
+    return AgentBrowser(tmp_path, JobSupervisor(), driver=lambda _path: driver)
+
+
+def test_only_public_addresses() -> None:
+    assert public("93.184.216.34") and public("2606:4700::1111")
+    for address in ("127.0.0.1", "10.0.0.1", "192.168.0.2", "169.254.169.254", "::1"):
+        assert not public(address), address
+    assert not public("100.100.1.1")  # tailnet
+    assert not public("::ffff:127.0.0.1")
+
+
+def test_the_proxy_refuses_this_mac_and_passes_the_rest() -> None:
+    async def go() -> None:
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            head = await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n" + head[:0] + b"ok")
+            writer.close()
+
+        site = await asyncio.start_server(serve, "127.0.0.1", 0)
+        port = site.sockets[0].getsockname()[1]
+
+        async def ask(proxy: PublicProxy, request: str) -> bytes:
+            address = await proxy.start()
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", int(address.rsplit(":")[-1])
+            )
+            writer.write(request.encode())
+            answer = await asyncio.wait_for(reader.read(), 5)
+            writer.close()
+            await proxy.close()
+            return answer
+
+        get = f"GET http://127.0.0.1:{port}/ HTTP/1.1\r\nHost: x\r\n\r\n"
+        assert b"403" in await ask(PublicProxy(), get)
+        assert b"403" in await ask(PublicProxy(), f"CONNECT localhost:{port} HTTP/1.1\r\n\r\n")
+        assert (await ask(PublicProxy(allowed=lambda _a: True), get)).endswith(b"ok")
+        site.close()
+
+    asyncio.run(go())
+
+
+class Script:
+    """A model that makes the given calls, one a turn."""
+
+    def __init__(self, *calls: ToolCall) -> None:
+        self.calls = list(calls)
+
+    async def stream(self, messages: list[Msg], tools: Any) -> Any:
+        calls = [self.calls.pop(0)] if self.calls else []
+        yield Completion(text="", tool_calls=calls)
+
+
+class Hooks:
+    def __init__(self) -> None:
+        self.asked: list[dict[str, Any]] = []
+        self.results: list[Any] = []
+
+    async def before_call(self) -> None: ...
+    async def usage(self, completion: Completion) -> None: ...
+    async def token(self, text: str) -> None: ...
+
+    async def step(self, kind: str, tool_name: str | None, args: Any = None, result: Any = None,
+                   approval_id: str | None = None) -> None:  # fmt: skip
+        if kind == "tool_result":
+            self.results.append(result)
+
+    async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
+        self.asked.append(dict(call.arguments))
+        return False
+
+    async def gate(self, call: ToolCall, tool: ToolDef, decision: Any) -> Any:
+        return decision
+
+
+def test_sending_is_asked_first_and_passwords_are_never_typed(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        hooks = Hooks()
+        calls = [
+            ToolCall("1", "browser_open", {"url": "example.com"}),
+            ToolCall("2", "browser_click", {"ref": "e1"}),
+            ToolCall("3", "browser_click", {"ref": "e2", "target": "자세히 보기"}),
+            ToolCall("4", "browser_type", {"ref": "e3", "text": "secret"}),
+        ]
+        await run_loop(Script(*calls), [], core_tools(), ctx, "auto_edit", hooks)  # type: ignore[arg-type]
+        assert hooks.asked == [{"ref": "e2", "target": "과제 제출"}]
+        assert driver.url == "https://example.com"
+        assert driver.done == [("click", "e1")]
+        assert "UNTRUSTED" in hooks.results[0]["page"]
+        assert "password" in hooks.results[3]["error"]
+
+    asyncio.run(go())
+
+
+def test_a_screenshot_reaches_the_model_and_is_not_stored(tmp_path: Path) -> None:
+    async def go() -> None:
+        browser = make(tmp_path, FakeDriver())
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        hooks = Hooks()
+        messages: list[Msg] = []
+        script = Script(ToolCall("1", "browser_screenshot", {}))
+        await run_loop(script, messages, core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+        assert messages[-1].images == ["anBn"]
+        assert "anBn" not in messages[-1].content and "_image" not in hooks.results[0]
+        result = anthropic_messages(messages)[1][-1]["content"][0]
+        assert result["content"][1]["source"]["data"] == "anBn"
+        sent = openai_messages(messages)
+        assert sent[-2]["role"] == "tool" and sent[-1]["role"] == "user"
+        assert sent[-1]["content"][1]["image_url"]["url"] == "data:image/jpeg;base64,anBn"
+        names = {t.name for t in core_tools().specs(vision=False)}
+        assert "browser_screenshot" not in names and "browser_read" in names
+
+    asyncio.run(go())
+
+
+def test_the_agent_waits_while_the_user_has_it(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"))
+        await browser.input({"type": "click", "x": 1, "y": 2})  # not theirs: ignored
+        browser.control(True)
+        with pytest.raises(BrowserError):
+            await browser.use("r", "read", lambda d: d.snapshot(), wait=0.05)
+        await browser.input({"type": "click", "x": 3, "y": 4})
+        waiting = asyncio.create_task(browser.use("r", "back", lambda d: d.back()))
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+        browser.control(False)
+        await waiting
+        assert driver.done == [("mouse", (3.0, 4.0)), ("back", None)]
+        await browser.close()
+        assert browser.state()["open"] is False
+
+    asyncio.run(go())
+
+
+def test_without_the_download_it_says_so(tmp_path: Path) -> None:
+    async def go() -> None:
+        browser = AgentBrowser(tmp_path, JobSupervisor(), driver=lambda _p: FakeDriver())
+        with pytest.raises(BrowserError, match="not downloaded"):
+            await browser.use("r", "x", lambda d: d.snapshot())
+
+    asyncio.run(go())
+
+
+def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: Path) -> None:
+    app = create_app(settings)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        driver = FakeDriver()
+        browser = app.state.browser
+        (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True)
+        browser.make_driver = lambda _path: driver  # pyright: ignore[reportUnknownLambdaType]
+        assert client.get("/api/v1/browser").json()["installed"] is True
+        with client.websocket_connect("/ws/browser") as socket:
+            assert socket.receive_json()["open"] is False
+            socket.send_json({"type": "control", "on": True})
+            assert socket.receive_json()["controlled"] is True
+            socket.send_json({"type": "goto", "url": "example.com"})
+            assert socket.receive_json() == {"type": "frame", "data": "Zm9v"}
+            assert socket.receive_json()["url"] == "https://example.com"
+        assert client.delete("/api/v1/browser").json()["open"] is False
+        assert browser.state()["controlled"] is False
+
+
+def test_a_model_without_pictures_is_asked_again_without_them() -> None:
+    sent: list[list[dict[str, Any]]] = []
+
+    async def chunks() -> Any:
+        return
+        yield
+
+    async def create(**params: Any) -> Any:
+        sent.append(params["messages"])
+        if len(sent) == 1:
+            request = httpx2.Request("POST", "http://127.0.0.1/v1/chat/completions")
+            raise openai.BadRequestError(
+                "no image input", response=httpx2.Response(400, request=request), body=None
+            )
+        return chunks()
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    llm = OpenAIChatLLM(client, "m")  # type: ignore[arg-type]
+    asyncio.run(complete(llm, [Msg("tool", "shot", tool_call_id="1", images=["anBn"])]))
+    assert len(sent[0]) == 2 and len(sent[1]) == 1
+    assert "could not be shown" in sent[1][0]["content"]

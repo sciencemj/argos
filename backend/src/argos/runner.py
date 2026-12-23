@@ -15,6 +15,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, perception, services
+from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
 from argos.knowledge import QueryEmbed
@@ -32,7 +33,7 @@ from argos.models import (
 )
 from argos.providers import LLMFactory, LocalityProbe, price
 from argos.router import SENSITIVE, RouteDecision
-from argos.runtime import Completion, Msg, ToolCall
+from argos.runtime import Completion, Msg, ToolCall, apply_effort
 from argos.supervisor import JobSupervisor
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
 from argos.ws import Hub
@@ -114,8 +115,14 @@ def stricter(*modes: str | None) -> str | None:
     return min(set_modes, key=lambda m: STRICTNESS.get(m, 0)) if set_modes else None
 
 
-def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
+def now_note(timezone: str) -> str:
+    """Put after the newest message, not in the system prompt: a clock there would change
+    the start of every prompt, and nothing a model already read could be reused."""
     now = datetime.now(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M (%a)")
+    return f"(Now: {now}, timezone {timezone})"
+
+
+def system_prompt(space: Space, bot: Bot | None) -> str:
     base = (
         bot.system_prompt
         if bot and bot.system_prompt
@@ -125,7 +132,7 @@ def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
         )
     )
     return (
-        f"{base}\n\nNow: {now}, timezone {timezone}. Current space: {space.name} "
+        f"{base}\n\nCurrent space: {space.name} "
         f"(id {space.id}). Use the tools to read or change tasks and events instead of "
         "guessing; times you pass need a timezone offset."
     )
@@ -142,9 +149,11 @@ class Runner:
         registry: ToolRegistry | None = None,
         where: LocalityProbe | None = None,
         embed_query: QueryEmbed | None = None,
+        browser: AgentBrowser | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.embed_query = embed_query
+        self.browser = browser
         self.hub = hub
         self.supervisor = supervisor
         self.settings = settings
@@ -392,9 +401,14 @@ class Runner:
                 history = await shareable(session, history)
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
-        messages = [Msg("system", system_prompt(space, bot, self.settings.timezone))]
+        messages = [Msg("system", system_prompt(space, bot))]
         messages += [Msg("user" if m.role == "user" else "assistant", m.body) for m in history]
+        for message in reversed(messages):
+            if message.role == "user":
+                message.content += f"\n\n{now_note(self.settings.timezone)}"
+                break
         llm = await self.llm_factory(provider, model_id)
+        apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         guarded = self.guarded_sessions(run_id)
         ctx = ToolContext(
             guarded,
@@ -406,6 +420,7 @@ class Runner:
             message_id=run.message_id,
             run_id=run.id,
             bot_id=run.bot_id,
+            browser=self.browser,
         )
         hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]

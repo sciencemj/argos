@@ -13,6 +13,8 @@ import { showToast } from "./toast";
 
 type Schemas = components["schemas"];
 export type Space = Schemas["SpaceOut"];
+// The composer's thinking choice; a connection takes only some (`ProviderOut.efforts`).
+export type Effort = NonNullable<Schemas["MessageIn"]["effort"]>;
 export type Task = Schemas["TaskOut"];
 export type CalendarEvent = Schemas["EventOut"];
 export type LogEntry = Schemas["EventLogOut"];
@@ -141,6 +143,9 @@ const ERROR_TEXT: Record<string, string> = {
   folder_link:
     "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
   mlx_model: "카탈로그에 없는 모델이에요.",
+  strata_address: "Strata는 이 Mac이나 내 네트워크 주소만 연결할 수 있어요.",
+  strata_unreachable:
+    "Strata 서버가 응답하지 않아요. 모델을 켰는지 확인해 주세요.",
   mlx_not_downloaded: "먼저 모델을 받아 주세요.",
   mlx_in_use:
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
@@ -262,7 +267,8 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   event: [["events"], keys.today, keys.conflicts],
   memory: [["memories"], keys.today, ["review"]],
   bot: [keys.bots],
-  model_provider: [keys.providers, keys.mlxModels],
+  // Bots too: a bot on the default model offers what that model takes.
+  model_provider: [keys.providers, keys.mlxModels, keys.bots],
   app_setting: [
     keys.router,
     keys.mlxModels,
@@ -473,6 +479,32 @@ export const useProviders = () =>
     queryFn: () => data(api.GET("/api/v1/providers")),
   });
 
+/** The `ant` CLI sign-in; asked again while a browser sign-in waits. */
+export const useAntStatus = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["anthropic-login"],
+    queryFn: () => data(api.GET("/api/v1/anthropic/login")),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.running ? 2000 : false),
+  });
+
+/** The model a running Strata server has loaded; "" asks the default address. */
+export const useStrataModels = () =>
+  useMutation({
+    mutationFn: (url: string) =>
+      data(
+        api.GET("/api/v1/strata/models", {
+          params: { query: url ? { base_url: url } : {} },
+        }),
+      ),
+  });
+
+export const useAntLogin = () =>
+  useWrite(
+    () => data(api.POST("/api/v1/anthropic/login")),
+    ["anthropic-login"],
+  );
+
 export const useCreateProvider = () =>
   useWrite(
     (body: ProviderInput) => data(api.POST("/api/v1/providers", { body })),
@@ -633,9 +665,11 @@ export function useSendMessage(spaceId: string) {
       body,
       botId,
       pin,
+      effort,
     }: {
       body: string;
       botId?: string;
+      effort?: Effort;
       // A model to answer with, bypassing the router (the escalation button).
       pin?: { provider_id: string; model_id?: string | null };
     }) =>
@@ -645,6 +679,7 @@ export function useSendMessage(spaceId: string) {
           body: {
             body,
             bot_id: botId ?? null,
+            ...(effort ? { effort } : {}),
             ...pin,
             ...(thread === "new"
               ? { new_thread: true }
@@ -1734,3 +1769,15 @@ export const useDeleteDeadlines = () =>
       data(api.POST("/api/v1/setup/duplicates/delete", { body: { hrefs } })),
     ["setup", "duplicates"],
   );
+
+// The agent's browser (its state arrives over /ws/browser) ----------------------
+
+export const useInstallBrowser = () =>
+  useMutation({
+    mutationFn: (_: undefined) => data(api.POST("/api/v1/browser/install")),
+  });
+
+export const useCloseBrowser = () =>
+  useMutation({
+    mutationFn: (_: undefined) => data(api.DELETE("/api/v1/browser")),
+  });
