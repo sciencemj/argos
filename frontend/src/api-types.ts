@@ -1564,6 +1564,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Setup */
+        get: operations["get_setup_api_v1_setup_get"];
+        /** Put Setup */
+        put: operations["put_setup_api_v1_setup_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Legacy */
+        post: operations["import_legacy_api_v1_setup_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Duplicates */
+        get: operations["list_duplicates_api_v1_setup_duplicates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/duplicates/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Duplicates
+         * @description Deletes from the calendar, only entries the list above would show.
+         */
+        post: operations["delete_duplicates_api_v1_setup_duplicates_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2080,6 +2152,27 @@ export interface components {
             /** Space Id */
             space_id?: string | null;
         };
+        /** DeadlineDelete */
+        DeadlineDelete: {
+            /** Hrefs */
+            hrefs: string[];
+        };
+        /** DeadlineDeleted */
+        DeadlineDeleted: {
+            /** Deleted */
+            deleted: number;
+        };
+        /** DeadlineOut */
+        DeadlineOut: {
+            /** Href */
+            href: string;
+            /** Title */
+            title: string;
+            /** Due At */
+            due_at: string | null;
+            /** Calendar */
+            calendar: string;
+        };
         /** DraftCommentIn */
         DraftCommentIn: {
             /** Revision */
@@ -2489,6 +2582,47 @@ export interface components {
              */
             legacy_db?: boolean;
         };
+        /** ImportIn */
+        ImportIn: {
+            /**
+             * Calendar
+             * @default false
+             */
+            calendar?: boolean;
+            /**
+             * Lms
+             * @default false
+             */
+            lms?: boolean;
+            /**
+             * Providers
+             * @default []
+             */
+            providers?: components["schemas"]["ImportProvider"][];
+        };
+        /** ImportOut */
+        ImportOut: {
+            /** Results */
+            results: components["schemas"]["ImportResult"][];
+        };
+        /** ImportProvider */
+        ImportProvider: {
+            /** Id */
+            id: string;
+            /** Model Id */
+            model_id: string;
+        };
+        /** ImportResult */
+        ImportResult: {
+            /** Item */
+            item: string;
+            /** Label */
+            label: string;
+            /** Ok */
+            ok: boolean;
+            /** Message */
+            message: string;
+        };
         /** IndexReport */
         IndexReport: {
             /**
@@ -2654,6 +2788,39 @@ export interface components {
             docs: {
                 [key: string]: number;
             };
+        };
+        /** LegacyCalendar */
+        LegacyCalendar: {
+            /** Username */
+            username: string;
+        };
+        /** LegacyLms */
+        LegacyLms: {
+            /** Url */
+            url: string;
+            /** User */
+            user: string | null;
+        };
+        /** LegacyOut */
+        LegacyOut: {
+            calendar: components["schemas"]["LegacyCalendar"] | null;
+            lms: components["schemas"]["LegacyLms"] | null;
+            /** Providers */
+            providers: components["schemas"]["LegacyProvider"][];
+        };
+        /** LegacyProvider */
+        LegacyProvider: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            /** Model Id */
+            model_id: string | null;
         };
         /** MemoryIn */
         MemoryIn: {
@@ -3157,6 +3324,17 @@ export interface components {
             subtitle?: string | null;
             /** Space Id */
             space_id?: string | null;
+        };
+        /** SetupIn */
+        SetupIn: {
+            /** Done */
+            done: boolean;
+        };
+        /** SetupOut */
+        SetupOut: {
+            /** Done */
+            done: boolean;
+            legacy: components["schemas"]["LegacyOut"] | null;
         };
         /** ShortcutIn */
         ShortcutIn: {
@@ -6816,6 +6994,145 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceTextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_setup_api_v1_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupOut"];
+                };
+            };
+        };
+    };
+    put_setup_api_v1_setup_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_legacy_api_v1_setup_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_duplicates_api_v1_setup_duplicates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeadlineOut"][];
+                };
+            };
+        };
+    };
+    delete_duplicates_api_v1_setup_duplicates_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeadlineDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeadlineDeleted"];
                 };
             };
             /** @description Validation Error */
