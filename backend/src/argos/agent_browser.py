@@ -3,6 +3,7 @@ the app shows live. The agent reads and acts through it; the user watches and ca
 over, and while they do the agent waits."""
 
 import asyncio
+import base64
 import contextlib
 import os
 import re
@@ -46,6 +47,7 @@ class Driver(Protocol):
     async def goto(self, url: str) -> None: ...
     async def back(self) -> None: ...
     async def snapshot(self) -> str: ...
+    async def screenshot(self) -> str: ...  # base64 JPEG of what is in view
     async def describe(self, ref: str) -> Element: ...
     async def click(self, ref: str) -> tuple[float, float] | None: ...  # where
     async def fill(self, ref: str, text: str) -> None: ...
@@ -138,6 +140,10 @@ class PlaywrightDriver:
 
     async def snapshot(self) -> str:
         return await self._page.aria_snapshot(mode="ai", timeout=10_000)
+
+    async def screenshot(self) -> str:
+        shot = await self._page.screenshot(type="jpeg", quality=70, scale="css", timeout=10_000)
+        return base64.b64encode(shot).decode()
 
     def _ref(self, ref: str) -> Any:
         if not re.fullmatch(r"[a-z0-9]+", ref):
@@ -237,6 +243,7 @@ class AgentBrowser:
         self.title = ""
         self.action = ""
         self.run_id: str | None = None
+        self.space_id: str | None = None  # whose conversation shows it
 
     # State and watchers -------------------------------------------------------------------
 
@@ -254,6 +261,7 @@ class AgentBrowser:
             "action": self.action,
             "controlled": not self._free.is_set(),
             "run_id": self.run_id,
+            "space_id": self.space_id,
         }
 
     def watch(self) -> asyncio.Queue[dict[str, Any]]:
@@ -312,6 +320,7 @@ class AgentBrowser:
         action: str,
         work: Callable[[Driver], Awaitable[T]],
         wait: float = CONTROL_WAIT,
+        space_id: str | None = None,
     ) -> T:
         """One agent step, after the user (if they took over) hands the browser back."""
         try:
@@ -320,7 +329,8 @@ class AgentBrowser:
             raise BrowserError("the user is using the browser; end your turn and ask") from None
         async with self._lock:
             driver = await self._open()
-            self.run_id, self.action, self._used = run_id, action, asyncio.get_running_loop().time()
+            self.run_id, self.space_id, self.action = run_id, space_id, action
+            self._used = asyncio.get_running_loop().time()
             self._changed()
             try:
                 return await work(driver)
@@ -380,7 +390,8 @@ class AgentBrowser:
 
     async def close(self) -> None:
         driver, self._driver = self._driver, None
-        self._frame, self.url, self.title, self.action, self.run_id = None, "", "", "", None
+        self._frame, self.url, self.title, self.action = None, "", "", ""
+        self.run_id = self.space_id = None
         self._free.set()
         if driver is not None:
             await driver.close()

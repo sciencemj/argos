@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 if TYPE_CHECKING:
@@ -53,6 +53,8 @@ class Msg:
     tool_call_id: str | None = None
     # The provider's own form of this assistant turn, sent back as is within a tool loop.
     raw: Any = None
+    # Base64 JPEGs a tool result shows the model; kept in memory for this turn only.
+    images: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -103,10 +105,26 @@ def _parse_args(raw: str) -> tuple[dict[str, Any], str | None]:
 
 def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    images: list[str] = []
+
+    def show_images() -> None:
+        # A tool message carries text only: pictures follow the tool results as a user turn.
+        if images:
+            parts: list[dict[str, Any]] = [{"type": "text", "text": "Screenshot from the tool:"}]
+            parts += [
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}}
+                for data in images
+            ]
+            out.append({"role": "user", "content": parts})
+            images.clear()
+
     for m in messages:
         if m.role == "tool":
             out.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.content})
-        elif m.role == "assistant" and m.tool_calls:
+            images.extend(m.images)
+            continue
+        show_images()
+        if m.role == "assistant" and m.tool_calls:
             out.append(
                 {
                     "role": "assistant",
@@ -123,6 +141,7 @@ def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
             )
         else:
             out.append({"role": m.role, "content": m.content})
+    show_images()
     return out
 
 
@@ -160,11 +179,23 @@ class OpenAIChatLLM:
         text: list[str] = []
         slots: dict[int, dict[str, str]] = {}
         usage = (0, 0)
+
         try:
-            stream = cast(
-                "AsyncStream[ChatCompletionChunk]",
-                await self.client.chat.completions.create(**params),
-            )
+            try:
+                response = cast(Any, await self.client.chat.completions.create(**params))
+            except openai.APIStatusError:
+                if not any(m.images for m in messages):
+                    raise
+                # A model that cannot take pictures refuses the request: ask again without.
+                note = "\n(The screenshot could not be shown to this model. Use browser_read.)"
+                params["messages"] = openai_messages(
+                    [
+                        replace(m, content=m.content + note, images=[]) if m.images else m
+                        for m in messages
+                    ]
+                )
+                response = cast(Any, await self.client.chat.completions.create(**params))
+            stream = cast("AsyncStream[ChatCompletionChunk]", response)
             async for chunk in stream:
                 if chunk.usage is not None:
                     usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
@@ -202,7 +233,16 @@ def anthropic_messages(messages: list[Msg]) -> tuple[str, list[dict[str, Any]]]:
         if m.role == "system":
             continue
         if m.role == "tool":
-            block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.content}
+            content: Any = m.content
+            if m.images:
+                content = [{"type": "text", "text": m.content}] + [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
+                    }
+                    for data in m.images
+                ]
+            block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": content}
             last = out[-1] if out else None
             if last and last["role"] == "user" and isinstance(last["content"], list):
                 cast(list[dict[str, Any]], last["content"]).append(block)
@@ -401,6 +441,8 @@ TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
 class MlxChatLLM:
     """Chat through the in-app runtime. Tool calls come back the Qwen/Hermes way, as
     <tool_call>{"name": …, "arguments": …}</tool_call> in the text."""
+
+    vision = False  # text only: screenshot tools are not offered
 
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime

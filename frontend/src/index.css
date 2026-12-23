@@ -387,6 +387,35 @@ body {
     scale: 2;
   }
 }
+.laptop {
+  perspective: 700px;
+}
+.laptop-lid {
+  transform-origin: bottom;
+}
+@keyframes laptop-open {
+  from {
+    transform: rotateX(-88deg);
+  }
+}
+@keyframes laptop-rise {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The body arrives, then the lid swings up and the screen lights. */
+  .laptop {
+    animation: laptop-rise 260ms ease-out backwards;
+  }
+  .laptop-lid {
+    animation: laptop-open 620ms 220ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .laptop-screen {
+    animation: fade-in 400ms 640ms ease-out backwards;
+  }
+}
 .browser-ping {
   translate: -50% -50%;
   animation: browser-ping 900ms ease-out forwards;

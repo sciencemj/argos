@@ -49,11 +49,9 @@ export function handleBrowser(
     });
   else {
     const { type: _, ...state } = message;
-    // It comes up by itself when the agent starts browsing.
-    const started = state.open && !view.state?.open;
+    // The big panel never opens by itself: the chat shows it small until asked.
     set({
       state,
-      shown: view.shown || started,
       ...(state.open ? {} : { frame: null, pointer: null }),
     });
   }

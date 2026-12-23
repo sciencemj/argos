@@ -6,7 +6,13 @@
 ## 구조
 - Playwright의 헤드리스 Chromium(첫 사용 때 `data_dir/browsers`에 내려받음), 빈 전용 프로필, 브라우저·탭 하나.
 - 화면은 CDP screencast → `/ws/browser` → 앱 오른쪽 패널. 사용자의 클릭·글자·스크롤도 같은 연결로 보낸다.
-- 도구(Argos 대화 전용, MCP 제외): `browser_open`, `browser_read`, `browser_back`(읽기), `browser_click`, `browser_type`(쓰기).
+- 패널은 저절로 열리지 않는다. 그 스페이스의 대화에 노트북 카드(작은 실시간 화면)가 열리고, 누르면 패널이 열린다.
+- 도구(Argos 대화 전용, MCP 제외): `browser_open`, `browser_read`, `browser_screenshot`, `browser_back`(읽기), `browser_click`, `browser_type`(쓰기).
+
+## 스크린샷
+- 기본은 페이지 글(접근성 트리). `browser_screenshot`은 모델이 요청할 때만 화면(JPEG)을 붙인다.
+- 그림은 그 턴의 모델에게만 가고 실행 기록에 남기지 않는다. 앱 안 MLX에는 도구를 보이지 않고, 그림을 거절하는 OpenAI 호환 모델에는 빼고 다시 묻는다.
+- 버린 안: 매 단계 스크린샷(토큰 낭비), 좌표 클릭(버튼 확인 승인을 못 함).
 
 ## 안전
 - 제출 버튼이나 결제·삭제·전송처럼 보이는 것을 누를 때는 권한 모드와 관계없이 승인. 승인 카드에는 페이지에서 읽은 버튼 이름을 쓰고, 그사이 이름이 바뀌면 누르지 않는다.

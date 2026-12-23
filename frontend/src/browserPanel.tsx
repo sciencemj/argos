@@ -183,6 +183,45 @@ export function BrowserPanel() {
   );
 }
 
+/** In the conversation that is browsing: a small laptop that opens, its screen live.
+ * Pressing it opens the panel. */
+export function BrowserMini({ spaceId }: { spaceId: string }) {
+  const { state, frame, shown } = useBrowser();
+  if (!state?.open || state.space_id !== spaceId || shown) return null;
+  return (
+    <button
+      type="button"
+      aria-label="에이전트 브라우저 크게 보기"
+      className="laptop group flex w-[min(300px,80%)] cursor-pointer flex-col items-center self-start border-0 bg-transparent p-0 text-left"
+      onClick={() => showBrowser(true)}
+    >
+      <span
+        className="laptop-lid block w-[88%] rounded-t-xl border-[5px] border-b-[7px] border-ink bg-card transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none"
+        style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
+      >
+        {frame && (
+          <img
+            alt=""
+            draggable={false}
+            className="laptop-screen size-full"
+            src={`data:image/jpeg;base64,${frame}`}
+          />
+        )}
+      </span>
+      <span
+        aria-hidden="true"
+        className="relative block h-2.5 w-full rounded-b-xl rounded-t-sm bg-step-3 after:absolute after:top-0 after:left-1/2 after:h-1 after:w-14 after:-translate-x-1/2 after:rounded-b-md after:bg-line"
+      />
+      <span className="mt-1.5 w-full truncate text-center text-[12.5px] text-meta">
+        {state.controlled
+          ? "직접 조작 중"
+          : state.action || state.title || "브라우저 열림"}{" "}
+        · 눌러서 크게 보기
+      </span>
+    </button>
+  );
+}
+
 /** Settings: the one-time download and a way to open the browser yourself. */
 export function BrowserSection() {
   const { state } = useBrowser();

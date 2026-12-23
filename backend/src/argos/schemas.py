@@ -1140,3 +1140,4 @@ class BrowserOut(BaseModel):
     action: str
     controlled: bool
     run_id: str | None
+    space_id: str | None

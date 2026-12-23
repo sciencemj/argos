@@ -31,6 +31,7 @@ import {
   useUploadFiles,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
+import { BrowserMini } from "./browserPanel";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import {
   ArrowUpIcon,
@@ -82,6 +83,7 @@ export const TOOL_LABEL: Record<string, string> = {
   browser_open: "웹 열기",
   browser_read: "웹 읽기",
   browser_back: "웹 뒤로 가기",
+  browser_screenshot: "웹 화면 보기",
   browser_click: "웹에서 누르기",
   browser_type: "웹에 입력",
 };
@@ -1193,6 +1195,7 @@ export function SpaceChat({
             })}
           </ol>
         )}
+        <BrowserMini spaceId={space.id} />
       </section>
       {/* Pinned to the bottom of the page's scroller. Outside the conversation: inside, it
           could not rise above where the conversation starts (a phone's first screen). The 2px

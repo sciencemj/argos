@@ -1961,6 +1961,8 @@ export interface components {
             controlled: boolean;
             /** Run Id */
             run_id: string | null;
+            /** Space Id */
+            space_id: string | null;
         };
         /** BudgetOut */
         BudgetOut: {
