@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import { useSyncExternalStore } from "react";
+import { useSearchParams } from "react-router";
 import type { components, paths } from "./api-types";
 import { showToast } from "./toast";
 
@@ -530,12 +531,51 @@ export const usePatchBudget = () =>
 
 // Chat, runs, approvals ---------------------------------------------------------------
 
-export const useMessages = (spaceId: string) =>
-  useQuery({
-    queryKey: keys.messages(spaceId),
+/** The conversation on screen (?c=): its id, "new" before its first message, or null
+ * for the space's default one. */
+export function useThread() {
+  const [params, setParams] = useSearchParams();
+  const setThread = (id: string | null) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set("c", id);
+        else next.delete("c");
+        return next;
+      },
+      { replace: true },
+    );
+  return [params.get("c"), setThread] as const;
+}
+
+const threadKey = (spaceId: string, thread: string | null) => [
+  ...keys.messages(spaceId),
+  thread ?? "default",
+];
+
+export function useMessages(spaceId: string) {
+  const [thread] = useThread();
+  return useQuery({
+    queryKey: threadKey(spaceId, thread),
+    enabled: thread !== "new",
     queryFn: () =>
       data(
         api.GET("/api/v1/spaces/{space_id}/messages", {
+          params: {
+            path: { space_id: spaceId },
+            query: { thread: thread ?? undefined },
+          },
+        }),
+      ),
+  });
+}
+
+export const useThreads = (spaceId: string) =>
+  useQuery({
+    queryKey: [...keys.messages(spaceId), "threads"],
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/threads", {
           params: { path: { space_id: spaceId } },
         }),
       ),
@@ -561,7 +601,8 @@ let unsent = 0;
 /** Optimistic: the message is in the conversation at once, and leaves it on failure. */
 export function useSendMessage(spaceId: string) {
   const queryClient = useQueryClient();
-  const key = keys.messages(spaceId);
+  const [thread, setThread] = useThread();
+  const key = threadKey(spaceId, thread);
   return useMutation({
     onMutate: async ({ body }) => {
       await queryClient.cancelQueries({ queryKey: key });
@@ -569,7 +610,7 @@ export function useSendMessage(spaceId: string) {
       const message: ChatMessage = {
         id: `unsent-${unsent}`,
         space_id: spaceId,
-        thread_id: null,
+        thread_id: thread === "new" ? null : thread,
         role: "user",
         body,
         run_id: null,
@@ -598,9 +639,23 @@ export function useSendMessage(spaceId: string) {
       data(
         api.POST("/api/v1/spaces/{space_id}/messages", {
           params: { path: { space_id: spaceId } },
-          body: { body, bot_id: botId ?? null, ...pin },
+          body: {
+            body,
+            bot_id: botId ?? null,
+            ...pin,
+            ...(thread === "new"
+              ? { new_thread: true }
+              : thread
+                ? { thread_id: thread }
+                : {}),
+          },
         }),
       ),
+    onSuccess: (posted) => {
+      if (thread !== "new") return;
+      queryClient.removeQueries({ queryKey: key });
+      setThread(posted.message.thread_id ?? null);
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: key });
       queryClient.invalidateQueries({ queryKey: ["runs"] });
@@ -1115,16 +1170,22 @@ export const useToday = () => {
 export const useDreamNow = () =>
   useWrite(() => data(api.POST("/api/v1/today/dream")), keys.today);
 
-export const useAcceptDream = () =>
-  useWrite(
-    (id: string) =>
+export function useAcceptDream() {
+  // Its turn is answered in the default conversation: show that one.
+  const [, setThread] = useThread();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
       data(
         api.POST("/api/v1/today/dream/{dream_id}/accept", {
           params: { path: { dream_id: id } },
         }),
       ),
-    keys.today, // the new #today message and run arrive over the socket
-  );
+    onSuccess: () => setThread(null),
+    // The new #today message and run arrive over the socket.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.today }),
+  });
+}
 
 export const useDismissDream = () =>
   useWrite(

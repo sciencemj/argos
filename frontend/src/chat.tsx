@@ -25,6 +25,8 @@ import {
   useRouterConfig,
   useRuns,
   useSendMessage,
+  useThread,
+  useThreads,
   useUpdateSpace,
   useUploadFiles,
 } from "./api";
@@ -993,10 +995,12 @@ export function SpaceChat({
   /** Folds the messages before this time away and starts at the top of the page. */
   since?: number;
 }) {
-  const { data: all = [], isPending } = useMessages(space.id);
+  const { data: all = [], isLoading } = useMessages(space.id);
+  const [thread, setThread] = useThread();
+  const { data: threads = [] } = useThreads(space.id);
   const [showAll, setShowAll] = useState(false);
   const messages =
-    since === undefined || showAll
+    since === undefined || thread !== null || showAll
       ? all
       : all.filter((m) => new Date(m.created_at).getTime() >= since);
   const earlier = all.length - messages.length;
@@ -1010,7 +1014,13 @@ export function SpaceChat({
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(all.map((m) => m.run_id).filter(Boolean));
-  const active = runs.find((r) => !replied.has(r.id) && ACTIVE.has(r.status));
+  const here = new Set(all.map((m) => m.id));
+  const active = runs.find(
+    (r) =>
+      !replied.has(r.id) &&
+      ACTIVE.has(r.status) &&
+      here.has(r.message_id ?? ""),
+  );
   const noModel = providers !== undefined && !providers.some((p) => p.enabled);
   // An active run shows its own requests in the conversation.
   const waiting: Ask[] = (
@@ -1088,6 +1098,34 @@ export function SpaceChat({
             </Link>
           </div>
         )}
+        {(threads.length > 0 || thread !== null || all.length > 0) && (
+          <div className="flex items-center justify-end gap-2">
+            {(threads.length > 0 || thread !== null) && (
+              <SelectMenu
+                pill
+                label="대화"
+                value={thread ?? ""}
+                options={[
+                  { value: "", label: "기본 대화" },
+                  ...(thread === "new"
+                    ? [{ value: "new", label: "새 대화" }]
+                    : []),
+                  ...threads.map((t) => ({ value: t.id, label: t.title })),
+                ]}
+                onChange={(id) => setThread(id || null)}
+              />
+            )}
+            {thread !== "new" && (
+              <button
+                type="button"
+                className={btn.ghost}
+                onClick={() => setThread("new")}
+              >
+                새 대화
+              </button>
+            )}
+          </div>
+        )}
         {earlier > 0 && (
           <button
             type="button"
@@ -1097,7 +1135,7 @@ export function SpaceChat({
             지난 대화 {earlier}개 보기
           </button>
         )}
-        {isPending ? (
+        {isLoading ? (
           <Skeleton />
         ) : messages.length === 0 ? (
           <p className="content-in m-0 py-6 text-center text-[13.5px] text-meta">
