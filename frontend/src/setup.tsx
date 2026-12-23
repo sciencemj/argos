@@ -1,0 +1,479 @@
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import {
+  useCreateSpace,
+  useDeadlines,
+  useDeleteDeadlines,
+  useFinishSetup,
+  useImportLegacy,
+  useSetup,
+  useSpaces,
+} from "./api";
+import { CheckIcon, DogIcon } from "./icons";
+import { ConnectorsSection } from "./pages/settings/ConnectorsSection";
+import { MlxModelsSection } from "./pages/settings/MlxModelsSection";
+import { NotificationsSection } from "./pages/settings/NotificationsSection";
+import { ProvidersSection } from "./pages/settings/ProvidersSection";
+import { Toaster } from "./toast";
+import { btn, ConfirmDialog, card, ErrorText, field, Skeleton } from "./ui";
+import { formatWhen } from "./when";
+
+type Legacy = NonNullable<
+  NonNullable<ReturnType<typeof useSetup>["data"]>["legacy"]
+>;
+type StepId =
+  | "welcome"
+  | "import"
+  | "model"
+  | "space"
+  | "connect"
+  | "cleanup"
+  | "notify"
+  | "done";
+
+const TITLES: Record<StepId, [string, string]> = {
+  welcome: [
+    "Argos 0.4에 오신 걸 환영해요",
+    "이 Mac에서 도는 나만의 AI OS로 새로 만들었어요. 몇 가지만 정하면 바로 쓸 수 있어요.",
+  ],
+  import: [
+    "쓰던 설정 가져오기",
+    "0.3에서 쓰던 연결이 이 Mac에 남아 있어요. 예전 파일은 읽기만 해요. 키체인 접근을 물으면 허용해 주세요.",
+  ],
+  model: ["모델 연결", "대화에 쓸 모델을 하나 이상 연결해요."],
+  space: ["첫 스페이스", "과목이나 프로젝트처럼 주제별 공간을 만들어요."],
+  connect: [
+    "캘린더 · LMS",
+    "연결을 켜고 동기화한 뒤, LMS 과목이 들어갈 스페이스를 골라 주세요.",
+  ],
+  cleanup: [
+    "겹치는 마감 정리",
+    "0.3이 캘린더에 올린 마감 중, 새 버전이 다시 올린 것만 보여요. 직접 적은 마감은 건드리지 않아요.",
+  ],
+  notify: ["알림", "마감과 승인 요청을 놓치지 않게 알려 줘요."],
+  done: ["준비 끝", "설정에서 언제든 이 화면을 다시 열 수 있어요."],
+};
+
+/** Entrance order for `.setup-item`. */
+const order = (i: number) => ({ "--i": i }) as CSSProperties;
+
+function Row({ i, children }: { i: number; children: ReactNode }) {
+  return (
+    <div
+      className={`setup-item ${card} flex flex-col gap-2 px-4 py-3`}
+      style={order(i)}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Pick({
+  checked,
+  onChange,
+  title,
+  detail,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  title: string;
+  detail: string;
+}) {
+  return (
+    <label className="flex cursor-pointer items-center gap-3">
+      <input
+        type="checkbox"
+        className="size-4 accent-cta"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span className="text-[14px] font-medium text-ink">{title}</span>
+        <span className="truncate text-[12.5px] text-meta">{detail}</span>
+      </span>
+    </label>
+  );
+}
+
+function ImportStep({ legacy }: { legacy: Legacy }) {
+  const [calendar, setCalendar] = useState(Boolean(legacy.calendar));
+  const [lms, setLms] = useState(Boolean(legacy.lms));
+  const [models, setModels] = useState(() =>
+    Object.fromEntries(
+      legacy.providers.map((p) => [
+        p.id,
+        { on: Boolean(p.model_id), model: p.model_id ?? "" },
+      ]),
+    ),
+  );
+  const run = useImportLegacy();
+  const chosen = legacy.providers
+    .filter((p) => models[p.id]?.on)
+    .map((p) => ({ id: p.id, model_id: models[p.id]?.model.trim() ?? "" }));
+  const incomplete = chosen.some((p) => !p.model_id);
+  if (run.data) {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {run.data.results.map((r, i) => (
+          <li
+            key={r.item}
+            className={`setup-item ${card} flex items-center gap-3 px-4 py-3`}
+            style={order(i * 2)}
+          >
+            <span
+              className={`setup-check inline-flex size-6 shrink-0 items-center justify-center rounded-full ${r.ok ? "bg-cta text-on-cta" : "bg-inset text-meta"}`}
+              style={order(i * 2)}
+            >
+              {r.ok ? <CheckIcon size={14} /> : "–"}
+            </span>
+            <span className="text-[14px] font-medium text-ink">{r.label}</span>
+            <span className="ml-auto text-right text-[12.5px] text-meta">
+              {r.message}
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  let i = 0;
+  return (
+    <div className="flex flex-col gap-2">
+      {legacy.calendar && (
+        <Row i={i++}>
+          <Pick
+            checked={calendar}
+            onChange={setCalendar}
+            title="iCloud 캘린더"
+            detail={legacy.calendar.username}
+          />
+        </Row>
+      )}
+      {legacy.lms && (
+        <Row i={i++}>
+          <Pick
+            checked={lms}
+            onChange={setLms}
+            title="학교 LMS"
+            detail={legacy.lms.url}
+          />
+        </Row>
+      )}
+      {legacy.providers.map((p) => {
+        const value = models[p.id] ?? { on: false, model: "" };
+        const set = (patch: Partial<typeof value>) =>
+          setModels({ ...models, [p.id]: { ...value, ...patch } });
+        return (
+          <Row key={p.id} i={i++}>
+            <Pick
+              checked={value.on}
+              onChange={(on) => set({ on })}
+              title={p.name}
+              detail={`모델 연결 · ${p.kind}`}
+            />
+            {value.on && (
+              <input
+                className={field}
+                aria-label={`${p.name} 모델 이름`}
+                placeholder="모델 이름 (예: llama3.2)"
+                value={value.model}
+                onChange={(e) => set({ model: e.target.value })}
+              />
+            )}
+          </Row>
+        );
+      })}
+      {run.error && <ErrorText error={run.error} />}
+      <button
+        type="button"
+        className={`${btn.cta} self-end`}
+        disabled={
+          run.isPending || incomplete || !(calendar || lms || chosen.length)
+        }
+        onClick={() => run.mutate({ calendar, lms, providers: chosen })}
+      >
+        {run.isPending ? "가져오는 중…" : "선택한 항목 가져오기"}
+      </button>
+    </div>
+  );
+}
+
+function SpaceStep() {
+  const { data: spaces = [] } = useSpaces();
+  const create = useCreateSpace();
+  const [name, setName] = useState("");
+  const own = spaces.filter(
+    (s) => s.kind !== "system" && s.kind !== "personal",
+  );
+  return (
+    <div className="flex flex-col gap-4">
+      <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+        {own.map((s) => (
+          <li
+            key={s.id}
+            className="pop-in rounded-full bg-inset px-3 py-1 text-[13px] text-text-2"
+          >
+            # {s.name}
+          </li>
+        ))}
+      </ul>
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim())
+            create.mutate(
+              { name: name.trim(), private: false },
+              { onSuccess: () => setName("") },
+            );
+        }}
+      >
+        <input
+          className={field}
+          aria-label="스페이스 이름"
+          placeholder="예: 알고리즘"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={btn.outline}
+          disabled={create.isPending}
+        >
+          추가
+        </button>
+      </form>
+      {create.error && <ErrorText error={create.error} />}
+    </div>
+  );
+}
+
+function CleanupStep() {
+  const found = useDeadlines();
+  const remove = useDeleteDeadlines();
+  const [kept, setKept] = useState<Set<string>>(new Set());
+  const [asking, setAsking] = useState(false);
+  const list = found.data ?? [];
+  const hrefs = list.filter((d) => !kept.has(d.href)).map((d) => d.href);
+  if (found.isPending) return <Skeleton />;
+  return (
+    <div className="flex flex-col gap-2">
+      {found.error && <ErrorText error={found.error} />}
+      {remove.data && (
+        <p className="pop-in m-0 text-[13.5px] text-text">
+          {remove.data.deleted}개를 지웠어요.
+        </p>
+      )}
+      {!list.length && !found.error && (
+        <p className="m-0 break-keep text-[13.5px] text-text-2">
+          겹치는 마감이 없어요. 앞 단계에서 LMS와 캘린더를 차례로 동기화한 뒤
+          다시 확인해 주세요.
+        </p>
+      )}
+      {list.map((d, i) => (
+        <Row key={d.href} i={i}>
+          <Pick
+            checked={!kept.has(d.href)}
+            onChange={(on) => {
+              const next = new Set(kept);
+              if (on) next.delete(d.href);
+              else next.add(d.href);
+              setKept(next);
+            }}
+            title={d.title}
+            detail={`${d.due_at ? formatWhen(d.due_at) : "마감 없음"} · ${d.calendar}`}
+          />
+        </Row>
+      ))}
+      {remove.error && <ErrorText error={remove.error} />}
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          className={btn.ghost}
+          disabled={found.isFetching}
+          onClick={() => found.refetch()}
+        >
+          다시 확인
+        </button>
+        {list.length > 0 && (
+          <button
+            type="button"
+            className={btn.danger}
+            disabled={!hrefs.length || remove.isPending}
+            onClick={() => setAsking(true)}
+          >
+            {hrefs.length}개 지우기
+          </button>
+        )}
+      </div>
+      <ConfirmDialog
+        open={asking}
+        title="예전 마감 지우기"
+        message={`iCloud 캘린더에서 ${hrefs.length}개를 지워요. 되돌릴 수 없어요.`}
+        confirm="지우기"
+        danger
+        onClose={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          remove.mutate(hrefs);
+        }}
+      />
+    </div>
+  );
+}
+
+/** The first-run setup (`/setup`), one step at a time. Every step can be passed by. */
+export function SetupPage() {
+  const { data: setup, error } = useSetup();
+  const finish = useFinishSetup();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [back, setBack] = useState(false);
+
+  const legacy = setup?.legacy ?? null;
+  const steps: StepId[] = [
+    "welcome",
+    ...(legacy && (legacy.calendar || legacy.lms || legacy.providers.length)
+      ? (["import"] as const)
+      : []),
+    "model",
+    "space",
+    "connect",
+    ...(legacy?.calendar && legacy.lms ? (["cleanup"] as const) : []),
+    "notify",
+    "done",
+  ];
+  const at = Math.max(0, steps.indexOf(params.get("step") as StepId));
+  const step = steps[at] ?? "welcome";
+  const go = (to: number) => {
+    setBack(to < at);
+    setParams({ step: steps[to] ?? "welcome" }, { replace: true });
+  };
+  // A new step is read out from its title.
+  useEffect(() => {
+    if (at > 0) heading.current?.focus();
+  }, [at]);
+  const leave = () =>
+    finish.mutate(undefined, { onSuccess: () => navigate("/today") });
+
+  if (!setup) {
+    return (
+      <div className="mx-auto max-w-xl p-8">
+        {error ? <ErrorText error={error} /> : <Skeleton />}
+      </div>
+    );
+  }
+  const [title, lead] = TITLES[step];
+  const hero = step === "welcome" || step === "done";
+  return (
+    <div className="flex h-full flex-col bg-page">
+      <header className="flex items-center gap-4 px-6 pt-[calc(16px+env(safe-area-inset-top))] pb-2">
+        <div
+          role="progressbar"
+          aria-label="설정 진행"
+          aria-valuemin={1}
+          aria-valuemax={steps.length}
+          aria-valuenow={at + 1}
+          className="h-1 flex-1 overflow-hidden rounded-full bg-inset"
+        >
+          <div
+            className="h-full rounded-full bg-cta transition-[width] duration-500 ease-out motion-reduce:transition-none"
+            style={{ width: `${((at + 1) / steps.length) * 100}%` }}
+          />
+        </div>
+        <button type="button" className={btn.ghost} onClick={leave}>
+          나중에 하기
+        </button>
+      </header>
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          key={step}
+          className={`mx-auto flex min-h-full max-w-2xl flex-col gap-6 px-6 py-8 ${hero ? "items-center justify-center text-center" : ""} ${back ? "setup-back" : "setup-next"}`}
+        >
+          {hero && (
+            <span className="setup-mark relative inline-flex size-28 items-center justify-center rounded-full bg-card text-ink shadow-raised">
+              {step === "welcome" ? (
+                <DogIcon size={64} />
+              ) : (
+                <CheckIcon size={52} />
+              )}
+            </span>
+          )}
+          <div className="flex flex-col gap-2">
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="setup-item m-0 break-keep text-[24px] font-semibold text-ink outline-none"
+              style={order(1)}
+            >
+              {title}
+            </h1>
+            <p
+              className="setup-item m-0 break-keep text-[14px] text-text-2"
+              style={order(2)}
+            >
+              {lead}
+            </p>
+          </div>
+          {step === "welcome" && (
+            <button
+              type="button"
+              className={`${btn.cta} setup-item`}
+              style={order(4)}
+              onClick={() => go(at + 1)}
+            >
+              시작하기
+            </button>
+          )}
+          {step === "done" && (
+            <button
+              type="button"
+              className={`${btn.cta} setup-item`}
+              style={order(4)}
+              onClick={leave}
+            >
+              Argos 열기
+            </button>
+          )}
+          {step === "import" && legacy && <ImportStep legacy={legacy} />}
+          {step === "model" && (
+            <>
+              <ProvidersSection />
+              <MlxModelsSection />
+            </>
+          )}
+          {step === "space" && <SpaceStep />}
+          {step === "connect" && <ConnectorsSection />}
+          {step === "cleanup" && <CleanupStep />}
+          {step === "notify" && <NotificationsSection />}
+          {finish.error && <ErrorText error={finish.error} />}
+        </div>
+      </main>
+      {!hero && (
+        <footer className="flex justify-between border-t border-line-soft px-6 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
+          <button
+            type="button"
+            className={btn.ghost}
+            onClick={() => go(at - 1)}
+          >
+            이전
+          </button>
+          <button
+            type="button"
+            className={btn.outline}
+            onClick={() => go(at + 1)}
+          >
+            다음
+          </button>
+        </footer>
+      )}
+      <Toaster />
+    </div>
+  );
+}

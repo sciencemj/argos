@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useState } from "react";
-import { Outlet, useLocation, useNavigate } from "react-router";
-import { useSpaces } from "../api";
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
+import { useSetup, useSpaces } from "../api";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
 import { onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
@@ -89,12 +89,16 @@ export function Shell() {
   const [drawer, setDrawer] = useState(false);
   const [collapsed, toggleCollapsed] = useCollapsed();
   const title = usePageTitle(pathname);
+  const { data: setup } = useSetup();
   useCommandShortcut();
   const navigate = useNavigate();
   // biome-ignore lint/correctness/useExhaustiveDependencies: subscribe once
   useEffect(() => onMainNavigate((path) => navigate(path)), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation
   useEffect(() => setDrawer(false), [pathname]);
+
+  // A first run (or the first start of 0.4) begins with the setup.
+  if (setup?.done === false) return <Navigate to="/setup" replace />;
 
   return (
     <div

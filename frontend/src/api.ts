@@ -96,6 +96,9 @@ const ERROR_TEXT: Record<string, string> = {
   perception_off:
     "켜진 맥락 감지가 없어요. 먼저 클립보드나 앞 창 감지를 켜 주세요.",
   artifact_state_size: "아티팩트가 저장하려는 내용이 너무 커요.",
+  legacy_missing: "가져올 0.3 설정이 없어요.",
+  calendar_unreachable:
+    "캘린더에 연결하지 못했어요. 애플 ID와 앱 암호를 확인해 주세요.",
   not_local: "이 Mac이나 내 tailnet에서만 쓸 수 있어요.",
   cross_site: "다른 사이트에서 온 요청이라 막았어요.",
   remote_user:
@@ -1689,3 +1692,45 @@ export const useSaveArtifactState = (stepId: string) =>
       return { conflict: false as const, saved: await data(call) };
     },
   });
+
+// First-run setup -------------------------------------------------------------
+
+export const useSetup = () =>
+  useQuery({
+    queryKey: ["setup"],
+    queryFn: () => data(api.GET("/api/v1/setup")),
+  });
+
+export const useFinishSetup = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => data(api.PUT("/api/v1/setup", { body: { done: true } })),
+    // Written at once: the shell sends an unfinished setup back here.
+    onSuccess: (setup) => queryClient.setQueryData(["setup"], setup),
+  });
+};
+
+export const useImportLegacy = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["ImportIn"]) =>
+      data(api.POST("/api/v1/setup/import", { body })),
+    onSuccess: () => {
+      for (const queryKey of [keys.providers, keys.connectors])
+        queryClient.invalidateQueries({ queryKey });
+    },
+  });
+};
+
+export const useDeadlines = () =>
+  useQuery({
+    queryKey: ["setup", "duplicates"],
+    queryFn: () => data(api.GET("/api/v1/setup/duplicates")),
+  });
+
+export const useDeleteDeadlines = () =>
+  useWrite(
+    (hrefs: string[]) =>
+      data(api.POST("/api/v1/setup/duplicates/delete", { body: { hrefs } })),
+    ["setup", "duplicates"],
+  );
