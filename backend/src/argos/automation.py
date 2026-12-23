@@ -280,8 +280,12 @@ class Automations:
             await seed_cursor(session, CURSOR)
 
     async def loop(self) -> None:
+        pruned: datetime | None = None
         while True:
             try:
+                if pruned is None or utcnow() - pruned >= timedelta(days=1):
+                    await self.prune()
+                    pruned = utcnow()
                 await self.tick(utcnow())
             except Exception:
                 log.exception("automation pass failed")

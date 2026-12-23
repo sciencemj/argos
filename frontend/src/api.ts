@@ -142,7 +142,7 @@ const ERROR_TEXT: Record<string, string> = {
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
   mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
   mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
-  mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync --extra mlx).",
+  mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync).",
   voice_off:
     "음성 인식 모델을 고르지 않았어요. 설정 → 모델 · 라우터에서 골라 주세요.",
   voice_audio: "녹음을 읽지 못했어요. 다시 말해 보세요.",

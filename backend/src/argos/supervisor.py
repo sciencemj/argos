@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -10,6 +10,17 @@ from argos.models import new_id, utcnow
 log = logging.getLogger(__name__)
 
 JobStatus = Literal["running", "done", "failed", "cancelled"]
+
+
+async def restarting(loop: Callable[[], Awaitable[object]], retry: float = 30.0) -> None:
+    """A timer that fails is logged and started again: one bad tick never stops it."""
+    while True:
+        try:
+            await loop()
+            return
+        except Exception:
+            log.exception("timer failed; starting again in %ss", retry)
+            await asyncio.sleep(retry)
 
 
 @dataclass

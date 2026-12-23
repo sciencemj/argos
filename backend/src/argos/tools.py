@@ -6,11 +6,11 @@ one is refused."""
 import json
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
-from sqlalchemy import ColumnElement, and_, literal, or_, select
+from sqlalchemy import ColumnElement, and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import drafts, follow_ups, knowledge, perception, services
@@ -447,7 +447,23 @@ async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
 
 
 async def list_events(ctx: ToolContext, args: ListEventsArgs) -> list[dict[str, Any]]:
-    query = select(Event).order_by(Event.start_date, Event.starts_at).limit(200)
+    # shortcut: the first day is the UTC day for timed events, recurring series are not
+    # expanded; both go away with the calendar view.
+    first = func.coalesce(Event.start_date, Event.starts_at)
+    # Without a start day the limit keeps the latest events, so upcoming ones are not cut.
+    query = select(Event).order_by(first if args.start else first.desc()).limit(200)
+    if args.start:
+        midnight = datetime.combine(args.start, time.min, UTC)
+        query = query.where(
+            or_(
+                Event.rrule.is_not(None),
+                Event.start_date >= args.start,
+                Event.starts_at >= midnight,
+            )
+        )
+    if args.end:
+        last = datetime.combine(args.end, time.max, UTC)
+        query = query.where(or_(Event.start_date <= args.end, Event.starts_at <= last))
     if args.space_id:
         query = query.where(Event.space_id == args.space_id)
     if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
@@ -456,15 +472,8 @@ async def list_events(ctx: ToolContext, args: ListEventsArgs) -> list[dict[str, 
         await _guard(session, ctx, args.space_id)
         events = [EventOut.model_validate(r) for r in await session.scalars(query)]
 
-    # shortcut: day filter in Python by start day (UTC for timed events); recurring series
-    # are not expanded. Fine for 200 rows; move to SQL with the calendar view.
-    def day(e: EventOut) -> date | None:
-        return e.start_date or (e.starts_at.date() if e.starts_at else None)
-
-    if args.start:
-        events = [e for e in events if e.rrule or (day(e) or args.start) >= args.start]
-    if args.end:
-        events = [e for e in events if (day(e) or args.end) <= args.end]
+    if not args.start:
+        events.reverse()  # oldest first, as before
     return [e.model_dump(mode="json") for e in events]
 
 

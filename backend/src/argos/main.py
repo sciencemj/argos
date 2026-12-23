@@ -43,7 +43,7 @@ from argos.push import MacNotifier, Notifier, PushSender
 from argos.runner import Runner
 from argos.runtime import MlxLocalRuntime
 from argos.schemas import JobOut, MessageIn
-from argos.supervisor import Job, JobSupervisor
+from argos.supervisor import Job, JobSupervisor, restarting
 from argos.ws import Hub
 
 
@@ -171,20 +171,20 @@ def create_app(config: Settings | None = None) -> FastAPI:
             await runner.recover()
             supervisor.start(
                 "MLX idle unload",
-                mlx.idle_loop(config.idle_check_interval, idle_seconds),
+                restarting(lambda: mlx.idle_loop(config.idle_check_interval, idle_seconds)),
                 kind="timer",
             )
-            supervisor.start("제안 주기 확인", dreamer.loop(), kind="timer")
-            supervisor.start("지식 감시", knowledge.loop(), kind="timer")
+            supervisor.start("제안 주기 확인", restarting(dreamer.loop), kind="timer")
+            supervisor.start("지식 감시", restarting(knowledge.loop), kind="timer")
             await connectors.recover()
             # Cursors first: a request answered after startup always writes past them.
             await automations.seed()
             await notifier.seed()
-            supervisor.start("커넥터 주기 확인", connectors.loop(), kind="timer")
-            supervisor.start("자동화", automations.loop(), kind="timer")
-            supervisor.start("알림", notifier.loop(), kind="timer")
-            supervisor.start("후속 질문", follow_up_timer.loop(), kind="timer")
-            supervisor.start("DB 백업 주기 확인", backups.loop(), kind="timer")
+            supervisor.start("커넥터 주기 확인", restarting(connectors.loop), kind="timer")
+            supervisor.start("자동화", restarting(automations.loop), kind="timer")
+            supervisor.start("알림", restarting(notifier.loop), kind="timer")
+            supervisor.start("후속 질문", restarting(follow_up_timer.loop), kind="timer")
+            supervisor.start("DB 백업 주기 확인", restarting(backups.loop), kind="timer")
             async with mcp.session_manager.run():
                 yield
         finally:

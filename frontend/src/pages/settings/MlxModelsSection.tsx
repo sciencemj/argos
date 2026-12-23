@@ -13,7 +13,7 @@ const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
     "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요. Ollama 같은 로컬 연결을 쓰세요.",
   mlx_missing:
-    "이 설치에는 MLX 대화 라이브러리(mlx-lm)가 없어요 (개발: uv sync --extra mlx). Ollama 같은 로컬 연결을 쓸 수 있어요.",
+    "이 설치에는 MLX 대화 라이브러리(mlx-lm)가 없어요 (개발: uv sync). Ollama 같은 로컬 연결을 쓸 수 있어요.",
 };
 
 const ROLE: Record<MlxModel["role"], [string, string]> = {

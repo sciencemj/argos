@@ -27,7 +27,7 @@ const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
     "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요. 외부 로컬 프로바이더를 쓰세요.",
   mlx_missing:
-    "이 설치에는 MLX 임베딩 라이브러리가 없어요 (개발: uv sync --extra mlx). 외부 로컬 프로바이더를 쓸 수 있어요.",
+    "이 설치에는 MLX 임베딩 라이브러리가 없어요 (개발: uv sync). 외부 로컬 프로바이더를 쓸 수 있어요.",
 };
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;

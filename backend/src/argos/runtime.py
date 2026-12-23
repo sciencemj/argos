@@ -4,11 +4,13 @@ token usage). Network clients, the MLX library and the agent CLIs are all inject
 tests run with fakes and never touch the network, MLX or a real CLI."""
 
 import asyncio
+import gc
 import importlib
 import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -372,6 +374,9 @@ class MlxLocalRuntime:
             log.info("unloading MLX model %s", self.model_id)
         self._model = None
         self.model_id = None
+        gc.collect()  # the loaders' local classes form cycles that keep the weights alive
+        if (mx := sys.modules.get("mlx.core")) is not None:
+            mx.clear_cache()
 
     def unload_if_idle(self, idle_seconds: float) -> bool:
         if (

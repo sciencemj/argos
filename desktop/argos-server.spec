@@ -1,5 +1,5 @@
 # PyInstaller spec for the Argos server (desktop app). Built by `make app`:
-#   cd backend && uv run --group desktop --extra mlx pyinstaller ../desktop/argos-server.spec
+#   cd backend && uv run --group desktop pyinstaller ../desktop/argos-server.spec
 # One folder (onedir): desktop/build/dist/argos-server/{argos-server, _internal/}. The Tauri
 # bundle copies the folder to Argos.app/Contents/Resources/argos-server (tauri.conf.json
 # bundle.macOS.files) and the shell starts it from there (lib.rs server_program). Nothing
@@ -35,10 +35,10 @@ datas = [
 ]
 binaries = []
 
-# In-app MLX (runtime.py: mlx_lm chat models; mlx_embed.py: mlx_embeddings, the backend's
-# `mlx` extra). Both are imported by name at runtime, so the analysis cannot see them;
+# In-app MLX (runtime.py: mlx_lm chat models; mlx_embed.py: mlx_embeddings; mlx_voice.py:
+# mlx_audio). All are imported by name at runtime, so the analysis cannot see them;
 # they pick a model's code by its config and transformers loads tokenizers lazily.
-TRANSFORMERS_MODELS = ("auto", "encoder_decoder", "qwen2", "qwen3", "bert", "xlm_roberta")
+TRANSFORMERS_MODELS = ("auto", "encoder_decoder", "qwen2", "qwen3", "bert", "xlm_roberta", "whisper")
 HEAVY = ["cv2", "datasets", "pyarrow", "scipy", "pandas", "sklearn", "numba", "gradio"]
 
 
@@ -62,6 +62,9 @@ if importlib.util.find_spec("mlx"):
     if importlib.util.find_spec("mlx_embeddings"):
         hidden += collect_submodules("mlx_embeddings")
         dists.append("mlx-embeddings")
+    if importlib.util.find_spec("mlx_audio"):
+        hidden += collect_submodules("mlx_audio.stt")
+        dists.append("mlx-audio")
     if importlib.util.find_spec("transformers"):
         hidden += collect_submodules("transformers", filter=_transformers_module)
     for dist in dists:
