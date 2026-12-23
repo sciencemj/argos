@@ -31,7 +31,7 @@ import {
   useUploadFiles,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
-import { BrowserMini } from "./browserPanel";
+import { BrowserMini, useBrowserMini } from "./browserPanel";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import {
   ArrowUpIcon,
@@ -1018,6 +1018,7 @@ export function SpaceChat({
   const send = useSendMessage(space.id);
   const [answering, setAnswering] = useState<Answering | null>(null);
   const follow = useFollowEnd(since === undefined);
+  const laptop = useBrowserMini(space.id);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(all.map((m) => m.run_id).filter(Boolean));
@@ -1195,7 +1196,8 @@ export function SpaceChat({
             })}
           </ol>
         )}
-        <BrowserMini spaceId={space.id} />
+        {/* Room under the last message for the laptop floating above the composer. */}
+        {laptop && <div aria-hidden="true" className="h-40" />}
       </section>
       {/* Pinned to the bottom of the page's scroller. Outside the conversation: inside, it
           could not rise above where the conversation starts (a phone's first screen). The 2px
@@ -1204,6 +1206,7 @@ export function SpaceChat({
         ref={follow.dock}
         className="sticky -bottom-0.5 z-10 -mx-2 -mt-2 flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-4 max-md:pb-3"
       >
+        <BrowserMini spaceId={space.id} />
         <button
           type="button"
           aria-label="맨 아래로"

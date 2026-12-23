@@ -6,7 +6,7 @@
 ## 구조
 - Playwright의 헤드리스 Chromium(첫 사용 때 `data_dir/browsers`에 내려받음), 빈 전용 프로필, 브라우저·탭 하나.
 - 화면은 CDP screencast → `/ws/browser` → 앱 오른쪽 패널. 사용자의 클릭·글자·스크롤도 같은 연결로 보낸다.
-- 패널은 저절로 열리지 않는다. 그 스페이스의 대화에 노트북 카드(작은 실시간 화면)가 열리고, 누르면 패널이 열린다.
+- 패널은 저절로 열리지 않는다. 그 스페이스 대화의 왼쪽 아래(입력창 위)에 노트북 카드(작은 실시간 화면)가 열리고, 누르면 패널이 열린다.
 - 도구(Argos 대화 전용, MCP 제외): `browser_open`, `browser_read`, `browser_screenshot`, `browser_back`(읽기), `browser_click`, `browser_type`(쓰기).
 
 ## 스크린샷

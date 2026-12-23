@@ -185,14 +185,19 @@ export function BrowserPanel() {
 
 /** In the conversation that is browsing: a small laptop that opens, its screen live.
  * Pressing it opens the panel. */
+export function useBrowserMini(spaceId: string) {
+  const { state, shown } = useBrowser();
+  return !!state?.open && state.space_id === spaceId && !shown;
+}
+
 export function BrowserMini({ spaceId }: { spaceId: string }) {
-  const { state, frame, shown } = useBrowser();
-  if (!state?.open || state.space_id !== spaceId || shown) return null;
+  const { state, frame } = useBrowser();
+  if (!useBrowserMini(spaceId) || !state) return null;
   return (
     <button
       type="button"
       aria-label="에이전트 브라우저 크게 보기"
-      className="laptop group flex w-[min(300px,80%)] cursor-pointer flex-col items-center self-start border-0 bg-transparent p-0 text-left"
+      className="laptop group absolute bottom-full left-2 flex w-[min(220px,55%)] cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left"
       onClick={() => showBrowser(true)}
     >
       <span
@@ -212,7 +217,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
         aria-hidden="true"
         className="relative block h-2.5 w-full rounded-b-xl rounded-t-sm bg-step-3 after:absolute after:top-0 after:left-1/2 after:h-1 after:w-14 after:-translate-x-1/2 after:rounded-b-md after:bg-line"
       />
-      <span className="mt-1.5 w-full truncate text-center text-[12.5px] text-meta">
+      <span className="mt-1 w-full truncate rounded-md bg-page text-center text-[12px] text-meta">
         {state.controlled
           ? "직접 조작 중"
           : state.action || state.title || "브라우저 열림"}{" "}
