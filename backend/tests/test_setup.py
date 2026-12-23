@@ -1,6 +1,7 @@
 """First-run setup: reading v0.3's settings (never writing them) and removing only the
 deadlines v0.3 pushed that this version has pushed again."""
 
+import asyncio
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -154,6 +155,19 @@ def test_a_missing_keychain_item_is_reported(
     application.state.legacy_keys = Keys({})
     results = client.post(f"{API}/setup/import", json={"calendar": True, "lms": True}).json()
     assert [r["ok"] for r in results["results"]] == [False, False]
+
+
+def test_a_refused_keychain_prompt_is_just_a_missing_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import keyring
+    from keyring.errors import KeyringLocked
+
+    def refuse(_service: str, _account: str) -> str:
+        raise KeyringLocked("denied")
+
+    monkeypatch.setattr(keyring, "get_password", refuse)
+    assert asyncio.run(legacy.KeyringLegacyKeys().get("s", "a")) is None
 
 
 def test_only_deadlines_that_were_pushed_again_are_removed(

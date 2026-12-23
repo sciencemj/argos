@@ -26,8 +26,12 @@ class LegacyKeys(Protocol):
 class KeyringLegacyKeys:
     async def get(self, service: str, account: str) -> str | None:
         import keyring
+        from keyring.errors import KeyringError
 
-        return await asyncio.to_thread(keyring.get_password, service, account)
+        try:
+            return await asyncio.to_thread(keyring.get_password, service, account)
+        except KeyringError:  # the user said no to the keychain prompt, or it is locked
+            return None
 
 
 class NoLegacyKeys:
