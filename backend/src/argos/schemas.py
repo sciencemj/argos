@@ -239,6 +239,13 @@ class ProviderOut(Out):
     updated_at: datetime
 
 
+class AntStatus(BaseModel):
+    installed: bool
+    signed_in: bool
+    running: bool  # a browser sign-in is waiting for the user
+    failed: bool  # the last one did not finish
+
+
 class BudgetPatch(BaseModel):
     scope: Literal["global", "space", "bot"] = "global"
     scope_id: str | None = None

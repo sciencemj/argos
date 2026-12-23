@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
+from argos import ant_login
 from argos.keychain import SecretStore, provider_key
 from argos.models import ModelProvider
 from argos.runtime import (
@@ -170,6 +171,11 @@ def make_llm_factory(
         if provider.kind == "anthropic":
             from anthropic import AsyncAnthropic
 
+            if config.get("auth") == "ant":
+                signed = await asyncio.to_thread(ant_login.credentials)
+                # The sign-in token only ever goes to Anthropic, never to a typed address.
+                client = AsyncAnthropic(credentials=signed, base_url=DEFAULT_URLS["anthropic"])
+                return AnthropicLLM(client, model_id, int(max_tokens or 16000))
             key = await secrets.get(provider_key(provider.id))
             if not key:
                 raise LLMError("no API key saved for this connection")

@@ -24,6 +24,7 @@ from argos import (
     ws,
 )
 from argos.agent_browser import AgentBrowser
+from argos.ant_login import AntLogin
 from argos.automation import Automations, actor_for
 from argos.backup import Backups
 from argos.caldav_sync import CalDAVConnector
@@ -109,6 +110,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.knowledge = knowledge
         browser = AgentBrowser(config.data_dir, supervisor)
         app.state.browser = browser
+        app.state.ant = AntLogin()
         runner = Runner(
             sessionmaker,
             hub,

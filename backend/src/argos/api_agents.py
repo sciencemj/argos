@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, services, today
+from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
@@ -32,6 +33,7 @@ from argos.providers import locality
 from argos.router import RouterConfig, TierTarget, load_config, route, save_config
 from argos.runner import Runner
 from argos.schemas import (
+    AntStatus,
     ApprovalOut,
     ApprovalResolve,
     ArtifactStateIn,
@@ -128,6 +130,35 @@ async def delete_provider(
 ) -> None:
     await services.delete(session, hub, ModelProvider, provider_id, USER)
     await secrets.delete(provider_key(provider_id))
+
+
+# Claude API sign-in through the `ant` CLI -------------------------------------------------
+
+
+async def _ant_out(ant: AntLogin) -> AntStatus:
+    return AntStatus(
+        installed=ant.installed(),
+        signed_in=await ant.signed_in(),
+        running=ant.running,
+        failed=ant.failed,
+    )
+
+
+@router.get("/anthropic/login")
+async def ant_status(request: Request) -> AntStatus:
+    return await _ant_out(request.app.state.ant)
+
+
+@router.post("/anthropic/login")
+async def ant_login(request: Request) -> AntStatus:
+    """Opens the browser with `ant auth login`; the status is asked again until it ends."""
+    ant: AntLogin = request.app.state.ant
+    if not ant.installed():
+        raise services.InvalidError("the ant CLI is not installed", "ant_missing")
+    if not ant.running:
+        ant.running, ant.failed = True, False
+        request.app.state.supervisor.start("Anthropic 로그인", ant.login())
+    return await _ant_out(ant)
 
 
 # Router -----------------------------------------------------------------------------------

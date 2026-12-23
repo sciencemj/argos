@@ -2,6 +2,8 @@ import { type FormEvent, useState } from "react";
 import {
   type Provider,
   type ProviderInput,
+  useAntLogin,
+  useAntStatus,
   useCreateProvider,
   useDeleteProvider,
   useProviders,
@@ -37,7 +39,11 @@ export const KIND_OPTIONS: Option<Kind>[] = [
     label: "OpenAI 호환",
     hint: "OpenAI·vLLM·LM Studio 등 주소",
   },
-  { value: "anthropic", label: "Anthropic", hint: "Claude API 키" },
+  {
+    value: "anthropic",
+    label: "Anthropic",
+    hint: "Claude API 키 또는 ant 로그인",
+  },
   {
     value: "claude_code",
     label: "Claude Code",
@@ -55,10 +61,57 @@ const PLACEHOLDER: Record<Kind, string> = {
   mlx_local: "Tev1-0.8B",
   ollama: "qwen3:8b",
   openai: "gpt-5",
-  anthropic: "claude-opus-5-5",
+  anthropic: "claude-opus-5-6",
   claude_code: "sonnet",
   codex: "gpt-5-codex",
 };
+
+type Auth = "key" | "ant";
+const AUTH_OPTIONS: Option<Auth>[] = [
+  { value: "key", label: "API 키" },
+  { value: "ant", label: "ant 로그인", hint: "Claude Console 계정" },
+];
+
+function AntSignIn() {
+  const { data: status } = useAntStatus(true);
+  const login = useAntLogin();
+  if (!status) return null;
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      {!status.installed ? (
+        <p className="m-0 break-keep text-[13.5px] text-text-2">
+          Anthropic의 <code>ant</code> CLI를 먼저 설치해 주세요.
+        </p>
+      ) : (
+        <>
+          <p className="m-0 text-[13.5px] text-text-2" aria-live="polite">
+            {status.running
+              ? "브라우저에서 로그인을 마쳐 주세요…"
+              : status.signed_in
+                ? "로그인돼 있어요."
+                : status.failed
+                  ? "로그인을 마치지 못했어요."
+                  : "아직 로그인하지 않았어요."}
+          </p>
+          <button
+            type="button"
+            className={btn.ghost}
+            disabled={status.running || login.isPending}
+            onClick={() => login.mutate(undefined)}
+          >
+            {status.signed_in ? "다시 로그인" : "ant로 로그인"}
+          </button>
+        </>
+      )}
+      <span className="break-keep text-[12px] text-meta">
+        토큰은 ant가 관리하고 Argos는 저장하지 않아요. 비용은 Console 조직에
+        청구돼요. Claude Code도 함께 쓰면 이 로그인으로 바뀔 수 있으니, 그럴 땐
+        Claude Code에서 /login을 다시 해 주세요.
+      </span>
+      <ErrorText error={login.error} />
+    </div>
+  );
+}
 
 type Prices = { input?: number; output?: number };
 
@@ -85,6 +138,10 @@ function ProviderDialog({
   const [model, setModel] = useState(provider?.model_id ?? "");
   const [url, setUrl] = useState(provider?.base_url ?? "");
   const [key, setKey] = useState("");
+  const [auth, setAuth] = useState<Auth>(
+    provider?.config_json?.auth === "ant" ? "ant" : "key",
+  );
+  const withAnt = kind === "anthropic" && auth === "ant";
   const [prices, setPrices] = useState<Prices>(priceOf(provider));
   const mutation = provider ? update : create;
 
@@ -92,14 +149,16 @@ function ProviderDialog({
     event.preventDefault();
     const config = {
       ...(provider?.config_json ?? {}),
+      auth: withAnt ? "ant" : undefined,
       prices: prices.input || prices.output ? { "*": prices } : undefined,
     };
     const common = {
       name: name.trim() || `${kindLabel(kind)} ${model.trim()}`,
       model_id: model.trim(),
-      base_url: URL_KINDS.includes(kind) && url.trim() ? url.trim() : null,
+      base_url:
+        URL_KINDS.includes(kind) && !withAnt && url.trim() ? url.trim() : null,
       config_json: config,
-      ...(key ? { api_key: key } : {}),
+      ...(key && !withAnt ? { api_key: key } : {}),
     };
     const done = { onSuccess: onClose };
     if (provider) update.mutate({ id: provider.id, ...common }, done);
@@ -162,7 +221,19 @@ function ProviderDialog({
             onChange={(e) => setName(e.target.value)}
           />
         </label>
-        {URL_KINDS.includes(kind) && (
+        {kind === "anthropic" && (
+          <div className="flex flex-col gap-1">
+            <span className={label}>인증</span>
+            <SelectMenu
+              label="인증"
+              value={auth}
+              options={AUTH_OPTIONS}
+              onChange={setAuth}
+            />
+          </div>
+        )}
+        {withAnt && <AntSignIn />}
+        {URL_KINDS.includes(kind) && !withAnt && (
           <label className="flex flex-col gap-1">
             <span className={label}>주소 (비우면 기본값)</span>
             <input
@@ -176,7 +247,7 @@ function ProviderDialog({
             />
           </label>
         )}
-        {KEY_KINDS.includes(kind) && (
+        {KEY_KINDS.includes(kind) && !withAnt && (
           <label className="flex flex-col gap-1">
             <span className={label}>
               API 키{provider?.has_key ? " (저장됨, 바꿀 때만 입력)" : ""}

@@ -473,6 +473,21 @@ export const useProviders = () =>
     queryFn: () => data(api.GET("/api/v1/providers")),
   });
 
+/** The `ant` CLI sign-in; asked again while a browser sign-in waits. */
+export const useAntStatus = (enabled: boolean) =>
+  useQuery({
+    queryKey: ["anthropic-login"],
+    queryFn: () => data(api.GET("/api/v1/anthropic/login")),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.running ? 2000 : false),
+  });
+
+export const useAntLogin = () =>
+  useWrite(
+    () => data(api.POST("/api/v1/anthropic/login")),
+    ["anthropic-login"],
+  );
+
 export const useCreateProvider = () =>
   useWrite(
     (body: ProviderInput) => data(api.POST("/api/v1/providers", { body })),

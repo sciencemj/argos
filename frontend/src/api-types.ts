@@ -244,6 +244,27 @@ export interface paths {
         patch: operations["update_provider_api_v1_providers__provider_id__patch"];
         trace?: never;
     };
+    "/api/v1/anthropic/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ant Status */
+        get: operations["ant_status_api_v1_anthropic_login_get"];
+        put?: never;
+        /**
+         * Ant Login
+         * @description Opens the browser with `ant auth login`; the status is asked again until it ends.
+         */
+        post: operations["ant_login_api_v1_anthropic_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/router": {
         parameters: {
             query?: never;
@@ -1681,6 +1702,17 @@ export interface components {
             /** Space Id */
             space_id: string;
             posted: components["schemas"]["PostedOut"];
+        };
+        /** AntStatus */
+        AntStatus: {
+            /** Installed */
+            installed: boolean;
+            /** Signed In */
+            signed_in: boolean;
+            /** Running */
+            running: boolean;
+            /** Failed */
+            failed: boolean;
         };
         /** ApprovalOut */
         ApprovalOut: {
@@ -4425,6 +4457,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ant_status_api_v1_anthropic_login_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntStatus"];
+                };
+            };
+        };
+    };
+    ant_login_api_v1_anthropic_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AntStatus"];
                 };
             };
         };
