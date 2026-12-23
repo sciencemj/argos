@@ -21,42 +21,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels": {
+    "/api/v1/spaces": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Channels */
-        get: operations["list_channels_api_v1_channels_get"];
+        /** List Spaces */
+        get: operations["list_spaces_api_v1_spaces_get"];
         put?: never;
-        /** Create Channel */
-        post: operations["create_channel_api_v1_channels_post"];
+        /** Create Space */
+        post: operations["create_space_api_v1_spaces_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/areas": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create Area */
-        post: operations["create_area_api_v1_areas_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/areas/{area_id}": {
+    "/api/v1/spaces/{space_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -66,69 +49,33 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete Area */
-        delete: operations["delete_area_api_v1_areas__area_id__delete"];
+        /** Delete Space */
+        delete: operations["delete_space_api_v1_spaces__space_id__delete"];
         options?: never;
         head?: never;
-        /** Update Area */
-        patch: operations["update_area_api_v1_areas__area_id__patch"];
+        /** Update Space */
+        patch: operations["update_space_api_v1_spaces__space_id__patch"];
         trace?: never;
     };
-    "/api/v1/channels/order": {
+    "/api/v1/tasks": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /** Reorder Channels */
-        put: operations["reorder_channels_api_v1_channels_order_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/unread": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Unread Channels
-         * @description Unread message counts by channel id; channels with none are left out.
-         */
-        get: operations["unread_channels_api_v1_channels_unread_get"];
+        /** List Tasks */
+        get: operations["list_tasks_api_v1_tasks_get"];
         put?: never;
-        post?: never;
+        /** Create Task */
+        post: operations["create_task_api_v1_tasks_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels/{channel_id}/read": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Mark Channel Read */
-        post: operations["mark_channel_read_api_v1_channels__channel_id__read_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/{channel_id}": {
+    "/api/v1/tasks/{task_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -138,71 +85,33 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete Channel */
-        delete: operations["delete_channel_api_v1_channels__channel_id__delete"];
+        /** Delete Task */
+        delete: operations["delete_task_api_v1_tasks__task_id__delete"];
         options?: never;
         head?: never;
-        /** Update Channel */
-        patch: operations["update_channel_api_v1_channels__channel_id__patch"];
+        /** Update Task */
+        patch: operations["update_task_api_v1_tasks__task_id__patch"];
         trace?: never;
     };
-    "/api/v1/channels/{channel_id}/messages": {
+    "/api/v1/events": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Messages */
-        get: operations["list_messages_api_v1_channels__channel_id__messages_get"];
+        /** List Events */
+        get: operations["list_events_api_v1_events_get"];
         put?: never;
-        /** Post Message */
-        post: operations["post_message_api_v1_channels__channel_id__messages_post"];
+        /** Create Event */
+        post: operations["create_event_api_v1_events_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels/{channel_id}/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Dm Sessions
-         * @description A DM's conversations, most recently active (the current one) first.
-         */
-        get: operations["list_dm_sessions_api_v1_channels__channel_id__sessions_get"];
-        put?: never;
-        /** Start Dm Session */
-        post: operations["start_dm_session_api_v1_channels__channel_id__sessions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/messages/{message_id}/thread": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Thread */
-        get: operations["get_thread_api_v1_messages__message_id__thread_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/messages/{message_id}": {
+    "/api/v1/events/{event_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -212,65 +121,15 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Event */
+        delete: operations["delete_event_api_v1_events__event_id__delete"];
         options?: never;
         head?: never;
-        /** Update Message */
-        patch: operations["update_message_api_v1_messages__message_id__patch"];
+        /** Update Event */
+        patch: operations["update_event_api_v1_events__event_id__patch"];
         trace?: never;
     };
-    "/api/v1/messages/{message_id}/convert": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Convert Message */
-        post: operations["convert_message_api_v1_messages__message_id__convert_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/attachments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload Attachment */
-        post: operations["upload_attachment_api_v1_attachments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/attachments/{attachment_id}/content": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Attachment Content */
-        get: operations["attachment_content_api_v1_attachments__attachment_id__content_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/{channel_id}/threads": {
+    "/api/v1/events-log": {
         parameters: {
             query?: never;
             header?: never;
@@ -278,11 +137,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Channel Sessions
-         * @description Conversations (threads) in a channel, most recently active first (the sidebar's
-         *     session tree). Not /sessions: that path lists a DM's conversations.
+         * List Event Log
+         * @description Newest first; `before_seq` pages back (pass the last seq you got). With
+         *     `after_seq`, oldest first from there: a client replays what it missed (durable event
+         *     bus). `actor`: user, system, agent (any agent) or an exact agent:<name>.
          */
-        get: operations["channel_sessions_api_v1_channels__channel_id__threads_get"];
+        get: operations["list_event_log_api_v1_events_log_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -291,7 +151,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels/{channel_id}/folders": {
+    "/api/v1/events-log/{entry_id}/undo": {
         parameters: {
             query?: never;
             header?: never;
@@ -301,42 +161,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Link Channel Folder
-         * @description Links a local folder to the channel: its agents' file tools may then read and
-         *     edit there like in the channel's own workspace.
+         * Undo Event
+         * @description Reverts the entry; returns it with `undone_at` set.
          */
-        post: operations["link_channel_folder_api_v1_channels__channel_id__folders_post"];
-        /** Unlink Channel Folder */
-        delete: operations["unlink_channel_folder_api_v1_channels__channel_id__folders_delete"];
+        post: operations["undo_event_api_v1_events_log__entry_id__undo_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/channels/{channel_id}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Channel Files */
-        get: operations["list_channel_files_api_v1_channels__channel_id__files_get"];
-        put?: never;
-        /**
-         * Upload Channel File
-         * @description Stores a file in the channel's uploads folder (an existing name gets a number)
-         *     and indexes its text for search_knowledge.
-         */
-        post: operations["upload_channel_file_api_v1_channels__channel_id__files_post"];
-        /** Delete Channel File */
-        delete: operations["delete_channel_file_api_v1_channels__channel_id__files_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/{channel_id}/knowledge": {
+    "/api/v1/jobs": {
         parameters: {
             query?: never;
             header?: never;
@@ -344,10 +179,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Channel Knowledge
-         * @description Files of this channel in the search index (uploads and LMS materials).
+         * List Jobs
+         * @description Running and recent jobs, newest first, with their latest log lines.
          */
-        get: operations["channel_knowledge_api_v1_channels__channel_id__knowledge_get"];
+        get: operations["list_jobs_api_v1_jobs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -356,7 +191,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/attachments/{attachment_id}": {
+    "/api/v1/jobs/{job_id}/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -365,1370 +200,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post?: never;
-        /** Delete Attachment */
-        delete: operations["delete_attachment_api_v1_attachments__attachment_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/{item_id}/accept": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Accept Inbox Item */
-        post: operations["accept_inbox_item_api_v1_inbox__item_id__accept_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/{item_id}/classify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Reclassify Inbox Item
-         * @description Retry after a failure (or after configuring a model): resets to `new` and queues.
-         */
-        post: operations["reclassify_inbox_item_api_v1_inbox__item_id__classify_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Approvals */
-        get: operations["list_approvals_api_v1_approvals_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/approvals/{approval_id}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve */
-        post: operations["approve_api_v1_approvals__approval_id__approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/approvals/{approval_id}/reject": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reject */
-        post: operations["reject_api_v1_approvals__approval_id__reject_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Agents */
-        get: operations["list_agents_api_v1_agents_get"];
-        put?: never;
-        /** Create Agent */
-        post: operations["create_agent_api_v1_agents_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/plugins": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Plugins
-         * @description Tool plugins found in data_dir/plugins at startup, with their tools or error.
-         */
-        get: operations["list_plugins_api_v1_plugins_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/tools": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agent Tools
-         * @description Tools a custom agent can be allowed: the MCP server's Argos tools, then the
-         *     native harness's own (workspace files, shell, plugins; `native_only`).
-         */
-        get: operations["agent_tools_api_v1_agents_tools_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agent Models
-         * @description Models a custom agent can use on this backend, as the backend itself lists
-         *     them (cached for a few minutes: listing starts the CLI).
-         */
-        get: operations["agent_models_api_v1_agents_models_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Agent */
-        delete: operations["delete_agent_api_v1_agents__name__delete"];
-        options?: never;
-        head?: never;
-        /** Update Agent */
-        patch: operations["update_agent_api_v1_agents__name__patch"];
-        trace?: never;
-    };
-    "/api/v1/agents/{name}/model": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Agent Model
-         * @description Settings → 기본 에이전트: which model Claude Code, Codex or the local model use.
-         */
-        put: operations["set_agent_model_api_v1_agents__name__model_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{name}/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Export Agent
-         * @description The PLAN Phase 10 YAML form, for sharing or backup.
-         */
-        get: operations["export_agent_api_v1_agents__name__export_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Import Agent */
-        post: operations["import_agent_api_v1_agents_import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{name}/dm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Open Dm */
-        post: operations["open_dm_api_v1_agents__name__dm_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{name}/skills": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Agent Skills
-         * @description The agent's `/name` skills for the composer; empty when its backend is down.
-         */
-        get: operations["list_agent_skills_api_v1_agents__name__skills_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{run_id}/steps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Run Steps
-         * @description A native harness run's tool calls, results and approvals, in order.
-         */
-        get: operations["run_steps_api_v1_runs__run_id__steps_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{run_id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Cancel Run */
-        post: operations["cancel_run_api_v1_runs__run_id__cancel_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sft/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Export Sft
-         * @description Exports finished agent runs as OpenAI messages+tools JSONL (local only).
-         */
-        get: operations["export_sft_api_v1_sft_export_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/chat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Chat Settings
-         * @description The model a chat message with no @mention runs on.
-         */
-        get: operations["get_chat_settings_api_v1_settings_chat_get"];
-        /**
-         * Save Chat Settings
-         * @description Settings → 기본 채팅 모델, and the composer's model picker.
-         */
-        put: operations["save_chat_settings_api_v1_settings_chat_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/chat/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Chat Models
-         * @description Every model the configured connections offer, for the composer's model picker
-         *     (cached for a few minutes like the agent model lists).
-         */
-        get: operations["chat_models_api_v1_chat_models_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Agent Settings */
-        get: operations["get_agent_settings_api_v1_settings_agents_get"];
-        /** Put Agent Settings */
-        put: operations["put_agent_settings_api_v1_settings_agents_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/language": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Language */
-        put: operations["put_language_api_v1_settings_language_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/calendar": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Calendar Settings */
-        get: operations["get_calendar_settings_api_v1_settings_calendar_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/calendar/rotate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Rotate Calendar Token
-         * @description New feed URL; calendars subscribed to the old one stop updating.
-         */
-        post: operations["rotate_calendar_token_api_v1_settings_calendar_rotate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/calendar/feed.ics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Calendar Feed */
-        get: operations["calendar_feed_api_v1_calendar_feed_ics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/icloud": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Icloud */
-        get: operations["get_icloud_api_v1_settings_icloud_get"];
-        /**
-         * Connect Icloud
-         * @description Checks the Apple ID and app-specific password against iCloud, then keeps the
-         *     password in the Keychain and syncs in the background.
-         */
-        put: operations["connect_icloud_api_v1_settings_icloud_put"];
-        post?: never;
-        /**
-         * Disconnect Icloud
-         * @description Removes the password from the Keychain. Synced events stay in Argos.
-         */
-        delete: operations["disconnect_icloud_api_v1_settings_icloud_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/icloud/channels": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Calendar Channel
-         * @description Which channel a calendar's events go to; moves the ones already synced.
-         */
-        put: operations["set_calendar_channel_api_v1_settings_icloud_channels_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/changelog": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Changelog Seen
-         * @description The last version whose changelog the user dismissed (Phase 19).
-         */
-        get: operations["get_changelog_seen_api_v1_settings_changelog_get"];
-        /** Set Changelog Seen */
-        put: operations["set_changelog_seen_api_v1_settings_changelog_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/icloud/options": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Calendar Options
-         * @description Deadlines to the calendar, one calendar per area (Phase 18); applied right away.
-         */
-        put: operations["set_calendar_options_api_v1_settings_icloud_options_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/calendar/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Sync Calendars */
-        post: operations["sync_calendars_api_v1_calendar_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/calendar/conflicts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Conflicts */
-        get: operations["list_conflicts_api_v1_calendar_conflicts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/calendar/conflicts/{link_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resolve Conflict */
-        post: operations["resolve_conflict_api_v1_calendar_conflicts__link_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/vault": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Vault Settings */
-        get: operations["get_vault_settings_api_v1_settings_vault_get"];
-        /** Put Vault Settings */
-        put: operations["put_vault_settings_api_v1_settings_vault_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vault/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Sync Vault */
-        post: operations["sync_vault_api_v1_vault_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vault/folders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Vault Folders */
-        get: operations["vault_folders_api_v1_vault_folders_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Notes
-         * @description Notes, newest first by default; with `q`, best match first unless `sort` says
-         *     otherwise. `order` defaults to newest first for dates, A first for names.
-         */
-        get: operations["list_notes_api_v1_notes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notes/{note_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Note */
-        get: operations["get_note_api_v1_notes__note_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/{channel_id}/materials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Materials
-         * @description Lecture files (PDF, slides, …) in the channel's vault folder.
-         */
-        get: operations["list_materials_api_v1_channels__channel_id__materials_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/{channel_id}/lms-materials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Lms Materials
-         * @description Weekly learning files saved from the LMS into this channel, newest first.
-         */
-        get: operations["list_lms_materials_api_v1_channels__channel_id__lms_materials_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/vault/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Vault File
-         * @description A file from the vault for reading in the browser (materials, note images).
-         */
-        get: operations["vault_file_api_v1_vault_file_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/usage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Usage */
-        get: operations["get_usage_api_v1_usage_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/usage/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Refresh Usage */
-        post: operations["refresh_usage_api_v1_usage_refresh_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/debates/{debate_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Debate */
-        get: operations["get_debate_api_v1_debates__debate_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/debates/{debate_id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Cancel Debate
-         * @description Stops after the current turn is cut off; no summary is written.
-         */
-        post: operations["cancel_debate_api_v1_debates__debate_id__cancel_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/debates/{debate_id}/task": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Debate To Task
-         * @description The conclusion as a card to act on (PLAN Phase 10).
-         */
-        post: operations["debate_to_task_api_v1_debates__debate_id__task_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/debates/{debate_id}/note": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Debate To Note
-         * @description The summary as a new note in the channel's vault folder.
-         */
-        post: operations["debate_to_note_api_v1_debates__debate_id__note_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notifications": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Notifications */
-        get: operations["list_notifications_api_v1_notifications_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notifications/{notification_id}/read": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Read Notification */
-        post: operations["read_notification_api_v1_notifications__notification_id__read_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notifications/read-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Read All Notifications */
-        post: operations["read_all_notifications_api_v1_notifications_read_all_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notifications/check": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Check Notifications
-         * @description Runs a pass now (normally every few minutes).
-         */
-        post: operations["check_notifications_api_v1_notifications_check_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/notify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Notify Settings */
-        get: operations["get_notify_settings_api_v1_settings_notify_get"];
-        /** Put Notify Settings */
-        put: operations["put_notify_settings_api_v1_settings_notify_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notify/targets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Notify Targets
-         * @description Where Hermes can deliver (its configured messaging platforms).
-         */
-        get: operations["notify_targets_api_v1_notify_targets_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notify/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Notify Test */
-        post: operations["notify_test_api_v1_notify_test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/notify/digest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Send Digest Now
-         * @description The settings' "지금 보내기": a morning digest right away, even when it is off or
-         *     today's went out already; the scheduled one still comes.
-         */
-        post: operations["send_digest_now_api_v1_notify_digest_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/review/weekly": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Make Weekly Review
-         * @description This week's review now, into #today (the automatic one still comes on its day).
-         */
-        post: operations["make_weekly_review_api_v1_review_weekly_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/analytics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Analytics
-         * @description Average hours from creation to done per channel (30 days), done per week (8).
-         */
-        get: operations["get_analytics_api_v1_analytics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/briefing/today": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Briefing
-         * @description Today for other tools (e.g. a morning briefing that uses Argos as its source).
-         */
-        get: operations["get_briefing_api_v1_briefing_today_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/ops": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Ops */
-        get: operations["get_ops_api_v1_ops_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/ops/backup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Backup Keep */
-        put: operations["set_backup_keep_api_v1_ops_backup_put"];
-        /** Run Backup */
-        post: operations["run_backup_api_v1_ops_backup_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/ops/service": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Install Service
-         * @description Start at login (launchd). Only on the user's request from settings.
-         */
-        post: operations["install_service_api_v1_ops_service_post"];
-        /** Uninstall Service */
-        delete: operations["uninstall_service_api_v1_ops_service_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/remote": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Remote */
-        get: operations["get_remote_api_v1_remote_get"];
-        put?: never;
-        /**
-         * Enable Remote
-         * @description Serve the app on the tailnet. The first time, this Mac's own Tailscale account
-         *     becomes the allowed one.
-         */
-        post: operations["enable_remote_api_v1_remote_post"];
-        /** Disable Remote */
-        delete: operations["disable_remote_api_v1_remote_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/remote/settings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Remote Settings */
-        put: operations["set_remote_settings_api_v1_remote_settings_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Job Settings */
-        get: operations["get_job_settings_api_v1_settings_jobs_get"];
-        /** Put Job Settings */
-        put: operations["put_job_settings_api_v1_settings_jobs_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/routines": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Routines */
-        get: operations["list_routines_api_v1_routines_get"];
-        put?: never;
-        /** Create Routine */
-        post: operations["create_routine_api_v1_routines_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/routines/{routine_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Routine */
-        delete: operations["delete_routine_api_v1_routines__routine_id__delete"];
-        options?: never;
-        head?: never;
-        /** Update Routine */
-        patch: operations["update_routine_api_v1_routines__routine_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/routines/{routine_id}/checks/{day}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Routine Check */
-        put: operations["set_routine_check_api_v1_routines__routine_id__checks__day__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/classifier": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Classifier Settings */
-        get: operations["get_classifier_settings_api_v1_settings_classifier_get"];
-        /**
-         * Put Classifier Settings
-         * @description Saves the model choice and swaps the classifier without a restart.
-         */
-        put: operations["put_classifier_settings_api_v1_settings_classifier_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/classifier/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Classifier Models */
-        get: operations["list_classifier_models_api_v1_settings_classifier_models_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/mlx": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Mlx */
-        get: operations["get_mlx_api_v1_settings_mlx_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/mlx/{key}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start Mlx Download
-         * @description Starts (or keeps) the model's download; progress arrives as `mlx_model` events.
-         */
-        post: operations["start_mlx_download_api_v1_settings_mlx__key__download_post"];
-        /** Cancel Mlx Download */
-        delete: operations["cancel_mlx_download_api_v1_settings_mlx__key__download_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/settings/mlx/{key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Mlx Model
-         * @description Deletes the model's files (unloading it first). The classifier using it is
-         *     turned off, so nothing asks for a model that is gone.
-         */
-        delete: operations["delete_mlx_model_api_v1_settings_mlx__key__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/channels/{channel_id}/lms-digest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Lms Digest
-         * @description Instant: the recent items and the stored digest. An out-of-date digest is
-         *     rewritten in the background and announced as an `lms_digest` change.
-         */
-        get: operations["get_lms_digest_api_v1_channels__channel_id__lms_digest_get"];
-        put?: never;
-        post?: never;
+        /** Cancel Job */
+        post: operations["cancel_job_api_v1_jobs__job_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1771,7 +244,42 @@ export interface paths {
         patch: operations["update_provider_api_v1_providers__provider_id__patch"];
         trace?: never;
     };
-    "/api/v1/providers/test": {
+    "/api/v1/router": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Router */
+        get: operations["get_router_api_v1_router_get"];
+        /** Put Router */
+        put: operations["put_router_api_v1_router_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Mlx Models */
+        get: operations["list_mlx_models_api_v1_mlx_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/models/{key}/download": {
         parameters: {
             query?: never;
             header?: never;
@@ -1781,51 +289,34 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Try Provider
-         * @description Tries an address before it is saved: reachable, which models, where it runs.
+         * Download Mlx Chat Model
+         * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
          */
-        post: operations["try_provider_api_v1_providers_test_post"];
+        post: operations["download_mlx_chat_model_api_v1_mlx_models__key__download_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/providers/{provider_id}/models": {
+    "/api/v1/mlx/models/{key}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Provider Models */
-        get: operations["provider_models_api_v1_providers__provider_id__models_get"];
+        get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Mlx Chat Model */
+        delete: operations["delete_mlx_chat_model_api_v1_mlx_models__key__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/setup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Setup */
-        get: operations["get_setup_api_v1_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/setup/tools/{name}/connect": {
+    "/api/v1/mlx/models/{key}/use": {
         parameters: {
             query?: never;
             header?: never;
@@ -1835,18 +326,288 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Connect Tool
-         * @description Registers Argos' MCP server and/or installs the argos skill — the user pressed the
-         *     button. No body: both.
+         * Use Mlx Chat Model
+         * @description One click: an in-app connection for the model (made, or turned back on), and for a
+         *     router model the router set to it.
          */
-        post: operations["connect_tool_api_v1_setup_tools__name__connect_post"];
+        post: operations["use_mlx_chat_model_api_v1_mlx_models__key__use_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/setup/tools/{name}/disconnect": {
+    "/api/v1/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Budgets */
+        get: operations["list_budgets_api_v1_budgets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Budget
+         * @description Upserts the policy for (scope, scope_id); fields left out keep their value.
+         */
+        patch: operations["patch_budget_api_v1_budgets_patch"];
+        trace?: never;
+    };
+    "/api/v1/budgets/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Budget Usage */
+        get: operations["budget_usage_api_v1_budgets_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Messages
+         * @description The latest `limit` messages of one conversation (`thread`, else the default one),
+         *     oldest first.
+         */
+        get: operations["list_messages_api_v1_spaces__space_id__messages_get"];
+        put?: never;
+        /** Post Message */
+        post: operations["post_message_api_v1_spaces__space_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Threads
+         * @description The space's conversations, the one written in last first.
+         */
+        get: operations["list_threads_api_v1_spaces__space_id__threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_api_v1_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Run */
+        post: operations["cancel_run_api_v1_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Approvals */
+        get: operations["list_approvals_api_v1_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{approval_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Approval */
+        post: operations["resolve_approval_api_v1_approvals__approval_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artifacts/{step_id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact State */
+        get: operations["get_artifact_state_api_v1_artifacts__step_id__state_get"];
+        /**
+         * Put Artifact State
+         * @description Saves a mini app's state (through services: in event_log, live on other screens).
+         */
+        put: operations["put_artifact_state_api_v1_artifacts__step_id__state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bots */
+        get: operations["list_bots_api_v1_bots_get"];
+        put?: never;
+        /** Create Bot */
+        post: operations["create_bot_api_v1_bots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{bot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Bot */
+        delete: operations["delete_bot_api_v1_bots__bot_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Bot */
+        patch: operations["update_bot_api_v1_bots__bot_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memories
+         * @description Newest first, each with the message it came from. With space_id: that space's
+         *     memories and those said in it. status active: in use (not expired, not replaced);
+         *     all includes expired and replaced ones.
+         */
+        get: operations["list_memories_api_v1_memories_get"];
+        put?: never;
+        /** Create Memory */
+        post: operations["create_memory_api_v1_memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Memory */
+        delete: operations["delete_memory_api_v1_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Memory
+         * @description Confirm, retract, set or clear the expiry, or correct: a new content becomes a new
+         *     memory that replaces this one (the old one keeps its history in the event log).
+         */
+        patch: operations["update_memory_api_v1_memories__memory_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/review/weekly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weekly Review
+         * @description The last 7 days from the database (no model).
+         */
+        get: operations["weekly_review_api_v1_review_weekly_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/weekly/summarize": {
         parameters: {
             query?: never;
             header?: never;
@@ -1856,17 +617,104 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Disconnect Tool
-         * @description Removes Argos' MCP entry and/or skill from the tool (settings → 에이전트 도구).
+         * Summarize Week
+         * @description A short narrative, only from a model on this Mac or the user's network.
          */
-        post: operations["disconnect_tool_api_v1_setup_tools__name__disconnect_post"];
+        post: operations["summarize_week_api_v1_review_weekly_summarize_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/setup/uninstall": {
+    "/api/v1/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Follow Ups
+         * @description open: scheduled, snoozed or asked (soonest first); all: every one.
+         */
+        get: operations["list_follow_ups_api_v1_follow_ups_get"];
+        put?: never;
+        /** Create Follow Up */
+        post: operations["create_follow_up_api_v1_follow_ups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/follow-ups/{follow_up_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Follow Up */
+        delete: operations["delete_follow_up_api_v1_follow_ups__follow_up_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Follow Up
+         * @description Once answered or dismissed it is closed (409 follow_up_closed): a second click
+         *     never posts the answer twice.
+         */
+        patch: operations["update_follow_up_api_v1_follow_ups__follow_up_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Drafts */
+        get: operations["list_drafts_api_v1_spaces__space_id__drafts_get"];
+        put?: never;
+        /**
+         * Open Draft
+         * @description Opens the draft of a reply or render_artifact step (one each, 200), or creates one
+         *     (201). With a source and no content, the content is the reply's text or the
+         *     artifact's code.
+         */
+        post: operations["open_draft_api_v1_spaces__space_id__drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Draft */
+        get: operations["get_draft_api_v1_drafts__draft_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Draft
+         * @description A stale expected_revision is refused (409 draft_conflict), never merged.
+         */
+        patch: operations["update_draft_api_v1_drafts__draft_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/drafts/{draft_id}/comments": {
         parameters: {
             query?: never;
             header?: never;
@@ -1876,19 +724,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Prepare Uninstall
-         * @description "Argos 완전 삭제", first half: removes what Argos put outside its own folders —
-         *     agent MCP entries and skills, starting at login, the iCloud password in the
-         *     Keychain. The desktop app then moves itself (and the data, if asked) to the Trash.
+         * Comment Draft
+         * @description With request_revision the comment goes to the space's chat as a targeted revision
+         *     request; the agent answers with propose_draft_edit, which the user applies or not.
          */
-        post: operations["prepare_uninstall_api_v1_setup_uninstall_post"];
+        post: operations["comment_draft_api_v1_drafts__draft_id__comments_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/setup/done": {
+    "/api/v1/drafts/{draft_id}/comments/{comment_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1897,86 +744,19 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Finish Setup */
-        post: operations["finish_setup_api_v1_setup_done_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Config */
-        get: operations["get_config_api_v1_config_get"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Resolve Draft Comment
+         * @description applied: needs the current revision (409 draft_conflict) and an open comment (409
+         *     comment_closed); the draft's revision goes up.
+         */
+        patch: operations["resolve_draft_comment_api_v1_drafts__draft_id__comments__comment_id__patch"];
         trace?: never;
     };
-    "/api/v1/tasks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Tasks */
-        get: operations["list_tasks_api_v1_tasks_get"];
-        put?: never;
-        /** Create Task */
-        post: operations["create_task_api_v1_tasks_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/reorder": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Reorder Tasks */
-        post: operations["reorder_tasks_api_v1_tasks_reorder_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{task_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Task */
-        get: operations["get_task_api_v1_tasks__task_id__get"];
-        put?: never;
-        post?: never;
-        /** Delete Task */
-        delete: operations["delete_task_api_v1_tasks__task_id__delete"];
-        options?: never;
-        head?: never;
-        /** Update Task */
-        patch: operations["update_task_api_v1_tasks__task_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/tasks/{task_id}/jobs": {
+    "/api/v1/drafts/{draft_id}/handoff": {
         parameters: {
             query?: never;
             header?: never;
@@ -1986,121 +766,19 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start Job
-         * @description Hand an existing card to Claude/Codex (or run its job again).
+         * Handoff Draft
+         * @description 다른 봇에 검토 맡기기: one turn of `bot_id` in the draft's space on a review
+         *     request the user sees (single hop; the reviewer proposes edits, never applies them).
+         *     Checked right before: the bot exists (404), its connection is on (422
+         *     handoff_bot_unavailable), a private space never meets a cloud-pinned bot (403
+         *     handoff_private_cloud); the router then applies budgets and no_provider as usual,
+         *     and the run takes the stricter of the bot's and the space's permission modes.
          */
-        post: operations["start_job_api_v1_tasks__task_id__jobs_post"];
+        post: operations["handoff_draft_api_v1_drafts__draft_id__handoff_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{task_id}/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Task Activity */
-        get: operations["task_activity_api_v1_tasks__task_id__activity_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tasks/{task_id}/move": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Move Task */
-        post: operations["move_task_api_v1_tasks__task_id__move_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Events */
-        get: operations["list_events_api_v1_events_get"];
-        put?: never;
-        /** Create Event */
-        post: operations["create_event_api_v1_events_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/events/{event_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Event */
-        get: operations["get_event_api_v1_events__event_id__get"];
-        put?: never;
-        post?: never;
-        /** Delete Event */
-        delete: operations["delete_event_api_v1_events__event_id__delete"];
-        options?: never;
-        head?: never;
-        /** Update Event */
-        patch: operations["update_event_api_v1_events__event_id__patch"];
-        trace?: never;
-    };
-    "/api/v1/inbox": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Inbox */
-        get: operations["list_inbox_api_v1_inbox_get"];
-        put?: never;
-        /** Create Inbox Item */
-        post: operations["create_inbox_item_api_v1_inbox_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/inbox/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Inbox Item */
-        delete: operations["delete_inbox_item_api_v1_inbox__item_id__delete"];
-        options?: never;
-        head?: never;
-        /** Update Inbox Item */
-        patch: operations["update_inbox_item_api_v1_inbox__item_id__patch"];
         trace?: never;
     };
     "/api/v1/today": {
@@ -2110,47 +788,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Today */
-        get: operations["today_api_v1_today_get"];
+        /** Get Today */
+        get: operations["get_today_api_v1_today_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/today/companion": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Today Companion
-         * @description The v0.3 Today page: briefing, day ribbon, what Argos did, proposals, memories.
-         */
-        get: operations["get_today_companion_api_v1_today_companion_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/today/suggestions/{suggestion_id}/act": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Act On Suggestion */
-        post: operations["act_on_suggestion_api_v1_today_suggestions__suggestion_id__act_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2168,7 +809,7 @@ export interface paths {
         put?: never;
         /**
          * Dream Now
-         * @description "지금 생각해보기": one dreaming pass now (joins one that is already running).
+         * @description Runs Dreaming now (local models only); 409 dream_running while one runs.
          */
         post: operations["dream_now_api_v1_today_dream_post"];
         delete?: never;
@@ -2177,17 +818,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/today/dream/settings": {
+    "/api/v1/today/dream/config": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Dream Settings */
-        get: operations["get_dream_settings_api_v1_today_dream_settings_get"];
-        /** Save Dream Settings */
-        put: operations["save_dream_settings_api_v1_today_dream_settings_put"];
+        /** Get Dream Config */
+        get: operations["get_dream_config_api_v1_today_dream_config_get"];
+        /** Put Dream Config */
+        put: operations["put_dream_config_api_v1_today_dream_config_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2195,99 +836,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/today/actions/{activity_id}/undo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Undo Today Action */
-        post: operations["undo_today_action_api_v1_today_actions__activity_id__undo_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/memories/{memory_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Forget Memory */
-        delete: operations["forget_memory_api_v1_memories__memory_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Status */
-        get: operations["status_api_v1_lms_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Connect Token
-         * @description Check the token against Canvas, then keep it in the Keychain and sync.
-         */
-        put: operations["connect_token_api_v1_lms_token_put"];
-        post?: never;
-        /**
-         * Disconnect Token
-         * @description Forget the token. Imported courses, tasks and notices stay.
-         */
-        delete: operations["disconnect_token_api_v1_lms_token_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/token/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Sync Now */
-        post: operations["sync_now_api_v1_lms_token_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/courses/{channel_id}/merge": {
+    "/api/v1/today/dream/{dream_id}/accept": {
         parameters: {
             query?: never;
             header?: never;
@@ -2297,68 +846,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Merge Course
-         * @description The LMS course in `channel_id` continues in the user's own course channel.
+         * Accept Dream
+         * @description Sends its prompt as a #today turn. Claimed first (so two clicks start one turn),
+         *     back to pending if the turn is refused (budget, no model, ...).
          */
-        post: operations["merge_course_api_v1_lms_courses__channel_id__merge_post"];
+        post: operations["accept_dream_api_v1_today_dream__dream_id__accept_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lms/materials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Materials Setting */
-        put: operations["materials_setting_api_v1_lms_materials_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/course-names": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Course Names */
-        put: operations["course_names_api_v1_lms_course_names_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Summary Setting */
-        put: operations["summary_setting_api_v1_lms_summary_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/extension/prepare": {
+    "/api/v1/today/dream/{dream_id}/dismiss": {
         parameters: {
             query?: never;
             header?: never;
@@ -2367,101 +866,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Prepare Extension */
-        post: operations["prepare_extension_api_v1_lms_extension_prepare_post"];
+        /** Dismiss Dream */
+        post: operations["dismiss_dream_api_v1_today_dream__dream_id__dismiss_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lms/extension/check": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Check Extension */
-        post: operations["check_extension_api_v1_lms_extension_check_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/connection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Connect */
-        post: operations["connect_api_v1_lms_connection_post"];
-        /** Disconnect */
-        delete: operations["disconnect_api_v1_lms_connection_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Import Data */
-        post: operations["import_data_api_v1_lms_import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/materials/needed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Materials Needed */
-        post: operations["materials_needed_api_v1_lms_materials_needed_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/materials/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Material File */
-        post: operations["material_file_api_v1_lms_materials_file_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lms/materials/download": {
+    "/api/v1/command": {
         parameters: {
             query?: never;
             header?: never;
@@ -2471,17 +884,35 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Material Download
-         * @description Read a file-specific signed storage URL, without school cookies or redirects.
+         * Run Command
+         * @description run=false: search hits and what Enter would do (no writes). run=true: a slash command
+         *     creates its item; any other text starts an agent turn in the given space or #today.
          */
-        post: operations["material_download_api_v1_lms_materials_download_post"];
+        post: operations["run_command_api_v1_command_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agents/{name}/private/files": {
+    "/api/v1/spaces/{space_id}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Space Knowledge */
+        get: operations["space_knowledge_api_v1_spaces__space_id__knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/files": {
         parameters: {
             query?: never;
             header?: never;
@@ -2490,15 +921,18 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Private Files */
-        post: operations["private_files_api_v1_agents__name__private_files_post"];
+        /**
+         * Upload File
+         * @description The raw file is the request body, its name the `name` query (a plain file name).
+         */
+        post: operations["upload_file_api_v1_spaces__space_id__files_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agents/{name}/private": {
+    "/api/v1/knowledge/docs/{doc_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2507,8 +941,623 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Private Chat */
-        post: operations["private_chat_api_v1_agents__name__private_post"];
+        post?: never;
+        /**
+         * Delete Doc
+         * @description Uploads only: a linked folder's files are the user's, unlink the folder instead.
+         */
+        delete: operations["delete_doc_api_v1_knowledge_docs__doc_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{space_id}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Link Folder */
+        post: operations["link_folder_api_v1_spaces__space_id__folders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink Source
+         * @description The folder's documents leave the index; the files stay where they are.
+         */
+        delete: operations["unlink_source_api_v1_knowledge_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Knowledge Settings */
+        get: operations["get_knowledge_settings_api_v1_knowledge_settings_get"];
+        /**
+         * Put Knowledge Settings
+         * @description The embedding model must run on this Mac or my network (fail closed). Another
+         *     model (or none) re-indexes every document: vectors of two models are never compared.
+         */
+        put: operations["put_knowledge_settings_api_v1_knowledge_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/obsidian": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Obsidian
+         * @description Links the vault (read only) to a space (default: the personal one); an empty path
+         *     unlinks it.
+         */
+        put: operations["put_obsidian_api_v1_knowledge_obsidian_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/mlx-models/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Mlx Model
+         * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
+         */
+        post: operations["download_mlx_model_api_v1_knowledge_mlx_models__key__download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/mlx-models/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Mlx Model */
+        delete: operations["delete_mlx_model_api_v1_knowledge_mlx_models__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Index Now
+         * @description Scans every source and indexes what changed, now (waits for the "지식 색인" job).
+         *     `force` re-indexes unchanged documents too (of `space_id`, or all).
+         */
+        post: operations["index_now_api_v1_knowledge_index_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Knowledge
+         * @description The user's own search: every space, private ones included.
+         */
+        get: operations["search_knowledge_api_v1_knowledge_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Connectors */
+        get: operations["list_connectors_api_v1_connectors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Connector */
+        patch: operations["update_connector_api_v1_connectors__key__patch"];
+        trace?: never;
+    };
+    "/api/v1/connectors/{key}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Connector */
+        post: operations["sync_connector_api_v1_connectors__key__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/caldav/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Calendar Conflicts */
+        get: operations["calendar_conflicts_api_v1_connectors_caldav_conflicts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connectors/caldav/conflicts/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Conflict */
+        post: operations["resolve_conflict_api_v1_connectors_caldav_conflicts__link_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Automations */
+        get: operations["list_automations_api_v1_automations_get"];
+        put?: never;
+        /** Create Automation */
+        post: operations["create_automation_api_v1_automations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Automation */
+        delete: operations["delete_automation_api_v1_automations__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Automation */
+        patch: operations["update_automation_api_v1_automations__rule_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/automations/{rule_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Automation
+         * @description Fires the rule now (trigger "test"), as if its cron or event had come.
+         */
+        post: operations["run_automation_api_v1_automations__rule_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/automations/{rule_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Automation Runs */
+        get: operations["automation_runs_api_v1_automations__rule_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Notifications */
+        get: operations["get_notifications_api_v1_notifications_get"];
+        /** Put Notifications */
+        put: operations["put_notifications_api_v1_notifications_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Subscribe */
+        post: operations["subscribe_api_v1_notifications_subscriptions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/subscriptions/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unsubscribe */
+        post: operations["unsubscribe_api_v1_notifications_subscriptions_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Notification */
+        post: operations["test_notification_api_v1_notifications_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Backups */
+        get: operations["list_backups_api_v1_backups_get"];
+        put?: never;
+        /** Make Backup */
+        post: operations["make_backup_api_v1_backups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Backup Config */
+        put: operations["backup_config_api_v1_backups_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Perception */
+        get: operations["get_perception_api_v1_perception_get"];
+        /** Put Perception */
+        put: operations["put_perception_api_v1_perception_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Capture */
+        post: operations["capture_api_v1_perception_capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear Recent */
+        delete: operations["clear_recent_api_v1_perception_recent_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/shortcut/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Token
+         * @description A new token replaces the old one. This response is the only time it is shown.
+         */
+        post: operations["rotate_token_api_v1_perception_shortcut_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/perception/shortcut": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Shortcut
+         * @description From a macOS Shortcut: the text (redacted like any capture) becomes a task, a note,
+         *     or a turn in #today or the given space.
+         */
+        post: operations["shortcut_api_v1_perception_shortcut_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Voice Settings */
+        get: operations["get_voice_settings_api_v1_voice_settings_get"];
+        /**
+         * Put Voice Settings
+         * @description A downloaded catalog model, or None for the browser's speech recognition.
+         */
+        put: operations["put_voice_settings_api_v1_voice_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/models/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Voice Model
+         * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
+         */
+        post: operations["download_voice_model_api_v1_voice_models__key__download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/models/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Voice Model */
+        delete: operations["delete_voice_model_api_v1_voice_models__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/transcribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transcribe
+         * @description The body is 16 kHz mono 16-bit WAV (at most 25 MB), held in memory only. Run on
+         *     the selected in-app model, then cleaned by a local model when cleanup is on.
+         */
+        post: operations["transcribe_api_v1_voice_transcribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/voice/polish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Polish
+         * @description Cleans a dictation (e.g. the browser's speech recognition) with a local model only.
+         */
+        post: operations["polish_api_v1_voice_polish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2519,16 +1568,769 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** ActivityOut */
-        ActivityOut: {
+        /** AcceptedDream */
+        AcceptedDream: {
+            suggestion: components["schemas"]["DreamOut"];
+            /** Space Id */
+            space_id: string;
+            posted: components["schemas"]["PostedOut"];
+        };
+        /** ApprovalOut */
+        ApprovalOut: {
             /** Id */
             id: string;
+            /** Action */
+            action: string;
+            /** Payload Json */
+            payload_json: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "denied" | "expired" | "failed";
+            /** Run Id */
+            run_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Resolved At */
+            resolved_at: string | null;
+            /** Task Title */
+            task_title?: string | null;
+        };
+        /** ApprovalResolve */
+        ApprovalResolve: {
+            /** Approve */
+            approve: boolean;
+            /** Choice */
+            choice?: string | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** ArtifactStateIn */
+        ArtifactStateIn: {
+            /** State */
+            state: unknown;
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
+        };
+        /** ArtifactStateOut */
+        ArtifactStateOut: {
+            /** Id */
+            id: string;
+            /** State */
+            state?: unknown;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** AutomationIn */
+        AutomationIn: {
+            /** Name */
+            name: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled?: boolean;
+            /**
+             * Trigger Kind
+             * @enum {string}
+             */
+            trigger_kind: "cron" | "event";
+            /** Cron Expr */
+            cron_expr?: string | null;
+            event_filter?: components["schemas"]["EventFilter"] | null;
+            /** Space Id */
+            space_id: string;
+            /** Bot Id */
+            bot_id?: string | null;
+            /** Prompt Template */
+            prompt_template: string;
+            /**
+             * Require Approval
+             * @default true
+             */
+            require_approval?: boolean;
+        };
+        /** AutomationOut */
+        AutomationOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Trigger Kind
+             * @enum {string}
+             */
+            trigger_kind: "cron" | "event";
+            /** Cron Expr */
+            cron_expr: string | null;
+            event_filter: components["schemas"]["EventFilter"] | null;
+            /** Space Id */
+            space_id: string;
+            /** Bot Id */
+            bot_id: string | null;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Require Approval */
+            require_approval: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            last_run?: components["schemas"]["AutomationRunOut"] | null;
+            /** Next Run At */
+            next_run_at?: string | null;
+        };
+        /** AutomationPatch */
+        AutomationPatch: {
+            /** Name */
+            name?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Trigger Kind */
+            trigger_kind?: ("cron" | "event") | null;
+            /** Cron Expr */
+            cron_expr?: string | null;
+            event_filter?: components["schemas"]["EventFilter"] | null;
+            /** Space Id */
+            space_id?: string | null;
+            /** Bot Id */
+            bot_id?: string | null;
+            /** Prompt Template */
+            prompt_template?: string | null;
+            /** Require Approval */
+            require_approval?: boolean | null;
+        };
+        /** AutomationRunOut */
+        AutomationRunOut: {
+            /** Id */
+            id: string;
+            /** Rule Id */
+            rule_id: string;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "cron" | "event" | "test";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "starting" | "started" | "error" | "skipped";
+            /** Run Id */
+            run_id: string | null;
+            /** Message Id */
+            message_id: string | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** BackupConfig */
+        BackupConfig: {
+            /** Keep */
+            keep: number;
+        };
+        /** BackupOut */
+        BackupOut: {
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** BackupsOut */
+        BackupsOut: {
+            /** Keep */
+            keep: number;
+            /** Interval Hours */
+            interval_hours: number;
+            /** Backups */
+            backups: components["schemas"]["BackupOut"][];
+            /** Last Error */
+            last_error: string | null;
+        };
+        /** BotIn */
+        BotIn: {
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /** Avatar */
+            avatar?: string | null;
+            /**
+             * System Prompt
+             * @default
+             */
+            system_prompt?: string;
+            /** Provider Id */
+            provider_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Permission Mode */
+            permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+        };
+        /** BotOut */
+        BotOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /** Avatar */
+            avatar: string | null;
+            /** System Prompt */
+            system_prompt: string;
+            /** Provider Id */
+            provider_id: string | null;
+            /** Model */
+            model: string | null;
+            /** Permission Mode */
+            permission_mode: ("ask" | "auto_edit" | "full_auto") | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** BotPatch */
+        BotPatch: {
+            /** Name */
+            name?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Avatar */
+            avatar?: string | null;
+            /** System Prompt */
+            system_prompt?: string | null;
+            /** Provider Id */
+            provider_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Permission Mode */
+            permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+        };
+        /** BudgetOut */
+        BudgetOut: {
+            /** Id */
+            id: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "global" | "space" | "bot";
+            /** Scope Id */
+            scope_id: string | null;
+            /** Daily Token Limit */
+            daily_token_limit: number | null;
+            /** Monthly Cost Usd Limit */
+            monthly_cost_usd_limit: number | null;
+            /** Max Concurrent Jobs */
+            max_concurrent_jobs: number | null;
+            /** Idle Unload Minutes */
+            idle_unload_minutes: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** BudgetPatch */
+        BudgetPatch: {
+            /**
+             * Scope
+             * @default global
+             * @enum {string}
+             */
+            scope?: "global" | "space" | "bot";
+            /** Scope Id */
+            scope_id?: string | null;
+            /** Daily Token Limit */
+            daily_token_limit?: number | null;
+            /** Monthly Cost Usd Limit */
+            monthly_cost_usd_limit?: number | null;
+            /** Max Concurrent Jobs */
+            max_concurrent_jobs?: number | null;
+            /** Idle Unload Minutes */
+            idle_unload_minutes?: number | null;
+        };
+        /** BudgetUsage */
+        BudgetUsage: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "global" | "space" | "bot";
+            /** Scope Id */
+            scope_id: string | null;
+            /** Today Tokens */
+            today_tokens: number;
+            /** Month Cost Usd */
+            month_cost_usd: number;
+            /** Daily Token Limit */
+            daily_token_limit: number | null;
+            /** Monthly Cost Usd Limit */
+            monthly_cost_usd_limit: number | null;
+        };
+        /** CalendarConflictOut */
+        CalendarConflictOut: {
+            /** Id */
+            id: string;
+            /** Calendar */
+            calendar: string;
+            /** App Title */
+            app_title: string;
+            /** Calendar Title */
+            calendar_title: string;
+        };
+        /** CalendarRef */
+        CalendarRef: {
+            /** Url */
+            url: string;
+            /** Name */
+            name: string;
+            /**
+             * Writable
+             * @default false
+             */
+            writable?: boolean;
+        };
+        /** Citation */
+        Citation: {
+            /** Doc Id */
+            doc_id: string;
+            /** Chunk Id */
+            chunk_id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Rel Path */
+            rel_path: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "upload" | "linked_folder" | "obsidian";
+            /** Page */
+            page: number | null;
+            /** Section */
+            section: string | null;
+            /** Snippet */
+            snippet: string;
+            /** Score */
+            score: number;
+            /** Matched */
+            matched: ("lexical" | "semantic")[];
+        };
+        /** CommandIn */
+        CommandIn: {
+            /** Text */
+            text: string;
+            /** Space Id */
+            space_id?: string | null;
+            /**
+             * Run
+             * @default false
+             */
+            run?: boolean;
+        };
+        /** CommandOut */
+        CommandOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "preview" | "created" | "agent";
+            /**
+             * Hits
+             * @default []
+             */
+            hits?: components["schemas"]["SearchHit"][];
+            /** Action */
+            action?: string | null;
+            created?: components["schemas"]["CreatedRef"] | null;
+            /** Space Id */
+            space_id?: string | null;
+            posted?: components["schemas"]["PostedOut"] | null;
+        };
+        /** ConflictResolve */
+        ConflictResolve: {
+            /**
+             * Keep
+             * @enum {string}
+             */
+            keep: "app" | "calendar";
+        };
+        /** ConnectorOut */
+        ConnectorOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "caldav" | "canvas" | "github";
+            /** Label */
+            label: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Interval Minutes */
+            interval_minutes: number;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /** Has Secret */
+            has_secret: boolean;
+            /** Running */
+            running: boolean;
+            status: components["schemas"]["ConnectorStatus"];
+        };
+        /** ConnectorPatch */
+        ConnectorPatch: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Interval Minutes */
+            interval_minutes?: number | null;
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            } | null;
+            /** Secret */
+            secret?: string | null;
+        };
+        /**
+         * ConnectorStatus
+         * @description never: not synced yet. idle: a sync was stopped (cancelled or the server quit).
+         */
+        ConnectorStatus: {
+            /**
+             * State
+             * @default never
+             * @enum {string}
+             */
+            state?: "never" | "syncing" | "ok" | "error" | "idle";
+            /** Last Sync At */
+            last_sync_at?: string | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /**
+             * Counts
+             * @default {}
+             */
+            counts?: {
+                [key: string]: number;
+            };
+            /** Account */
+            account?: string | null;
+            /**
+             * Courses
+             * @default []
+             */
+            courses?: components["schemas"]["NamedRef"][];
+            /**
+             * Calendars
+             * @default []
+             */
+            calendars?: components["schemas"]["CalendarRef"][];
+            /**
+             * Conflicts
+             * @default 0
+             */
+            conflicts?: number;
+        };
+        /** CreatedRef */
+        CreatedRef: {
+            /**
+             * Object Type
+             * @enum {string}
+             */
+            object_type: "task" | "event" | "memory" | "space";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** DraftCommentIn */
+        DraftCommentIn: {
+            /** Revision */
+            revision: number;
+            /** Paragraph Index */
+            paragraph_index: number;
+            /** Body */
+            body: string;
+            /**
+             * Request Revision
+             * @default true
+             */
+            request_revision?: boolean;
+        };
+        /** DraftCommentOut */
+        DraftCommentOut: {
+            /** Id */
+            id: string;
+            /** Draft Id */
+            draft_id: string;
+            /** Revision */
+            revision: number;
+            /** Paragraph Index */
+            paragraph_index: number;
+            /** Quote */
+            quote: string;
+            /** Body */
+            body: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "applied" | "dismissed";
+            /** Proposed Text */
+            proposed_text: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * DraftCommentPatch
+         * @description applied: replaces the paragraph with `text` (or the proposal) on revision
+         *     `expected_revision`; dismissed: leaves the draft alone.
+         */
+        DraftCommentPatch: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "applied" | "dismissed";
+            /** Expected Revision */
+            expected_revision?: number | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** DraftDetailOut */
+        DraftDetailOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Revision */
+            revision: number;
+            /** Source Step Id */
+            source_step_id: string | null;
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Comments
+             * @default []
+             */
+            comments?: components["schemas"]["DraftCommentOut"][];
+        };
+        /** DraftHandoffIn */
+        DraftHandoffIn: {
+            /** Bot Id */
+            bot_id: string;
+            /** Instruction */
+            instruction: string;
+            /**
+             * Include Task
+             * @default true
+             */
+            include_task?: boolean;
+        };
+        /** DraftIn */
+        DraftIn: {
+            /** Title */
+            title: string;
+            /**
+             * Content
+             * @default
+             */
+            content?: string;
+            /** Source Step Id */
+            source_step_id?: string | null;
+            /** Source Message Id */
+            source_message_id?: string | null;
+            /** Task Id */
+            task_id?: string | null;
+        };
+        /** DraftOut */
+        DraftOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Content */
+            content: string;
+            /** Revision */
+            revision: number;
+            /** Source Step Id */
+            source_step_id: string | null;
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Task Id */
+            task_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DraftPatch */
+        DraftPatch: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Title */
+            title?: string | null;
+            /** Content */
+            content?: string | null;
+        };
+        /** DreamConfig */
+        DreamConfig: {
+            /** Interval Hours */
+            interval_hours: number;
+        };
+        /** DreamOut */
+        DreamOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Body */
+            body: string;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "dismissed" | "expired";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** DreamRunOut */
+        DreamRunOut: {
+            /** Created */
+            created: components["schemas"]["DreamOut"][];
+            /** Skipped */
+            skipped?: string | null;
+        };
+        /** EventFilter */
+        EventFilter: {
+            /** Object Type */
+            object_type?: string | null;
+            /** Kind */
+            kind?: ("created" | "updated" | "deleted") | null;
+            /** Actor */
+            actor?: string | null;
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /**
+         * EventIn
+         * @description Timed: starts_at (+ ends_at). All day: start_date (+ end_date, exclusive).
+         */
+        EventIn: {
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Notes */
+            notes?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Ends At */
+            ends_at?: string | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /** Rrule */
+            rrule?: string | null;
+            /** Exdates */
+            exdates?: string[] | null;
+        };
+        /** EventLogOut */
+        EventLogOut: {
+            /** Id */
+            id: string;
+            /** Seq */
+            seq: number;
+            /** Kind */
+            kind: string;
             /** Object Type */
             object_type: string;
             /** Object Id */
             object_id: string;
-            /** Action */
-            action: string;
+            /** Actor */
+            actor: string;
             /** Before Json */
             before_json: {
                 [key: string]: unknown;
@@ -2537,699 +2339,26 @@ export interface components {
             after_json: {
                 [key: string]: unknown;
             } | null;
-            /** Actor */
-            actor: string;
+            /** Undone At */
+            undone_at: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-        };
-        /**
-         * AgentBackend
-         * @enum {string}
-         */
-        AgentBackend: "native" | "hermes" | "ollama" | "claude_code" | "codex";
-        /** AgentImportOut */
-        AgentImportOut: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Display Name */
-            display_name: string;
-            /** Avatar */
-            avatar: string | null;
-            backend: components["schemas"]["AgentBackend"];
-            /** Model */
-            model: string | null;
-            /** Is Builtin */
-            is_builtin: boolean;
-            /** System Prompt */
-            system_prompt?: string | null;
-            /** Tools */
-            tools?: string[] | null;
-            /**
-             * Channel Ids
-             * @default []
-             */
-            channel_ids: string[];
-            /**
-             * Available
-             * @default true
-             */
-            available: boolean;
-            /** Problem */
-            problem?: string | null;
-            /** Provider Id */
-            provider_id?: string | null;
-            /**
-             * Send Images
-             * @default false
-             */
-            send_images: boolean;
-            /**
-             * Private Ok
-             * @default false
-             */
-            private_ok: boolean;
-            /** Notice */
-            notice?: string | null;
-        };
-        /**
-         * AgentIn
-         * @description Create or change a custom agent (PLAN Phase 10 "봇 만들기").
-         */
-        AgentIn: {
-            /** Name */
-            name?: string | null;
-            /** Display Name */
-            display_name?: string | null;
-            /** Avatar */
-            avatar?: string | null;
-            backend?: components["schemas"]["AgentBackend"] | null;
-            /** Model */
-            model?: string | null;
-            /** System Prompt */
-            system_prompt?: string | null;
-            /** Tools */
-            tools?: string[] | null;
-            /** Channel Ids */
-            channel_ids?: string[] | null;
-            /** Provider Id */
-            provider_id?: string | null;
-            /** Send Images */
-            send_images?: boolean | null;
-        };
-        /** AgentModelIn */
-        AgentModelIn: {
-            /** Model */
-            model?: string | null;
-        };
-        /** AgentOut */
-        AgentOut: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Display Name */
-            display_name: string;
-            /** Avatar */
-            avatar: string | null;
-            backend: components["schemas"]["AgentBackend"];
-            /** Model */
-            model: string | null;
-            /** Is Builtin */
-            is_builtin: boolean;
-            /** System Prompt */
-            system_prompt?: string | null;
-            /** Tools */
-            tools?: string[] | null;
-            /**
-             * Channel Ids
-             * @default []
-             */
-            channel_ids: string[];
-            /**
-             * Available
-             * @default true
-             */
-            available: boolean;
-            /** Problem */
-            problem?: string | null;
-            /** Provider Id */
-            provider_id?: string | null;
-            /**
-             * Send Images
-             * @default false
-             */
-            send_images: boolean;
-            /**
-             * Private Ok
-             * @default false
-             */
-            private_ok: boolean;
-        };
-        /** AgentSettingsIn */
-        AgentSettingsIn: {
-            /** Default Agent */
-            default_agent: string;
-        };
-        /** AgentYaml */
-        AgentYaml: {
-            /** Yaml */
-            yaml: string;
-        };
-        /** AnalyticsOut */
-        AnalyticsOut: {
-            /** Processing */
-            processing: components["schemas"]["ProcessingOut"][];
-            /** Weekly Done */
-            weekly_done: components["schemas"]["WeekDoneOut"][];
-        };
-        /** ApprovalOut */
-        ApprovalOut: {
-            /** Id */
-            id: string;
-            /** Requested By */
-            requested_by: string;
-            /** Channel Id */
-            channel_id: string | null;
-            /** Action */
-            action: string;
-            /** Payload Json */
-            payload_json: {
-                [key: string]: unknown;
-            };
-            /** Summary */
-            summary: string;
-            /** Reason */
-            reason: string | null;
-            status: components["schemas"]["ApprovalStatus"];
-            /** Error */
-            error: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Resolved At */
-            resolved_at: string | null;
-        };
-        /**
-         * ApprovalStatus
-         * @enum {string}
-         */
-        ApprovalStatus: "pending" | "approved" | "rejected" | "failed";
-        /** AreaCreate */
-        AreaCreate: {
-            /** Name */
-            name: string;
-            /** Icon */
-            icon?: string | null;
-        };
-        /** AreaOut */
-        AreaOut: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Icon */
-            icon: string | null;
-            /** Sort Order */
-            sort_order: number;
-        };
-        /** AreaUpdate */
-        AreaUpdate: {
-            /** Name */
-            name?: string | null;
-            /** Icon */
-            icon?: string | null;
-            /** Sort Order */
-            sort_order?: number | null;
-        };
-        /** AttachmentOut */
-        AttachmentOut: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Mime */
-            mime: string;
-            /** Size */
-            size: number;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "image" | "text" | "pdf" | "file";
-            /** Width */
-            width: number | null;
-            /** Height */
-            height: number | null;
-            /**
-             * Missing
-             * @default false
-             */
-            missing: boolean;
-        };
-        /**
-         * AuthorType
-         * @enum {string}
-         */
-        AuthorType: "user" | "agent" | "system";
-        /** AutonomousAction */
-        AutonomousAction: {
-            /** Id */
-            id: string;
-            text: components["schemas"]["Text"];
-            source: components["schemas"]["Text"];
-            /**
-             * At
-             * Format: date-time
-             */
-            at: string;
-            /** Href */
-            href: string | null;
-            /** Undoable */
-            undoable: boolean;
-            /** Undone */
-            undone: boolean;
-        };
-        /** BackupIn */
-        BackupIn: {
-            /** Keep */
-            keep: number;
-        };
-        /** Body_material_file_api_v1_lms_materials_file_post */
-        Body_material_file_api_v1_lms_materials_file_post: {
-            /** Metadata */
-            metadata: string;
-            /** File */
-            file: string;
-        };
-        /** Body_upload_attachment_api_v1_attachments_post */
-        Body_upload_attachment_api_v1_attachments_post: {
-            /** File */
-            file: string;
-        };
-        /** Body_upload_channel_file_api_v1_channels__channel_id__files_post */
-        Body_upload_channel_file_api_v1_channels__channel_id__files_post: {
-            /** File */
-            file: string;
-            /**
-             * Folder
-             * @default
-             */
-            folder: string;
-        };
-        /** Briefing */
-        Briefing: {
-            headline: components["schemas"]["Text"];
-            body: components["schemas"]["Text"];
-        };
-        /** CalendarChannelIn */
-        CalendarChannelIn: {
-            /** Calendar Url */
-            calendar_url: string;
-            /** Channel Id */
-            channel_id: string | null;
-        };
-        /** CalendarFeedOut */
-        CalendarFeedOut: {
-            /** Token */
-            token: string;
-            /** Path */
-            path: string;
-            /** Url */
-            url: string | null;
-        };
-        /** CalendarOptionsIn */
-        CalendarOptionsIn: {
-            /** Push Tasks */
-            push_tasks: boolean;
-            /** Split Areas */
-            split_areas: boolean;
-        };
-        /** ChangelogSeen */
-        ChangelogSeen: {
-            /** Seen */
-            seen?: string | null;
-        };
-        /** ChangelogSeenIn */
-        ChangelogSeenIn: {
-            /** Seen */
-            seen: string;
-        };
-        /** ChannelCreate */
-        ChannelCreate: {
-            /** Name */
-            name: string;
-            /** Area Id */
-            area_id: string;
-            /** @default course */
-            kind: components["schemas"]["ChannelKind"];
-            /** Vault Path */
-            vault_path?: string | null;
-        };
-        /** ChannelFileOut */
-        ChannelFileOut: {
-            /** Path */
-            path: string;
-            /** Name */
-            name: string;
-            /** Size */
-            size: number;
-            /**
-             * Modified At
-             * Format: date-time
-             */
-            modified_at: string;
-            /** Indexed */
-            indexed: boolean;
-        };
-        /**
-         * ChannelKind
-         * @enum {string}
-         */
-        ChannelKind: "course" | "project" | "personal" | "dm" | "system";
-        /** ChannelOrder */
-        ChannelOrder: {
-            /** Ids */
-            ids: string[];
-        };
-        /** ChannelOut */
-        ChannelOut: {
-            /** Id */
-            id: string;
-            /** Area Id */
-            area_id: string | null;
-            /** Name */
-            name: string;
-            kind: components["schemas"]["ChannelKind"];
-            /** Default Agent Id */
-            default_agent_id: string | null;
-            /** Vault Path */
-            vault_path: string | null;
-            /** Sort Order */
-            sort_order: number;
-            /** Workspace Path */
-            workspace_path: string | null;
-            /** Permission Mode */
-            permission_mode?: ("auto_edit" | "ask") | null;
-            /** Linked Folders */
-            linked_folders?: string[] | null;
-        };
-        /** ChannelSessionOut */
-        ChannelSessionOut: {
-            /** Root Message Id */
-            root_message_id: string;
-            /** Title */
-            title: string;
-            /** Preview */
-            preview: string;
-            /** Agent Id */
-            agent_id: string | null;
-            /** Coding */
-            coding: boolean;
-            /** Reply Count */
-            reply_count: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Active */
-            active: boolean;
-        };
-        /** ChannelUpdate */
-        ChannelUpdate: {
-            /** Name */
-            name?: string | null;
-            /** Area Id */
-            area_id?: string | null;
-            kind?: components["schemas"]["ChannelKind"] | null;
-            /** Vault Path */
-            vault_path?: string | null;
-            /** Sort Order */
-            sort_order?: number | null;
-            /** Default Agent Id */
-            default_agent_id?: string | null;
-            /** Workspace Path */
-            workspace_path?: string | null;
-            /** Permission Mode */
-            permission_mode?: ("auto_edit" | "ask") | null;
-        };
-        /** ChannelsOut */
-        ChannelsOut: {
-            /** Areas */
-            areas: components["schemas"]["AreaOut"][];
-            /** Channels */
-            channels: components["schemas"]["ChannelOut"][];
-        };
-        /** ChatModelOut */
-        ChatModelOut: {
-            /** Provider Id */
-            provider_id: string;
-            /** Provider Name */
-            provider_name: string;
-            /** Model */
-            model: string;
-            /** Remote */
-            remote: boolean;
-            /** Label */
-            label?: string | null;
-            /**
-             * In App
-             * @default false
-             */
-            in_app: boolean;
-        };
-        /** ChatModelsOut */
-        ChatModelsOut: {
-            /** Models */
-            models: components["schemas"]["ChatModelOut"][];
-            /** Errors */
-            errors: string[];
-        };
-        /**
-         * ChatSettingsIn
-         * @description Default chat's model (v0.2). Omitted: unchanged; null: back to the default.
-         */
-        ChatSettingsIn: {
-            /** Provider Id */
-            provider_id?: string | null;
-            /** Model */
-            model?: string | null;
-            /** Effort */
-            effort?: ("low" | "medium" | "high") | null;
-        };
-        /** ChatSettingsOut */
-        ChatSettingsOut: {
-            /** Provider Id */
-            provider_id: string | null;
-            /** Model */
-            model: string | null;
-            /** Effort */
-            effort: ("low" | "medium" | "high") | null;
-            /** Provider Name */
-            provider_name: string | null;
-            /** Resolved Model */
-            resolved_model: string | null;
-            /** Problem */
-            problem: string | null;
-            /** Provider Kind */
-            provider_kind?: string | null;
-            /**
-             * Effort Supported
-             * @default false
-             */
-            effort_supported: boolean;
-        };
-        /** ClassifierSettingsIn */
-        ClassifierSettingsIn: {
-            /** Provider */
-            provider?: ("ollama" | "hermes" | "mlx") | null;
-            /** Model */
-            model?: string | null;
-            /** Title Model */
-            title_model?: string | null;
-            /** Title Mode */
-            title_mode?: ("parallel" | "sequential") | null;
-            /** Provider Id */
-            provider_id?: string | null;
-        };
-        /** ClassifierSettingsOut */
-        ClassifierSettingsOut: {
-            /**
-             * Provider
-             * @enum {string}
-             */
-            provider: "ollama" | "hermes" | "mlx";
-            /** Model */
-            model: string;
-            /**
-             * Source
-             * @enum {string}
-             */
-            source: "app" | "env" | "none";
-            /** Enabled */
-            enabled: boolean;
-            /**
-             * Title Model
-             * @default
-             */
-            title_model: string;
-            /**
-             * Title Mode
-             * @default parallel
-             * @enum {string}
-             */
-            title_mode: "parallel" | "sequential";
-            /**
-             * Provider Id
-             * @default
-             */
-            provider_id: string;
-        };
-        /** ConfigOut */
-        ConfigOut: {
-            /** Timezone */
-            timezone: string;
-            /** Wip Limit */
-            wip_limit: number;
-            /** Due Soon Days */
-            due_soon_days: number;
-            /** Classifier Enabled */
-            classifier_enabled: boolean;
-            /** Job Roots */
-            job_roots: string[];
-            /** Job Concurrency */
-            job_concurrency: number;
-            /**
-             * Permission Mode
-             * @default auto_edit
-             * @enum {string}
-             */
-            permission_mode: "auto_edit" | "ask";
-        };
-        /** ConflictChoice */
-        ConflictChoice: {
-            /**
-             * Keep
-             * @enum {string}
-             */
-            keep: "app" | "calendar";
-        };
-        /** ConflictOut */
-        ConflictOut: {
-            /** Id */
-            id: string;
-            /** Calendar Name */
-            calendar_name: string;
-            event: components["schemas"]["EventOut"];
-            /** Remote */
-            remote: {
-                [key: string]: unknown;
-            };
-        };
-        /**
-         * DebateMode
-         * @enum {string}
-         */
-        DebateMode: "round_robin" | "pro_con" | "moderated";
-        /** DebateOut */
-        DebateOut: {
-            /** Id */
-            id: string;
-            /** Channel Id */
-            channel_id: string;
-            /** Topic */
-            topic: string;
-            mode: components["schemas"]["DebateMode"];
-            /** Participants */
-            participants: string[];
-            /** Moderator */
-            moderator: string;
-            /** Max Rounds */
-            max_rounds: number;
-            /** Rounds Done */
-            rounds_done: number;
-            /** Use Tools */
-            use_tools: boolean;
-            status: components["schemas"]["DebateStatus"];
-            /** Thread Root Id */
-            thread_root_id: string | null;
-            /** Summary Message Id */
-            summary_message_id: string | null;
-            /** Summary Task Id */
-            summary_task_id: string | null;
-            /** Summary Note Id */
-            summary_note_id: string | null;
-            /** Error */
-            error: string | null;
-            /** Summary */
-            summary?: string | null;
-        };
-        /**
-         * DebateStatus
-         * @enum {string}
-         */
-        DebateStatus: "running" | "done" | "cancelled" | "error";
-        /** DigestStarted */
-        DigestStarted: {
-            /** Message Id */
-            message_id: string;
-        };
-        /** DmSessionOut */
-        DmSessionOut: {
-            /** Id */
-            id: string;
-            /** Channel Id */
-            channel_id: string;
-            /** Title */
-            title: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Last Active At
-             * Format: date-time
-             */
-            last_active_at: string;
-        };
-        /** DreamOut */
-        DreamOut: {
-            /** Created */
-            created: number;
-            /** Model Ready */
-            model_ready: boolean;
-        };
-        /** DreamSettings */
-        DreamSettings: {
-            /** Interval Hours */
-            interval_hours: number;
-            /** Model Ready */
-            model_ready: boolean;
-        };
-        /** DreamSettingsIn */
-        DreamSettingsIn: {
-            /** Interval Hours */
-            interval_hours: number;
-        };
-        /** EventCreate */
-        EventCreate: {
-            /** Channel Id */
-            channel_id: string;
-            /** Title */
-            title: string;
-            /** Starts At */
-            starts_at?: string | null;
-            /** Ends At */
-            ends_at?: string | null;
-            /** Start Date */
-            start_date?: string | null;
-            /** End Date */
-            end_date?: string | null;
-            /** Location */
-            location?: string | null;
-            /** Rrule */
-            rrule?: string | null;
-            /** Calendar Id */
-            calendar_id?: string | null;
         };
         /** EventOut */
         EventOut: {
             /** Id */
             id: string;
-            /** Channel Id */
-            channel_id: string;
+            /** Space Id */
+            space_id: string;
             /** Title */
             title: string;
-            /** All Day */
-            all_day: boolean;
+            /** Notes */
+            notes: string | null;
+            /** Location */
+            location: string | null;
             /** Starts At */
             starts_at: string | null;
             /** Ends At */
@@ -3238,12 +2367,10 @@ export interface components {
             start_date: string | null;
             /** End Date */
             end_date: string | null;
-            /** Location */
-            location: string | null;
             /** Rrule */
             rrule: string | null;
-            /** Calendar Id */
-            calendar_id: string | null;
+            /** Exdates */
+            exdates: string[] | null;
             /**
              * Created At
              * Format: date-time
@@ -3254,20 +2381,17 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** Source */
-            source?: string | null;
-            /**
-             * Read Only
-             * @default false
-             */
-            read_only: boolean;
         };
-        /** EventUpdate */
-        EventUpdate: {
-            /** Channel Id */
-            channel_id?: string | null;
+        /** EventPatch */
+        EventPatch: {
+            /** Space Id */
+            space_id?: string | null;
             /** Title */
             title?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Location */
+            location?: string | null;
             /** Starts At */
             starts_at?: string | null;
             /** Ends At */
@@ -3276,160 +2400,136 @@ export interface components {
             start_date?: string | null;
             /** End Date */
             end_date?: string | null;
-            /** Location */
-            location?: string | null;
             /** Rrule */
             rrule?: string | null;
+            /** Exdates */
+            exdates?: string[] | null;
+        };
+        /** FolderIn */
+        FolderIn: {
+            /** Path */
+            path: string;
+        };
+        /** FollowUpIn */
+        FollowUpIn: {
+            /** Space Id */
+            space_id: string;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Target Ref */
+            target_ref?: string | null;
+        };
+        /** FollowUpOut */
+        FollowUpOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Prompt */
+            prompt: string;
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "snoozed" | "asked" | "answered" | "dismissed";
+            /** Target Ref */
+            target_ref: string | null;
+            /** Asked Message Id */
+            asked_message_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * FollowUpPatch
+         * @description answered (with `answer`: posted in its space, starting a turn), snoozed (asked
+         *     again at `due_at`, default a day from now) or dismissed (never asked).
+         */
+        FollowUpPatch: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "snoozed" | "dismissed";
+            /** Answer */
+            answer?: string | null;
+            /** Due At */
+            due_at?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** ICloudCalendarOut */
-        ICloudCalendarOut: {
-            /** Url */
-            url: string;
-            /** Name */
-            name: string;
-            /** Channel Id */
-            channel_id: string | null;
-            /** Writable */
-            writable: boolean;
-        };
-        /** ICloudLogin */
-        ICloudLogin: {
-            /** Username */
-            username: string;
-            /** Password */
-            password: string;
-        };
-        /** ICloudOut */
-        ICloudOut: {
-            /** Username */
-            username: string | null;
-            /** Connected */
-            connected: boolean;
-            /** Write Calendar */
-            write_calendar: string;
-            /** Push Tasks */
-            push_tasks: boolean;
-            /** Split Areas */
-            split_areas: boolean;
-            /** Poll Minutes */
-            poll_minutes: number;
-            /** Calendars */
-            calendars: components["schemas"]["ICloudCalendarOut"][];
-            /** Conflicts */
-            conflicts: number;
-            status: components["schemas"]["SyncStatusOut"];
-        };
-        /** InboxAccept */
-        InboxAccept: {
-            /** Title */
-            title?: string | null;
-            /** Due At */
-            due_at?: string | null;
-            /** Starts At */
-            starts_at?: string | null;
-            /** Ends At */
-            ends_at?: string | null;
-            /** Start Date */
-            start_date?: string | null;
-            /** End Date */
-            end_date?: string | null;
-            /** Channel Id */
-            channel_id?: string | null;
-            /** Type */
-            type?: ("task" | "event" | "idea" | "study_note") | null;
-        };
-        /** InboxCreate */
-        InboxCreate: {
-            /** Raw Text */
-            raw_text: string;
+        /** Health */
+        Health: {
             /**
-             * Captured Via
-             * @default api
+             * Status
+             * @default ok
+             * @constant
              */
-            captured_via: string;
+            status?: "ok";
+            /** Version */
+            version: string;
+            /**
+             * Legacy Db
+             * @default false
+             */
+            legacy_db?: boolean;
         };
-        /** InboxOut */
-        InboxOut: {
+        /** IndexReport */
+        IndexReport: {
+            /**
+             * Added
+             * @default 0
+             */
+            added?: number;
+            /**
+             * Changed
+             * @default 0
+             */
+            changed?: number;
+            /**
+             * Removed
+             * @default 0
+             */
+            removed?: number;
+            /**
+             * Indexed
+             * @default 0
+             */
+            indexed?: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed?: number;
+        };
+        /** JobOut */
+        JobOut: {
             /** Id */
             id: string;
-            /** Channel Id */
-            channel_id: string | null;
-            /** Raw Text */
-            raw_text: string;
-            /** Captured Via */
-            captured_via: string;
-            status: components["schemas"]["InboxStatus"];
-            /** Suggestion Json */
-            suggestion_json: {
-                [key: string]: unknown;
-            } | null;
-            /** Confidence */
-            confidence: number | null;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
             /**
-             * Created At
-             * Format: date-time
+             * Status
+             * @enum {string}
              */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /** InboxPage */
-        InboxPage: {
-            /** Items */
-            items: components["schemas"]["InboxOut"][];
-            /** Next Cursor */
-            next_cursor: string | null;
-        };
-        /**
-         * InboxStatus
-         * @enum {string}
-         */
-        InboxStatus: "new" | "suggested" | "accepted" | "dismissed";
-        /** InboxUpdate */
-        InboxUpdate: {
-            status?: components["schemas"]["InboxStatus"] | null;
-            /** Suggestion Json */
-            suggestion_json?: {
-                [key: string]: unknown;
-            } | null;
-            /** Confidence */
-            confidence?: number | null;
-        };
-        /** JobCreate */
-        JobCreate: {
-            /** Agent */
-            agent: string;
-            /** Instructions */
-            instructions: string;
-            /** Directory */
-            directory?: string | null;
-        };
-        /**
-         * JobOut
-         * @description The latest coding job on a card (PLAN Phase 6).
-         */
-        JobOut: {
-            /** Run Id */
-            run_id: string;
-            /** Agent */
-            agent: string;
-            status: components["schemas"]["RunStatus"];
-            /** Error */
-            error: string | null;
-            /** Instructions */
-            instructions: string | null;
-            /** Workspace */
-            workspace: string | null;
-            /** Log */
-            log: string | null;
+            status: "running" | "done" | "failed" | "cancelled";
             /**
              * Started At
              * Format: date-time
@@ -3437,496 +2537,268 @@ export interface components {
             started_at: string;
             /** Finished At */
             finished_at: string | null;
-            /** Trigger Message Id */
-            trigger_message_id: string | null;
-            /** Summary */
-            summary?: string | null;
+            /** Error */
+            error: string | null;
+            /** Ref */
+            ref?: string | null;
+            /**
+             * Log
+             * @default []
+             */
+            log?: string[];
         };
         /**
-         * JobSettingsIn
-         * @description Folders coding jobs may write in; the first one gets jobs without --dir.
+         * KnowledgeConfig
+         * @description app_setting "knowledge". The embedding model must run on this Mac or my network:
+         *     every document, private ones included, is embedded with it. source: off (lexical
+         *     search only), mlx (an in-app catalog model, `mlx_model`) or provider (an Ollama or
+         *     OpenAI-compatible connection and its model).
          */
-        JobSettingsIn: {
-            /** Roots */
-            roots: string[];
+        KnowledgeConfig: {
+            /**
+             * Source
+             * @default off
+             * @enum {string}
+             */
+            source?: "off" | "mlx" | "provider";
+            /** Mlx Model */
+            mlx_model?: string | null;
+            /** Embedding Provider Id */
+            embedding_provider_id?: string | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
         };
         /** KnowledgeDocOut */
         KnowledgeDocOut: {
             /** Id */
             id: string;
+            /** Space Id */
+            space_id: string;
             /**
-             * Source
+             * Source Type
              * @enum {string}
              */
-            source: "upload" | "lms";
-            /** Ref */
-            ref: string;
+            source_type: "upload" | "linked_folder" | "obsidian";
+            /** Source Id */
+            source_id: string | null;
+            /** Rel Path */
+            rel_path: string;
             /** Title */
             title: string;
-            /** Mime */
-            mime: string;
             /** Size */
             size: number;
-            /** Chars */
-            chars: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "indexing" | "ready" | "error";
+            /** Error */
+            error: string | null;
+            /** Parser */
+            parser: string | null;
+            /** Chunk Count */
+            chunk_count: number;
+            /** Page Count */
+            page_count: number | null;
+            /** Embed Model */
+            embed_model: string | null;
+            /** Indexed At */
+            indexed_at: string | null;
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
         };
-        /** LanguageIn */
-        LanguageIn: {
-            /**
-             * Language
-             * @enum {string}
-             */
-            language: "ko" | "en";
+        /** KnowledgeSettingsOut */
+        KnowledgeSettingsOut: {
+            config: components["schemas"]["KnowledgeConfig"];
+            obsidian: components["schemas"]["KnowledgeSourceOut"] | null;
+            status: components["schemas"]["KnowledgeStatus"];
+            mlx: components["schemas"]["MlxEmbeddingsOut"];
         };
-        /** LinkFolderIn */
-        LinkFolderIn: {
-            /** Path */
-            path: string;
-        };
-        /** LmsChannel */
-        LmsChannel: {
-            /** Channel Id */
-            channel_id: string;
-            /** Original */
-            original: string;
-            /** Name */
-            name: string;
-            /**
-             * Course
-             * @default true
-             */
-            course: boolean;
-        };
-        /** LmsCourse */
-        LmsCourse: {
+        /** KnowledgeSourceOut */
+        KnowledgeSourceOut: {
             /** Id */
             id: string;
-            /** Name */
-            name: string;
-        };
-        /** LmsCourseNames */
-        LmsCourseNames: {
-            /** Enabled */
-            enabled: boolean;
-        };
-        /** LmsDigestItemOut */
-        LmsDigestItemOut: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Label */
-            label: string;
-            /** Title */
-            title: string;
-            /** Url */
-            url: string;
-            /**
-             * Date
-             * Format: date-time
-             */
-            date: string;
-            /** Due At */
-            due_at?: string | null;
-            /** Summary */
-            summary?: string | null;
-        };
-        /** LmsDigestOut */
-        LmsDigestOut: {
-            /** Channel Id */
-            channel_id: string;
-            /** Items */
-            items: components["schemas"]["LmsDigestItemOut"][];
-            /**
-             * Days
-             * @default 7
-             */
-            days: number;
-            /**
-             * Recent Count
-             * @default 0
-             */
-            recent_count: number;
-            /** Digest */
-            digest?: string | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "ready" | "pending" | "unavailable" | "off" | "failed" | "empty";
-            /**
-             * Stale
-             * @default false
-             */
-            stale: boolean;
-            /** Generated At */
-            generated_at?: string | null;
-        };
-        /** LmsExtensionCheck */
-        LmsExtensionCheck: {
-            /** Revision */
-            revision: string;
-            /** Permissions */
-            permissions: string;
-        };
-        /** LmsExtensionUpdate */
-        LmsExtensionUpdate: {
-            /** Revision */
-            revision?: string | null;
-            /**
-             * Reload
-             * @default false
-             */
-            reload: boolean;
-            /**
-             * Manual Update
-             * @default false
-             */
-            manual_update: boolean;
-        };
-        /** LmsFile */
-        LmsFile: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Size */
-            size: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /** LmsImport */
-        LmsImport: {
-            /** Account Id */
-            account_id: string;
-            /** Courses */
-            courses: components["schemas"]["LmsCourse"][];
-            /** Items */
-            items: components["schemas"]["LmsItem"][];
-        };
-        /** LmsImportResult */
-        LmsImportResult: {
-            /** Created */
-            created: number;
-            /** Updated */
-            updated: number;
-            /** Unchanged */
-            unchanged: number;
-        };
-        /** LmsItem */
-        LmsItem: {
-            /** Id */
-            id: string;
+            /** Space Id */
+            space_id: string;
             /**
              * Kind
              * @enum {string}
              */
-            kind: "assignment" | "announcement" | "activity" | "conversation" | "attendance" | "material";
-            /** Course Id */
-            course_id?: string | null;
-            /** Title */
-            title: string;
-            /**
-             * Text
-             * @default
-             */
-            text: string;
-            /** Url */
-            url: string;
-            /** Due At */
-            due_at?: string | null;
-            /** Posted At */
-            posted_at?: string | null;
-            file?: components["schemas"]["LmsFile"] | null;
-        };
-        /** LmsMaterialDownload */
-        LmsMaterialDownload: {
-            /** Account Id */
-            account_id: string;
-            item: components["schemas"]["LmsItem"];
-            /** Download Url */
-            download_url: string;
-        };
-        /** LmsMaterialOut */
-        LmsMaterialOut: {
-            /** Attachment Id */
-            attachment_id: string;
-            /** Message Id */
-            message_id: string;
-            /** Name */
-            name: string;
-            /** Size */
-            size: number;
-            /** Title */
-            title: string;
-            /** Module */
-            module: string;
-            /** Url */
-            url: string;
-            /**
-             * Posted At
-             * Format: date-time
-             */
-            posted_at: string;
-        };
-        /** LmsMaterials */
-        LmsMaterials: {
-            /** Enabled */
-            enabled: boolean;
-        };
-        /** LmsMaterialsNeeded */
-        LmsMaterialsNeeded: {
-            /** Item Ids */
-            item_ids: string[];
-        };
-        /** LmsMerge */
-        LmsMerge: {
-            /** Target Channel Id */
-            target_channel_id: string;
-        };
-        /** LmsMergeTarget */
-        LmsMergeTarget: {
-            /** Channel Id */
-            channel_id: string;
-            /** Name */
-            name: string;
-        };
-        /** LmsNoticeOut */
-        LmsNoticeOut: {
-            /** Kind */
-            kind: string | null;
-            /** Title */
-            title: string;
-            /** Text */
-            text: string;
-            /** Url */
-            url: string;
-            /** Summary */
-            summary: string | null;
-            /**
-             * Summary State
-             * @enum {string}
-             */
-            summary_state: "pending" | "done" | "skipped" | "failed";
-        };
-        /** LmsStatus */
-        LmsStatus: {
-            /** Connected */
-            connected: boolean;
-            /** Last Sync */
-            last_sync?: string | null;
-            /** Extension Path */
-            extension_path?: string | null;
-            /** Extension Version */
-            extension_version?: string | null;
-            /** Extension Seen At */
-            extension_seen_at?: string | null;
-            /** Extension Revision */
-            extension_revision?: string | null;
-            /**
-             * Extension Manual Update
-             * @default false
-             */
-            extension_manual_update: boolean;
-            /**
-             * Clean Course Names
-             * @default true
-             */
-            clean_course_names: boolean;
-            /**
-             * Courses
-             * @default []
-             */
-            courses: components["schemas"]["LmsChannel"][];
-            /**
-             * Merge Targets
-             * @default []
-             */
-            merge_targets: components["schemas"]["LmsMergeTarget"][];
-            /**
-             * Summary Min Chars
-             * @default 300
-             */
-            summary_min_chars: number;
-            /**
-             * Summary Available
-             * @default false
-             */
-            summary_available: boolean;
-            /** Token Url */
-            token_url?: string | null;
-            /** Token User */
-            token_user?: string | null;
-            /**
-             * Token Syncing
-             * @default false
-             */
-            token_syncing: boolean;
-            /** Token Last Sync */
-            token_last_sync?: string | null;
-            /** Token Error */
-            token_error?: string | null;
-            /**
-             * Token Warnings
-             * @default []
-             */
-            token_warnings: string[];
-            /**
-             * Materials
-             * @default false
-             */
-            materials: boolean;
-        };
-        /** LmsSummarySetting */
-        LmsSummarySetting: {
-            /** Min Chars */
-            min_chars: number;
-        };
-        /** LmsToken */
-        LmsToken: {
-            /** Token */
-            token: string;
-        };
-        /** LmsTokenConnect */
-        LmsTokenConnect: {
-            /** Url */
-            url: string;
-            /** Token */
-            token: string;
-        };
-        /** MaterialOut */
-        MaterialOut: {
+            kind: "folder" | "obsidian";
             /** Path */
             path: string;
-            /** Name */
-            name: string;
-            /** Folder */
-            folder: string;
-            /** Size */
-            size: number;
-            /**
-             * Modified At
-             * Format: date-time
-             */
-            modified_at: string;
-        };
-        /** MemoryChip */
-        MemoryChip: {
-            /** Id */
-            id: string;
-            /** Text */
-            text: string;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
         };
-        /** MessageConvert */
-        MessageConvert: {
-            /** Title */
-            title?: string | null;
-            /** Due At */
-            due_at?: string | null;
-            /** Starts At */
-            starts_at?: string | null;
-            /** Ends At */
-            ends_at?: string | null;
-            /** Start Date */
-            start_date?: string | null;
-            /** End Date */
-            end_date?: string | null;
-            /** Channel Id */
-            channel_id?: string | null;
+        /** KnowledgeStatus */
+        KnowledgeStatus: {
+            /** Docling */
+            docling: boolean;
             /**
-             * Kind
+             * Vector Backend
              * @enum {string}
              */
-            kind: "task" | "event";
-        };
-        /** MessageCreate */
-        MessageCreate: {
+            vector_backend: "sqlite-vec" | "python";
             /**
-             * Body
-             * @default
+             * Embedder
+             * @enum {string}
              */
+            embedder: "ready" | "off" | "unavailable";
+            /** Docs */
+            docs: {
+                [key: string]: number;
+            };
+        };
+        /** MemoryIn */
+        MemoryIn: {
+            /** Content */
+            content: string;
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** MemoryOut */
+        MemoryOut: {
+            /** Id */
+            id: string;
+            /** Scope */
+            scope: string;
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "explicit" | "inferred";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "pending" | "retracted";
+            /** Expires At */
+            expires_at: string | null;
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Source Space Id */
+            source_space_id: string | null;
+            /** Superseded By Id */
+            superseded_by_id: string | null;
+            source?: components["schemas"]["MemorySourceOut"] | null;
+        };
+        /**
+         * MemoryPatch
+         * @description content: a correction (정정) — a new memory replaces this one (superseded_by_id),
+         *     the old one stays in the audit log. status: active confirms a pending one, retracted
+         *     stops using it (사용 중지). expires_at: null clears it.
+         */
+        MemoryPatch: {
+            /** Content */
+            content?: string | null;
+            /** Status */
+            status?: ("active" | "pending" | "retracted") | null;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /**
+         * MemorySourceOut
+         * @description The message a memory came from, when it is still there.
+         */
+        MemorySourceOut: {
+            /** Message Id */
+            message_id: string;
+            /** Space Id */
+            space_id: string;
+            /** Space Name */
+            space_name: string | null;
+            /** Snippet */
+            snippet: string;
+        };
+        /** MessageIn */
+        MessageIn: {
+            /** Body */
             body: string;
-            /** Thread Root Id */
-            thread_root_id?: string | null;
-            /** Session Id */
-            session_id?: string | null;
-            /** Coding */
-            coding?: boolean | null;
-            /** Attachment Ids */
-            attachment_ids?: string[];
-            /** Agent Session */
-            agent_session?: boolean | null;
-            /** Agent */
-            agent?: string | null;
+            /** Provider Id */
+            provider_id?: string | null;
+            /** Model Id */
+            model_id?: string | null;
+            /** Bot Id */
+            bot_id?: string | null;
+            /** Thread Id */
+            thread_id?: string | null;
+            /**
+             * New Thread
+             * @default false
+             */
+            new_thread?: boolean;
         };
         /** MessageOut */
         MessageOut: {
             /** Id */
             id: string;
-            /** Channel Id */
-            channel_id: string;
-            /** Thread Root Id */
-            thread_root_id: string | null;
-            /** Session Id */
-            session_id: string | null;
-            /** Coding */
-            coding: boolean;
-            /** Sticky Agent Id */
-            sticky_agent_id: string | null;
-            author_type: components["schemas"]["AuthorType"];
-            /** Author Id */
-            author_id: string | null;
+            /** Space Id */
+            space_id: string;
+            /** Thread Id */
+            thread_id: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant" | "system";
             /** Body */
             body: string;
-            /** Ref Type */
-            ref_type: string | null;
-            /** Ref Id */
-            ref_id: string | null;
-            /** Pinned */
-            pinned: boolean;
+            /** Run Id */
+            run_id: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+        };
+        /** MlxEmbeddingModelOut */
+        MlxEmbeddingModelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Repo */
+            repo: string;
+            /** Size */
+            size: number;
+            /** Dim */
+            dim: number;
+            /** License */
+            license: string;
+            /** Note */
+            note: string;
             /**
-             * Reply Count
-             * @default 0
+             * State
+             * @enum {string}
              */
-            reply_count: number;
-            ref?: components["schemas"]["RefOut"];
-            run?: components["schemas"]["RunOut"] | null;
-            /** Agent Replies */
-            agent_replies?: components["schemas"]["MessageOut"][];
-            /** Attachments */
-            attachments?: components["schemas"]["AttachmentOut"][];
+            state: "absent" | "downloading" | "ready";
+            /** Job Id */
+            job_id: string | null;
         };
-        /** MessagePage */
-        MessagePage: {
-            /** Items */
-            items: components["schemas"]["MessageOut"][];
-            /** Next Cursor */
-            next_cursor: string | null;
+        /** MlxEmbeddingsOut */
+        MlxEmbeddingsOut: {
+            /** Unavailable */
+            unavailable: ("mlx_platform" | "mlx_missing") | null;
+            /** Models */
+            models: components["schemas"]["MlxEmbeddingModelOut"][];
         };
-        /** MessageUpdate */
-        MessageUpdate: {
-            /** Pinned */
-            pinned?: boolean | null;
-        };
-        /** MlxModelOut */
+        /**
+         * MlxModelOut
+         * @description An in-app MLX chat or router model of the curated catalog.
+         */
         MlxModelOut: {
             /** Key */
             key: string;
@@ -3934,294 +2806,190 @@ export interface components {
             label: string;
             /** Repo */
             repo: string;
-            /** License */
-            license: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "chat" | "router";
             /** Size */
             size: number;
+            /** License */
+            license: string;
+            /** Note */
+            note: string;
             /**
              * State
              * @enum {string}
              */
-            state: "absent" | "downloading" | "ready" | "failed";
-            /** Done */
-            done: number;
-            /** Error */
-            error?: string | null;
-            /** Supported */
-            supported: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Active */
-            active: boolean;
-            /** Loaded */
-            loaded: boolean;
-            /** Chat */
-            chat: boolean;
+            state: "absent" | "downloading" | "ready";
+            /** In Use */
+            in_use: boolean;
+            /** Provider Id */
+            provider_id: string | null;
+            /** Job Id */
+            job_id: string | null;
         };
-        /** MlxOut */
-        MlxOut: {
-            /** Available */
-            available: boolean;
-            /** Reason */
-            reason?: string | null;
-            /** Idle Unload */
-            idle_unload: number;
+        /** MlxModelsOut */
+        MlxModelsOut: {
+            /** Unavailable */
+            unavailable: ("mlx_platform" | "mlx_missing") | null;
             /** Models */
             models: components["schemas"]["MlxModelOut"][];
         };
-        /** ModelOut */
-        ModelOut: {
+        /** NamedRef */
+        NamedRef: {
             /** Id */
             id: string;
-            /** Label */
-            label: string;
-            /** Description */
-            description: string;
-            /** Default */
-            default: boolean;
+            /** Name */
+            name: string;
         };
-        /** ModelsOut */
-        ModelsOut: {
-            /** Models */
-            models: components["schemas"]["ModelOut"][];
-            /** Error */
-            error?: string | null;
-        };
-        /** NoteDetailOut */
-        NoteDetailOut: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** Vault Path */
-            vault_path: string;
-            /** Channel Id */
-            channel_id: string | null;
-            /** Tags */
-            tags: string[];
+        /** NotificationConfig */
+        NotificationConfig: {
             /**
-             * Modified At
-             * Format: date-time
+             * Push
+             * @default false
              */
-            modified_at: string;
-            /** Snippet */
-            snippet?: string | null;
-            /** Body */
-            body: string;
-        };
-        /** NoteOut */
-        NoteOut: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** Vault Path */
-            vault_path: string;
-            /** Channel Id */
-            channel_id: string | null;
-            /** Tags */
-            tags: string[];
+            push?: boolean;
             /**
-             * Modified At
-             * Format: date-time
+             * Mac
+             * @default false
              */
-            modified_at: string;
-            /** Snippet */
-            snippet?: string | null;
-        };
-        /** NotificationOut */
-        NotificationOut: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Title */
-            title: string;
-            /** Body */
-            body: string | null;
-            /** Object Type */
-            object_type: string | null;
-            /** Object Id */
-            object_id: string | null;
-            /** Channel Id */
-            channel_id: string | null;
-            /** Read At */
-            read_at: string | null;
-            /** Sent At */
-            sent_at: string | null;
-            /** Send Error */
-            send_error: string | null;
+            mac?: boolean;
             /**
-             * Created At
-             * Format: date-time
+             * Approvals
+             * @default true
              */
-            created_at: string;
+            approvals?: boolean;
+            /** Briefing Time */
+            briefing_time?: string | null;
         };
         /** NotificationsOut */
         NotificationsOut: {
-            /** Items */
-            items: components["schemas"]["NotificationOut"][];
-            /** Unread */
-            unread: number;
+            config: components["schemas"]["NotificationConfig"];
+            /** Vapid Public Key */
+            vapid_public_key: string;
+            /** Subscriptions */
+            subscriptions: number;
+            /** Mac Available */
+            mac_available: boolean;
         };
-        /** NotifySettingsIn */
-        NotifySettingsIn: {
-            /** Hermes Target */
-            hermes_target?: string | null;
-            /** Weekly Review Weekday */
-            weekly_review_weekday: number;
-            /** Weekly Review Hour */
-            weekly_review_hour: number;
-            /** Morning Digest Enabled */
-            morning_digest_enabled?: boolean | null;
-            /** Morning Digest Hour */
-            morning_digest_hour?: number | null;
-            /** Morning Digest Agent */
-            morning_digest_agent?: string | null;
+        /** NotifyTestOut */
+        NotifyTestOut: {
+            /** Push */
+            push: number;
+            /** Failed */
+            failed: number;
+            /** Mac */
+            mac: boolean;
         };
-        /** NotifySettingsOut */
-        NotifySettingsOut: {
-            /** Hermes Target */
-            hermes_target: string | null;
-            /** Hermes Available */
-            hermes_available: boolean;
-            /** Weekly Review Weekday */
-            weekly_review_weekday: number;
-            /** Weekly Review Hour */
-            weekly_review_hour: number;
-            /** Digest Hour */
-            digest_hour: number;
-            /** Last Run */
-            last_run: string | null;
-            /** Morning Digest Enabled */
-            morning_digest_enabled: boolean;
-            /** Morning Digest Hour */
-            morning_digest_hour: number;
-            /** Morning Digest Agent */
-            morning_digest_agent: string;
+        /** ObsidianIn */
+        ObsidianIn: {
+            /** Path */
+            path?: string | null;
+            /** Space Id */
+            space_id?: string | null;
         };
-        /** NotifyTarget */
-        NotifyTarget: {
-            /** Target */
-            target: string;
-            /** Label */
-            label: string;
-        };
-        /** OllamaModelOut */
-        OllamaModelOut: {
-            /** Name */
-            name: string;
-            /** Remote */
-            remote: boolean;
-            /** Parameter Size */
-            parameter_size: string | null;
+        /** PerceptionConfig */
+        PerceptionConfig: {
             /**
-             * Decision
+             * Clipboard Enabled
              * @default false
              */
-            decision: boolean;
-        };
-        /** OllamaModelsOut */
-        OllamaModelsOut: {
-            /** Reachable */
-            reachable: boolean;
-            /** Error */
-            error?: string | null;
-            /** Models */
-            models?: components["schemas"]["OllamaModelOut"][];
-        };
-        /** OpsOut */
-        OpsOut: {
-            /** Backup Last */
-            backup_last: string | null;
-            /** Backup Count */
-            backup_count: number;
-            /** Backup Keep */
-            backup_keep: number;
-            /** Backup Dir */
-            backup_dir: string;
-            /** Backup Error */
-            backup_error: string | null;
-            /** Service */
-            service: {
-                [key: string]: unknown;
-            };
-        };
-        /** Option */
-        Option: {
-            /** Key */
-            key: string;
-            label: components["schemas"]["Text"];
-        };
-        /** PluginOut */
-        PluginOut: {
-            /** Name */
-            name: string;
-            /** Path */
-            path: string;
-            /** Tools */
-            tools: string[];
-            /** Error */
-            error: string | null;
-        };
-        /** PrivatePart */
-        PrivatePart: {
+            clipboard_enabled?: boolean;
             /**
-             * Kind
-             * @enum {string}
+             * Active Window Enabled
+             * @default false
              */
-            kind: "text" | "image" | "pdf";
-            /** Name */
-            name: string;
-            /** Text */
-            text?: string | null;
-            /** Data */
-            data?: string | null;
-            /** Mime */
-            mime?: string | null;
+            active_window_enabled?: boolean;
+            /**
+             * Shortcuts Enabled
+             * @default false
+             */
+            shortcuts_enabled?: boolean;
+            /** Denylist */
+            denylist?: string[];
         };
-        /** ProcessingOut */
-        ProcessingOut: {
-            /** Channel */
-            channel: string;
-            /** Hours */
-            hours: number;
-            /** Count */
-            count: number;
+        /** PerceptionItem */
+        PerceptionItem: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Blocked */
+            blocked: boolean;
+            /** Reason */
+            reason?: ("denylisted" | "unknown_app") | null;
+            /**
+             * Redacted
+             * @default []
+             */
+            redacted?: string[];
+            /** App */
+            app?: string | null;
+            /** Bundle Id */
+            bundle_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Clipboard */
+            clipboard?: string | null;
         };
-        /** PromotedOut */
-        PromotedOut: {
-            /** Object Type */
-            object_type: string;
-            /** Id */
-            id: string;
+        /** PerceptionOut */
+        PerceptionOut: {
+            /**
+             * Clipboard Enabled
+             * @default false
+             */
+            clipboard_enabled?: boolean;
+            /**
+             * Active Window Enabled
+             * @default false
+             */
+            active_window_enabled?: boolean;
+            /**
+             * Shortcuts Enabled
+             * @default false
+             */
+            shortcuts_enabled?: boolean;
+            /** Denylist */
+            denylist?: string[];
+            /** Has Token */
+            has_token: boolean;
+            /** Recent */
+            recent: components["schemas"]["PerceptionItem"][];
+        };
+        /** PostedOut */
+        PostedOut: {
+            message: components["schemas"]["MessageOut"];
+            run: components["schemas"]["RunOut"];
         };
         /** ProviderIn */
         ProviderIn: {
             /** Name */
-            name?: string | null;
-            /** Kind */
-            kind?: ("ollama" | "openai" | "anthropic" | "google") | null;
-            /** Base Url */
-            base_url?: string | null;
-            /** Api Key */
-            api_key?: string | null;
-            /** Strict Locality */
-            strict_locality?: ("network" | "cloud") | null;
-        };
-        /** ProviderModelsOut */
-        ProviderModelsOut: {
-            /** Reachable */
-            reachable: boolean;
-            /** Error */
-            error?: string | null;
+            name: string;
             /**
-             * Locality
+             * Kind
              * @enum {string}
              */
-            locality: "device" | "network" | "cloud";
-            /** Models */
-            models?: components["schemas"]["OllamaModelOut"][];
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
+            /** Base Url */
+            base_url?: string | null;
+            /** Model Id */
+            model_id: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled?: boolean;
+            /**
+             * Config Json
+             * @default {}
+             */
+            config_json?: {
+                [key: string]: unknown;
+            };
+            /** Api Key */
+            api_key?: string | null;
         };
         /** ProviderOut */
         ProviderOut: {
@@ -4233,455 +3001,27 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "ollama" | "openai" | "anthropic" | "google";
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex";
             /** Base Url */
-            base_url: string;
-            /** Has Api Key */
-            has_api_key: boolean;
-            /** Strict Locality */
-            strict_locality: ("network" | "cloud") | null;
+            base_url: string | null;
+            /** Model Id */
+            model_id: string;
             /**
              * Locality
-             * @default cloud
              * @enum {string}
              */
-            locality: "device" | "network" | "cloud";
-            /** Is Default */
-            is_default: boolean;
-        };
-        /** ProviderTestIn */
-        ProviderTestIn: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "ollama" | "openai" | "anthropic" | "google";
-            /** Base Url */
-            base_url: string;
-            /** Api Key */
-            api_key?: string | null;
-            /** Provider Id */
-            provider_id?: string | null;
-        };
-        /** ProviderUsageOut */
-        ProviderUsageOut: {
-            /** Provider */
-            provider: string;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "ok" | "unavailable" | "error";
-            /** Windows */
-            windows: components["schemas"]["UsageWindowOut"][];
-            /** Observed At */
-            observed_at: string | null;
-            /** Message */
-            message: string | null;
-            /** Plan */
-            plan: string | null;
-        };
-        /**
-         * RefOut
-         * @description The object a message renders as a card (PLAN P4); at most one is set.
-         */
-        RefOut: {
-            inbox_item?: components["schemas"]["InboxOut"] | null;
-            task?: components["schemas"]["TaskOut"] | null;
-            event?: components["schemas"]["EventOut"] | null;
-            approval?: components["schemas"]["ApprovalOut"] | null;
-            debate?: components["schemas"]["DebateOut"] | null;
-            lms_notice?: components["schemas"]["LmsNoticeOut"] | null;
-        };
-        /** RemoteOut */
-        RemoteOut: {
-            /** Installed */
-            installed: boolean;
-            /** Running */
-            running: boolean;
-            /** Login */
-            login: string | null;
-            /** Host */
-            host: string | null;
+            locality: "device" | "lan" | "cloud";
             /** Enabled */
             enabled: boolean;
-            /** Proxy */
-            proxy: string | null;
-            /** Target */
-            target: string;
-            /** Url */
-            url: string | null;
-            /** Allowed */
-            allowed: string[];
-            /** Autostart */
-            autostart: boolean;
-            /** Problem */
-            problem: string | null;
-            /** Enable Link */
-            enable_link: string | null;
-        };
-        /** RemoteSettingsIn */
-        RemoteSettingsIn: {
-            /** Allowed */
-            allowed: string[];
-            /** Autostart */
-            autostart: boolean;
-        };
-        /** Ribbon */
-        Ribbon: {
-            /** Start */
-            start: number;
-            /** End */
-            end: number;
-            /** Now */
-            now: number;
-            /** Blocks */
-            blocks: components["schemas"]["RibbonBlock"][];
-        };
-        /** RibbonBlock */
-        RibbonBlock: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "event" | "suggestion";
-            /** Start */
-            start: number;
-            /** End */
-            end: number;
-            /** Title */
-            title: string;
-            /** Channel Id */
-            channel_id?: string | null;
-            /** Event Id */
-            event_id?: string | null;
-            /** Suggestion Id */
-            suggestion_id?: string | null;
-        };
-        /** RoutineCheckIn */
-        RoutineCheckIn: {
-            /** Done */
-            done: boolean;
-        };
-        /** RoutineCreate */
-        RoutineCreate: {
-            /** Title */
-            title: string;
-            /**
-             * Weekdays
-             * @default 0123456
-             */
-            weekdays: string;
-        };
-        /** RoutineOut */
-        RoutineOut: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** Weekdays */
-            weekdays: string;
-            /** Sort Order */
-            sort_order: number;
-            /** Scheduled */
-            scheduled: boolean;
-            /** Done */
-            done: boolean;
-            /** Streak */
-            streak: number;
-        };
-        /** RoutineUpdate */
-        RoutineUpdate: {
-            /** Title */
-            title?: string | null;
-            /** Weekdays */
-            weekdays?: string | null;
-            /** Sort Order */
-            sort_order?: number | null;
-        };
-        /** RoutinesOut */
-        RoutinesOut: {
-            /**
-             * Day
-             * Format: date
-             */
-            day: string;
-            /**
-             * Today
-             * Format: date
-             */
-            today: string;
-            /** Routines */
-            routines: components["schemas"]["RoutineOut"][];
-        };
-        /** RunOut */
-        RunOut: {
-            /** Id */
-            id: string;
-            /** Agent Id */
-            agent_id: string;
-            /** Kind */
-            kind: string;
-            status: components["schemas"]["RunStatus"];
-            /** Error */
-            error: string | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Finished At */
-            finished_at: string | null;
-            /** Task Id */
-            task_id: string | null;
-            /** Workspace */
-            workspace: string | null;
-            /** Log */
-            log: string | null;
-            /** Permission Mode */
-            permission_mode?: ("auto_edit" | "ask") | null;
-            /** Model */
-            model?: string | null;
-        };
-        /**
-         * RunStatus
-         * @enum {string}
-         */
-        RunStatus: "queued" | "running" | "done" | "error" | "cancelled";
-        /** RunStepOut */
-        RunStepOut: {
-            /** Id */
-            id: string;
-            /** Seq */
-            seq: number;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "tool_call" | "tool_result" | "approval";
-            /** Call Id */
-            call_id: string | null;
-            /** Tool Name */
-            tool_name: string | null;
-            /** Args Json */
-            args_json: {
+            /** Config Json */
+            config_json: {
                 [key: string]: unknown;
-            } | null;
-            /** Output */
-            output: string | null;
-            /** Is Error */
-            is_error: boolean;
-            /** Approval Id */
-            approval_id: string | null;
+            };
             /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** ServiceIn */
-        ServiceIn: {
-            /**
-             * Start Now
+             * Has Key
              * @default false
              */
-            start_now: boolean;
-        };
-        /** SetupOut */
-        SetupOut: {
-            /** Done */
-            done: boolean;
-            /** Desktop */
-            desktop: boolean;
-            /** Data Dir */
-            data_dir: string;
-            /** Tools */
-            tools: components["schemas"]["SetupToolOut"][];
-        };
-        /** SetupToolOut */
-        SetupToolOut: {
-            /** Name */
-            name: string;
-            /** Label */
-            label: string;
-            /** Installed */
-            installed: boolean;
-            /** Path */
-            path: string | null;
-            /** Version */
-            version: string | null;
-            /** Connectable */
-            connectable: boolean;
-            /** Connected */
-            connected: boolean;
-            /** Skill */
-            skill: boolean;
-            /** Skill Supported */
-            skill_supported: boolean;
-            /** Skill Path */
-            skill_path: string | null;
-            /** Skill Conflict */
-            skill_conflict: boolean;
-            /** Hint */
-            hint: string;
-            /** Shared With */
-            shared_with?: string | null;
-            /** Mcp Connected */
-            readonly mcp_connected: boolean;
-            /** Skill Installed */
-            readonly skill_installed: boolean;
-        };
-        /** SkillOut */
-        SkillOut: {
-            /** Name */
-            name: string;
-            /** Description */
-            description: string;
-        };
-        /** Suggestion */
-        Suggestion: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "focus" | "overdue" | "inbox" | "approvals" | "dream";
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "pending" | "accepted";
-            title: components["schemas"]["Text"];
-            reason: components["schemas"]["Text"];
-            result?: components["schemas"]["Text"] | null;
-            /** Due At */
-            due_at?: string | null;
-            /** Channel Id */
-            channel_id?: string | null;
-            /** Chips */
-            chips: components["schemas"]["Text"][];
-            /** Slot Start */
-            slot_start?: number | null;
-            /** Slot End */
-            slot_end?: number | null;
-            /** Options */
-            options: components["schemas"]["Option"][];
-            /** Href */
-            href?: string | null;
-            /**
-             * Undoable
-             * @default false
-             */
-            undoable: boolean;
-            /**
-             * Target Ids
-             * @default []
-             */
-            target_ids: string[];
-            /**
-             * Token
-             * @default
-             */
-            token: string;
-            /**
-             * Source
-             * @default rules
-             * @enum {string}
-             */
-            source: "rules" | "dream";
-            /** Prompt */
-            prompt?: string | null;
-        };
-        /** SuggestionAct */
-        SuggestionAct: {
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "accept" | "dismiss" | "undo";
-            /** Token */
-            token: string;
-            /** Option */
-            option?: string | null;
-            /**
-             * Language
-             * @default ko
-             * @enum {string}
-             */
-            language: "ko" | "en";
-        };
-        /** SuggestionActed */
-        SuggestionActed: {
-            /**
-             * Generated At
-             * Format: date-time
-             */
-            generated_at: string;
-            briefing: components["schemas"]["Briefing"];
-            ribbon: components["schemas"]["Ribbon"];
-            /** Autonomous Actions */
-            autonomous_actions: components["schemas"]["AutonomousAction"][];
-            /** Suggestions */
-            suggestions: components["schemas"]["Suggestion"][];
-            /** Memories */
-            memories: components["schemas"]["MemoryChip"][];
-            /** Prompt */
-            prompt?: string | null;
-        };
-        /** SyncStatusOut */
-        SyncStatusOut: {
-            /** Running */
-            running: boolean;
-            /** Last Sync At */
-            last_sync_at: string | null;
-            /** Last Error */
-            last_error: string | null;
-            /** Last Result */
-            last_result: {
-                [key: string]: number;
-            } | null;
-        };
-        /** TaskCreate */
-        TaskCreate: {
-            /** Channel Id */
-            channel_id: string;
-            /** Title */
-            title: string;
-            /** Description */
-            description?: string | null;
-            /** @default todo */
-            status: components["schemas"]["TaskStatus"];
-            /** Due At */
-            due_at?: string | null;
-            /** Priority */
-            priority?: number | null;
-        };
-        /** TaskMove */
-        TaskMove: {
-            status: components["schemas"]["TaskStatus"];
-            /** After Id */
-            after_id?: string | null;
-            /** Before Id */
-            before_id?: string | null;
-        };
-        /** TaskOut */
-        TaskOut: {
-            /** Id */
-            id: string;
-            /** Channel Id */
-            channel_id: string;
-            /** Title */
-            title: string;
-            /** Description */
-            description: string | null;
-            status: components["schemas"]["TaskStatus"];
-            /** Position */
-            position: number;
-            /** Due At */
-            due_at: string | null;
-            /** Priority */
-            priority: number | null;
+            has_key?: boolean;
             /**
              * Created At
              * Format: date-time
@@ -4692,148 +3032,407 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            job?: components["schemas"]["JobOut"] | null;
         };
-        /** TaskReorder */
-        TaskReorder: {
+        /** ProviderPatch */
+        ProviderPatch: {
+            /** Name */
+            name?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Model Id */
+            model_id?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Config Json */
+            config_json?: {
+                [key: string]: unknown;
+            } | null;
+            /** Api Key */
+            api_key?: string | null;
+        };
+        /** PushKeys */
+        PushKeys: {
+            /** P256Dh */
+            p256dh: string;
+            /** Auth */
+            auth: string;
+        };
+        /** PushSubscriptionDelete */
+        PushSubscriptionDelete: {
+            /** Endpoint */
+            endpoint: string;
+        };
+        /** PushSubscriptionIn */
+        PushSubscriptionIn: {
+            /** Endpoint */
+            endpoint: string;
+            keys: components["schemas"]["PushKeys"];
             /**
-             * By
+             * Label
+             * @default
+             */
+            label?: string;
+        };
+        /** RouterConfig */
+        RouterConfig: {
+            /**
+             * Adapter
+             * @default tev
              * @enum {string}
              */
-            by: "manual" | "due_at" | "priority";
+            adapter?: "tev" | "custom_model" | "rule";
+            /** Provider Id */
+            provider_id?: string | null;
+            /** Model Id */
+            model_id?: string | null;
             /**
-             * Direction
-             * @default asc
+             * Tiers
+             * @default {}
+             */
+            tiers?: {
+                [key: string]: components["schemas"]["TierTarget"] | null;
+            };
+        };
+        /** RunOut */
+        RunOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string | null;
+            /** Message Id */
+            message_id: string | null;
+            /** Bot Id */
+            bot_id: string | null;
+            /** Provider Id */
+            provider_id: string | null;
+            /** Model Id */
+            model_id: string | null;
+            /** Router Decision Json */
+            router_decision_json: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Status
              * @enum {string}
              */
-            direction: "asc" | "desc";
-            /** Channel Id */
-            channel_id?: string | null;
-        };
-        /**
-         * TaskStatus
-         * @enum {string}
-         */
-        TaskStatus: "backlog" | "todo" | "in_progress" | "review" | "done";
-        /** TaskUpdate */
-        TaskUpdate: {
-            /** Channel Id */
-            channel_id?: string | null;
-            /** Title */
-            title?: string | null;
-            /** Description */
-            description?: string | null;
-            status?: components["schemas"]["TaskStatus"] | null;
-            /** Due At */
-            due_at?: string | null;
-            /** Priority */
-            priority?: number | null;
-        };
-        /**
-         * Text
-         * @description The same sentence in both UI languages; the page picks one.
-         */
-        Text: {
-            /** Ko */
-            ko: string;
-            /** En */
-            en: string;
-        };
-        /** ThreadOut */
-        ThreadOut: {
-            root: components["schemas"]["MessageOut"];
-            /** Replies */
-            replies: components["schemas"]["MessageOut"][];
-        };
-        /** TodayCompanion */
-        TodayCompanion: {
+            status: "queued" | "running" | "waiting_approval" | "done" | "error" | "cancelled";
             /**
-             * Generated At
+             * Permission Mode
+             * @enum {string}
+             */
+            permission_mode: "ask" | "auto_edit" | "full_auto";
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Error Text */
+            error_text: string | null;
+            /**
+             * Created At
              * Format: date-time
              */
-            generated_at: string;
-            briefing: components["schemas"]["Briefing"];
-            ribbon: components["schemas"]["Ribbon"];
-            /** Autonomous Actions */
-            autonomous_actions: components["schemas"]["AutonomousAction"][];
-            /** Suggestions */
-            suggestions: components["schemas"]["Suggestion"][];
-            /** Memories */
-            memories: components["schemas"]["MemoryChip"][];
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Steps
+             * @default []
+             */
+            steps?: components["schemas"]["StepOut"][];
         };
-        /** TodayOut */
-        TodayOut: {
-            /** Events */
-            events: components["schemas"]["EventOut"][];
-            /** Due Tasks */
-            due_tasks: components["schemas"]["TaskOut"][];
-            /** Inbox Count */
-            inbox_count: number;
-            /** Done This Week */
-            done_this_week: number;
-            /** Done Last Week */
-            done_last_week: number;
-        };
-        /** ToolOut */
-        ToolOut: {
-            /** Name */
-            name: string;
+        /** SearchHit */
+        SearchHit: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "read" | "write" | "approval";
-            /** Description */
-            description: string;
-            /**
-             * Native Only
-             * @default false
-             */
-            native_only: boolean;
-            /**
-             * Source
-             * @default core
-             */
-            source: string;
+            kind: "space" | "task" | "event" | "memory" | "bot";
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Space Id */
+            space_id?: string | null;
         };
-        /**
-         * ToolPartsIn
-         * @description Which parts to add or remove; both when the body is left out.
-         */
-        ToolPartsIn: {
+        /** ShortcutIn */
+        ShortcutIn: {
+            /** Text */
+            text: string;
+            /** Url */
+            url?: string | null;
             /**
-             * Mcp
-             * @default true
+             * Action
+             * @default note
+             * @enum {string}
              */
-            mcp: boolean;
+            action?: "task" | "note" | "ask";
+            /** Space Id */
+            space_id?: string | null;
+        };
+        /** ShortcutOut */
+        ShortcutOut: {
             /**
-             * Skill
-             * @default true
+             * Action
+             * @enum {string}
              */
-            skill: boolean;
+            action: "task" | "note" | "ask";
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id?: string | null;
         };
-        /** UninstallOut */
-        UninstallOut: {
-            /** Removed */
-            removed: string[];
+        /** ShortcutToken */
+        ShortcutToken: {
+            /** Token */
+            token: string;
         };
-        /** UsageOut */
-        UsageOut: {
-            /** Providers */
-            providers: components["schemas"]["ProviderUsageOut"][];
-            /** Jobs Running */
-            jobs_running: number;
-            /** Jobs Today */
-            jobs_today: number;
-        };
-        /** UsageWindowOut */
-        UsageWindowOut: {
+        /** SpaceIn */
+        SpaceIn: {
             /** Name */
             name: string;
-            /** Used Percent */
-            used_percent: number;
-            /** Resets At */
-            resets_at: string | null;
+            /** Slug */
+            slug: string;
+            /**
+             * Kind
+             * @default workspace
+             * @enum {string}
+             */
+            kind?: "personal" | "workspace";
+            /** Icon */
+            icon?: string | null;
+            /** Position */
+            position?: number | null;
+            /** Permission Mode */
+            permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+            /** Workspace Path */
+            workspace_path?: string | null;
+            /**
+             * Private
+             * @default false
+             */
+            private?: boolean;
+        };
+        /** SpaceKnowledgeOut */
+        SpaceKnowledgeOut: {
+            /** Docs */
+            docs: components["schemas"]["KnowledgeDocOut"][];
+            /** Sources */
+            sources: components["schemas"]["KnowledgeSourceOut"][];
+        };
+        /** SpaceOut */
+        SpaceOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "system" | "personal" | "workspace";
+            /** Icon */
+            icon: string | null;
+            /** Position */
+            position: number;
+            /** Permission Mode */
+            permission_mode: ("ask" | "auto_edit" | "full_auto") | null;
+            /** Workspace Path */
+            workspace_path: string | null;
+            /** Private */
+            private: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** SpacePatch */
+        SpacePatch: {
+            /** Name */
+            name?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Position */
+            position?: number | null;
+            /** Permission Mode */
+            permission_mode?: ("ask" | "auto_edit" | "full_auto") | null;
+            /** Workspace Path */
+            workspace_path?: string | null;
+            /** Private */
+            private?: boolean | null;
+        };
+        /** StepOut */
+        StepOut: {
+            /** Id */
+            id: string;
+            /** Seq */
+            seq: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tool_call" | "tool_result" | "status";
+            /** Tool Name */
+            tool_name: string | null;
+            /** Args Json */
+            args_json: unknown;
+            /** Result Json */
+            result_json: unknown;
+            /** Approval Id */
+            approval_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** TaskIn */
+        TaskIn: {
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Status
+             * @default todo
+             * @enum {string}
+             */
+            status?: "todo" | "in_progress" | "review" | "done";
+            /** Priority */
+            priority?: number | null;
+            /** Due At */
+            due_at?: string | null;
+            /**
+             * Position
+             * @default 0
+             */
+            position?: number;
+        };
+        /** TaskOut */
+        TaskOut: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Title */
+            title: string;
+            /** Notes */
+            notes: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "todo" | "in_progress" | "review" | "done";
+            /** Priority */
+            priority: number | null;
+            /** Due At */
+            due_at: string | null;
+            /** Position */
+            position: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Waiting On
+             * @enum {string}
+             */
+            waiting_on: "none" | "user" | "bot";
+            /** Source Message Id */
+            source_message_id: string | null;
+            /** Run Id */
+            run_id: string | null;
+            /** Bot Id */
+            bot_id: string | null;
+            /** Artifact Step Id */
+            artifact_step_id: string | null;
+        };
+        /** TaskPatch */
+        TaskPatch: {
+            /** Space Id */
+            space_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Status */
+            status?: ("todo" | "in_progress" | "review" | "done") | null;
+            /** Priority */
+            priority?: number | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Position */
+            position?: number | null;
+            /** Waiting On */
+            waiting_on?: ("none" | "user" | "bot") | null;
+        };
+        /** ThreadOut */
+        ThreadOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Last At
+             * Format: date-time
+             */
+            last_at: string;
+        };
+        /** TierTarget */
+        TierTarget: {
+            /** Provider Id */
+            provider_id: string;
+            /** Model Id */
+            model_id?: string | null;
+        };
+        /** TodayOut */
+        TodayOut: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Timezone */
+            timezone: string;
+            /** Today Space Id */
+            today_space_id: string | null;
+            /** Events */
+            events: components["schemas"]["EventOut"][];
+            /** Due Tasks */
+            due_tasks: components["schemas"]["TaskOut"][];
+            /** Done Tasks */
+            done_tasks: components["schemas"]["TaskOut"][];
+            /** Approvals */
+            approvals: components["schemas"]["ApprovalOut"][];
+            /** Suggestions */
+            suggestions: components["schemas"]["DreamOut"][];
+            /** Memories */
+            memories: components["schemas"]["MemoryOut"][];
+            /** Pending Memories */
+            pending_memories: components["schemas"]["MemoryOut"][];
+            /** Follow Ups */
+            follow_ups: components["schemas"]["FollowUpOut"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -4848,53 +3447,105 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
-        /** VaultIn */
-        VaultIn: {
-            /** Path */
-            path?: string | null;
-            /** Daily Folder */
-            daily_folder?: string | null;
-        };
-        /** VaultOut */
-        VaultOut: {
-            /** Path */
-            path: string | null;
-            /** Detected */
-            detected: string[];
-            /** Daily Folder */
-            daily_folder: string | null;
-            /** Daily Folder Detected */
-            daily_folder_detected: string | null;
-            /** Daily Days */
-            daily_days: number;
-            status: components["schemas"]["VaultStatusOut"];
-        };
-        /** VaultStatusOut */
-        VaultStatusOut: {
-            /** Running */
-            running: boolean;
-            /** Last Run At */
-            last_run_at: string | null;
-            /** Last Error */
-            last_error: string | null;
-            /** Notes */
-            notes: number;
-            /** Warnings */
-            warnings: string[];
-            /** Last Tasks */
-            last_tasks: {
-                [key: string]: number;
-            } | null;
-        };
-        /** WeekDoneOut */
-        WeekDoneOut: {
+        /**
+         * VoiceConfig
+         * @description app_setting "voice". model: a downloaded speech catalog model, or None (the
+         *     browser's own speech recognition). polish: clean dictation with a local model.
+         */
+        VoiceConfig: {
+            /** Model */
+            model?: string | null;
             /**
-             * Week
-             * Format: date
+             * Polish Enabled
+             * @default true
              */
-            week: string;
-            /** Count */
-            count: number;
+            polish_enabled?: boolean;
+        };
+        /** VoiceModelOut */
+        VoiceModelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Repo */
+            repo: string;
+            /** Size */
+            size: number;
+            /** License */
+            license: string;
+            /** Note */
+            note: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "absent" | "downloading" | "ready" | "in_use";
+            /** Job Id */
+            job_id: string | null;
+        };
+        /** VoicePolishIn */
+        VoicePolishIn: {
+            /** Text */
+            text: string;
+        };
+        /** VoiceSettingsOut */
+        VoiceSettingsOut: {
+            /** Model */
+            model: string | null;
+            /** Polish Enabled */
+            polish_enabled: boolean;
+            /** Unavailable */
+            unavailable: ("mlx_platform" | "mlx_missing") | null;
+            /** Models */
+            models: components["schemas"]["VoiceModelOut"][];
+        };
+        /** VoiceTextOut */
+        VoiceTextOut: {
+            /** Raw Text */
+            raw_text: string;
+            /** Text */
+            text: string;
+            /** Polished */
+            polished: boolean;
+            /** Polish Skipped Reason */
+            polish_skipped_reason?: ("disabled" | "no_local_provider" | "model_error" | "empty") | null;
+        };
+        /**
+         * WeeklyReviewOut
+         * @description The last 7 days from the database, newest first in each list.
+         */
+        WeeklyReviewOut: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+            /** Done Tasks */
+            done_tasks: components["schemas"]["TaskOut"][];
+            /** Decisions */
+            decisions: components["schemas"]["ApprovalOut"][];
+            /** Memories */
+            memories: components["schemas"]["MemoryOut"][];
+            /** Open Approvals */
+            open_approvals: components["schemas"]["ApprovalOut"][];
+            /** Overdue Tasks */
+            overdue_tasks: components["schemas"]["TaskOut"][];
+            /** Open Follow Ups */
+            open_follow_ups: components["schemas"]["FollowUpOut"][];
+        };
+        /** WeeklySummaryOut */
+        WeeklySummaryOut: {
+            /** Summary */
+            summary: string | null;
+            /** Skipped */
+            skipped?: ("no_local_provider" | "model_error" | "empty") | null;
+            /** Model */
+            model?: string | null;
         };
     };
     responses: never;
@@ -4920,14 +3571,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["Health"];
                 };
             };
         };
     };
-    list_channels_api_v1_channels_get: {
+    list_spaces_api_v1_spaces_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -4942,12 +3591,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChannelsOut"];
+                    "application/json": components["schemas"]["SpaceOut"][];
                 };
             };
         };
     };
-    create_channel_api_v1_channels_post: {
+    create_space_api_v1_spaces_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -4956,7 +3605,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChannelCreate"];
+                "application/json": components["schemas"]["SpaceIn"];
             };
         };
         responses: {
@@ -4966,7 +3615,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChannelOut"];
+                    "application/json": components["schemas"]["SpaceOut"];
                 };
             };
             /** @description Validation Error */
@@ -4980,45 +3629,12 @@ export interface operations {
             };
         };
     };
-    create_area_api_v1_areas_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AreaCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AreaOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_area_api_v1_areas__area_id__delete: {
+    delete_space_api_v1_spaces__space_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                area_id: string;
+                space_id: string;
             };
             cookie?: never;
         };
@@ -5042,18 +3658,18 @@ export interface operations {
             };
         };
     };
-    update_area_api_v1_areas__area_id__patch: {
+    update_space_api_v1_spaces__space_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                area_id: string;
+                space_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AreaUpdate"];
+                "application/json": components["schemas"]["SpacePatch"];
             };
         };
         responses: {
@@ -5063,7 +3679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AreaOut"];
+                    "application/json": components["schemas"]["SpaceOut"];
                 };
             };
             /** @description Validation Error */
@@ -5077,96 +3693,76 @@ export interface operations {
             };
         };
     };
-    reorder_channels_api_v1_channels_order_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelOrder"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    unread_channels_api_v1_channels_unread_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: number;
-                    };
-                };
-            };
-        };
-    };
-    mark_channel_read_api_v1_channels__channel_id__read_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_channel_api_v1_channels__channel_id__delete: {
+    list_tasks_api_v1_tasks_get: {
         parameters: {
             query?: {
-                force?: boolean;
+                space_id?: string | null;
             };
             header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_task_api_v1_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_task_api_v1_tasks__task_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
             path: {
-                channel_id: string;
+                task_id: string;
             };
             cookie?: never;
         };
@@ -5190,18 +3786,18 @@ export interface operations {
             };
         };
     };
-    update_channel_api_v1_channels__channel_id__patch: {
+    update_task_api_v1_tasks__task_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                channel_id: string;
+                task_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChannelUpdate"];
+                "application/json": components["schemas"]["TaskPatch"];
             };
         };
         responses: {
@@ -5211,7 +3807,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChannelOut"];
+                    "application/json": components["schemas"]["TaskOut"];
                 };
             };
             /** @description Validation Error */
@@ -5225,18 +3821,13 @@ export interface operations {
             };
         };
     };
-    list_messages_api_v1_channels__channel_id__messages_get: {
+    list_events_api_v1_events_get: {
         parameters: {
             query?: {
-                cursor?: string | null;
-                limit?: number;
-                include_personal?: boolean;
-                session_id?: string | null;
+                space_id?: string | null;
             };
             header?: never;
-            path: {
-                channel_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -5247,7 +3838,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessagePage"];
+                    "application/json": components["schemas"]["EventOut"][];
                 };
             };
             /** @description Validation Error */
@@ -5261,205 +3852,7 @@ export interface operations {
             };
         };
     };
-    post_message_api_v1_channels__channel_id__messages_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MessageCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessageOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_dm_sessions_api_v1_channels__channel_id__sessions_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DmSessionOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_dm_session_api_v1_channels__channel_id__sessions_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DmSessionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_thread_api_v1_messages__message_id__thread_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ThreadOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_message_api_v1_messages__message_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MessageUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessageOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    convert_message_api_v1_messages__message_id__convert_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                message_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MessageConvert"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromotedOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upload_attachment_api_v1_attachments_post: {
+    create_event_api_v1_events_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5468,7 +3861,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_upload_attachment_api_v1_attachments_post"];
+                "application/json": components["schemas"]["EventIn"];
             };
         };
         responses: {
@@ -5478,7 +3871,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AttachmentOut"];
+                    "application/json": components["schemas"]["EventOut"];
                 };
             };
             /** @description Validation Error */
@@ -5492,210 +3885,12 @@ export interface operations {
             };
         };
     };
-    attachment_content_api_v1_attachments__attachment_id__content_get: {
+    delete_event_api_v1_events__event_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                attachment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    channel_sessions_api_v1_channels__channel_id__threads_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelSessionOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    link_channel_folder_api_v1_channels__channel_id__folders_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinkFolderIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    unlink_channel_folder_api_v1_channels__channel_id__folders_delete: {
-        parameters: {
-            query: {
-                path: string;
-            };
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_channel_files_api_v1_channels__channel_id__files_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelFileOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upload_channel_file_api_v1_channels__channel_id__files_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_channel_file_api_v1_channels__channel_id__files_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelFileOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_channel_file_api_v1_channels__channel_id__files_delete: {
-        parameters: {
-            query: {
-                path: string;
-            };
-            header?: never;
-            path: {
-                channel_id: string;
+                event_id: string;
             };
             cookie?: never;
         };
@@ -5719,1149 +3914,18 @@ export interface operations {
             };
         };
     };
-    channel_knowledge_api_v1_channels__channel_id__knowledge_get: {
+    update_event_api_v1_events__event_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeDocOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_attachment_api_v1_attachments__attachment_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                attachment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    accept_inbox_item_api_v1_inbox__item_id__accept_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
+                event_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["InboxAccept"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromotedOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reclassify_inbox_item_api_v1_inbox__item_id__classify_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InboxOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_approvals_api_v1_approvals_get: {
-        parameters: {
-            query?: {
-                status?: components["schemas"]["ApprovalStatus"] | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApprovalOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    approve_api_v1_approvals__approval_id__approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                approval_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApprovalOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    reject_api_v1_approvals__approval_id__reject_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                approval_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApprovalOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_agents_api_v1_agents_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentOut"][];
-                };
-            };
-        };
-    };
-    create_agent_api_v1_agents_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_plugins_api_v1_plugins_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginOut"][];
-                };
-            };
-        };
-    };
-    agent_tools_api_v1_agents_tools_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ToolOut"][];
-                };
-            };
-        };
-    };
-    agent_models_api_v1_agents_models_get: {
-        parameters: {
-            query: {
-                backend: components["schemas"]["AgentBackend"];
-                provider_id?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ModelsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_agent_api_v1_agents__name__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_agent_api_v1_agents__name__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_agent_model_api_v1_agents__name__model_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentModelIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_agent_api_v1_agents__name__export_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    import_agent_api_v1_agents_import_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentYaml"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentImportOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    open_dm_api_v1_agents__name__dm_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_agent_skills_api_v1_agents__name__skills_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_steps_api_v1_runs__run_id__steps_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunStepOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_run_api_v1_runs__run_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_sft_api_v1_sft_export_get: {
-        parameters: {
-            query?: {
-                split?: "all" | "train" | "eval";
-                min_tool_steps?: number;
-                eval_ratio?: number;
-                only_success?: boolean;
-                native_only?: boolean;
-                mask?: boolean;
-                metadata?: boolean;
-                limit?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/x-ndjson": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_chat_settings_api_v1_settings_chat_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatSettingsOut"];
-                };
-            };
-        };
-    };
-    save_chat_settings_api_v1_settings_chat_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChatSettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatSettingsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    chat_models_api_v1_chat_models_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatModelsOut"];
-                };
-            };
-        };
-    };
-    get_agent_settings_api_v1_settings_agents_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentSettingsIn"];
-                };
-            };
-        };
-    };
-    put_agent_settings_api_v1_settings_agents_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentSettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentSettingsIn"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_language_api_v1_settings_language_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LanguageIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LanguageIn"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_calendar_settings_api_v1_settings_calendar_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CalendarFeedOut"];
-                };
-            };
-        };
-    };
-    rotate_calendar_token_api_v1_settings_calendar_rotate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CalendarFeedOut"];
-                };
-            };
-        };
-    };
-    calendar_feed_api_v1_calendar_feed_ics_get: {
-        parameters: {
-            query?: {
-                token?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/calendar": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_icloud_api_v1_settings_icloud_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ICloudOut"];
-                };
-            };
-        };
-    };
-    connect_icloud_api_v1_settings_icloud_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ICloudLogin"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ICloudOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    disconnect_icloud_api_v1_settings_icloud_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ICloudOut"];
-                };
-            };
-        };
-    };
-    set_calendar_channel_api_v1_settings_icloud_channels_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CalendarChannelIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ICloudOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_changelog_seen_api_v1_settings_changelog_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChangelogSeen"];
-                };
-            };
-        };
-    };
-    set_changelog_seen_api_v1_settings_changelog_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChangelogSeenIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChangelogSeen"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_calendar_options_api_v1_settings_icloud_options_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CalendarOptionsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ICloudOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    sync_calendars_api_v1_calendar_sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ICloudOut"];
-                };
-            };
-        };
-    };
-    list_conflicts_api_v1_calendar_conflicts_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConflictOut"][];
-                };
-            };
-        };
-    };
-    resolve_conflict_api_v1_calendar_conflicts__link_id__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                link_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConflictChoice"];
+                "application/json": components["schemas"]["EventPatch"];
             };
         };
         responses: {
@@ -6885,106 +3949,13 @@ export interface operations {
             };
         };
     };
-    get_vault_settings_api_v1_settings_vault_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VaultOut"];
-                };
-            };
-        };
-    };
-    put_vault_settings_api_v1_settings_vault_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VaultOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    sync_vault_api_v1_vault_sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VaultOut"];
-                };
-            };
-        };
-    };
-    vault_folders_api_v1_vault_folders_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string[];
-                };
-            };
-        };
-    };
-    list_notes_api_v1_notes_get: {
+    list_event_log_api_v1_events_log_get: {
         parameters: {
             query?: {
-                channel_id?: string | null;
-                q?: string | null;
-                sort?: ("relevance" | "modified" | "title" | "path") | null;
-                order?: ("asc" | "desc") | null;
+                after_seq?: number | null;
+                before_seq?: number | null;
+                object_type?: string | null;
+                actor?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -6999,7 +3970,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NoteOut"][];
+                    "application/json": components["schemas"]["EventLogOut"][];
                 };
             };
             /** @description Validation Error */
@@ -7013,12 +3984,12 @@ export interface operations {
             };
         };
     };
-    get_note_api_v1_notes__note_id__get: {
+    undo_event_api_v1_events_log__entry_id__undo_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                note_id: string;
+                entry_id: string;
             };
             cookie?: never;
         };
@@ -7030,7 +4001,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NoteDetailOut"];
+                    "application/json": components["schemas"]["EventLogOut"];
                 };
             };
             /** @description Validation Error */
@@ -7044,265 +4015,11 @@ export interface operations {
             };
         };
     };
-    list_materials_api_v1_channels__channel_id__materials_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MaterialOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_lms_materials_api_v1_channels__channel_id__lms_materials_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsMaterialOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    vault_file_api_v1_vault_file_get: {
-        parameters: {
-            query: {
-                path: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_usage_api_v1_usage_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UsageOut"];
-                };
-            };
-        };
-    };
-    refresh_usage_api_v1_usage_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UsageOut"];
-                };
-            };
-        };
-    };
-    get_debate_api_v1_debates__debate_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                debate_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DebateOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_debate_api_v1_debates__debate_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                debate_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DebateOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    debate_to_task_api_v1_debates__debate_id__task_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                debate_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DebateOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    debate_to_note_api_v1_debates__debate_id__note_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                debate_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DebateOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_notifications_api_v1_notifications_get: {
+    list_jobs_api_v1_jobs_get: {
         parameters: {
             query?: {
-                limit?: number;
+                status?: ("running" | "done" | "failed" | "cancelled") | null;
+                kind?: string | null;
             };
             header?: never;
             path?: never;
@@ -7316,7 +4033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NotificationsOut"];
+                    "application/json": components["schemas"]["JobOut"][];
                 };
             };
             /** @description Validation Error */
@@ -7330,818 +4047,12 @@ export interface operations {
             };
         };
     };
-    read_notification_api_v1_notifications__notification_id__read_post: {
+    cancel_job_api_v1_jobs__job_id__cancel_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                notification_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotificationOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_all_notifications_api_v1_notifications_read_all_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotificationsOut"];
-                };
-            };
-        };
-    };
-    check_notifications_api_v1_notifications_check_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotificationOut"][];
-                };
-            };
-        };
-    };
-    get_notify_settings_api_v1_settings_notify_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotifySettingsOut"];
-                };
-            };
-        };
-    };
-    put_notify_settings_api_v1_settings_notify_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NotifySettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotifySettingsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    notify_targets_api_v1_notify_targets_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NotifyTarget"][];
-                };
-            };
-        };
-    };
-    notify_test_api_v1_notify_test_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NotifyTarget"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string | null;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    send_digest_now_api_v1_notify_digest_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DigestStarted"];
-                };
-            };
-        };
-    };
-    make_weekly_review_api_v1_review_weekly_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessageOut"];
-                };
-            };
-        };
-    };
-    get_analytics_api_v1_analytics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsOut"];
-                };
-            };
-        };
-    };
-    get_briefing_api_v1_briefing_today_get: {
-        parameters: {
-            query?: {
-                format?: "json" | "markdown";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_ops_api_v1_ops_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpsOut"];
-                };
-            };
-        };
-    };
-    set_backup_keep_api_v1_ops_backup_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BackupIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    run_backup_api_v1_ops_backup_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpsOut"];
-                };
-            };
-        };
-    };
-    install_service_api_v1_ops_service_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ServiceIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    uninstall_service_api_v1_ops_service_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OpsOut"];
-                };
-            };
-        };
-    };
-    get_remote_api_v1_remote_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteOut"];
-                };
-            };
-        };
-    };
-    enable_remote_api_v1_remote_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteOut"];
-                };
-            };
-        };
-    };
-    disable_remote_api_v1_remote_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteOut"];
-                };
-            };
-        };
-    };
-    set_remote_settings_api_v1_remote_settings_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RemoteSettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemoteOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_job_settings_api_v1_settings_jobs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobSettingsIn"];
-                };
-            };
-        };
-    };
-    put_job_settings_api_v1_settings_jobs_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["JobSettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobSettingsIn"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_routines_api_v1_routines_get: {
-        parameters: {
-            query?: {
-                day?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoutinesOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_routine_api_v1_routines_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoutineCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromotedOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_routine_api_v1_routines__routine_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                routine_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_routine_api_v1_routines__routine_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                routine_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoutineUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_routine_check_api_v1_routines__routine_id__checks__day__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                routine_id: string;
-                day: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoutineCheckIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_classifier_settings_api_v1_settings_classifier_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ClassifierSettingsOut"];
-                };
-            };
-        };
-    };
-    put_classifier_settings_api_v1_settings_classifier_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClassifierSettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ClassifierSettingsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_classifier_models_api_v1_settings_classifier_models_get: {
-        parameters: {
-            query?: {
-                provider_id?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OllamaModelsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_mlx_api_v1_settings_mlx_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MlxOut"];
-                };
-            };
-        };
-    };
-    start_mlx_download_api_v1_settings_mlx__key__download_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
+                job_id: string;
             };
             cookie?: never;
         };
@@ -8153,100 +4064,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MlxModelOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_mlx_download_api_v1_settings_mlx__key__download_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MlxModelOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_mlx_model_api_v1_settings_mlx__key__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MlxModelOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_lms_digest_api_v1_channels__channel_id__lms_digest_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsDigestOut"];
+                    "application/json": components["schemas"]["JobOut"];
                 };
             };
             /** @description Validation Error */
@@ -8353,7 +4171,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProviderIn"];
+                "application/json": components["schemas"]["ProviderPatch"];
             };
         };
         responses: {
@@ -8377,7 +4195,27 @@ export interface operations {
             };
         };
     };
-    try_provider_api_v1_providers_test_post: {
+    get_router_api_v1_router_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouterConfig"];
+                };
+            };
+        };
+    };
+    put_router_api_v1_router_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -8386,7 +4224,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProviderTestIn"];
+                "application/json": components["schemas"]["RouterConfig"];
             };
         };
         responses: {
@@ -8396,7 +4234,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProviderModelsOut"];
+                    "application/json": components["schemas"]["RouterConfig"];
                 };
             };
             /** @description Validation Error */
@@ -8410,38 +4248,7 @@ export interface operations {
             };
         };
     };
-    provider_models_api_v1_providers__provider_id__models_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                provider_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProviderModelsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_setup_api_v1_setup_get: {
+    list_mlx_models_api_v1_mlx_models_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -8456,23 +4263,134 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SetupOut"];
+                    "application/json": components["schemas"]["MlxModelsOut"];
                 };
             };
         };
     };
-    connect_tool_api_v1_setup_tools__name__connect_post: {
+    download_mlx_chat_model_api_v1_mlx_models__key__download_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                name: string;
+                key: string;
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mlx_chat_model_api_v1_mlx_models__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    use_mlx_chat_model_api_v1_mlx_models__key__use_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_budgets_api_v1_budgets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetOut"][];
+                };
+            };
+        };
+    };
+    patch_budget_api_v1_budgets_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["ToolPartsIn"] | null;
+                "application/json": components["schemas"]["BudgetPatch"];
             };
         };
         responses: {
@@ -8482,7 +4400,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SetupToolOut"];
+                    "application/json": components["schemas"]["BudgetOut"];
                 };
             };
             /** @description Validation Error */
@@ -8496,106 +4414,11 @@ export interface operations {
             };
         };
     };
-    disconnect_tool_api_v1_setup_tools__name__disconnect_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ToolPartsIn"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SetupToolOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    prepare_uninstall_api_v1_setup_uninstall_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UninstallOut"];
-                };
-            };
-        };
-    };
-    finish_setup_api_v1_setup_done_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SetupOut"];
-                };
-            };
-        };
-    };
-    get_config_api_v1_config_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigOut"];
-                };
-            };
-        };
-    };
-    list_tasks_api_v1_tasks_get: {
+    budget_usage_api_v1_budgets_usage_get: {
         parameters: {
             query?: {
-                channel_id?: string | null;
-                status?: components["schemas"]["TaskStatus"] | null;
+                scope?: "global" | "space" | "bot";
+                scope_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -8609,7 +4432,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskOut"][];
+                    "application/json": components["schemas"]["BudgetUsage"];
                 };
             };
             /** @description Validation Error */
@@ -8623,16 +4446,52 @@ export interface operations {
             };
         };
     };
-    create_task_api_v1_tasks_post: {
+    list_messages_api_v1_spaces__space_id__messages_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                thread?: string | null;
+            };
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_message_api_v1_spaces__space_id__messages_post: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                space_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TaskCreate"];
+                "application/json": components["schemas"]["MessageIn"];
             };
         };
         responses: {
@@ -8642,7 +4501,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskOut"];
+                    "application/json": components["schemas"]["PostedOut"];
                 };
             };
             /** @description Validation Error */
@@ -8656,45 +4515,12 @@ export interface operations {
             };
         };
     };
-    reorder_tasks_api_v1_tasks_reorder_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TaskReorder"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_task_api_v1_tasks__task_id__get: {
+    list_threads_api_v1_spaces__space_id__threads_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                task_id: string;
+                space_id: string;
             };
             cookie?: never;
         };
@@ -8706,7 +4532,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskOut"];
+                    "application/json": components["schemas"]["ThreadOut"][];
                 };
             };
             /** @description Validation Error */
@@ -8720,12 +4546,261 @@ export interface operations {
             };
         };
     };
-    delete_task_api_v1_tasks__task_id__delete: {
+    list_runs_api_v1_runs_get: {
+        parameters: {
+            query?: {
+                space_id?: string | null;
+                limit?: number;
+                steps?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_run_api_v1_runs__run_id__cancel_post: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                task_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_approvals_api_v1_approvals_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "approved" | "denied" | "expired" | "failed") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_approval_api_v1_approvals__approval_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_state_api_v1_artifacts__step_id__state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_artifact_state_api_v1_artifacts__step_id__state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactStateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactStateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bots_api_v1_bots_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotOut"][];
+                };
+            };
+        };
+    };
+    create_bot_api_v1_bots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bot_api_v1_bots__bot_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: string;
             };
             cookie?: never;
         };
@@ -8749,18 +4824,18 @@ export interface operations {
             };
         };
     };
-    update_task_api_v1_tasks__task_id__patch: {
+    update_bot_api_v1_bots__bot_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                task_id: string;
+                bot_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TaskUpdate"];
+                "application/json": components["schemas"]["BotPatch"];
             };
         };
         responses: {
@@ -8770,7 +4845,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskOut"];
+                    "application/json": components["schemas"]["BotOut"];
                 };
             };
             /** @description Validation Error */
@@ -8784,273 +4859,12 @@ export interface operations {
             };
         };
     };
-    start_job_api_v1_tasks__task_id__jobs_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["JobCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    task_activity_api_v1_tasks__task_id__activity_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActivityOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    move_task_api_v1_tasks__task_id__move_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                task_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TaskMove"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_events_api_v1_events_get: {
-        parameters: {
-            query: {
-                start: string;
-                end: string;
-                channel_id?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_event_api_v1_events_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EventCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_event_api_v1_events__event_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_event_api_v1_events__event_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_event_api_v1_events__event_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EventUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_inbox_api_v1_inbox_get: {
+    list_memories_api_v1_memories_get: {
         parameters: {
             query?: {
-                status?: components["schemas"]["InboxStatus"][] | null;
-                cursor?: string | null;
+                space_id?: string | null;
+                q?: string | null;
+                status?: "active" | "pending" | "retracted" | "all";
                 limit?: number;
             };
             header?: never;
@@ -9065,7 +4879,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InboxPage"];
+                    "application/json": components["schemas"]["MemoryOut"][];
                 };
             };
             /** @description Validation Error */
@@ -9079,7 +4893,7 @@ export interface operations {
             };
         };
     };
-    create_inbox_item_api_v1_inbox_post: {
+    create_memory_api_v1_memories_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -9088,7 +4902,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["InboxCreate"];
+                "application/json": components["schemas"]["MemoryIn"];
             };
         };
         responses: {
@@ -9098,7 +4912,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InboxOut"];
+                    "application/json": components["schemas"]["MemoryOut"];
                 };
             };
             /** @description Validation Error */
@@ -9112,250 +4926,7 @@ export interface operations {
             };
         };
     };
-    delete_inbox_item_api_v1_inbox__item_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_inbox_item_api_v1_inbox__item_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InboxUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InboxOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    today_api_v1_today_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodayOut"];
-                };
-            };
-        };
-    };
-    get_today_companion_api_v1_today_companion_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodayCompanion"];
-                };
-            };
-        };
-    };
-    act_on_suggestion_api_v1_today_suggestions__suggestion_id__act_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                suggestion_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SuggestionAct"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuggestionActed"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    dream_now_api_v1_today_dream_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DreamOut"];
-                };
-            };
-        };
-    };
-    get_dream_settings_api_v1_today_dream_settings_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DreamSettings"];
-                };
-            };
-        };
-    };
-    save_dream_settings_api_v1_today_dream_settings_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DreamSettingsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DreamSettings"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    undo_today_action_api_v1_today_actions__activity_id__undo_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                activity_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TodayCompanion"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    forget_memory_api_v1_memories__memory_id__delete: {
+    delete_memory_api_v1_memories__memory_id__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -9384,111 +4955,18 @@ export interface operations {
             };
         };
     };
-    status_api_v1_lms_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-        };
-    };
-    connect_token_api_v1_lms_token_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsTokenConnect"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    disconnect_token_api_v1_lms_token_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-        };
-    };
-    sync_now_api_v1_lms_token_sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-        };
-    };
-    merge_course_api_v1_lms_courses__channel_id__merge_post: {
+    update_memory_api_v1_memories__memory_id__patch: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                channel_id: string;
+                memory_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LmsMerge"];
+                "application/json": components["schemas"]["MemoryPatch"];
             };
         };
         responses: {
@@ -9498,7 +4976,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LmsStatus"];
+                    "application/json": components["schemas"]["MemoryOut"];
                 };
             };
             /** @description Validation Error */
@@ -9512,108 +4990,11 @@ export interface operations {
             };
         };
     };
-    materials_setting_api_v1_lms_materials_put: {
+    weekly_review_api_v1_review_weekly_get: {
         parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsMaterials"];
+            query?: {
+                space_id?: string | null;
             };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    course_names_api_v1_lms_course_names_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsCourseNames"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    summary_setting_api_v1_lms_summary_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsSummarySetting"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    prepare_extension_api_v1_lms_extension_prepare_post: {
-        parameters: {
-            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -9626,33 +5007,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-        };
-    };
-    check_extension_api_v1_lms_extension_check_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsExtensionCheck"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsExtensionUpdate"];
+                    "application/json": components["schemas"]["WeeklyReviewOut"];
                 };
             };
             /** @description Validation Error */
@@ -9666,9 +5021,11 @@ export interface operations {
             };
         };
     };
-    connect_api_v1_lms_connection_post: {
+    summarize_week_api_v1_review_weekly_summarize_post: {
         parameters: {
-            query?: never;
+            query?: {
+                space_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9681,14 +5038,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LmsToken"];
+                    "application/json": components["schemas"]["WeeklySummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    disconnect_api_v1_lms_connection_delete: {
+    list_follow_ups_api_v1_follow_ups_get: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: "open" | "all";
+                space_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9701,33 +5070,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LmsStatus"];
-                };
-            };
-        };
-    };
-    import_data_api_v1_lms_import_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsImport"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsImportResult"];
+                    "application/json": components["schemas"]["FollowUpOut"][];
                 };
             };
             /** @description Validation Error */
@@ -9741,28 +5084,26 @@ export interface operations {
             };
         };
     };
-    materials_needed_api_v1_lms_materials_needed_post: {
+    create_follow_up_api_v1_follow_ups_post: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LmsImport"];
+                "application/json": components["schemas"]["FollowUpIn"];
             };
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LmsMaterialsNeeded"];
+                    "application/json": components["schemas"]["FollowUpOut"];
                 };
             };
             /** @description Validation Error */
@@ -9776,94 +5117,551 @@ export interface operations {
             };
         };
     };
-    material_file_api_v1_lms_materials_file_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_material_file_api_v1_lms_materials_file_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsImportResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    material_download_api_v1_lms_materials_download_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LmsMaterialDownload"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LmsImportResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    private_files_api_v1_agents__name__private_files_post: {
+    delete_follow_up_api_v1_follow_ups__follow_up_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_follow_up_api_v1_follow_ups__follow_up_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                follow_up_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_drafts_api_v1_spaces__space_id__drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_draft_api_v1_spaces__space_id__drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_draft_api_v1_drafts__draft_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_draft_api_v1_drafts__draft_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comment_draft_api_v1_drafts__draft_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftCommentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftCommentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_draft_comment_api_v1_drafts__draft_id__comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftCommentPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    handoff_draft_api_v1_drafts__draft_id__handoff_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftHandoffIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_today_api_v1_today_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayOut"];
+                };
+            };
+        };
+    };
+    dream_now_api_v1_today_dream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamRunOut"];
+                };
+            };
+        };
+    };
+    get_dream_config_api_v1_today_dream_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamConfig"];
+                };
+            };
+        };
+    };
+    put_dream_config_api_v1_today_dream_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DreamConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_dream_api_v1_today_dream__dream_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedDream"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_dream_api_v1_today_dream__dream_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dream_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DreamOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_command_api_v1_command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommandIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    space_knowledge_api_v1_spaces__space_id__knowledge_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceKnowledgeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_file_api_v1_spaces__space_id__files_post: {
+        parameters: {
+            query: {
                 name: string;
             };
+            header?: never;
+            path: {
+                space_id: string;
+            };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
         responses: {
             /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PrivatePart"][];
+                    "application/json": components["schemas"]["KnowledgeDocOut"];
                 };
             };
             /** @description Validation Error */
@@ -9877,12 +5675,191 @@ export interface operations {
             };
         };
     };
-    private_chat_api_v1_agents__name__private_post: {
+    delete_doc_api_v1_knowledge_docs__doc_id__delete: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                name: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_folder_api_v1_spaces__space_id__folders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSourceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_source_api_v1_knowledge_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_knowledge_settings_api_v1_knowledge_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+        };
+    };
+    put_knowledge_settings_api_v1_knowledge_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgeConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_obsidian_api_v1_knowledge_obsidian_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObsidianIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_mlx_model_api_v1_knowledge_mlx_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
             };
             cookie?: never;
         };
@@ -9894,7 +5871,951 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mlx_model_api_v1_knowledge_mlx_models__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    index_now_api_v1_knowledge_index_post: {
+        parameters: {
+            query?: {
+                force?: boolean;
+                space_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_knowledge_api_v1_knowledge_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                space_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Citation"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_connectors_api_v1_connectors_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorOut"][];
+                };
+            };
+        };
+    };
+    update_connector_api_v1_connectors__key__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_connector_api_v1_connectors__key__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    calendar_conflicts_api_v1_connectors_caldav_conflicts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarConflictOut"][];
+                };
+            };
+        };
+    };
+    resolve_conflict_api_v1_connectors_caldav_conflicts__link_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConflictResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_automations_api_v1_automations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationOut"][];
+                };
+            };
+        };
+    };
+    create_automation_api_v1_automations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_automation_api_v1_automations__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_automation_api_v1_automations__rule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_automation_api_v1_automations__rule_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    automation_runs_api_v1_automations__rule_id__runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationRunOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_notifications_api_v1_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsOut"];
+                };
+            };
+        };
+    };
+    put_notifications_api_v1_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    subscribe_api_v1_notifications_subscriptions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscriptionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsubscribe_api_v1_notifications_subscriptions_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscriptionDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_notification_api_v1_notifications_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyTestOut"];
+                };
+            };
+        };
+    };
+    list_backups_api_v1_backups_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsOut"];
+                };
+            };
+        };
+    };
+    make_backup_api_v1_backups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsOut"];
+                };
+            };
+        };
+    };
+    backup_config_api_v1_backups_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_perception_api_v1_perception_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerceptionOut"];
+                };
+            };
+        };
+    };
+    put_perception_api_v1_perception_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PerceptionConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerceptionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capture_api_v1_perception_capture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerceptionItem"];
+                };
+            };
+        };
+    };
+    clear_recent_api_v1_perception_recent_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rotate_token_api_v1_perception_shortcut_token_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortcutToken"];
+                };
+            };
+        };
+    };
+    shortcut_api_v1_perception_shortcut_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShortcutIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortcutOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_voice_settings_api_v1_voice_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+        };
+    };
+    put_voice_settings_api_v1_voice_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_voice_model_api_v1_voice_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_voice_model_api_v1_voice_models__key__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transcribe_api_v1_voice_transcribe_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "audio/wav": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTextOut"];
+                };
+            };
+        };
+    };
+    polish_api_v1_voice_polish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoicePolishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTextOut"];
                 };
             };
             /** @description Validation Error */

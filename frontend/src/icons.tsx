@@ -32,6 +32,7 @@ function Stroke({
 type P = { size?: number };
 
 /** The Argos mark (app icon artwork, traced to one even-odd path). */
+
 export const DogIcon = ({ size = 28 }: P) => (
   <svg
     width={size}
@@ -59,13 +60,6 @@ export const MenuIcon = ({ size = 18 }: P) => (
   </Stroke>
 );
 
-export const SearchIcon = ({ size = 15 }: P) => (
-  <Stroke size={size}>
-    <circle cx="11" cy="11" r="7" />
-    <path d="m20 20-3.5-3.5" />
-  </Stroke>
-);
-
 export const SunIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <circle cx="12" cy="12" r="4" />
@@ -73,48 +67,33 @@ export const SunIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
-export const MoonIcon = ({ size = 16 }: P) => (
+export const ChevronLeftIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
-    <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+    <path d="m15 6-6 6 6 6" />
   </Stroke>
 );
 
-export const InboxIcon = ({ size = 16 }: P) => (
+export const ChevronRightIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
-    <path d="M3 13h5l2 3h4l2-3h5" />
-    <path d="M5.5 5h13l2.5 8v6H3v-6z" />
+    <path d="m9 6 6 6-6 6" />
+  </Stroke>
+);
+
+export const ListIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Stroke>
+);
+
+export const BoardIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 5h4.500v14H4zM10 5h4.500v9H10zM16 5h4.500v11H16z" />
   </Stroke>
 );
 
 export const CheckIcon = ({ size = 16 }: P) => (
   <Stroke size={size} width={2}>
     <path d="m5 12 5 5 9-10" />
-  </Stroke>
-);
-
-export const CalendarIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <rect x="3" y="5" width="18" height="16" rx="2" />
-    <path d="M3 10h18M8 3v4M16 3v4" />
-  </Stroke>
-);
-
-export const ClockIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M12 7v5l3 2" />
-  </Stroke>
-);
-
-export const ChevronLeftIcon = ({ size = 16 }: P) => (
-  <Stroke size={size} width={2}>
-    <path d="m15 6-6 6 6 6" />
-  </Stroke>
-);
-
-export const ChevronRightIcon = ({ size = 16 }: P) => (
-  <Stroke size={size} width={2}>
-    <path d="m9 6 6 6-6 6" />
   </Stroke>
 );
 
@@ -131,83 +110,10 @@ export const CloseIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
-export const ExpandIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />
-  </Stroke>
-);
-
 export const SettingsIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <circle cx="12" cy="12" r="3" />
     <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-  </Stroke>
-);
-
-export const PawIcon = ({ size = 16 }: P) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="currentColor"
-    aria-hidden="true"
-  >
-    <ellipse cx="12" cy="15.6" rx="4.3" ry="3.7" />
-    <circle cx="6.3" cy="10.4" r="1.9" />
-    <circle cx="9.9" cy="6.8" r="1.9" />
-    <circle cx="14.1" cy="6.8" r="1.9" />
-    <circle cx="17.7" cy="10.4" r="1.9" />
-  </svg>
-);
-
-export const KanbanIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <rect x="3" y="4" width="5" height="16" rx="1" />
-    <rect x="10" y="4" width="5" height="10" rx="1" />
-    <rect x="17" y="4" width="4" height="13" rx="1" />
-  </Stroke>
-);
-
-export const PinIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="M12 17v5M8 3h8l-1 6 3 4H6l3-4z" />
-  </Stroke>
-);
-
-export const SendIcon = ({ size = 16 }: P) => (
-  <Stroke size={size} width={2}>
-    <path d="M5 12h14M13 6l6 6-6 6" />
-  </Stroke>
-);
-
-export const ArrowUpIcon = ({ size = 16 }: P) => (
-  <Stroke size={size} width={2.2}>
-    <path d="M12 19V5M6 11l6-6 6 6" />
-  </Stroke>
-);
-
-export const SparkIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="M12 3.5c.6 4.6 3.4 7.4 8 8-4.6.6-7.4 3.4-8 8-.6-4.6-3.4-7.4-8-8 4.6-.6 7.4-3.4 8-8z" />
-  </Stroke>
-);
-
-export const RepeatIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="M4 11V9a3 3 0 0 1 3-3h11l-3-3m5 10v2a3 3 0 0 1-3 3H6l3 3" />
-  </Stroke>
-);
-
-export const EyeIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
-    <circle cx="12" cy="12" r="2.8" />
-  </Stroke>
-);
-
-export const ChevronDownIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="m6 9 6 6 6-6" />
   </Stroke>
 );
 
@@ -217,162 +123,67 @@ export const ShieldIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
-export const BellIcon = ({ size = 16 }: P) => (
-  <Stroke size={size}>
-    <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9" />
-    <path d="M10.3 19a1.9 1.9 0 0 0 3.4 0" />
-  </Stroke>
-);
-
 export const ChartIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
   </Stroke>
 );
 
+export const CalendarCheckIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4" />
+  </Stroke>
+);
+
+/** Select box chevron: 12px, stroke 2 (docs/design-system.md 5.7). */
+export const ChevronDownIcon = ({ size = 12 }: P) => (
+  <Stroke size={size} width={2}>
+    <path d="m6 9 6 6 6-6" />
+  </Stroke>
+);
+
+export const ArrowUpIcon = ({ size = 16 }: P) => (
+  <Stroke size={size} width={2}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </Stroke>
+);
+
+export const StopIcon = ({ size = 14 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" />
+  </svg>
+);
+
+export const MicIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+  </Stroke>
+);
+
 export const PaperclipIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
-    <path d="M21 11.5 12.6 19.9a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" />
+    <path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7" />
   </Stroke>
 );
 
-export const FileIcon = ({ size = 16 }: P) => (
+export const PencilIcon = ({ size = 14 }: P) => (
   <Stroke size={size}>
-    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-    <path d="M14 3v5h5" />
+    <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />
   </Stroke>
 );
 
-export const WrenchIcon = ({ size = 16 }: P) => (
+/** Sidebar toggle: a panel with its left column marked. */
+export const PanelLeftIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
-    <path
-      d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8a2.8 2.8 0 0 1-4-4l8-8z"
-      transform="rotate(0)"
-    />
-    <path d="M14.7 6.3 17 4a4 4 0 0 0-5.3 5.3" />
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M9 4v16" />
   </Stroke>
 );
 
-export const FolderIcon = ({ size = 16 }: P) => (
+export const CopyIcon = ({ size = 14 }: P) => (
   <Stroke size={size}>
-    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V6a2 2 0 0 1 2-2h9" />
   </Stroke>
 );
-
-/** Private chat: the DM's ghost button. */
-export const GhostIcon = ({ size = 18 }: P) => (
-  <Stroke size={size} width={1.6}>
-    <path d="M5 20V11a7 7 0 0 1 14 0v9l-2.3-1.6L14.4 20 12 18.4 9.6 20l-2.3-1.6z" />
-    <circle cx="9.5" cy="11" r="1" fill="currentColor" />
-    <circle cx="14.5" cy="11" r="1" fill="currentColor" />
-  </Stroke>
-);
-
-export const HomeIcon = ({ size = 18 }: P) => (
-  <Stroke size={size}>
-    <path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" />
-  </Stroke>
-);
-
-/** Curated area icons (v0.2): an `area.icon` equal to one of these keys draws the
- * SVG on the rail; anything else (1~2 letters) is shown as text. */
-export const AREA_ICONS: Record<string, ReactNode> = {
-  home: (
-    <path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" />
-  ),
-  book: (
-    <>
-      <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 0 4 20.5z" />
-      <path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v15h5.5a1.5 1.5 0 0 1 1.5 1.5z" />
-    </>
-  ),
-  code: <path d="m9 7-5 5 5 5M15 7l5 5-5 5" />,
-  terminal: (
-    <>
-      <rect x="3" y="4.5" width="18" height="15" rx="2" />
-      <path d="m7 10 3 2.5L7 15M12.5 15H17" />
-    </>
-  ),
-  folder: (
-    <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8A1.5 1.5 0 0 1 20.5 10v7.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" />
-  ),
-  flask: (
-    <>
-      <path d="M9.5 3.5h5M10 3.5v5.5L4.8 18a1.5 1.5 0 0 0 1.3 2.3h11.8a1.5 1.5 0 0 0 1.3-2.3L14 9V3.5" />
-      <path d="M7.5 14.5h9" />
-    </>
-  ),
-  sparkles: (
-    <>
-      <path d="M11 4.5 12.6 9 17 10.5 12.6 12 11 16.5 9.4 12 5 10.5 9.4 9z" />
-      <path d="M18 15v4M16 17h4" />
-    </>
-  ),
-  calendar: (
-    <>
-      <rect x="3.5" y="5" width="17" height="15" rx="2" />
-      <path d="M3.5 10h17M8 3v4M16 3v4" />
-    </>
-  ),
-  cpu: (
-    <>
-      <rect x="6" y="6" width="12" height="12" rx="1.5" />
-      <path d="M10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
-    </>
-  ),
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z" />
-    </>
-  ),
-  layers: (
-    <>
-      <path d="m12 4 8.5 4.5L12 13 3.5 8.5z" />
-      <path d="m3.5 12.5 8.5 4.5 8.5-4.5M3.5 16.5 12 21l8.5-4.5" />
-    </>
-  ),
-  music: (
-    <>
-      <path d="M9 18V6l11-2v12" />
-      <circle cx="6.5" cy="18" r="2.5" />
-      <circle cx="17.5" cy="16" r="2.5" />
-    </>
-  ),
-  target: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <circle cx="12" cy="12" r="5" />
-      <circle cx="12" cy="12" r="1.5" />
-    </>
-  ),
-  pen: (
-    <>
-      <path d="M15.5 4.5 19.5 8.5 8.5 19.5H4.5v-4z" />
-      <path d="m13 7 4 4" />
-    </>
-  ),
-  chart: <path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3" />,
-  heart: (
-    <path d="M12 19.5s-7.5-4.4-7.5-9.7A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6c0 5.3-7.5 9.7-7.5 9.7z" />
-  ),
-};
-
-export const AREA_ICON_KEYS = Object.keys(AREA_ICONS);
-
-/** An area's rail mark: its curated SVG when `icon` is a known key, else `fallback`
- * (its letters, or the name's first letter). */
-export function AreaIcon({
-  icon,
-  fallback,
-  size = 16,
-}: {
-  icon?: string | null;
-  fallback?: ReactNode;
-  size?: number;
-}) {
-  const art =
-    icon && Object.hasOwn(AREA_ICONS, icon) ? AREA_ICONS[icon] : undefined;
-  if (!art) return <>{fallback ?? null}</>;
-  return <Stroke size={size}>{art}</Stroke>;
-}

@@ -1,917 +1,651 @@
-"""Agent runs (PLAN Phase 5): who answers a message, and streaming their answers.
-
-Routing (user decision 2026-09-25): plain messages are capture (inbox); agents answer
-only when addressed —
-  1. @mentions in the message (several → parallel, one → the thread sticks to it)
-  2. a reply in a thread that is stuck to an agent
-  3. any message in an agent's DM channel
-  4. /ask → the channel's default agent, else the app-wide default
-Each run streams `agent.token` / `agent.status` over the WebSocket and writes the
-finished text to its reply message once, so SQLite sees one write per run.
-"""
+"""Agent turns. A chat message is routed, recorded as an agent_run and executed as a
+JobSupervisor job: the run streams agent.token / agent.step / agent.status / agent.done /
+agent.error over /ws, records tool steps and usage, and saves the reply as a message
+through services (so it is logged and undoable like any other write)."""
 
 import asyncio
 import logging
-import re
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import attachments, course_lms, knowledge, providers, services
-from argos.agents import (
-    AgentAdapter,
-    AgentUnavailable,
-    ApprovalNeeded,
-    Failure,
-    Status,
-    Token,
-    ToolCall,
-    ToolResult,
-    Turn,
-    build_adapter,
-    local_target,
-)
-from argos.approval_waits import approval_waits
+from argos import budgets, perception, services
 from argos.config import Settings
-from argos.debate import DebateRunner
-from argos.harness import HarnessRun, ToolDef
-from argos.hub import hub
+from argos.harness import ApprovalWaits, PermissionMode, run_loop
+from argos.knowledge import QueryEmbed
 from argos.models import (
-    Agent,
-    AgentBackend,
-    AuthorType,
-    Channel,
-    ChannelKind,
-    Event,
+    AgentRun,
+    AgentRunStep,
+    Approval,
+    Bot,
     Message,
-    RunStatus,
+    ModelProvider,
+    Space,
     Task,
-    TaskStatus,
+    new_id,
+    utcnow,
 )
-from argos.skills import SkillCache, SkillLister, apply_skill, list_skills, parse_call
-from argos.usage import UsageMonitor, busy_note
-
-# Agents whose plan usage Argos reads (PLAN Phase 9).
-USAGE_PROVIDER = {AgentBackend.CLAUDE_CODE: "claude", AgentBackend.CODEX: "codex"}
+from argos.providers import LLMFactory, LocalityProbe, price
+from argos.router import SENSITIVE, RouteDecision
+from argos.runtime import Completion, Msg, ToolCall
+from argos.supervisor import JobSupervisor
+from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
+from argos.ws import Hub
 
 log = logging.getLogger(__name__)
 
-MENTION = re.compile(r"(?<![\w@])@([A-Za-z0-9_\-가-힣]+)")
-TRANSCRIPT_LIMIT = 30  # messages sent back to an agent
-WS_OUTPUT_LIMIT = 4000  # characters of a tool result sent over the WebSocket
-# Backends whose runs get a HarnessRun: tool cards, Argos approvals, linked folders,
-# ask_agent (the native harness, and Claude through its SDK bridge).
-HARNESS_BACKENDS = (AgentBackend.NATIVE, AgentBackend.CLAUDE_CODE)
-WEEKDAY_KO = "월화수목금토일"
+HISTORY = 30  # earlier messages sent with a turn
+ACTIVE = ("queued", "running", "waiting_approval")
 
 
-async def mentioned_agents(session: AsyncSession, text: str) -> list[Agent]:
-    found: list[Agent] = []
-    for handle in MENTION.findall(text):
-        agent = await services.find_agent(session, handle)
-        if agent is not None and agent not in found:
-            found.append(agent)
-    return found
+class Slot:
+    """One run's place in the Gate. `held` says whether it holds it right now."""
+
+    held = False
 
 
-def time_line(settings: Settings, now: datetime) -> str:
-    tz: ZoneInfo = settings.zoneinfo
-    if settings.language == "en":
-        return f"Current time: {now:%Y-%m-%d %H:%M} {tz.key}"
-    return f"현재 시각: {now:%Y-%m-%d} ({WEEKDAY_KO[now.weekday()]}) {now:%H:%M} {tz.key}"
+class Gate:
+    """At most `limit` runs execute at once (budget max_concurrent_jobs). A run waiting
+    for an approval gives its slot back meanwhile."""
 
+    def __init__(self, limit: int | None = None) -> None:
+        self.limit = limit
+        self.active = 0
+        self._cond = asyncio.Condition()
 
-def language_line(settings: Settings) -> str:
-    if settings.language == "en":
-        return "Reply briefly and clearly in English."
-    return "한국어로 짧고 분명하게 답한다."
-
-
-def chat_agent(runner: Agent, chat: dict[str, str | None]) -> tuple[Agent, str | None]:
-    """The default chat's hidden runner as an unsaved copy carrying the chat model and
-    connection (all core tools), and the reasoning effort to ask for."""
-    # Claude Code or Codex picked: their own adapter (agents.build_adapter), not the harness.
-    cli = {
-        providers.CLAUDE_PROVIDER_ID: AgentBackend.CLAUDE_CODE,
-        providers.CODEX_PROVIDER_ID: AgentBackend.CODEX,
-    }.get(chat["provider_id"] or "")
-    copy = Agent(
-        id=runner.id,
-        name=runner.name,
-        display_name=runner.display_name,
-        backend=cli or AgentBackend.NATIVE,
-        is_builtin=True,
-        model=chat["model"],
-        provider_id=None if cli else chat["provider_id"],
-        tools_json=None,
-        send_images=False,
-    )
-    return copy, chat["effort"]
-
-
-MEMORY_SHOWN = 30  # most recent memories put into the context
-MEMORY_CONTEXT_LIMIT = 4000  # characters of them
-
-
-async def memory_lines(session: AsyncSession, agent: Agent, settings: Settings) -> list[str]:
-    """The agent's memory (the default assistant's is Argos's main memory), newest last,
-    and how to add to it."""
-    rows = await services.list_memories(
-        session, services.memory_scope(agent.name), limit=MEMORY_SHOWN
-    )
-    en = settings.language == "en"
-    lines = [
-        "Save lasting facts the user tells you to remember with the remember tool."
-        if en
-        else "사용자가 기억해 달라고 하거나 계속 쓸 사실은 remember 도구로 저장해라."
-    ]
-    if rows:
-        lines.append("Your memory:" if en else "기억해 둔 것:")
-        # The guidance and header always stay; entries fill the rest of the budget,
-        # newest first, and are shown oldest first.
-        budget = MEMORY_CONTEXT_LIMIT - sum(len(line) + 1 for line in lines)
-        kept: list[str] = []
-        for memory in reversed(rows):
-            entry = f"- {memory.text}"
-            if len(entry) + 1 > budget:
-                break
-            kept.append(entry)
-            budget -= len(entry) + 1
-        lines += reversed(kept)
-    return lines
-
-
-async def build_context(
-    session: AsyncSession,
-    agent: Agent,
-    channel: Channel,
-    settings: Settings,
-    question: str = "",
-) -> str:
-    """System context: who the agent is, where it is talking, what is open there
-    (PLAN Phase 5 "컨텍스트 주입", capped at settings.context_limit characters), and in
-    a course channel the LMS items most related to `question` (Phase 16d, up to
-    settings.lms_context_limit more)."""
-    tz: ZoneInfo = settings.zoneinfo
-    now = datetime.now(UTC).astimezone(tz)
-    if settings.language == "en":
-        kind = {
-            "course": "course",
-            "project": "project",
-            "personal": "personal",
-            "dm": "direct message",
-        }.get(channel.kind, "shared")
-        lines = [
-            f'You are "{agent.display_name}", an agent in Argos, a personal productivity app.',
-            time_line(settings, now),
-            f"Conversation: #{channel.name} ({kind})",
-            "Use Argos tools to create or change tasks and events when possible. "
-            "Deletion requires user approval.",
-            language_line(settings),
-        ]
-    else:
-        kind = {"course": "과목", "project": "프로젝트", "personal": "일상", "dm": "1:1 대화"}.get(
-            channel.kind, "공용"
-        )
-        lines = [
-            f"너는 개인 일정·학업 관리 앱 Argos 안에서 사용자와 대화하는 에이전트 "
-            f'"{agent.display_name}"다.',
-            time_line(settings, now),
-            f"대화 위치: #{channel.name} ({kind})",
-            "일정·할 일을 기록하거나 바꿀 때는 가능하면 Argos 도구를 써라. "
-            "삭제는 사용자 승인이 필요하다.",
-            language_line(settings),
-        ]
-    if channel.kind not in (ChannelKind.DM, ChannelKind.SYSTEM):
-        tasks = (
-            await session.scalars(
-                select(Task)
-                .where(Task.channel_id == channel.id, Task.status != TaskStatus.DONE)
-                .order_by(Task.due_at.is_(None), Task.due_at)
-                .limit(10)
+    async def _enter(self, slot: Slot) -> None:
+        async with self._cond:
+            await self._cond.wait_for(
+                lambda: self.limit is None or self.active < max(1, self.limit)
             )
-        ).all()
-        if tasks:
-            lines.append(
-                "Open tasks in this channel:"
-                if settings.language == "en"
-                else "이 채널의 열린 할 일:"
-            )
-            for t in tasks:
-                due = ""
-                if t.due_at:
-                    prefix = "due" if settings.language == "en" else "마감"
-                    due = f", {prefix} {t.due_at.astimezone(tz):%m/%d %H:%M}"
-                lines.append(f"- {t.title} ({t.status}{due})")
-        events = (
-            await session.scalars(
-                select(Event)
-                .where(Event.channel_id == channel.id, Event.starts_at >= datetime.now(UTC))
-                .order_by(Event.starts_at)
-                .limit(5)
-            )
-        ).all()
-        if events:
-            lines.append("Upcoming events:" if settings.language == "en" else "다가오는 일정:")
-            lines += [
-                f"- {e.title} ({e.starts_at.astimezone(tz):%m/%d %H:%M})"
-                for e in events
-                if e.starts_at
-            ]
-    if channel.linked_folders and agent.backend in HARNESS_BACKENDS:
-        lines.append(
-            "Local folders linked to this channel (use absolute paths with the file tools):"
-            if settings.language == "en"
-            else "이 채널에 연결된 로컬 폴더 (파일 도구에 절대 경로로 쓰세요):"
-        )
-        lines += [f"- {folder}" for folder in channel.linked_folders]
-    if agent.system_prompt:
-        lines.append(agent.system_prompt)
-    context = "\n".join(lines)[: settings.context_limit]
-    # Memory has its own budget so a busy channel never pushes it out of the context.
-    context += "\n" + "\n".join(await memory_lines(session, agent, settings))
-    if channel.kind not in (ChannelKind.DM, ChannelKind.SYSTEM):
-        docs = await course_lms.course_docs(session, [channel.id])
-        lms = course_lms.context_section(
-            docs, question, settings.lms_context_limit, tz, settings.language
-        )
-        if lms:
-            context += "\n\n" + lms
-    return context
+            self.active += 1
+            slot.held = True  # no await between: a cancellation cannot split the two
 
+    async def _leave(self, slot: Slot) -> None:
+        if not slot.held:
+            return
+        slot.held = False
+        self.active -= 1  # before any await: counted even if cancelled while notifying
+        async with self._cond:
+            self._cond.notify_all()
 
-async def build_transcript(session: AsyncSession, trigger: Message, directory: Path) -> list[Turn]:
-    """The thread the trigger is in; in a DM, the recent turns of its conversation.
-    `directory`: where attachments are stored (Settings.attachments_dir)."""
-    channel = await session.get(Channel, trigger.channel_id)
-    if trigger.thread_root_id is not None:
-        root, replies = await services.list_thread(session, trigger.thread_root_id)
-        messages = [root, *replies]
-    elif channel is not None and channel.kind == ChannelKind.DM:
-        recent = await session.scalars(
-            select(Message)
-            .where(Message.channel_id == channel.id, Message.session_id == trigger.session_id)
-            .order_by(Message.created_at.desc())
-            .limit(TRANSCRIPT_LIMIT)
-        )
-        messages = list(recent.all())[::-1]
-    else:
-        messages = [trigger]
-    files = await services.attachments_for(session, [m.id for m in messages])
-    turns = [
-        Turn(
-            "user" if m.author_type == "user" else (m.author_id or "system"),
-            m.body,
-            attachments=tuple(attachments.ref(a, directory) for a in files.get(m.id, [])),
-        )
-        for m in messages
-        if m.body.strip() or m.id in files
-    ]
-    return turns[-TRANSCRIPT_LIMIT:]
+    async def set_limit(self, limit: int | None) -> None:
+        async with self._cond:
+            self.limit = limit
+            self._cond.notify_all()
 
-
-@dataclass
-class _Job:
-    task_id: str
-    workspace: Path
-    slot: bool = False  # holds one of the job_concurrency slots
-
-
-async def _move(session: AsyncSession, task_id: str, status: TaskStatus, agent: Agent) -> None:
-    """Card moves made by a job (PLAN Phase 6); `done` is left to the user. A card the
-    user deleted meanwhile is skipped."""
-    try:
-        task = await services.get_task(session, task_id)
-        if task.status != status:
-            await services.move_task(session, task_id, status=status, actor=f"agent:{agent.name}")
-    except services.NotFoundError:
-        return
-
-
-def job_context(
-    agent: Agent, channel: Channel, task: Task, workspace: Path, language: str = "ko"
-) -> str:
-    if language == "en":
-        return "\n".join(
-            [
-                f'You are "{agent.display_name}", a coding agent in Argos.',
-                f"Working directory: {workspace}",
-                "Do not change files outside this directory. Network access may be restricted.",
-                f"Related task: {task.title} (#{channel.name})",
-                "In your final response, summarize in English what you did, files changed, "
-                "tests and results, and remaining work.",
-            ]
-        )
-    return "\n".join(
-        [
-            f"너는 개인 학업·프로젝트 관리 앱 Argos에서 코딩 작업(잡)을 맡은 에이전트 "
-            f'"{agent.display_name}"다.',
-            f"작업 디렉터리: {workspace}",
-            "(이 밖의 파일은 바꿀 수 없고, 네트워크는 막혀 있을 수 있다)",
-            f"연결된 할 일: {task.title} (#{channel.name})",
-            "작업을 마치면 마지막 답변으로 한국어 요약을 남긴다: 무엇을 했는지, 바꾼 파일, "
-            "실행한 테스트와 결과, 남은 일.",
-        ]
-    )
-
-
-class _AgentSessions:
-    """SessionIds backed by the agent_session table."""
-
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], agent_id: str) -> None:
-        self._sessionmaker = sessionmaker
-        self._agent_id = agent_id
-
-    async def get(self, key: str) -> str | None:
-        async with self._sessionmaker() as session:
-            return await services.get_agent_session(session, self._agent_id, key)
-
-    async def set(self, key: str, value: str) -> None:
-        async with self._sessionmaker() as session:
-            await services.set_agent_session(session, self._agent_id, key, value)
-
-
-class _RunApprovals:
-    """A native run's ApprovalGate: an Approval row (and its card in the run's thread),
-    then a pause until the user decides."""
-
-    def __init__(
-        self,
-        sessionmaker: async_sessionmaker[AsyncSession],
-        run_id: str,
-        agent: Agent,
-        channel_id: str,
-        thread_root_id: str | None,
-        *,
-        pause: Callable[[], None] | None = None,
-        resume: Callable[[], Awaitable[None]] | None = None,
-        timeout: float | None = None,
-    ) -> None:
-        self._sessionmaker = sessionmaker
-        self._run_id = run_id
-        self._agent = agent
-        self._channel_id = channel_id
-        self._thread_root_id = thread_root_id
-        # A job gives its concurrency slot back while it waits (pause) and takes one
-        # again before the approved tool runs (resume), so waiting jobs block nobody.
-        self._pause = pause
-        self._resume = resume
-        self._timeout = timeout  # None: wait as long as the user takes
-
-    async def request(self, tool: ToolDef, args: dict[str, Any], summary: str) -> str:
-        async with self._sessionmaker() as session:
-            approval = await services.request_approval(
-                session,
-                action=services.TOOL_APPROVAL,
-                payload={
-                    "tool": tool.name,
-                    "tool_kind": tool.kind,
-                    "source": tool.source,
-                    "plugin": tool.plugin,
-                    "args": args,
-                },
-                actor=f"agent:{self._agent.name}",
-                run_id=self._run_id,
-                channel_id=self._channel_id,
-                summary=summary,
-                thread_root_id=self._thread_root_id,
-            )
-            return approval.id
-
-    async def wait(self, approval_id: str) -> bool:
-        async def decided() -> bool | None:
-            async with self._sessionmaker() as session:
-                return await services.approval_decision(session, approval_id)
-
-        if self._pause is not None:
-            self._pause()
+    @asynccontextmanager
+    async def slot(self) -> AsyncGenerator[Slot]:
+        slot = Slot()
         try:
-            answer = await asyncio.wait_for(
-                approval_waits.wait(approval_id, decided), self._timeout
-            )
-        except TimeoutError:
-            async with self._sessionmaker() as session:
-                await services.expire_run_approvals(
-                    session,
-                    self._run_id,
-                    "승인을 기다리다 시간이 지났어요",
-                    approval_id=approval_id,
-                )
-            answer = False
-        # Not on cancellation: the run ends and must not wait for a slot first.
-        if self._resume is not None:
-            await self._resume()
-        return answer
+            await self._enter(slot)
+            yield slot
+        finally:
+            await self._leave(slot)
+
+    @asynccontextmanager
+    async def released(self, slot: Slot) -> AsyncGenerator[None]:
+        """Gives the slot back for the block, then waits for one again. Cancelled or
+        failed: the run is ending, so it does not take one back."""
+        await self._leave(slot)
+        yield
+        await self._enter(slot)
+
+
+STATUS_NOTE = {
+    "queued": "대기 중",
+    "running": "실행 중",
+    "waiting_approval": "승인 기다리는 중",
+    "done": "완료",
+    "error": "오류",
+    "cancelled": "취소됨",
+}
+STRICTNESS = {"ask": 0, "auto_edit": 1, "full_auto": 2}
+
+
+def stricter(*modes: str | None) -> str | None:
+    """The strictest of the modes that are set (a bot never loosens its space's mode)."""
+    set_modes = [m for m in modes if m]
+    return min(set_modes, key=lambda m: STRICTNESS.get(m, 0)) if set_modes else None
+
+
+def system_prompt(space: Space, bot: Bot | None, timezone: str) -> str:
+    now = datetime.now(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M (%a)")
+    base = (
+        bot.system_prompt
+        if bot and bot.system_prompt
+        else (
+            "You are Argos, the user's personal assistant for study and projects. "
+            "Answer in the user's language (usually Korean), briefly."
+        )
+    )
+    return (
+        f"{base}\n\nNow: {now}, timezone {timezone}. Current space: {space.name} "
+        f"(id {space.id}). Use the tools to read or change tasks and events instead of "
+        "guessing; times you pass need a timezone offset."
+    )
 
 
 class Runner:
-    """Owns the asyncio task of every live run so a run can be cancelled by id."""
-
     def __init__(
         self,
         sessionmaker: async_sessionmaker[AsyncSession],
+        hub: Hub,
+        supervisor: JobSupervisor,
         settings: Settings,
-        adapter_factory: Callable[..., AgentAdapter] = build_adapter,
+        llm_factory: LLMFactory,
+        registry: ToolRegistry | None = None,
+        where: LocalityProbe | None = None,
+        embed_query: QueryEmbed | None = None,
     ) -> None:
-        self._sessionmaker = sessionmaker
+        self.sessionmaker = sessionmaker
+        self.embed_query = embed_query
+        self.hub = hub
+        self.supervisor = supervisor
         self.settings = settings
-        self.adapter_factory = adapter_factory  # tests swap in a fake (PLAN §8.6)
-        self.skill_lister: SkillLister = SkillCache(list_skills)  # tests swap this too
-        self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._job_slots = asyncio.Semaphore(max(1, settings.job_concurrency))
-        self.usage: UsageMonitor | None = None  # set by the app (PLAN Phase 9)
-        # The inbox classifier native capture_note calls hand their notes to (the app
-        # swaps it when settings change, so it is read at run time).
-        self.classifier: Callable[[], Any] = lambda: None
+        self.llm_factory = llm_factory
+        self.registry = registry or core_tools()
+        self.where = where or LocalityProbe()
+        self.waits = ApprovalWaits()
+        self.gate = Gate()
+        self.jobs: dict[str, str] = {}  # run id -> job id
 
-    @property
-    def sessionmaker(self) -> async_sessionmaker[AsyncSession]:
-        return self._sessionmaker
+    def guarded_sessions(self, run_id: str) -> async_sessionmaker[AsyncSession]:
+        """Sessions for a run's tool writes and approvals: each write lock re-checks, inside
+        its own transaction, that the OS context the run read was not cleared meanwhile."""
 
-    def start_debate(self, debate_id: str) -> None:
-        """Runs a debate (PLAN Phase 10) in the background; cancel with its id."""
-        task = asyncio.create_task(DebateRunner(self, debate_id).run())
-        key = f"debate-{debate_id}"
-        self._tasks[key] = task
-        task.add_done_callback(lambda _t: self._tasks.pop(key, None))
+        async def guard(session: AsyncSession) -> None:
+            run = await session.get(AgentRun, run_id, populate_existing=True)
+            if run and await perception.read_then_cleared(session, run.router_decision_json):
+                raise services.ForbiddenError(
+                    "the OS context this run read was cleared", "context_cleared"
+                )
 
-    async def run_turn(
-        self,
-        run_id: str,
-        agent: Agent,
-        message_id: str,
-        transcript: list[Turn],
-        context: str,
-        session_key: str,
-        *,
-        no_tools: bool = False,
-    ) -> None:
-        """One agent answer, awaited (debate turns run one after another)."""
-        await self._run(
-            run_id, agent, message_id, transcript, context, session_key, no_tools=no_tools
-        )
+        maker = self.sessionmaker
+        kw: dict[str, Any] = {**maker.kw, "info": {services.WRITE_GUARD: guard}}
+        return async_sessionmaker(class_=maker.class_, **kw)
 
-    async def warn_if_busy(
-        self, session: AsyncSession, agent: Agent, channel_id: str, thread_root_id: str | None
-    ) -> None:
-        """Routing hint (PLAN Phase 9): when the agent's 5-hour window is ≥ 90% used,
-        say so in the thread and name the others. The run still starts."""
-        provider = USAGE_PROVIDER.get(agent.backend)
-        if self.usage is None or provider is None:
-            return
-        others = [
-            a.name
-            for a in await services.list_agents(session)
-            if a.id != agent.id
-            and (a.backend in USAGE_PROVIDER or a.backend == AgentBackend.HERMES)
-        ]
-        note = busy_note(
-            self.usage.current[provider], agent.display_name, others, datetime.now(UTC)
-        )
-        if note is not None:
-            await services.create_message(
-                session,
-                channel_id=channel_id,
-                body=note,
-                author_type=AuthorType.SYSTEM,
-                thread_root_id=thread_root_id,
-                actor="system",
+    # Lifecycle -------------------------------------------------------------------------
+
+    async def recover(self) -> None:
+        """At startup: runs left active by a stopped server cannot resume; their pending
+        tool approvals are void."""
+        async with self.sessionmaker() as session:
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.status.in_(ACTIVE))
+                .values(status="error", error_text="server restarted", finished_at=utcnow())
             )
-
-    def running(self) -> list[str]:
-        return list(self._tasks)
-
-    def track(self, run_id: str, task: asyncio.Task[None]) -> None:
-        """A run driven from elsewhere (the morning digest): the stop button and shutdown
-        cancel `task` like the runner's own."""
-        self._tasks[run_id] = task
-        task.add_done_callback(lambda _t: self._tasks.pop(run_id, None))
-
-    async def respond(
-        self, session: AsyncSession, trigger: Message, agents: list[Agent]
-    ) -> list[str]:
-        """Starts one run per agent; returns run ids. Replies go into the trigger's
-        thread, except in a DM where the conversation stays top-level."""
-        channel = await services.get_channel(session, trigger.channel_id)
-        in_dm = channel.kind == ChannelKind.DM and trigger.thread_root_id is None
-        reply_root = None if in_dm else (trigger.thread_root_id or trigger.id)
-        root = (
-            await services.get_message(session, trigger.thread_root_id)
-            if trigger.thread_root_id
-            else trigger
-        )
-        coding = (
-            services.coding_workspace(self.settings.job_roots, channel.workspace_path)
-            if root.coding and channel.workspace_path
-            else None
-        )
-        run_ids: list[str] = []
-        for agent in agents:
-            await self.warn_if_busy(session, agent, channel.id, reply_root)
-            run, reply = await services.start_run(
-                session,
-                agent=agent,
-                channel_id=channel.id,
-                trigger=trigger,
-                reply_thread_root_id=reply_root,
-                actor="user",
+            await session.commit()
+            pending = await session.scalars(
+                select(Approval.id).where(Approval.status == "pending", Approval.action == "tool")
             )
-            # The thread's opening message keeps a follow-up ("그 형식은?") on topic.
-            question = trigger.body if root.id == trigger.id else f"{root.body}\n{trigger.body}"
-            context = await build_context(session, agent, channel, self.settings, question)
-            transcript = await build_transcript(session, trigger, self.settings.attachments_dir)
-            if transcript and parse_call(transcript[-1].text) is not None:
-                transcript = apply_skill(transcript, await self.skill_lister(agent, self.settings))
-            # One backend conversation per Argos thread (or per DM conversation), like
-            # Hermes keeps one session per Discord thread.
-            key = (
-                f"argos-dm-{trigger.session_id or channel.id}"
-                if in_dm
-                else f"argos-thread-{run.thread_root_id}"
-            )
-            task = asyncio.create_task(
-                self._run(run.id, agent, reply.id, transcript, context, key, coding=coding)
-            )
-            self._tasks[run.id] = task
-            task.add_done_callback(lambda _t, rid=run.id: self._tasks.pop(rid, None))
-            run_ids.append(run.id)
-        return run_ids
+            for approval_id in list(pending):
+                await self.expire(approval_id)
+            # No run is working on anything now ("봇 작업 중" would never clear).
+            working = await session.scalars(select(Task.id).where(Task.waiting_on == "bot"))
+            async with services.write_lock(session):
+                for task_id in list(working):
+                    changes = {"waiting_on": "none"}
+                    await services.update(session, self.hub, Task, task_id, changes, "system")
 
-    async def start_job(
+    async def settle_tasks(self, run_id: str) -> None:
+        """A run ended: tasks it worked on stop showing "봇 작업 중" and point at the last
+        artifact it drew (their draft). A decision it asked for keeps its task waiting on
+        the user."""
+        async with self.sessionmaker() as session, services.write_lock(session):
+            tasks = list(await session.scalars(select(Task).where(Task.run_id == run_id)))
+            if not tasks:
+                return
+            artifact = await session.scalar(
+                select(AgentRunStep.id)
+                .where(
+                    AgentRunStep.run_id == run_id,
+                    AgentRunStep.kind == "tool_call",
+                    AgentRunStep.tool_name == "render_artifact",
+                )
+                .order_by(AgentRunStep.seq.desc())
+                .limit(1)
+            )
+            for task in tasks:
+                changes: dict[str, Any] = {}
+                if task.waiting_on == "bot":
+                    changes["waiting_on"] = "none"
+                if artifact is not None:
+                    changes["artifact_step_id"] = artifact
+                if changes:
+                    await services.update(session, self.hub, Task, task.id, changes, "system")
+
+    async def expire(self, approval_id: str) -> str:
+        """pending -> expired, unless the user resolved it first (checked and written under
+        one write lock, so a concurrent approve or deny always wins or loses whole).
+        Returns the approval's final status."""
+        async with self.sessionmaker() as session:
+            try:
+                await services.resolve_approval(session, self.hub, approval_id, "expired", "system")
+                return "expired"
+            except services.ConflictError:
+                row = await session.get(Approval, approval_id, populate_existing=True)
+                return row.status if row else "expired"
+
+    # Starting a run --------------------------------------------------------------------
+
+    async def start(
         self,
         session: AsyncSession,
-        trigger: Message,
-        agent: Agent,
-        task: Task,
-        instructions: str,
-        workspace: Path,
-    ) -> str:
-        """A coding job (PLAN Phase 6): runs in `workspace` (already checked against the
-        allowlist), answers in the trigger's thread, and moves `task` along the board
-        (in_progress → review)."""
-        channel = await services.get_channel(session, trigger.channel_id)
-        await self.warn_if_busy(session, agent, channel.id, trigger.thread_root_id or trigger.id)
-        run, reply = await services.start_run(
-            session,
-            agent=agent,
-            channel_id=channel.id,
-            trigger=trigger,
-            reply_thread_root_id=trigger.thread_root_id or trigger.id,
-            actor="user",
-            job=(task, instructions, workspace),
+        *,
+        space: Space,
+        message: Message,
+        decision: RouteDecision,
+        bot: Bot | None,
+        force_mode: str | None = None,
+    ) -> AgentRun:
+        """`force_mode` can only make the run stricter (an automation's approval gate)."""
+        inherited = space.permission_mode or self.settings.permission_mode
+        mode = stricter(force_mode, bot.permission_mode if bot else None, inherited) or inherited
+        run = AgentRun(
+            id=new_id(),  # known before the commit, to clean up after a cancelled one
+            space_id=space.id,
+            message_id=message.id,
+            bot_id=bot.id if bot else None,
+            provider_id=decision.provider_id,
+            model_id=decision.model_id,
+            router_decision_json=decision.model_dump(mode="json"),
+            status="queued",
+            permission_mode=mode,
         )
-        context = job_context(agent, channel, task, workspace, self.settings.language)
-        files = await services.attachments_for(session, [trigger.id])
-        refs = tuple(
-            attachments.ref(a, self.settings.attachments_dir) for a in files.get(trigger.id, [])
-        )
-        job = _Job(task_id=task.id, workspace=workspace)
-        coro = self._run(
-            run.id,
-            agent,
-            reply.id,
-            [Turn("user", instructions, attachments=refs)],
-            context,
-            f"job-{run.id}",
-            job,
-        )
-        running = asyncio.create_task(coro)
-        self._tasks[run.id] = running
-        running.add_done_callback(lambda _t, rid=run.id: self._tasks.pop(rid, None))
-        return run.id
+        work = self.execute(run.id)
+        try:
+            session.add(run)
+            await session.commit()
+            self._status(run)
+            name = f"{bot.display_name if bot else 'Argos'} · {space.name}"
+            job = self.supervisor.start(name, work, kind="agent", ref=run.id)
+        except BaseException as exc:  # no job will ever pick it up: not left "queued"
+            work.close()
+            error = exc if isinstance(exc, Exception) else None
+            await asyncio.shield(self._abandon(session, run.id, error))
+            raise
+        self.jobs[run.id] = job.id
+        self.supervisor.note(job, f"{decision.provider_name} · {decision.model_id}")
+        return run
 
-    async def _job_started(self, run_id: str, agent: Agent, job: _Job) -> None:
-        async with self._sessionmaker() as session:
-            await services.mark_run_started(session, run_id)
-            await _move(session, job.task_id, TaskStatus.IN_PROGRESS, agent)
+    async def _abandon(self, session: AsyncSession, run_id: str, exc: Exception | None) -> None:
+        """A start that failed or was cancelled at any point, even mid-commit: once the
+        request's connection settles (rollback waits for an in-flight commit), a run that
+        made it into the database is marked error."""
+        await session.rollback()
+        async with self.sessionmaker() as fresh:
+            run = await fresh.get(AgentRun, run_id)
+            queued = run is not None and run.status == "queued"
+        if queued:
+            await self._finish_error(run_id, "error", exc)
 
     def cancel(self, run_id: str) -> bool:
-        task = self._tasks.get(run_id)
-        if task is None:
-            return False
-        task.cancel()
-        return True
+        job_id = self.jobs.get(run_id)
+        return job_id is not None and self.supervisor.cancel(job_id)
 
-    async def shutdown(self) -> None:
-        for task in list(self._tasks.values()):
-            task.cancel()
-        await asyncio.gather(*self._tasks.values(), return_exceptions=True)
+    # Execution -------------------------------------------------------------------------
 
-    async def _run(
-        self,
-        run_id: str,
-        agent: Agent,
-        message_id: str,
-        transcript: list[Turn],
-        context: str,
-        session_key: str,
-        job: "_Job | None" = None,
-        no_tools: bool = False,
-        coding: Path | None = None,
-    ) -> None:
-        """`coding`: the project folder of a coding-mode thread."""
-        ids = {"run_id": run_id, "agent_id": agent.name, "message_id": message_id}
-        parts: list[str] = []
-        trace: list[str] = []  # job log: one line per tool step
-        status, error = RunStatus.DONE, None
-        native = paused = False
-        remaining: float | None = None  # run time left when an approval paused the clock
+    def _status(self, run: AgentRun) -> None:
+        job = self.supervisor.get(self.jobs.get(run.id, ""))
+        if job is not None:
+            self.supervisor.note(job, STATUS_NOTE.get(run.status, run.status))
+        self.hub.publish(
+            {
+                "type": "agent.status",
+                "run_id": run.id,
+                "space_id": run.space_id,
+                "status": run.status,
+            }
+        )
+
+    async def set_run(self, run_id: str, **values: Any) -> AgentRun:
+        async with self.sessionmaker() as session:
+            run = await session.get(AgentRun, run_id, populate_existing=True)
+            assert run is not None
+            for key, value in values.items():
+                setattr(run, key, value)
+            await session.commit()
+            if "status" in values:
+                self._status(run)
+            return run
+
+    async def execute(self, run_id: str) -> None:
         try:
-            if job is not None:
-                await hub.publish("agent.status", ids | {"status": "대기 중"})
-                await self._job_slots.acquire()
-                job.slot = True
-                await self._job_started(run_id, agent, job)
-            await hub.publish("agent.status", ids | {"status": "thinking"})
-            sessions = _AgentSessions(self._sessionmaker, agent.id)
-            if agent.backend in HARNESS_BACKENDS:  # Claude: through the harness bridge
-                native = True
-                adapter = await self._native_adapter(run_id, agent, sessions, job, no_tools, coding)
-            elif job is not None:
-                adapter = self.adapter_factory(
-                    agent, self.settings, sessions, job_workspace=job.workspace
-                )
-            elif coding is not None:
-                adapter = self.adapter_factory(
-                    agent, self.settings, sessions, job_workspace=coding, coding=True
-                )
-            elif no_tools:
-                adapter = self.adapter_factory(agent, self.settings, sessions, no_tools=True)
-            else:
-                adapter = self.adapter_factory(agent, self.settings, sessions)
-            working = job is not None or coding is not None
-            limit = self.settings.job_timeout if working else self.settings.agent_timeout
-            loop = asyncio.get_running_loop()
-            async with asyncio.timeout(limit) as deadline:
-                async for event in adapter.stream(transcript, context, session_key):
-                    if paused:  # the user answered: the clock runs on with what was left
-                        paused = False
-                        deadline.reschedule(loop.time() + (remaining or limit))
-                    match event:
-                        case Token(text=text):
-                            parts.append(text)
-                            await hub.publish("agent.token", ids | {"text": text})
-                        case Status(text=text):
-                            trace.append(f"{self._clock()} {text}")
-                            await hub.publish("agent.status", ids | {"status": text})
-                        case Failure(message=message):
-                            raise AgentUnavailable(message)
-                        case ToolCall(id=call_id, name=name, args=args):
-                            trace.append(f"{self._clock()} 도구 호출: {name}")
-                            await self._step(run_id, "tool_call", call_id, name, args=args)
-                            await hub.publish(
-                                "agent.tool_call", ids | {"id": call_id, "name": name, "args": args}
-                            )
-                        case ToolResult(id=call_id, name=name, output=output, is_error=bad):
-                            mark = "실패" if bad else "완료"
-                            trace.append(f"{self._clock()} 도구 {mark}: {name}")
-                            await self._step(
-                                run_id, "tool_result", call_id, name, output=output, is_error=bad
-                            )
-                            await hub.publish(
-                                "agent.tool_result",
-                                ids
-                                | {
-                                    "id": call_id,
-                                    "name": name,
-                                    "output": output[:WS_OUTPUT_LIMIT],
-                                    "is_error": bad,
-                                },
-                            )
-                        case ApprovalNeeded(
-                            approval_id=approval_id, tool_name=name, args=args, summary=summary
-                        ):
-                            # Waiting for the user is not the agent being slow.
-                            paused = True
-                            when = deadline.when()
-                            remaining = max(0.0, when - loop.time()) if when else None
-                            deadline.reschedule(None)
-                            trace.append(f"{self._clock()} 승인 대기: {summary}")
-                            await self._step(
-                                run_id,
-                                "approval",
-                                None,
-                                name,
-                                args=args,
-                                output=summary,
-                                approval_id=approval_id,
-                            )
-                            await hub.publish(
-                                "agent.approval",
-                                ids
-                                | {
-                                    "approval_id": approval_id,
-                                    "tool_name": name,
-                                    "args": args,
-                                    "summary": summary,
-                                },
-                            )
+            async with self.gate.slot() as slot:
+                await self._execute(run_id, slot)
         except asyncio.CancelledError:
-            status = RunStatus.CANCELLED
-        except TimeoutError:
-            status, error = RunStatus.ERROR, "응답 시간이 초과됐어요"
-        except AgentUnavailable as exc:
-            status, error = RunStatus.ERROR, str(exc)
-        except Exception as exc:  # an adapter bug must not take the server down
+            await asyncio.shield(self._finish_error(run_id, "cancelled", None))
+            raise
+        except Exception as exc:
             log.exception("agent run %s failed", run_id)
-            status, error = RunStatus.ERROR, f"{type(exc).__name__}: {exc}"
+            await self._finish_error(run_id, "error", exc)
         finally:
-            if job is not None and job.slot:
-                self._job_slots.release()
-        text = "".join(parts).strip()
-        async with self._sessionmaker() as session:
-            if native:  # an approval left open would wake nobody
-                await services.expire_run_approvals(session, run_id)
-            await services.finish_run(
-                session,
-                run_id,
-                text=text,
-                status=status,
-                error=error,
-                log="\n".join(trace) if job is not None or coding is not None or native else None,
+            self.jobs.pop(run_id, None)
+
+    async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
+        code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
+        text = str(exc) if exc else None
+        async with self.sessionmaker() as session:  # its approvals can no longer act
+            pending = list(
+                await session.scalars(
+                    select(Approval.id).where(
+                        Approval.run_id == run_id,
+                        Approval.status == "pending",
+                        Approval.action == "tool",  # a decision outlives its run
+                    )
+                )
             )
-            if job is not None and status == RunStatus.DONE:
-                await _move(session, job.task_id, TaskStatus.REVIEW, agent)
-        if status == RunStatus.ERROR:
-            await hub.publish("agent.error", ids | {"error": error})
-        else:
-            await hub.publish("agent.done", ids | {"status": status})
+        for approval_id in pending:
+            await self.expire(approval_id)
+        run = await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
+        await self.settle_tasks(run_id)
+        self.hub.publish(
+            {
+                "type": "agent.error",
+                "run_id": run_id,
+                "space_id": run.space_id,
+                "status": status,
+                "code": code,
+                "message": text,
+            }
+        )
 
-    def _release_slot(self, job: "_Job") -> None:
-        if job.slot:
-            job.slot = False
-            self._job_slots.release()
+    async def _execute(self, run_id: str, slot: Slot) -> None:
+        async with self.sessionmaker() as session:
+            run = await session.get(AgentRun, run_id)
+            assert run is not None
+            space = await session.get(Space, run.space_id)
+            provider = await session.get(ModelProvider, run.provider_id or "")
+            bot = await session.get(Bot, run.bot_id) if run.bot_id else None
+            if space is None or provider is None:
+                raise services.NotFoundError("the space or model connection is gone", "no_provider")
+            model_id = run.model_id or provider.model_id
+            # Where the model runs now: the connection may have changed since routing.
+            await self.where.refresh([provider])
+            cloud = self.where(provider, model_id) == "cloud"
+            if cloud and (space.private or local_only(run.router_decision_json)):
+                raise services.ForbiddenError(
+                    "this turn must stay local, but its model now runs in the cloud",
+                    "private_cloud_blocked",
+                )
+            asked = await session.get(Message, run.message_id or "")
+            thread = asked.thread_id if asked else None
+            rows = await session.scalars(
+                select(Message)
+                .where(
+                    Message.space_id == space.id,
+                    Message.thread_id == thread,
+                    Message.role.in_(("user", "assistant")),
+                )
+                .order_by(Message.created_at.desc())
+                .limit(HISTORY)
+            )
+            history = list(rows)[::-1]
+            if cloud:
+                history = await shareable(session, history)
+        await self.set_run(run_id, status="running")
+        actor = f"agent:{bot.name if bot else 'argos'}"
+        messages = [Msg("system", system_prompt(space, bot, self.settings.timezone))]
+        messages += [Msg("user" if m.role == "user" else "assistant", m.body) for m in history]
+        llm = await self.llm_factory(provider, model_id)
+        guarded = self.guarded_sessions(run_id)
+        ctx = ToolContext(
+            guarded,
+            self.hub,
+            actor,
+            space.id,
+            cloud=cloud,
+            embed_query=self.embed_query,
+            message_id=run.message_id,
+            run_id=run.id,
+            bot_id=run.bot_id,
+        )
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
+        mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
+        result = await run_loop(
+            llm, messages, self.registry, ctx, mode, hooks, self.settings.max_tool_steps
+        )
+        async with self.sessionmaker() as session, services.write_lock(session):
+            # Its OS context was cleared while it ran: the reply may quote it.
+            done = await session.get(AgentRun, run_id, populate_existing=True)
+            cleared = done is not None and await perception.read_then_cleared(
+                session, done.router_decision_json
+            )
+            reply = await services.create(
+                session,
+                self.hub,
+                Message,
+                {
+                    "thread_id": thread,
+                    "space_id": space.id,
+                    "role": "assistant",
+                    "body": perception.CLEARED_REPLY if cleared else result.text or "(빈 답변)",
+                    "run_id": run_id,
+                },
+                actor,
+            )
+        await self.set_run(run_id, status="done", finished_at=utcnow())
+        # After the status: a decision's follow-up marks its task "bot" only while the
+        # run is still active, so one of the two always clears it.
+        await self.settle_tasks(run_id)
+        self.hub.publish(
+            {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
+        )
 
-    async def _take_slot(self, job: "_Job") -> None:
-        if not job.slot:
-            await self._job_slots.acquire()
-            job.slot = True
 
-    def _clock(self) -> str:
-        return f"{datetime.now(self.settings.zoneinfo):%H:%M:%S}"
+def local_only(decision: dict[str, Any] | None) -> bool:
+    """A turn routed as private or sensitive (older decisions lack the flag)."""
+    d = decision or {}
+    classification: dict[str, Any] = d.get("classification") or {}
+    return bool(
+        d.get("local_only") or d.get("private") or classification.get("privacy") == "sensitive"
+    )
 
-    async def _step(
+
+async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
+    """History a cloud model may see: no message of a local-only turn (the user's message
+    or the reply to it) and no user message the rules call sensitive."""
+    ids = [m.id for m in history]
+    run_ids = [m.run_id for m in history if m.run_id]
+    runs = await session.scalars(
+        select(AgentRun).where(or_(AgentRun.message_id.in_(ids), AgentRun.id.in_(run_ids)))
+    )
+    blocked_runs = [r for r in runs if local_only(r.router_decision_json)]
+    blocked = {r.message_id for r in blocked_runs}
+    blocked_run_ids = {r.id for r in blocked_runs}
+    return [
+        m
+        for m in history
+        if m.id not in blocked
+        and m.run_id not in blocked_run_ids
+        and not (m.role == "user" and SENSITIVE.search(m.body))
+    ]
+
+
+class _Hooks:
+    def __init__(
         self,
-        run_id: str,
-        kind: str,
-        call_id: str | None,
-        name: str,
-        *,
-        args: dict[str, Any] | None = None,
-        output: str | None = None,
-        is_error: bool = False,
+        runner: Runner,
+        run: AgentRun,
+        provider: ModelProvider,
+        model_id: str,
+        cloud: bool,
+        slot: Slot,
+        guarded: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self.runner = runner
+        self.guarded = guarded
+        self.run_id = run.id
+        self.space_id = run.space_id
+        self.bot_id = run.bot_id
+        self.provider = provider
+        self.model_id = model_id
+        self.cloud = cloud
+        self.slot = slot
+        self.seq = 0
+
+    async def before_call(self) -> None:
+        """Every cloud call is gated: a long tool loop stops at the budget too."""
+        if not self.cloud:
+            return
+        runner = self.runner
+        async with runner.sessionmaker() as session:
+            limit = await budgets.exceeded(
+                session, runner.settings.timezone, self.space_id, self.bot_id
+            )
+        if limit is not None:
+            raise budgets.BudgetExceededError(f"cloud budget exceeded ({limit})")
+
+    async def usage(self, completion: Completion) -> None:
+        """Metered per call, so budgets see a run's spending while it runs."""
+        spent = completion.input_tokens + completion.output_tokens
+        cost = completion.cost_usd
+        if cost is None:
+            where = "cloud" if self.cloud else "local"
+            cost = price(
+                self.provider,
+                self.model_id,
+                completion.input_tokens,
+                completion.output_tokens,
+                where,
+            )
+        async with self.runner.sessionmaker() as session:
+            await session.execute(
+                update(AgentRun)
+                .where(AgentRun.id == self.run_id)
+                .values(
+                    input_tokens=AgentRun.input_tokens + completion.input_tokens,
+                    output_tokens=AgentRun.output_tokens + completion.output_tokens,
+                    cloud_tokens=AgentRun.cloud_tokens + (spent if self.cloud else 0),
+                    cost_usd=AgentRun.cost_usd + (cost if self.cloud else 0.0),
+                )
+            )
+            await session.commit()
+
+    async def token(self, text: str) -> None:
+        self.runner.hub.publish(
+            {"type": "agent.token", "run_id": self.run_id, "space_id": self.space_id, "text": text}
+        )
+
+    async def step(
+        self,
+        kind: Literal["tool_call", "tool_result", "status"],
+        tool_name: str | None,
+        args: Any = None,
+        result: Any = None,
         approval_id: str | None = None,
     ) -> None:
-        async with self._sessionmaker() as session:
-            await services.add_run_step(
-                session,
-                run_id,
+        self.seq += 1
+        if tool_name == "os_context" and kind == "tool_result":
+            # The captured OS context goes to the model only: never into agent_run_step or
+            # /ws, so "최근 감지 맥락 지우기" leaves no copy behind.
+            output: Any = result
+            if isinstance(output, list):
+                result = {"items": len(cast(list[Any], output)), "kept_local": True}
+            else:
+                error = cast(dict[str, Any], output or {})
+                result = {k: error[k] for k in ("error", "code") if k in error}
+        async with self.runner.sessionmaker() as session, services.write_lock(session):
+            run = await session.get(AgentRun, self.run_id, populate_existing=True)
+            decision: dict[str, Any] = (run.router_decision_json if run else None) or {}
+            if run is not None and tool_name == "os_context" and kind == "tool_call":
+                # Its reply (and the question) may quote that context: keep the turn out
+                # of every later cloud history, like a private or sensitive turn. The first
+                # read is what a later "지우기" is measured against.
+                run.router_decision_json = {
+                    **decision,
+                    "local_only": True,
+                    "os_context": True,
+                    "os_context_at": decision.get("os_context_at") or utcnow().isoformat(),
+                }
+            elif await perception.read_then_cleared(session, decision):
+                args, result = perception.scrub_step(kind, args, result)
+            step = AgentRunStep(
+                run_id=self.run_id,
+                seq=self.seq,
                 kind=kind,
-                call_id=call_id,
-                tool_name=name,
-                args=args,
-                output=output,
-                is_error=is_error,
+                tool_name=tool_name,
+                args_json=args,
+                result_json=result,
                 approval_id=approval_id,
             )
-
-    async def delegate(self, parent_run_id: str, asker: Agent, name: str, prompt: str) -> str:
-        """ask_agent (v0.2): `name` answers `prompt` as a child run in the parent's thread
-        (a visible @mention message, then its reply). Depth is capped
-        (settings.max_agent_depth), an agent already in the chain cannot be asked again
-        (no cycles), and cancelling the parent cancels the child."""
-        async with self._sessionmaker() as session:
-            target = await services.find_agent(session, name)
-            if target is None:
-                raise ValueError(f"없는 에이전트예요: @{name}")
-            parent = await services.get_run(session, parent_run_id)
-            depth = parent.depth + 1
-            if depth > self.settings.max_agent_depth:
-                raise ValueError(
-                    f"에이전트 위임은 {self.settings.max_agent_depth}단계까지만 할 수 있어요"
-                )
-            chain = {parent.agent_id}
-            current = parent
-            while current.parent_run_id:
-                current = await services.get_run(session, current.parent_run_id)
-                chain.add(current.agent_id)
-            if target.id in chain:
-                raise ValueError(f"@{target.name}은(는) 이미 이 대화를 맡고 있어요 (순환 호출)")
-            channel = await services.get_channel(session, parent.channel_id)
-            actor = f"agent:{asker.name}"
-            ask = await services.create_message(
-                session,
-                channel_id=channel.id,
-                body=f"@{target.name} {prompt}",
-                author_type=AuthorType.AGENT,
-                author_id=asker.name,
-                thread_root_id=parent.thread_root_id,
-                actor=actor,
-            )
-            run, reply = await services.start_run(
-                session,
-                agent=target,
-                channel_id=channel.id,
-                trigger=ask,
-                reply_thread_root_id=parent.thread_root_id,
-                actor=actor,
-                kind="delegate",
-                parent=(parent.id, depth),
-            )
-            context = await build_context(session, target, channel, self.settings, prompt)
-        transcript = [Turn(asker.name, prompt)]
-        child = asyncio.create_task(
-            self._run(run.id, target, reply.id, transcript, context, f"delegate-{run.id}")
+            session.add(step)
+            await session.flush()  # committed as the lock exits
+            payload = {
+                "id": step.id,
+                "seq": step.seq,
+                "kind": kind,
+                "tool_name": tool_name,
+                "args_json": args,
+                "result_json": result,
+                "approval_id": approval_id,
+                "created_at": step.created_at.isoformat(),
+            }
+        self.runner.hub.publish(
+            {
+                "type": "agent.step",
+                "run_id": self.run_id,
+                "space_id": self.space_id,
+                "step": payload,
+            }
         )
-        self.track(run.id, child)
+
+    async def gate(
+        self, call: ToolCall, tool: ToolDef, decision: Literal["run", "ask"]
+    ) -> Literal["run", "ask", "refuse"]:
+        """A run that read OS context: once that context is cleared it may not call any
+        tool, and until then every write goes past the user first (it may carry the
+        context into a task, note or event)."""
+        async with self.runner.sessionmaker() as session:
+            run = await session.get(AgentRun, self.run_id, populate_existing=True)
+            decision_json = (run.router_decision_json if run else None) or {}
+            read = bool(decision_json.get("os_context_at"))
+            if read and await perception.read_then_cleared(session, decision_json):
+                return "refuse"
+        return "ask" if read and tool.kind != "read" else decision
+
+    async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
+        runner = self.runner
         try:
-            await child
-        except asyncio.CancelledError:
-            child.cancel()  # the parent stopped: so does the child
-            await asyncio.gather(child, return_exceptions=True)
-            raise
-        # Cancelling the parent while it awaits cancels the child task instead, and the
-        # child's _run ends normally (as "cancelled"), so the parent must re-raise here.
-        me = asyncio.current_task()
-        if me is not None and me.cancelling():
-            raise asyncio.CancelledError
-        async with self._sessionmaker() as session:
-            done = await services.get_run(session, run.id)
-            answer = await session.get(Message, reply.id)
-        if done.status != RunStatus.DONE:
-            raise ValueError(f"@{target.name}이(가) 답하지 못했어요: {done.error or done.status}")
-        return (answer.body if answer else "") or "(빈 답)"
-
-    async def _native_adapter(
-        self,
-        run_id: str,
-        agent: Agent,
-        sessions: "_AgentSessions",
-        job: "_Job | None",
-        no_tools: bool,
-        coding: Path | None,
-    ) -> AgentAdapter:
-        """The native harness (or Claude's bridge to it) with this run's approvals and
-        permission mode."""
-        async with self._sessionmaker() as session:
-            run = await services.get_run(session, run_id)
-            channel = await services.get_channel(session, run.channel_id)
-            mode = services.effective_permission_mode(channel, self.settings.permission_mode)
-            await services.set_run_permission_mode(session, run_id, mode)
-            reply = (
-                await session.get(Message, run.reply_message_id) if run.reply_message_id else None
-            )
-            effort: str | None = None
-            if agent.name == services.DEFAULT_ASSISTANT:
-                # Default chat: the hidden runner wears the model picked for chat.
-                agent, effort = chat_agent(agent, await services.chat_settings(session))
-                try:
-                    _, model = local_target(agent, self.settings)
-                    await services.set_run_model(session, run_id, model)
-                except AgentUnavailable:
-                    pass  # build_adapter below raises it with the guidance text
-        thread = reply.thread_root_id if reply is not None else run.thread_root_id
-        gate = _RunApprovals(
-            self._sessionmaker,
-            run_id,
-            agent,
-            channel.id,
-            thread,
-            pause=(lambda: self._release_slot(job)) if job is not None else None,
-            resume=(lambda: self._take_slot(job)) if job is not None else None,
-            timeout=self.settings.approval_timeout or None,
+            async with self.guarded() as session:
+                approval = await services.create(
+                    session,
+                    runner.hub,
+                    Approval,
+                    {
+                        "action": "tool",
+                        "run_id": self.run_id,
+                        "payload_json": {
+                            "tool": tool.name,
+                            "kind": tool.kind,
+                            "args": call.arguments,
+                            "space_id": self.space_id,
+                        },
+                    },
+                    "system",
+                )
+        except services.ForbiddenError:  # cleared since the gate looked: ask nothing
+            return False
+        await self.step(
+            "status", tool.name, result={"status": "waiting_approval"}, approval_id=approval.id
         )
-        project = Path(channel.workspace_path) if channel.workspace_path else None
+        await runner.set_run(self.run_id, status="waiting_approval")
 
-        async def delegate(name: str, prompt: str) -> str:
-            return await self.delegate(run_id, agent, name, prompt)
+        async def check() -> str:
+            async with runner.sessionmaker() as session:
+                row = await session.get(Approval, approval.id, populate_existing=True)
+                return row.status if row else "expired"
 
-        harness = HarnessRun(
-            run_id=run_id,
-            channel_id=channel.id,
-            permission_mode=mode,
-            gate=gate,
-            workspace=knowledge.channel_dir(self.settings.argos_workspace, channel.id),
-            roots=(project,) if project is not None else (),
-            sessionmaker=self._sessionmaker,
-            classifier=self.classifier(),
-            trusted=tuple(Path(f) for f in channel.linked_folders or []),
-            delegate=delegate,
-            effort=effort,
-        )
-        workspace = job.workspace if job is not None else coding
-        return self.adapter_factory(
-            agent,
-            self.settings,
-            sessions,
-            job_workspace=workspace,
-            no_tools=no_tools,
-            coding=coding is not None,
-            harness=harness,
-        )
+        async with runner.gate.released(self.slot):
+            status = await runner.waits.wait(approval.id, check, runner.settings.approval_timeout)
+        if status == "expired":  # timed out, unless the user answered at the last moment
+            status = await runner.expire(approval.id)
+        await runner.set_run(self.run_id, status="running")
+        return status == "approved"

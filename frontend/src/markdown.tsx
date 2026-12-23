@@ -1,89 +1,124 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CheckIcon, CopyIcon } from "./icons";
 
-// Agent answers (and notes from Phase 8): Markdown in the app's type scale, no raw HTML.
-const components: Components = {
-  p: ({ children }) => <p className="m-0 [&+*]:mt-2">{children}</p>,
-  strong: ({ children }) => (
-    <strong className="font-medium text-ink">{children}</strong>
-  ),
-  a: ({ children, href }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="underline underline-offset-[3px]"
-    >
-      {children}
-    </a>
-  ),
-  ul: ({ children }) => <ul className="my-2 list-disc pl-5">{children}</ul>,
-  ol: ({ children }) => <ol className="my-2 list-decimal pl-5">{children}</ol>,
-  li: ({ children }) => <li className="my-0.5">{children}</li>,
-  code: ({ children, className }) =>
-    className ? (
-      <code className={`${className} font-mono text-[12.5px]`}>{children}</code>
-    ) : (
-      <code className="rounded-md bg-inset px-[5px] py-px font-mono text-[12.5px] text-text">
+/** Plain text of a rendered node tree (the code block's copy source). */
+function textOf(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (node && typeof node === "object" && "props" in node)
+    return textOf((node.props as { children?: ReactNode }).children);
+  return "";
+}
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard
+      ?.writeText(textOf(children).replace(/\n$/, ""))
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      });
+  };
+  return (
+    <div className="group relative">
+      <pre className="m-0 overflow-x-auto rounded-xl border border-line-soft bg-inset px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-text">
         {children}
-      </code>
-    ),
-  pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto rounded-xl bg-inset p-3 text-[12.5px]">
-      {children}
-    </pre>
-  ),
+      </pre>
+      <button
+        type="button"
+        aria-label={copied ? "복사했어요" : "코드 복사"}
+        title="코드 복사"
+        onClick={copy}
+        className="absolute top-1.5 right-1.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-line-soft bg-card text-text-3 opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 max-md:opacity-100"
+      >
+        <span
+          key={String(copied)}
+          className={copied ? "success-check text-ink" : "icon-in"}
+        >
+          {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+const components: Components = {
   h1: ({ children }) => (
-    <p className="m-0 mt-2 font-medium text-ink">{children}</p>
+    <h3 className="m-0 text-[20px] font-medium text-ink">{children}</h3>
   ),
   h2: ({ children }) => (
-    <p className="m-0 mt-2 font-medium text-ink">{children}</p>
+    <h3 className="m-0 text-[15px] font-medium text-ink">{children}</h3>
   ),
   h3: ({ children }) => (
-    <p className="m-0 mt-2 font-medium text-ink">{children}</p>
+    <h4 className="m-0 text-[15px] font-medium text-ink">{children}</h4>
+  ),
+  h4: ({ children }) => (
+    <h5 className="m-0 text-[15px] font-medium text-ink">{children}</h5>
+  ),
+  p: ({ children }) => <p className="m-0">{children}</p>,
+  ul: ({ children }) => (
+    <ul className="m-0 flex list-disc flex-col gap-1 pl-5">{children}</ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">{children}</ol>
+  ),
+  // react-markdown empties unsafe URLs (javascript: and the like): plain text then.
+  a: ({ href, children }) =>
+    href ? (
+      <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    ),
+  blockquote: ({ children }) => (
+    <blockquote className="m-0 flex flex-col gap-2 border-l-2 border-line pl-3 text-text-2">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-1 w-full border-0 border-t border-line-soft" />,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  // Inline code; inside <pre> the block styles win.
+  code: ({ children, className }) => (
+    <code
+      className={`${className ?? ""} rounded-md bg-inset px-1 py-px font-mono text-[0.88em] [pre_&]:bg-transparent [pre_&]:p-0 [pre_&]:text-[1em]`}
+    >
+      {children}
+    </code>
   ),
   table: ({ children }) => (
-    <table className="my-2 border-collapse text-[12.5px] [&_td]:border [&_td]:border-line-soft [&_td]:px-2 [&_th]:border [&_th]:border-line-soft [&_th]:px-2">
-      {children}
-    </table>
+    <div className="overflow-x-auto">
+      <table className="border-collapse text-[13.5px]">{children}</table>
+    </div>
   ),
+  th: ({ children }) => (
+    <th className="border border-line-soft bg-inset px-2.5 py-1.5 text-left font-medium">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="border border-line-soft px-2.5 py-1.5 align-top">
+      {children}
+    </td>
+  ),
+  img: ({ alt }) => <span className="text-meta">[이미지: {alt}]</span>,
 };
 
-/** A link or picture shown as plain text, so nothing is fetched or opened. */
-function plain(label: ReactNode, url: string | undefined) {
-  const same = typeof label === "string" && label === url;
+/** An assistant reply as Markdown (GFM: tables, lists, fenced code). Raw HTML in the
+ * text is dropped, links open outside, images stay text (no remote loads). */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
-    <span className="break-all">
-      {label}
-      {url && !same && <span className="text-meta">{` (${url})`}</span>}
-    </span>
+    <div className="flex flex-col gap-2.5 text-[15px] leading-[1.65] text-text select-text">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        components={components}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
   );
-}
-
-// Private answers stay on this device: an image would load from (and a link could
-// send to) whatever host the model wrote, carrying the private text in its address.
-const offline: Components = {
-  ...components,
-  a: ({ children, href }) => plain(children, href),
-  img: ({ alt, src }) =>
-    plain(alt || null, typeof src === "string" ? src : undefined),
-};
-
-export function Markdown({
-  text,
-  offline: noFetch = false,
-}: {
-  text: string;
-  /** Images and links as plain text (the private chat). */
-  offline?: boolean;
-}) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      components={noFetch ? offline : components}
-    >
-      {text}
-    </ReactMarkdown>
-  );
-}
+});

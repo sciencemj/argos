@@ -1,0 +1,340 @@
+import { fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type { MlxModel, VoiceModel } from "../api";
+import {
+  budget,
+  cloudProvider,
+  localProvider,
+  spaces,
+  usage,
+} from "../fixtures";
+import { pickOption } from "../test-select";
+import { renderApp, stubApi } from "../test-utils";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const base = {
+  "GET /api/v1/spaces": spaces,
+  "GET /api/v1/jobs": [],
+  "GET /api/v1/approvals": [],
+  "GET /api/v1/health": { status: "ok", version: "x" },
+  "GET /api/v1/providers": [cloudProvider, localProvider],
+  "GET /api/v1/router": { adapter: "tev", tiers: {} },
+  "GET /api/v1/budgets": [budget],
+  "GET /api/v1/budgets/usage": usage,
+};
+
+const bodies = async (requests: Request[], key: string) =>
+  Promise.all(
+    requests
+      .filter((r) => `${r.method} ${new URL(r.url).pathname}` === key)
+      .map((r) => r.clone().json()),
+  );
+
+test("lists providers with locality badges and adds one", async () => {
+  const requests = stubApi({
+    ...base,
+    "POST /api/v1/providers": cloudProvider,
+  });
+  renderApp("/settings");
+  const providers = await screen.findByRole("region", { name: "모델 연결" });
+  expect(await within(providers).findByText("Claude")).toBeInTheDocument();
+  expect(within(providers).getByText("클라우드")).toHaveClass("text-warn");
+  expect(within(providers).getByText("이 기기")).toHaveClass("text-text-2");
+
+  fireEvent.click(within(providers).getByRole("button", { name: "추가하기" }));
+  const dialog = await screen.findByRole("dialog", { name: "모델 연결 추가" });
+  await pickOption("종류", "Anthropic");
+  fireEvent.change(within(dialog).getByLabelText("모델"), {
+    target: { value: "claude-opus-5-5" },
+  });
+  fireEvent.change(within(dialog).getByLabelText(/API 키/), {
+    target: { value: "sk-1" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "추가하기" }));
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "POST /api/v1/providers")).toEqual([
+      expect.objectContaining({
+        kind: "anthropic",
+        model_id: "claude-opus-5-5",
+        api_key: "sk-1",
+        name: "Anthropic claude-opus-5-5",
+      }),
+    ]),
+  );
+});
+
+test("switches the router and maps a tier", async () => {
+  const requests = stubApi({
+    ...base,
+    "PUT /api/v1/router": (r: Request) => r.clone().json(),
+  });
+  renderApp("/settings");
+  const router = await screen.findByRole("region", { name: "라우터" });
+  expect(
+    within(router).getByRole("button", { name: "Tev1 기본" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(within(router).getByRole("button", { name: "규칙 기반" }));
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/router")).toEqual([
+      expect.objectContaining({ adapter: "rule" }),
+    ]),
+  );
+  await pickOption("고성능 클라우드", "Claude");
+  await vi.waitFor(async () =>
+    expect((await bodies(requests, "PUT /api/v1/router"))[1].tiers).toEqual({
+      strong_cloud: { provider_id: "p-cloud" },
+    }),
+  );
+});
+
+test("shows budget usage and saves limits", async () => {
+  const requests = stubApi({ ...base, "PATCH /api/v1/budgets": budget });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "예산과 자원" });
+  expect(
+    await within(section).findByText("오늘 토큰 250 / 1,000"),
+  ).toBeInTheDocument();
+  expect(within(section).getByText("25%")).toBeInTheDocument();
+  fireEvent.change(
+    within(section).getByLabelText("한 달 클라우드 비용 한도 ($)"),
+    {
+      target: { value: "20" },
+    },
+  );
+  fireEvent.click(within(section).getByRole("button", { name: "예산 저장" }));
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PATCH /api/v1/budgets")).toEqual([
+      expect.objectContaining({
+        scope: "global",
+        daily_token_limit: 1000,
+        monthly_cost_usd_limit: 20,
+        idle_unload_minutes: null,
+      }),
+    ]),
+  );
+});
+
+test("settings come in four tabs; the tab lives in the address", async () => {
+  stubApi(base);
+  const { router } = renderApp("/settings");
+  const tabs = await screen.findAllByRole("tab");
+  expect(tabs.map((t) => t.textContent)).toEqual([
+    "모델 · 라우터",
+    "지식 · 커넥터",
+    "자동화 · 알림",
+    "시스템",
+  ]);
+  expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+  expect(
+    await screen.findByRole("region", { name: "모델 연결" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "화면 테마" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "시스템" }));
+  expect(router.state.location.search).toBe("?tab=system");
+  expect(screen.getByRole("group", { name: "화면 테마" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
+});
+
+test("in-app MLX models download, go to use in one click and delete after a confirm", async () => {
+  const model = (over: Partial<MlxModel>): MlxModel => ({
+    key: "qwen3.5-2b",
+    label: "Qwen3.5-2B",
+    repo: "mlx-community/Qwen3.5-2B-4bit",
+    role: "chat",
+    size: 1_749_079_691,
+    license: "Apache-2.0",
+    note: "한국어 대화",
+    state: "ready",
+    in_use: false,
+    provider_id: null,
+    job_id: null,
+    ...over,
+  });
+  const catalog = {
+    unavailable: null,
+    models: [
+      model({}),
+      model({ key: "tev1-0.8b", label: "Tev1-0.8B", role: "router" }),
+      model({
+        key: "tev1-4b",
+        label: "Tev1-4B",
+        role: "router",
+        state: "downloading",
+        job_id: "j9",
+      }),
+      model({ key: "gone", label: "Other", state: "absent" }),
+    ],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/jobs": [
+      { id: "j9", kind: "download", status: "running", log: ["받는 중 40%"] },
+    ],
+    "GET /api/v1/mlx/models": catalog,
+    "POST /api/v1/mlx/models/tev1-0.8b/use": catalog,
+    "POST /api/v1/mlx/models/gone/download": catalog,
+    "DELETE /api/v1/mlx/models/qwen3.5-2b": catalog,
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  const row = async (name: string) =>
+    (await within(section).findByText(name)).closest("li") as HTMLElement;
+
+  const tev = await row("Tev1-0.8B");
+  expect(within(tev).getByText("라우터")).toBeInTheDocument();
+  expect(within(tev).getByText("설치됨")).toBeInTheDocument();
+  fireEvent.click(within(tev).getByRole("button", { name: "라우터로 사용" }));
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => r.url.endsWith("/mlx/models/tev1-0.8b/use")),
+    ).toBe(true),
+  );
+
+  expect(
+    await within(await row("Tev1-4B")).findByText("받는 중 · 받는 중 40%"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(await row("Other")).getByRole("button", { name: "받기" }),
+  );
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.url.endsWith("/gone/download"))).toBe(true),
+  );
+
+  const qwen = await row("Qwen3.5-2B");
+  expect(within(qwen).getByText("대화")).toBeInTheDocument();
+  expect(
+    within(qwen).getByRole("button", { name: "연결에 추가" }),
+  ).toBeInTheDocument();
+  fireEvent.click(within(qwen).getByRole("button", { name: "지우기" }));
+  const confirm = await screen.findByRole("dialog", {
+    name: "Qwen3.5-2B을(를) 지울까요?",
+  });
+  expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+  fireEvent.click(within(confirm).getByRole("button", { name: "지우기" }));
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+});
+
+test("a model in use cannot be deleted; without MLX the section says why", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": {
+      unavailable: "mlx_missing",
+      models: [
+        {
+          key: "qwen3.5-2b",
+          label: "Qwen3.5-2B",
+          repo: "r",
+          role: "chat",
+          size: 1,
+          license: "Apache-2.0",
+          note: "n",
+          state: "ready",
+          in_use: true,
+          provider_id: "p1",
+          job_id: null,
+        },
+        {
+          key: "tev1-0.8b",
+          label: "Tev1-0.8B",
+          repo: "r2",
+          role: "router",
+          size: 1,
+          license: "x",
+          note: "n",
+          state: "absent",
+          in_use: false,
+          provider_id: null,
+          job_id: null,
+        },
+      ],
+    },
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  expect(await within(section).findByRole("note")).toHaveTextContent("mlx-lm");
+  const qwen = within(section)
+    .getByText("Qwen3.5-2B")
+    .closest("li") as HTMLElement;
+  expect(within(qwen).getByText("사용 중")).toBeInTheDocument();
+  expect(within(qwen).queryByRole("button", { name: "지우기" })).toBeNull();
+  const tev = within(section)
+    .getByText("Tev1-0.8B")
+    .closest("li") as HTMLElement;
+  expect(within(tev).getByRole("button", { name: "받기" })).toBeDisabled();
+});
+
+test("speech models download, are put to use, and cleanup is a toggle", async () => {
+  const voiceModel = (over: Partial<VoiceModel>): VoiceModel => ({
+    key: "whisper-large-v3-turbo-4bit",
+    label: "Whisper large-v3-turbo",
+    repo: "mlx-community/whisper-large-v3-turbo-4bit",
+    size: 464_280_053,
+    license: "Apache-2.0",
+    note: "한국어·한영 혼용 정확도가 가장 좋아요 (추천)",
+    state: "ready",
+    job_id: null,
+    ...over,
+  });
+  const voice = {
+    model: null,
+    polish_enabled: true,
+    unavailable: null,
+    models: [
+      voiceModel({}),
+      voiceModel({
+        key: "sensevoice-small",
+        label: "SenseVoice Small",
+        state: "absent",
+      }),
+      voiceModel({
+        key: "qwen3-asr-0.6b-4bit",
+        label: "Qwen3-ASR-0.6B",
+        state: "in_use",
+      }),
+    ],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/voice/settings": voice,
+    "PUT /api/v1/voice/settings": voice,
+    "POST /api/v1/voice/models/sensevoice-small/download": voice,
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", {
+    name: "음성 인식 (로컬 MLX)",
+  });
+  const row = async (name: string) =>
+    (await within(section).findByText(name)).closest("li") as HTMLElement;
+
+  fireEvent.click(
+    within(await row("SenseVoice Small")).getByRole("button", { name: "받기" }),
+  );
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => r.url.endsWith("/sensevoice-small/download")),
+    ).toBe(true),
+  );
+  expect(
+    within(await row("Qwen3-ASR-0.6B")).getByText("사용 중"),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(await row("Whisper large-v3-turbo")).getByRole("button", {
+      name: "사용",
+    }),
+  );
+  const toggle = within(section).getByRole("checkbox", {
+    name: "음성 받아쓰기 자동 정리 (Typeless 방식 · 로컬 LLM)",
+  });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/voice/settings")).toEqual([
+      { model: "whisper-large-v3-turbo-4bit", polish_enabled: true },
+      { model: null, polish_enabled: false },
+    ]),
+  );
+});

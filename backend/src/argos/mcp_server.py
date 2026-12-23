@@ -1,186 +1,170 @@
-"""MCP server (PLAN Phase 4): the app's data as tools for Hermes, Claude Code and Codex.
+"""MCP server: the agents' domain tools (the native harness's own registry) for outside
+agents such as Claude Code, Codex or Hermes, over Streamable HTTP at /mcp in the API
+process. Writes go through services, so they land in event_log and reach open screens.
 
-Served over Streamable HTTP inside the API process (`/mcp`), so writes go through the
-same domain services and reach open browser tabs over the WebSocket hub. Every tool
-call is attributed to the calling agent: `/mcp?agent=claude` or `X-Argos-Agent: claude`
-→ actor `agent:claude`. Deletions never run directly; they become approval requests.
-"""
+The caller names itself with `/mcp?agent=<name>` or `X-Argos-Agent: <name>`; its writes
+are logged as `agent:<name>`. Outside agents count as cloud models: private spaces stay
+hidden from them. A destructive tool never runs directly: it files an approval, and runs
+(as that agent, under the same guards) once the user approves it in Argos."""
 
-import functools
 import inspect
+import json
 import re
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
-from typing import Any, cast
+from typing import Annotated, Any
 
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import Field, ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import argos_tools, services
-from argos.argos_tools import ArgosTool
-from argos.config import Settings
-from argos.harness import ToolContext
+from argos import services
+from argos.knowledge import QueryEmbed
+from argos.models import Approval, Event, Space, Task
+from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
+from argos.ws import Hub
 
-INSTRUCTIONS = """Argos is the user's single source of truth for schedules and tasks.
-When the user mentions a task, deadline or appointment, record it here with these tools
-instead of keeping it in your own memory. Times are Asia/Seoul unless an offset is given.
-Channels are courses/projects; use list_channels to find names. The UI's "내 공간"
-combines the capture inbox with the personal "일상" channel, which stores organised
-items that belong to no course. Deleting always waits for the user's approval."""
-
+MCP_ACTION = "mcp_tool"
+INSTRUCTIONS = """Argos is the user's personal AI OS and the single source of truth for
+their spaces (courses, projects, areas), tasks, calendar events and memories. Record tasks,
+deadlines and appointments here instead of keeping them yourself. Times need a timezone
+offset (the user is usually in Asia/Seoul). Deleting waits for the user's approval."""
 _AGENT = re.compile(r"^[a-z0-9_-]{1,40}$")
-# Filled as tools register; the agent form offers these (PLAN Phase 10).
-TOOL_NAMES: list[str] = []
-DESTRUCTIVE = {t.name for t in argos_tools.mcp_tools() if t.kind == "destructive"}
-READ_ONLY = {t.name for t in argos_tools.mcp_tools() if t.kind == "read"}
+# What each destructive tool removes: checked before an approval is filed.
+TARGETS: dict[str, type[Task] | type[Event]] = {"delete_task": Task, "delete_event": Event}
 
 
-def _agent(ctx: Context) -> str:
-    request = ctx.request_context.request
+def caller(ctx: Context) -> str:
+    request: Any = ctx.request_context.request
     raw = ""
     if request is not None:
         raw = request.query_params.get("agent") or request.headers.get("x-argos-agent") or ""
     raw = raw.strip().lower()
-    return f"agent:{raw if _AGENT.match(raw) else 'unknown'}"
+    return f"agent:{raw if _AGENT.match(raw) else 'mcp'}"
+
+
+async def default_space(session: AsyncSession) -> str:
+    """Where an item without a space goes: the personal space, else the first one."""
+    space_id = await session.scalar(
+        select(Space.id).order_by((Space.kind != "personal"), Space.position).limit(1)
+    )
+    if space_id is None:
+        raise services.NotFoundError("no space yet")
+    return space_id
+
+
+async def _context(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    hub: Hub,
+    actor: str,
+    embed_query: QueryEmbed | None = None,
+) -> ToolContext:
+    async with sessionmaker() as session:
+        space_id = await default_space(session)
+    return ToolContext(sessionmaker, hub, actor, space_id, cloud=True, embed_query=embed_query)
+
+
+async def run_approved(
+    approval: Approval,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    hub: Hub,
+    registry: ToolRegistry,
+) -> None:
+    payload = approval.payload_json
+    tool = registry.get(str(payload.get("tool")))
+    if tool is None or tool.kind != "destructive":
+        raise services.InvalidError("unknown approved tool", "approval_tool")
+    ctx = await _context(sessionmaker, hub, str(payload.get("actor") or "agent:mcp"))
+    ctx.approval_id = approval.id  # the tool stamps it in the delete's transaction
+    await tool.fn(ctx, tool.params.model_validate(payload.get("args") or {}))
+
+
+def _signature(tool: ToolDef) -> inspect.Signature:
+    """The tool's argument model as keyword parameters (MCP reads the schema from them),
+    after the MCP Context."""
+    params = [inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)]
+    for name, field in tool.params.model_fields.items():
+        annotation = Annotated[
+            field.annotation, *field.metadata, Field(description=field.description)
+        ]
+        default = inspect.Parameter.empty if field.is_required() else field.default
+        params.append(
+            inspect.Parameter(
+                name, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=annotation
+            )
+        )
+    return inspect.Signature(params, return_annotation=Any)
 
 
 def build_mcp(app: FastAPI) -> MCPServer:
-    """Tools read `app.state` at call time (sessionmaker, settings, classifier). Their
-    bodies are the shared `argos_tools`; only deletions differ (approval requests)."""
+    """Tools read app.state (sessionmaker, hub) when called."""
     mcp = MCPServer("argos", instructions=INSTRUCTIONS)
+    registry = core_tools()
+    missing = {t.name for t in registry.tools.values() if t.kind == "destructive"} - set(TARGETS)
+    if missing:  # a new destructive tool must say what it removes, not run unchecked
+        raise RuntimeError(f"destructive tools without an approval target: {missing}")
 
-    @asynccontextmanager
-    async def session() -> AsyncGenerator[AsyncSession]:
-        async with app.state.sessionmaker() as s:
-            yield s
-
-    def settings() -> Settings:
-        return app.state.settings
-
-    def tool_context(ctx: Context) -> ToolContext:
-        return ToolContext(
-            workspace=settings().argos_workspace,
-            agent=_agent(ctx).removeprefix("agent:"),
-            sessionmaker=app.state.sessionmaker,
-            settings=settings(),
-            classifier=app.state.classifier,
-        )
-
-    async def run[T](work: Callable[[AsyncSession], Awaitable[T]]) -> T:
-        """Domain errors become tool errors the agent can read and act on."""
-        async with session() as s:
-            try:
-                return await work(s)
-            except argos_tools.DOMAIN_ERRORS as exc:
-                raise ToolError(str(exc)) from exc
-
-    async def allow(ctx: Context, name: str) -> None:
-        """Custom agents may only use the tools on their list (PLAN Phase 10); built-in
-        agents (no list) may use all. Destructive tools still need approval."""
-        caller = _agent(ctx).removeprefix("agent:")
-        async with session() as s:
-            agent = await services.find_agent(s, caller)
-        if agent is not None and agent.tools_json is not None and name not in agent.tools_json:
-            raise ToolError(
-                f"'{agent.display_name}' 에이전트에게 허용되지 않은 도구예요: {name}. "
-                "필요하면 사용자에게 에이전트 설정에서 허용해 달라고 하세요."
+    async def ask(tool: ToolDef, ctx: ToolContext, args: Any) -> dict[str, Any]:
+        target_id = str(args.id)
+        async with ctx.sessionmaker() as session:
+            item = await session.get(TARGETS[tool.name], target_id)
+            if item is None:
+                raise services.NotFoundError(f"{tool.name.removeprefix('delete_')} not found")
+            private = await session.scalar(select(Space.private).where(Space.id == item.space_id))
+            if private:
+                raise services.ForbiddenError(
+                    "a cloud model cannot read or change a private space", "private_space"
+                )
+            approval = await services.create(
+                session,
+                ctx.hub,
+                Approval,
+                {
+                    "action": MCP_ACTION,
+                    "payload_json": {
+                        "tool": tool.name,
+                        "kind": tool.kind,
+                        "args": args.model_dump(mode="json"),
+                        "actor": ctx.actor,
+                        "title": item.title,
+                    },
+                },
+                ctx.actor,
             )
+        return {
+            "approval_id": approval.id,
+            "status": "pending",
+            "message": "사용자 승인을 기다리는 중이에요. 승인 전에는 삭제되지 않아요.",
+        }
 
-    def tool[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
-        """@mcp.tool() behind the whitelist check. Every tool takes `ctx`."""
-
-        @functools.wraps(fn)
-        async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
-            ctx = cast(Context, kwargs.get("ctx"))
-            await allow(ctx, fn.__name__)
-            return await fn(*args, **kwargs)
-
-        mcp.tool()(guarded)  # pyright: ignore[reportUnknownArgumentType]
-        if fn.__name__ not in TOOL_NAMES:
-            TOOL_NAMES.append(fn.__name__)
-        return fn
-
-    def shared(spec: ArgosTool) -> None:
-        """An argos_tools function as an MCP tool: same name, docstring and arguments,
-        with the MCP Context in front."""
-
+    def register(tool: ToolDef) -> None:
         async def call(ctx: Context, **kwargs: Any) -> Any:
             try:
-                return await spec.fn(tool_context(ctx), **kwargs)
-            except argos_tools.DOMAIN_ERRORS as exc:
+                args = tool.params.model_validate(kwargs)
+                tool_ctx = await _context(
+                    app.state.sessionmaker,
+                    app.state.hub,
+                    caller(ctx),
+                    app.state.knowledge.embed_query,
+                )
+                if tool.kind == "destructive":
+                    result = await ask(tool, tool_ctx, args)
+                else:
+                    result = await tool.fn(tool_ctx, args)
+                # One JSON text block (MCP would split a list into one block per item).
+                return json.dumps(result, ensure_ascii=False)
+            except (services.KernelError, ValidationError) as exc:
                 raise ToolError(str(exc)) from exc
 
-        ctx_param = inspect.Parameter(
-            "ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=Context
-        )
-        returns = inspect.signature(spec.fn).return_annotation
-        call.__name__ = call.__qualname__ = spec.name
-        call.__doc__ = spec.description
-        call.__signature__ = inspect.Signature(  # pyright: ignore[reportFunctionMemberAccess]
-            [ctx_param, *spec.params], return_annotation=returns
-        )
-        call.__annotations__ = {"ctx": Context, **{p.name: p.annotation for p in spec.params}}
-        call.__annotations__["return"] = returns
-        tool(call)
+        call.__name__ = call.__qualname__ = tool.name
+        signature = _signature(tool)
+        call.__signature__ = signature  # pyright: ignore[reportFunctionMemberAccess]
+        call.__annotations__ = {n: p.annotation for n, p in signature.parameters.items()}
+        call.__annotations__["return"] = Any
+        mcp.add_tool(call, name=tool.name, description=tool.description, structured_output=False)
 
-    for spec in argos_tools.mcp_tools():
-        if spec.kind != "destructive":
-            shared(spec)
-
-    # --- destructive: approval only (PLAN P5) ----------------------------------------
-
-    @tool
-    async def delete_task(
-        ctx: Context,
-        task_id: str,
-        reason: str | None = None,
-    ) -> dict[str, Any]:
-        """Ask to delete a task. Nothing is deleted until the user approves in Argos."""
-        return await _ask(ctx, "delete_task", {"task_id": task_id}, reason)
-
-    @tool
-    async def delete_event(
-        ctx: Context,
-        event_id: str,
-        reason: str | None = None,
-    ) -> dict[str, Any]:
-        """Ask to delete an event. Nothing is deleted until the user approves in Argos.
-        Events from another calendar (editable=false) cannot be deleted from Argos."""
-
-        async def check(s: AsyncSession) -> str | None:
-            return await services.external_event_block(s, event_id, None)
-
-        try:
-            blocked = await run(check)
-        except argos_tools.DOMAIN_ERRORS as exc:
-            raise ToolError(str(exc)) from exc
-        if blocked is not None:  # before any approval request
-            raise ToolError(blocked)
-        return await _ask(ctx, "delete_event", {"event_id": event_id}, reason)
-
-    async def _ask(
-        ctx: Context, action: str, payload: dict[str, str], reason: str | None
-    ) -> dict[str, Any]:
-        actor = _agent(ctx)
-
-        async def work(s: AsyncSession) -> dict[str, Any]:
-            approval = await services.request_approval(
-                s, action=action, payload=payload, actor=actor, reason=reason
-            )
-            return {
-                "approval_id": approval.id,
-                "status": "pending",
-                "message": "사용자 승인을 기다리는 중이에요. 승인 전에는 삭제되지 않아요.",
-            }
-
-        return await run(work)
-
-    # Every destructive Argos tool needs an approval-request version above: one added
-    # to argos_tools without it must fail loudly, not vanish or run unapproved.
-    served = {t.name for t in mcp._tool_manager.list_tools()}  # pyright: ignore[reportPrivateUsage]
-    missing = DESTRUCTIVE - served
-    if missing:
-        raise RuntimeError(f"destructive tools without an MCP approval wrapper: {missing}")
+    for tool in registry.tools.values():
+        if tool.mcp and not tool.local_only:  # OS context never leaves through MCP
+            register(tool)
     return mcp

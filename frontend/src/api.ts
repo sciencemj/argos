@@ -6,1995 +6,1686 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { useSearchParams } from "react-router";
 import type { components, paths } from "./api-types";
-import { BASE } from "./base";
-import { placeInSlots } from "./channelOrder";
-import { language, t, tr } from "./i18n";
+import { showToast } from "./toast";
 
 type Schemas = components["schemas"];
-export type Area = Schemas["AreaOut"];
-export type Channel = Schemas["ChannelOut"];
+export type Space = Schemas["SpaceOut"];
 export type Task = Schemas["TaskOut"];
-export type TaskStatus = Task["status"];
-export type CalEvent = Schemas["EventOut"];
-/** Default chat's hidden runner (v0.2): replies to chat messages with no @mention are
- * written by it. Not an agent: never listed, mentioned or shown under this name. */
-export const DEFAULT_ASSISTANT = "_chat";
-export type ChatSettings = Schemas["ChatSettingsOut"];
-export type ChatModel = Schemas["ChatModelOut"];
-export type ChatEffort = "low" | "medium" | "high";
-export type InboxItem = Schemas["InboxOut"];
-export type Activity = Schemas["ActivityOut"];
-export type Config = Schemas["ConfigOut"];
-export type Message = Schemas["MessageOut"];
-export type Routine = Schemas["RoutineOut"];
-export type Approval = Schemas["ApprovalOut"];
-export type Agent = Schemas["AgentOut"];
+export type CalendarEvent = Schemas["EventOut"];
+export type LogEntry = Schemas["EventLogOut"];
+export type Job = Schemas["JobOut"];
+export type Provider = Schemas["ProviderOut"];
+export type ProviderInput = Schemas["ProviderIn"];
+export type ProviderPatch = Schemas["ProviderPatch"];
+export type RouterConfig = Schemas["RouterConfig"];
+export type Budget = Schemas["BudgetOut"];
+export type BudgetPatch = Schemas["BudgetPatch"];
+export type BudgetUsage = Schemas["BudgetUsage"];
+export type ChatMessage = Schemas["MessageOut"];
 export type Run = Schemas["RunOut"];
-export type Routines = Schemas["RoutinesOut"];
-export type TodayCompanion = Schemas["TodayCompanion"];
-export type Suggestion = Schemas["Suggestion"];
-export type Localized = Schemas["Text"];
-export type InboxAccept = Schemas["InboxAccept"];
-export type PromoteFields = Schemas["MessageConvert"];
-export type Attachment = Schemas["AttachmentOut"];
-export type LmsNotice = Schemas["LmsNoticeOut"];
-export type MlxModel = Schemas["MlxModelOut"];
-export type LmsDigest = Schemas["LmsDigestOut"];
-export type ChannelThread = Schemas["ChannelSessionOut"];
-export type ChannelFile = Schemas["ChannelFileOut"];
+export type RunStep = Schemas["StepOut"];
+export type Approval = Schemas["ApprovalOut"];
+export type Bot = Schemas["BotOut"];
+export type BotInput = Schemas["BotIn"];
+export type BotPatch = Schemas["BotPatch"];
+export type Memory = Schemas["MemoryOut"];
+export type Today = Schemas["TodayOut"];
+export type Dream = Schemas["DreamOut"];
+export type DreamRun = Schemas["DreamRunOut"];
+export type SearchHit = Schemas["SearchHit"];
+export type CommandResult = Schemas["CommandOut"];
+export type TaskInput = Schemas["TaskIn"];
 export type KnowledgeDoc = Schemas["KnowledgeDocOut"];
-export type RunStep = Schemas["RunStepOut"];
-export type PermissionMode = "auto_edit" | "ask";
+export type KnowledgeSource = Schemas["KnowledgeSourceOut"];
+export type KnowledgeConfig = Schemas["KnowledgeConfig"];
+export type KnowledgeSettings = Schemas["KnowledgeSettingsOut"];
+export type MlxEmbeddingModel = Schemas["MlxEmbeddingModelOut"];
+export type MlxModel = Schemas["MlxModelOut"];
+export type VoiceModel = Schemas["VoiceModelOut"];
+export type VoiceText = Schemas["VoiceTextOut"];
+export type Citation = Schemas["Citation"];
+export type IndexReport = Schemas["IndexReport"];
+export type TaskPatch = Schemas["TaskPatch"];
+export type EventInput = Schemas["EventIn"];
+export type Connector = Schemas["ConnectorOut"];
+export type ConnectorPatch = Schemas["ConnectorPatch"];
+export type CalendarConflict = Schemas["CalendarConflictOut"];
+export type Automation = Schemas["AutomationOut"];
+export type AutomationInput = Schemas["AutomationIn"];
+export type AutomationPatch = Schemas["AutomationPatch"];
+export type AutomationRun = Schemas["AutomationRunOut"];
+export type Notifications = Schemas["NotificationsOut"];
+export type NotificationConfig = Schemas["NotificationConfig"];
+export type PushSubscriptionInput = Schemas["PushSubscriptionIn"];
+export type Backups = Schemas["BackupsOut"];
+export type Perception = Schemas["PerceptionOut"];
+export type PerceptionConfig = Schemas["PerceptionConfig"];
+export type PerceptionItem = Schemas["PerceptionItem"];
+export type PermissionMode = "ask" | "auto_edit" | "full_auto";
+export type Tier = "fast_local" | "balanced" | "strong_cloud";
 
-export const STATUSES: { id: TaskStatus; label: string }[] = [
-  { id: "backlog", label: tr("백로그") },
-  { id: "todo", label: tr("할 일") },
-  { id: "in_progress", label: tr("진행 중") },
-  { id: "review", label: tr("검토") },
-  { id: "done", label: tr("완료") },
-];
+// Under /argos/ in development (Vite base), at the root in builds.
+export const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
-export const client = createClient<paths>({
-  baseUrl: `${globalThis.location?.origin}${BASE}`,
+export const api = createClient<paths>({
+  baseUrl: new URL(basePath || "/", location.origin).href.replace(/\/$/, ""),
+  // Looked up per call so tests can stub fetch.
+  fetch: (request) => globalThis.fetch(request),
 });
 
-export function errorText(message: string): string {
-  if (language() === "ko") return message;
-  const translated = t(message);
-  if (translated !== message) return translated;
-  const replacements: [RegExp, string][] = [
-    [/^(\d+)MB까지 올릴 수 있어요$/, "Files can be up to $1 MB."],
-    [
-      /^첨부는 (\d+)개까지 보낼 수 있어요$/,
-      "Up to $1 attachments per message.",
-    ],
-    [
-      /^애플 ID나 앱 전용 암호가 맞지 않아요$/,
-      "Check your Apple ID and app-specific password.",
-    ],
-    [/^iCloud에 연결하지 못했어요/, "Could not connect to iCloud."],
-    [/^iCloud가 요청을 거절했어요/, "iCloud rejected the request."],
-    [
-      /^설정에서 옵시디언 볼트를 먼저 지정해 주세요$/,
-      "Choose an Obsidian vault in Settings first.",
-    ],
-    [/^볼트 폴더를 찾을 수 없어요: /, "Vault folder not found: "],
-    [
-      /^볼트에 '(.+)' 폴더가 없어요$/,
-      "Folder '$1' does not exist in the vault.",
-    ],
-    [/^없는 에이전트예요: /, "Agent not found: "],
-    [/^없는 채널이에요: /, "Channel not found: "],
-    [/^폴더를 찾을 수 없어요: /, "Folder not found: "],
-    [
-      /^분류 모델이 설정되지 않았어요/,
-      "No classification model is configured.",
-    ],
-    [/^백업하지 못했어요: /, "Backup failed: "],
-    [/^(.+)에 연결할 수 없어요 \((.+)\)$/, "Can't reach $1 ($2)"],
-  ];
-  for (const [pattern, replacement] of replacements) {
-    if (pattern.test(message)) return message.replace(pattern, replacement);
-  }
-  return message;
+// What the user reads for each API error `code` (backend services.KernelError); the
+// English `detail` is for logs only.
+const ERROR_TEXT: Record<string, string> = {
+  not_found: "찾을 수 없어요. 이미 지워졌을 수 있어요.",
+  invalid: "입력한 내용을 확인해 주세요.",
+  conflict: "다른 변경과 겹쳐 처리하지 못했어요. 새로고침한 뒤 다시 해 주세요.",
+  duplicate: "같은 이름(주소)이 이미 있어요.",
+  foreign_key:
+    "연결된 항목 때문에 처리하지 못했어요. 안에 든 대화·할 일·일정을 먼저 지워 주세요.",
+  system_space: "기본 스페이스는 지울 수 없어요.",
+  undo_done: "이미 되돌린 기록이에요.",
+  undo_stale: "그 뒤에 바뀐 내용이 있어요. 나중 변경부터 되돌려 주세요.",
+  event_mixed: "시간 일정과 종일 일정을 함께 지정할 수 없어요.",
+  event_no_start: "일정의 시작 시각이나 날짜가 필요해요.",
+  event_order: "끝이 시작보다 빨라요.",
+  event_exdate: "반복 예외 날짜가 일정 종류와 맞지 않아요.",
+  forbidden: "허용되지 않은 동작이에요.",
+  perception_off:
+    "켜진 맥락 감지가 없어요. 먼저 클립보드나 앞 창 감지를 켜 주세요.",
+  artifact_state_size: "아티팩트가 저장하려는 내용이 너무 커요.",
+  not_local: "이 Mac이나 내 tailnet에서만 쓸 수 있어요.",
+  cross_site: "다른 사이트에서 온 요청이라 막았어요.",
+  remote_user:
+    "이 기기 사용자는 맥락 감지 설정을 볼 수 없어요. ARGOS_PERCEPTION_REMOTE_USERS에 추가해 주세요.",
+  this_mac_only: "이 동작은 Argos가 도는 Mac에서만 할 수 있어요.",
+  bad_url: "주소는 http:// 또는 https://로 시작해야 해요.",
+  no_provider: "켜진 모델 연결이 없어요. 설정 → 모델 연결에서 추가해 주세요.",
+  no_local_provider:
+    "이 대화는 이 Mac 밖으로 나갈 수 없는데, 켜진 로컬 모델이 없어요. 설정에서 로컬 모델을 연결해 주세요.",
+  private_cloud_blocked: "비공개 스페이스에서는 클라우드 모델을 쓸 수 없어요.",
+  sensitive_cloud_blocked:
+    "민감한 내용이 있는 메시지는 클라우드 모델로 보낼 수 없어요.",
+  private_space: "비공개 스페이스는 클라우드 모델이 읽거나 바꿀 수 없어요.",
+  budget_exceeded:
+    "클라우드 예산을 다 썼고, 대신 쓸 로컬 모델이 없어요. 설정 → 예산과 자원을 확인해 주세요.",
+  budget_scope: "예산 범위를 확인해 주세요.",
+  router_provider: "라우터로 쓸 모델 연결을 골라 주세요.",
+  approval_resolved: "이미 처리된 승인 요청이에요.",
+  run_inactive: "이미 끝난 실행이에요.",
+  dream_running: "이미 제안을 만드는 중이에요. 끝나면 다시 해 주세요.",
+  dream_cancelled: "제안 만들기를 취소했어요.",
+  dream_resolved: "이미 처리했거나 기한이 지난 제안이에요.",
+  no_today: "#today 공간을 찾을 수 없어요.",
+  unknown_command:
+    "모르는 명령이에요. /task, /event, /note, /space를 쓸 수 있어요.",
+  command_empty: "명령 뒤에 내용을 적어 주세요.",
+  command_date: "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
+  command_time: "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
+  approval_tool: "승인된 도구를 실행할 수 없어요.",
+  undo_unsupported:
+    "이 기록은 되돌릴 수 없어요. 자료 색인은 파일에서 다시 만들어져요.",
+  file_name: "파일 이름에 폴더나 숨김 표시(/, \\, 맨 앞 .)를 쓸 수 없어요.",
+  file_type: "PDF, DOCX, PPTX, XLSX, Markdown, TXT 파일만 올릴 수 있어요.",
+  file_too_large: "파일이 너무 커요.",
+  file_path: "이 스페이스의 업로드 폴더가 Argos 데이터 밖을 가리켜요.",
+  folder_path: "폴더의 전체 경로를 적어 주세요. 예: /Users/나/Documents/강의",
+  folder_missing: "그 경로에 폴더가 없어요.",
+  folder_root: "허용된 위치(기본: 홈 폴더) 밖의 폴더는 연결할 수 없어요.",
+  folder_data: "Argos 데이터 폴더는 연결할 수 없어요.",
+  folder_link:
+    "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
+  mlx_model: "카탈로그에 없는 모델이에요.",
+  mlx_not_downloaded: "먼저 모델을 받아 주세요.",
+  mlx_in_use:
+    "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
+  mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
+  mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
+  mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync).",
+  voice_off:
+    "음성 인식 모델을 고르지 않았어요. 설정 → 모델 · 라우터에서 골라 주세요.",
+  voice_audio: "녹음을 읽지 못했어요. 다시 말해 보세요.",
+  voice_too_large: "녹음이 너무 길어요. 짧게 나눠서 말해 주세요.",
+  voice_failed:
+    "음성 인식에 실패했어요. 다시 해 보거나 다른 모델을 골라 주세요.",
+  disk_full: "디스크 공간이 부족해요.",
+  file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
+  not_upload:
+    "연결한 폴더의 파일은 여기서 지울 수 없어요. 폴더 연결을 해제해 주세요.",
+  embed_provider: "임베딩에는 Ollama나 OpenAI 호환 연결만 쓸 수 있어요.",
+  embed_model: "임베딩 모델 이름을 적어 주세요.",
+  embed_cloud:
+    "임베딩 모델은 이 Mac이나 내 네트워크에서 돌아야 해요. 비공개 자료도 임베딩하기 때문이에요.",
+  connector_unknown: "모르는 연결이에요.",
+  connector_secret: "토큰(또는 앱 전용 암호)을 먼저 저장해 주세요.",
+  connector_incomplete: "켜기 전에 필요한 항목을 채워 주세요.",
+  connector_url: "https://로 시작하는 주소를 적어 주세요.",
+  connector_calendar: "캘린더 이름을 확인해 주세요.",
+  connector_interval: "동기화 주기는 1분에서 24시간 사이로 정해 주세요.",
+  connector_off: "먼저 연결을 켜 주세요.",
+  sync_running: "이미 동기화하는 중이에요.",
+  conflict_gone: "이미 정리된 충돌이에요.",
+  cron_expr: "반복 시각을 알아보지 못했어요. 예: 0 8 * * 1-5 (평일 오전 8시)",
+  automation_filter: "어떤 변화에 반응할지 하나 이상 골라 주세요.",
+  automation_trigger: "언제 실행할지 골라 주세요.",
+  push_endpoint: "알려진 푸시 서비스의 구독만 받을 수 있어요.",
+  backup_folder:
+    "백업 폴더가 다른 곳을 가리켜요. Argos 데이터 폴더를 확인해 주세요.",
+  backup_failed: "백업하지 못했어요. 디스크 공간을 확인해 주세요.",
+  draft_conflict:
+    "초안이 그사이 바뀌었어요. 최신 내용을 불러왔으니 다시 확인해 주세요.",
+  draft_paragraph: "그 문단을 찾지 못했어요.",
+  draft_no_proposal: "적용할 수정안이 아직 없어요.",
+  comment_closed: "이미 적용하거나 버린 의견이에요.",
+  handoff_private_cloud:
+    "비공개 스페이스의 초안은 클라우드 모델 봇에 보낼 수 없어요. Ollama 봇이면 그 모델이 이 Mac에 받아져 있는지 확인하거나, 다른 로컬 봇을 골라 주세요.",
+  handoff_bot_unavailable:
+    "이 봇이 쓰는 모델 연결이 꺼져 있어요. 설정 → 모델 연결을 확인해 주세요.",
+};
+
+const STATUS_CODE: Record<number, string> = {
+  403: "forbidden",
+  404: "not_found",
+  409: "conflict",
+  422: "invalid",
+};
+
+/** The Korean message for a failed request. */
+export function errorText(status: number, body: unknown): string {
+  const code = (body as { code?: unknown } | undefined)?.code;
+  const key =
+    typeof code === "string" && code in ERROR_TEXT ? code : STATUS_CODE[status];
+  return key ? ERROR_TEXT[key] : `요청을 처리하지 못했어요 (${status}).`;
 }
 
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(errorText(message));
-    this.status = status;
-    this.code = code;
-  }
-}
-
-/** Unwraps an openapi-fetch result, turning the uniform error body (PLAN §7.1) into ApiError. */
-async function call<T>(
-  request: Promise<{ data?: T; error?: unknown; response: Response }>,
+/** Turns an openapi-fetch result into data or a thrown Error with a Korean message. */
+async function data<T>(
+  call: Promise<{ data?: T; error?: unknown; response: Response }>,
 ): Promise<T> {
-  const { data, error, response } = await request;
-  if (!response.ok) {
-    const body = (error ?? {}) as {
-      error?: { code?: string; message?: string };
-    };
-    throw new ApiError(
-      response.status,
-      body.error?.code ?? "http_error",
-      body.error?.message ?? `HTTP ${response.status}`,
-    );
-  }
+  const { data, error, response } = await call;
+  if (error !== undefined || !response.ok)
+    throw new Error(errorText(response.status, error));
   return data as T;
 }
 
-// --- invalidation ---------------------------------------------------------------
+export const keys = {
+  health: ["health"] as const,
+  spaces: ["spaces"] as const,
+  tasks: (spaceId?: string) => ["tasks", spaceId ?? "all"] as const,
+  events: (spaceId?: string) => ["events", spaceId ?? "all"] as const,
+  log: ["events-log"] as const,
+  logFiltered: (objectType?: string, actor?: string) =>
+    ["events-log", objectType ?? "all", actor ?? "all"] as const,
+  jobs: ["jobs"] as const,
+  bots: ["bots"] as const,
+  memories: (spaceId?: string, status = "active") =>
+    ["memories", spaceId ?? "all", status] as const,
+  today: ["today"] as const,
+  dreamConfig: ["today", "dream-config"] as const,
+  command: (text: string, spaceId?: string) =>
+    ["command", text, spaceId ?? ""] as const,
+  providers: ["providers"] as const,
+  router: ["router"] as const,
+  budgets: ["budgets"] as const,
+  usage: ["budgets", "usage"] as const,
+  messages: (spaceId: string) => ["messages", spaceId] as const,
+  runs: (spaceId?: string) => ["runs", spaceId ?? "all"] as const,
+  approvals: ["approvals"] as const,
+  review: (spaceId?: string) => ["review", spaceId ?? "all"] as const,
+  followUps: ["follow-ups"] as const,
+  knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
+  knowledgeSettings: ["knowledge", "settings"] as const,
+  mlxModels: ["mlx", "models"] as const,
+  voice: ["voice"] as const,
+  knowledgeSearch: (q: string, spaceId?: string) =>
+    ["knowledge", "search", q, spaceId ?? ""] as const,
+  connectors: ["connectors"] as const,
+  conflicts: ["connectors", "conflicts"] as const,
+  automations: ["automations"] as const,
+  notifications: ["notifications"] as const,
+  backups: ["backups"] as const,
+  perception: ["perception"] as const,
+  artifactState: (stepId: string) => ["artifact-state", stepId] as const,
+  drafts: (spaceId: string) => ["drafts", spaceId] as const,
+  draft: (draftId: string) => ["drafts", "one", draftId] as const,
+};
 
-/** Query keys each object type feeds. Shared by mutations and the WebSocket hub. */
+// The single place mapping a written object type to the queries that show it.
+const objectQueries: Record<string, readonly (readonly string[])[]> = {
+  space: [keys.spaces],
+  task: [["tasks"], keys.today, ["review"]],
+  event: [["events"], keys.today, keys.conflicts],
+  memory: [["memories"], keys.today, ["review"]],
+  bot: [keys.bots],
+  model_provider: [keys.providers, keys.mlxModels],
+  app_setting: [
+    keys.router,
+    keys.mlxModels,
+    keys.voice,
+    keys.dreamConfig,
+    keys.knowledgeSettings,
+    keys.connectors,
+    keys.notifications,
+    keys.backups,
+    keys.perception,
+  ],
+  automation_rule: [keys.automations],
+  budget_policy: [keys.budgets],
+  message: [["messages"]],
+  approval: [keys.approvals, keys.today, ["review"]],
+  follow_up: [keys.followUps, keys.today, ["review"]],
+  dream_suggestion: [keys.today],
+  knowledge_doc: [["knowledge"]],
+  knowledge_source: [["knowledge"]],
+  artifact_state: [["artifact-state"]],
+  draft: [["drafts"]],
+  draft_comment: [["drafts"]],
+  agent_run: [["runs"]],
+};
+
+/** Each query the written types show up in, invalidated once. */
 export function invalidateFor(
-  qc: QueryClient,
-  objectType: string,
-  id?: string,
+  queryClient: QueryClient,
+  ...objectTypes: string[]
 ) {
-  // Messages embed their task/event/inbox card, so those changes refresh feeds too.
-  const feeds = [["messages"], ["thread"]];
-  const keys: Record<string, string[][]> = {
-    task: [["tasks"], ["today"], ["task"], ["activity"], ...feeds],
-    event: [
-      ["events"],
-      ["today"],
-      ["conflicts"],
-      ["settings", "icloud"],
-      ...feeds,
-    ],
-    inbox_item: [["inbox"], ["today"], ...feeds],
-    // a message's files are linked right after it is stored; LMS files list in 자료
-    attachment: [...feeds, ["materials"]],
-    // A message makes its DM conversation current, and may be unread elsewhere.
-    message: [...feeds, ["dm-sessions"], ["unread"], ["channel-threads"]],
-    channel_read: [["unread"]],
-    dm_session: [["dm-sessions"]],
-    routine: [["routines"]],
-    approval: [["approvals"], ["run-steps"], ["today"], ...feeds],
-    // Job status lives on the card; a finished answer becomes unread.
-    agent_run: [
-      ["tasks"],
-      ["task"],
-      ["unread"],
-      ["channel-threads"],
-      ["run-steps"],
-      ...feeds,
-    ],
-    routine_check: [["routines"]],
-    // main memories show on Today ("이렇게 본 이유")
-    memory: [["today"]],
-    // ideas from dreaming (dreaming.py) are Today proposals
-    dream_suggestion: [["today"]],
-    channel: [
-      ["channels"],
-      ["tasks"],
-      ["notes"],
-      ["materials"],
-      ["lms"],
-      ["unread"],
-    ],
-    note_ref: [["notes"], ["settings", "vault"]],
-    // A deleted or renamed agent also moves the morning digest's choice.
-    agent: [["agents"], ["channels"], ["settings", "notify"]],
-    debate: [["debates"], ...feeds],
-    // the card behind an LMS message (its summary arrives later); materials list them
-    lms_notice: [...feeds, ["materials"], ["lms-digest"]],
-    // a course digest written in the background (lms_digest.py)
-    lms_digest: [["lms-digest"]],
-    // an in-app MLX model downloading, ready or deleted (local_mlx.py)
-    // A download, delete or (un)load: the catalog, and the "이 Mac (MLX)" chat models.
-    mlx_model: [["settings", "mlx"], ["settings", "chat"], ["chat-models"]],
-    notification: [["notifications"]],
-    area: [["channels"]],
-    // Agents and the classifier name their provider; model lists follow its address.
-    model_provider: [
-      ["providers"],
-      ["agents"],
-      ["settings", "classifier"],
-      ["settings", "ollama-models"],
-    ],
-  };
-  for (const key of keys[objectType] ?? []) {
-    void qc.invalidateQueries({ queryKey: key });
+  const found = new Map<string, readonly string[]>();
+  const add = (key: readonly string[]) => found.set(JSON.stringify(key), key);
+  for (const type of objectTypes)
+    for (const key of objectQueries[type] ?? []) add(key);
+  // Every write but a run's own record is an event_log entry; search may have changed.
+  if (objectTypes.some((type) => type !== "agent_run")) {
+    add(keys.log);
+    add(["command"]);
   }
-  if (id && objectType === "task") {
-    void qc.invalidateQueries({ queryKey: ["task", id] });
-  }
+  for (const queryKey of found.values())
+    queryClient.invalidateQueries({ queryKey });
 }
 
-// --- queries --------------------------------------------------------------------
-
-export const useConfig = () =>
+export const useHealth = () =>
   useQuery({
-    queryKey: ["config"],
-    queryFn: () => call(client.GET("/api/v1/config")),
-    staleTime: Number.POSITIVE_INFINITY,
+    queryKey: keys.health,
+    queryFn: () => data(api.GET("/api/v1/health")),
   });
 
-export const useChannels = () =>
+export const useSpaces = () =>
   useQuery({
-    queryKey: ["channels"],
-    queryFn: () => call(client.GET("/api/v1/channels")),
+    queryKey: keys.spaces,
+    queryFn: () => data(api.GET("/api/v1/spaces")),
   });
 
-/** Unread message counts by channel id (PLAN Phase 16b). */
-export const useUnread = () =>
-  useQuery({
-    queryKey: ["unread"],
-    queryFn: () => call(client.GET("/api/v1/channels/unread")),
-  });
-
-function usePageVisible() {
-  const [visible, setVisible] = useState(
-    () => document.visibilityState === "visible",
-  );
-  useEffect(() => {
-    const update = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  return visible;
-}
-
-/** While `active` (the channel's messages are on screen) and the page is visible,
- * anything unread in `channelIds` is marked read, including messages that arrive
- * while the user watches. */
-export function useMarkRead(channelIds: string[], active: boolean) {
+export function useUpdateSpace() {
   const qc = useQueryClient();
-  const unread = useUnread();
-  const visible = usePageVisible();
-  const pending = channelIds
-    .filter((id) => (unread.data?.[id] ?? 0) > 0)
-    .join(",");
-  useEffect(() => {
-    if (!active || !visible || !pending) return;
-    const ids = pending.split(",");
-    qc.setQueryData<Record<string, number>>(["unread"], (old) =>
-      old
-        ? Object.fromEntries(
-            Object.entries(old).filter(([id]) => !ids.includes(id)),
-          )
-        : old,
-    );
-    for (const id of ids) {
-      void client.POST("/api/v1/channels/{channel_id}/read", {
-        params: { path: { channel_id: id } },
-      });
-    }
-  }, [qc, active, visible, pending]);
+  return useMutation({
+    mutationFn: ({
+      spaceId,
+      body,
+    }: {
+      spaceId: string;
+      body: components["schemas"]["SpacePatch"];
+    }) =>
+      data(
+        api.PATCH("/api/v1/spaces/{space_id}", {
+          params: { path: { space_id: spaceId } },
+          body,
+        }),
+      ),
+    onSuccess: () => invalidateFor(qc, "space"),
+  });
 }
 
-export const useTasks = (channelId?: string) =>
+export const useTasks = (spaceId?: string) =>
   useQuery({
-    queryKey: ["tasks", channelId ?? "all"],
+    queryKey: keys.tasks(spaceId),
     queryFn: () =>
-      call(
-        client.GET("/api/v1/tasks", {
-          params: { query: channelId ? { channel_id: channelId } : {} },
+      data(
+        api.GET("/api/v1/tasks", {
+          params: { query: { space_id: spaceId } },
         }),
       ),
   });
 
-export const useTask = (taskId: string | null) =>
+export const useEvents = (spaceId?: string) =>
   useQuery({
-    queryKey: ["task", taskId],
-    enabled: taskId !== null,
+    queryKey: keys.events(spaceId),
     queryFn: () =>
-      call(
-        client.GET("/api/v1/tasks/{task_id}", {
-          params: { path: { task_id: taskId ?? "" } },
+      data(
+        api.GET("/api/v1/events", {
+          params: { query: { space_id: spaceId } },
         }),
       ),
   });
 
-export const useActivity = (taskId: string | null) =>
-  useQuery({
-    queryKey: ["activity", taskId],
-    enabled: taskId !== null,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/tasks/{task_id}/activity", {
-          params: { path: { task_id: taskId ?? "" } },
-        }),
-      ),
-  });
+const LOG_PAGE = 50;
 
-export const useToday = () =>
-  useQuery({
-    queryKey: ["today"],
-    queryFn: () => call(client.GET("/api/v1/today")),
-  });
-
-/** The v0.3 Today page (today_companion.py). Under ["today"], so task, event and inbox
- * changes refresh it. */
-export const useTodayCompanion = () =>
-  useQuery({
-    queryKey: ["today", "companion"],
-    queryFn: () => call(client.GET("/api/v1/today/companion")),
-    refetchInterval: 5 * 60_000, // the ribbon's now line and free gaps move
-  });
-
-export const useEvents = (start: string, end: string, channelId?: string) =>
-  useQuery({
-    queryKey: ["events", start, end, channelId ?? "all"],
-    enabled: Boolean(start && end),
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/events", {
-          params: {
-            query: {
-              start,
-              end,
-              ...(channelId ? { channel_id: channelId } : {}),
-            },
-          },
-        }),
-      ),
-  });
-
-export const useOpenInbox = () =>
-  useQuery({
-    queryKey: ["inbox", "open"],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/inbox", {
-          params: { query: { status: ["new", "suggested"] } },
-        }),
-      ),
-  });
-
-/** Newest page first from the API; pages are rendered oldest → newest. */
-/** `sessionId` narrows a DM to one conversation. */
-export const useMessages = (
-  channelId: string,
-  includePersonal = false,
-  sessionId?: string,
-) =>
+/** The ledger, newest first, a page at a time (before_seq). */
+export const useEventLog = (objectType?: string, actor?: string) =>
   useInfiniteQuery({
-    queryKey: ["messages", channelId, includePersonal, sessionId ?? null],
-    enabled: Boolean(channelId),
-    initialPageParam: null as string | null,
+    queryKey: keys.logFiltered(objectType, actor),
+    initialPageParam: undefined as number | undefined,
     queryFn: ({ pageParam }) =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/messages", {
+      data(
+        api.GET("/api/v1/events-log", {
           params: {
-            path: { channel_id: channelId },
             query: {
-              ...(pageParam ? { cursor: pageParam } : {}),
-              ...(includePersonal ? { include_personal: true } : {}),
-              ...(sessionId ? { session_id: sessionId } : {}),
+              limit: LOG_PAGE,
+              before_seq: pageParam,
+              object_type: objectType,
+              actor,
             },
           },
         }),
       ),
-    getNextPageParam: (page) => page.next_cursor,
+    getNextPageParam: (page) =>
+      page.length < LOG_PAGE ? undefined : page[page.length - 1].seq,
   });
 
-export const useThread = (messageId: string | null) =>
+export const useJobs = () =>
   useQuery({
-    queryKey: ["thread", messageId],
-    enabled: messageId !== null,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/messages/{message_id}/thread", {
-          params: { path: { message_id: messageId ?? "" } },
+    queryKey: keys.jobs,
+    queryFn: () => data(api.GET("/api/v1/jobs")),
+  });
+
+export function useCreateSpace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      name,
+      private: hidden,
+    }: {
+      name: string;
+      private: boolean;
+    }) =>
+      data(
+        api.POST("/api/v1/spaces", {
+          body: {
+            name,
+            slug: name.trim().toLowerCase().replace(/\s+/g, "-"),
+            private: hidden,
+          },
         }),
       ),
+    onSuccess: () => invalidateFor(queryClient, "space"),
   });
+}
 
-// --- mutations ------------------------------------------------------------------
+export function useDeleteSpace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (spaceId: string) =>
+      data(
+        api.DELETE("/api/v1/spaces/{space_id}", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+    onSuccess: () => invalidateFor(queryClient, "space"),
+  });
+}
 
+export function useUndo() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (entry: LogEntry) =>
+      data(
+        api.POST("/api/v1/events-log/{entry_id}/undo", {
+          params: { path: { entry_id: entry.id } },
+        }),
+      ),
+    onSuccess: (entry) => invalidateFor(queryClient, entry.object_type),
+  });
+}
+
+export function useCancelJob() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: string) =>
+      data(
+        api.POST("/api/v1/jobs/{job_id}/cancel", {
+          params: { path: { job_id: jobId } },
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.jobs }),
+  });
+}
+
+// Runtime: model connections, router, budgets -----------------------------------------
+
+/** A mutation whose success refetches `queryKey` (the /ws event does too; this covers
+ * a socket that is down). */
 function useWrite<A, R>(
-  objectTypes: string | string[],
-  fn: (args: A) => Promise<R>,
+  fn: (arg: A) => Promise<R>,
+  queryKey: readonly string[],
 ) {
-  const qc = useQueryClient();
-  const types = Array.isArray(objectTypes) ? objectTypes : [objectTypes];
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+  });
+}
+
+export const useProviders = () =>
+  useQuery({
+    queryKey: keys.providers,
+    queryFn: () => data(api.GET("/api/v1/providers")),
+  });
+
+export const useCreateProvider = () =>
+  useWrite(
+    (body: ProviderInput) => data(api.POST("/api/v1/providers", { body })),
+    keys.providers,
+  );
+
+export const useUpdateProvider = () =>
+  useWrite(
+    ({ id, ...body }: ProviderPatch & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/providers/{provider_id}", {
+          params: { path: { provider_id: id } },
+          body,
+        }),
+      ),
+    keys.providers,
+  );
+
+export const useDeleteProvider = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/providers/{provider_id}", {
+          params: { path: { provider_id: id } },
+        }),
+      ),
+    keys.providers,
+  );
+
+export const useRouterConfig = () =>
+  useQuery({
+    queryKey: keys.router,
+    queryFn: () => data(api.GET("/api/v1/router")),
+  });
+
+export const useSaveRouter = () =>
+  useWrite(
+    (body: RouterConfig) => data(api.PUT("/api/v1/router", { body })),
+    keys.router,
+  );
+
+export const useBudgets = () =>
+  useQuery({
+    queryKey: keys.budgets,
+    queryFn: () => data(api.GET("/api/v1/budgets")),
+  });
+
+export const useBudgetUsage = () =>
+  useQuery({
+    queryKey: keys.usage,
+    queryFn: () => data(api.GET("/api/v1/budgets/usage")),
+  });
+
+export const usePatchBudget = () =>
+  useWrite(
+    (body: BudgetPatch) => data(api.PATCH("/api/v1/budgets", { body })),
+    keys.budgets,
+  );
+
+// Chat, runs, approvals ---------------------------------------------------------------
+
+/** The conversation on screen (?c=): its id, "new" before its first message, or null
+ * for the space's default one. */
+export function useThread() {
+  const [params, setParams] = useSearchParams();
+  const setThread = (id: string | null) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set("c", id);
+        else next.delete("c");
+        return next;
+      },
+      { replace: true },
+    );
+  return [params.get("c"), setThread] as const;
+}
+
+const threadKey = (spaceId: string, thread: string | null) => [
+  ...keys.messages(spaceId),
+  thread ?? "default",
+];
+
+export function useMessages(spaceId: string) {
+  const [thread] = useThread();
+  return useQuery({
+    queryKey: threadKey(spaceId, thread),
+    enabled: thread !== "new",
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/messages", {
+          params: {
+            path: { space_id: spaceId },
+            query: { thread: thread ?? undefined },
+          },
+        }),
+      ),
+  });
+}
+
+export const useThreads = (spaceId: string) =>
+  useQuery({
+    queryKey: [...keys.messages(spaceId), "threads"],
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/threads", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+/** `steps: false` leaves the tool steps out (the sidebar only needs who is busy). */
+export const useRuns = (spaceId?: string, steps = true) =>
+  useQuery({
+    queryKey: [...keys.runs(spaceId), steps],
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/runs", {
+          params: { query: { space_id: spaceId, steps } },
+        }),
+      ),
+  });
+
+/** A message shown before the server has it (its id until the saved one arrives). */
+export const isUnsent = (message: ChatMessage) =>
+  message.id.startsWith("unsent-");
+let unsent = 0;
+
+/** Optimistic: the message is in the conversation at once, and leaves it on failure. */
+export function useSendMessage(spaceId: string) {
+  const queryClient = useQueryClient();
+  const [thread, setThread] = useThread();
+  const key = threadKey(spaceId, thread);
+  return useMutation({
+    onMutate: async ({ body }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      unsent += 1;
+      const message: ChatMessage = {
+        id: `unsent-${unsent}`,
+        space_id: spaceId,
+        thread_id: thread === "new" ? null : thread,
+        role: "user",
+        body,
+        run_id: null,
+        created_at: new Date().toISOString(),
+      };
+      queryClient.setQueryData<ChatMessage[]>(key, (list) => [
+        ...(list ?? []),
+        message,
+      ]);
+      return message.id;
+    },
+    onError: (_error, _vars, id) =>
+      queryClient.setQueryData<ChatMessage[]>(key, (list) =>
+        list?.filter((m) => m.id !== id),
+      ),
+    mutationFn: ({
+      body,
+      botId,
+      pin,
+    }: {
+      body: string;
+      botId?: string;
+      // A model to answer with, bypassing the router (the escalation button).
+      pin?: { provider_id: string; model_id?: string | null };
+    }) =>
+      data(
+        api.POST("/api/v1/spaces/{space_id}/messages", {
+          params: { path: { space_id: spaceId } },
+          body: {
+            body,
+            bot_id: botId ?? null,
+            ...pin,
+            ...(thread === "new"
+              ? { new_thread: true }
+              : thread
+                ? { thread_id: thread }
+                : {}),
+          },
+        }),
+      ),
+    onSuccess: (posted) => {
+      if (thread !== "new") return;
+      queryClient.removeQueries({ queryKey: key });
+      setThread(posted.message.thread_id ?? null);
+    },
     onSettled: () => {
-      for (const t of types) invalidateFor(qc, t);
+      queryClient.invalidateQueries({ queryKey: key });
+      queryClient.invalidateQueries({ queryKey: ["runs"] });
     },
   });
 }
 
-// Writes that can create a task or event on top of their own object.
-const PROMOTES = ["message", "inbox_item", "task", "event"];
+export const useCancelRun = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/runs/{run_id}/cancel", {
+          params: { path: { run_id: id } },
+        }),
+      ),
+    ["runs"],
+  );
+
+// Decisions the user just made, not sent yet (되돌리기 still works): every list of what
+// waits leaves them out, whatever a refetch brings back.
+let held: ReadonlySet<string> = new Set();
+const heldListeners = new Set<() => void>();
+function hold(id: string, on: boolean) {
+  const next = new Set(held);
+  if (on) next.add(id);
+  else next.delete(id);
+  held = next;
+  for (const listener of heldListeners) listener();
+}
+const useHeld = () =>
+  useSyncExternalStore(
+    (listener) => {
+      heldListeners.add(listener);
+      return () => heldListeners.delete(listener);
+    },
+    () => held,
+  );
+
+export const useApprovals = () => {
+  const away = useHeld();
+  return useQuery({
+    queryKey: keys.approvals,
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/approvals", {
+          params: { query: { status: "pending" } },
+        }),
+      ),
+    select: (list) => list.filter((a) => !away.has(a.id)),
+  });
+};
+
+/** A decision card also sends the option picked (`choice`) or the user's own `note`. */
+export const useResolveApproval = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...body
+    }: { id: string } & Schemas["ApprovalResolve"]) =>
+      data(
+        api.POST("/api/v1/approvals/{approval_id}/resolve", {
+          params: { path: { approval_id: id } },
+          body,
+          keepalive: true, // a choice sent as the page closes still arrives
+        }),
+      ),
+    onSuccess: () =>
+      Promise.all(
+        [keys.approvals, keys.today, ["tasks"]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
+  });
+};
+
+/** Picks an option of a decision card. The card goes away at once; the choice is sent
+ * when its toast leaves, so 되돌리기 takes it back before any agent has seen it. */
+export function usePickOption() {
+  const { mutateAsync } = useResolveApproval();
+  return (id: string, choice: string) => {
+    if (held.has(id)) return;
+    hold(id, true);
+    showToast({
+      text: `‘${choice}’, 5초 뒤에 전해요`,
+      undo: () => hold(id, false),
+      commit: () =>
+        void mutateAsync({ id, approve: true, choice })
+          .catch((error: Error) =>
+            showToast({ text: `전하지 못했어요. ${error.message}` }),
+          )
+          .finally(() => hold(id, false)),
+    });
+  };
+}
+
+// Tasks & events ----------------------------------------------------------------------
 
 export const useCreateTask = () =>
-  useWrite("task", (body: Schemas["TaskCreate"]) =>
-    call(client.POST("/api/v1/tasks", { body })),
+  useWrite(
+    (body: TaskInput) => data(api.POST("/api/v1/tasks", { body })),
+    ["tasks"],
   );
 
-export const useUpdateTask = () =>
-  useWrite("task", ({ id, ...body }: Schemas["TaskUpdate"] & { id: string }) =>
-    call(
-      client.PATCH("/api/v1/tasks/{task_id}", {
-        params: { path: { task_id: id } },
-        body,
-      }),
-    ),
-  );
-
-export const useDeleteTask = () =>
-  useWrite("task", (id: string) =>
-    call(
-      client.DELETE("/api/v1/tasks/{task_id}", {
-        params: { path: { task_id: id } },
-      }),
-    ),
-  );
-
-/** `optimistic` is the channel's task list as it should look after the move. */
-export type MoveVars = Schemas["TaskMove"] & { id: string; optimistic: Task[] };
-
-/** Kanban move with an optimistic cache write that happens synchronously, in the same
- * render as the drop: an async onMutate would let the old order flash for a frame. */
-export function useMoveTask(channelId?: string) {
+/** Optimistic: every cached task list shows the change at once and rolls back on error. */
+export function useUpdateTask() {
   const qc = useQueryClient();
-  const key = ["tasks", channelId ?? "all"];
-  const mutation = useMutation({
-    mutationFn: ({ id, optimistic: _, ...body }: MoveVars) =>
-      call(
-        client.POST("/api/v1/tasks/{task_id}/move", {
+  return useMutation({
+    mutationFn: ({ id, ...body }: TaskPatch & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/tasks/{task_id}", {
           params: { path: { task_id: id } },
           body,
         }),
       ),
-    onSettled: () => invalidateFor(qc, "task"),
+    onMutate: async ({ id, ...body }) => {
+      await qc.cancelQueries({ queryKey: ["tasks"] });
+      await qc.cancelQueries({ queryKey: keys.today });
+      const before = qc.getQueriesData<Task[]>({ queryKey: ["tasks"] });
+      const today = qc.getQueryData<Today>(keys.today);
+      const patch = (tasks: Task[]) =>
+        tasks.map((t) => (t.id === id ? ({ ...t, ...body } as Task) : t));
+      qc.setQueriesData<Task[]>(
+        { queryKey: ["tasks"] },
+        (tasks) => tasks && patch(tasks),
+      );
+      if (today)
+        qc.setQueryData<Today>(keys.today, {
+          ...today,
+          due_tasks: patch(today.due_tasks),
+          done_tasks: patch(today.done_tasks),
+        });
+      return { before, today };
+    },
+    onError: (_error, _vars, saved) => {
+      for (const [key, tasks] of saved?.before ?? [])
+        qc.setQueryData(key, tasks);
+      if (saved?.today) qc.setQueryData(keys.today, saved.today);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: keys.today });
+    },
   });
-
-  const move = (vars: MoveVars) => {
-    const previous = qc.getQueryData<Task[]>(key);
-    // Stop an in-flight refetch without reverting, so it cannot overwrite the new order.
-    void qc.cancelQueries({ queryKey: key }, { revert: false, silent: true });
-    qc.setQueryData(key, vars.optimistic);
-    mutation.mutate(vars, {
-      onError: () => {
-        if (previous) qc.setQueryData(key, previous);
-      },
-    });
-  };
-
-  return { move, error: mutation.error };
 }
 
-export type ReorderVars = Omit<Schemas["TaskReorder"], "channel_id"> & {
-  optimistic: Task[];
-};
+/** Ticks a task off, with a way back to the state it was in. */
+export function useFinishTask() {
+  const { mutateAsync } = useUpdateTask();
+  const set = (id: string, status: Task["status"]) =>
+    mutateAsync({ id, status }).catch((error: Error) =>
+      showToast({ text: `바꾸지 못했어요. ${error.message}` }),
+    );
+  return (task: Task) => {
+    void set(task.id, "done");
+    showToast({
+      text: `‘${task.title}’ 끝냈어요`,
+      undo: () => void set(task.id, task.status),
+    });
+  };
+}
 
-/** Board-wide persistent reorder with optimistic cache update. */
-export function useReorderTasks(channelId?: string) {
+/** Deletes with a way back: gone from every cached list at once, and 되돌리기 reverts the
+ * deletion through the event log (the same undo as in 활동). */
+function useUndoableDelete(
+  objectType: "task" | "event" | "memory",
+  done: string,
+  remove: (id: string) => Promise<unknown>,
+) {
   const qc = useQueryClient();
-  const key = ["tasks", channelId ?? "all"];
-  const mutation = useMutation({
-    mutationFn: ({ optimistic: _, ...body }: ReorderVars) =>
-      call(
-        client.POST("/api/v1/tasks/reorder", {
-          body: { ...body, channel_id: channelId ?? null },
+  const queryKey = objectQueries[objectType][0];
+  const restore = async (id: string) => {
+    try {
+      const entries = await data(
+        api.GET("/api/v1/events-log", {
+          params: { query: { object_type: objectType, limit: 50 } },
         }),
-      ),
-    onSuccess: (data) => qc.setQueryData(key, data),
-    onSettled: () => invalidateFor(qc, "task"),
-  });
-
-  const reorder = (vars: ReorderVars) => {
-    const previous = qc.getQueryData<Task[]>(key);
-    void qc.cancelQueries({ queryKey: key }, { revert: false, silent: true });
-    qc.setQueryData(key, vars.optimistic);
-    mutation.mutate(vars, {
-      onError: () => {
-        if (previous) qc.setQueryData(key, previous);
-      },
-    });
+      );
+      const entry = entries.find(
+        (e) =>
+          e.object_id === id && e.kind === "object.deleted" && !e.undone_at,
+      );
+      if (!entry) throw new Error(ERROR_TEXT.not_found);
+      await data(
+        api.POST("/api/v1/events-log/{entry_id}/undo", {
+          params: { path: { entry_id: entry.id } },
+        }),
+      );
+      invalidateFor(qc, objectType);
+    } catch (error) {
+      showToast({ text: `되돌리지 못했어요. ${(error as Error).message}` });
+    }
   };
-
-  return { reorder, error: mutation.error };
+  return useMutation({
+    mutationFn: remove,
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey });
+      const before = qc.getQueriesData<{ id: string }[]>({ queryKey });
+      qc.setQueriesData<{ id: string }[]>({ queryKey }, (list) =>
+        list?.filter((row) => row.id !== id),
+      );
+      return before;
+    },
+    onSuccess: (_data, id) =>
+      showToast({ text: done, undo: () => void restore(id) }),
+    onError: (error, _id, before) => {
+      for (const [key, list] of before ?? []) qc.setQueryData(key, list);
+      showToast({ text: `지우지 못했어요. ${error.message}` });
+    },
+    onSettled: () => invalidateFor(qc, objectType),
+  });
 }
 
-export const useCreateEvent = () =>
-  useWrite("event", (body: Schemas["EventCreate"]) =>
-    call(client.POST("/api/v1/events", { body })),
+export const useDeleteTask = () =>
+  useUndoableDelete("task", "할 일을 지웠어요", (id) =>
+    data(
+      api.DELETE("/api/v1/tasks/{task_id}", {
+        params: { path: { task_id: id } },
+      }),
+    ),
   );
 
-export const useUpdateEvent = () =>
+export const useCreateEvent = () =>
   useWrite(
-    "event",
-    ({ id, ...body }: Schemas["EventUpdate"] & { id: string }) =>
-      call(
-        client.PATCH("/api/v1/events/{event_id}", {
-          params: { path: { event_id: id } },
-          body,
-        }),
-      ),
+    (body: EventInput) => data(api.POST("/api/v1/events", { body })),
+    ["events"],
   );
 
 export const useDeleteEvent = () =>
-  useWrite("event", (id: string) =>
-    call(
-      client.DELETE("/api/v1/events/{event_id}", {
+  useUndoableDelete("event", "일정을 지웠어요", (id) =>
+    data(
+      api.DELETE("/api/v1/events/{event_id}", {
         params: { path: { event_id: id } },
       }),
     ),
   );
 
-export const useUpdateInbox = () =>
+// Bots & memories ---------------------------------------------------------------------
+
+export const useBots = () =>
+  useQuery({
+    queryKey: keys.bots,
+    queryFn: () => data(api.GET("/api/v1/bots")),
+  });
+
+export const useCreateBot = () =>
   useWrite(
-    "inbox_item",
-    ({ id, ...body }: Schemas["InboxUpdate"] & { id: string }) =>
-      call(
-        client.PATCH("/api/v1/inbox/{item_id}", {
-          params: { path: { item_id: id } },
+    (body: BotInput) => data(api.POST("/api/v1/bots", { body })),
+    keys.bots,
+  );
+
+export const useUpdateBot = () =>
+  useWrite(
+    ({ id, ...body }: BotPatch & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/bots/{bot_id}", {
+          params: { path: { bot_id: id } },
           body,
         }),
       ),
+    keys.bots,
   );
 
-export const useCreateArea = () =>
-  useWrite("area", (body: Schemas["AreaCreate"]) =>
-    call(client.POST("/api/v1/areas", { body })),
-  );
-
-export const useUpdateArea = () =>
-  useWrite("area", ({ id, ...body }: Schemas["AreaUpdate"] & { id: string }) =>
-    call(
-      client.PATCH("/api/v1/areas/{area_id}", {
-        params: { path: { area_id: id } },
-        body,
-      }),
-    ),
-  );
-
-export const useDeleteArea = () =>
-  useWrite("area", (id: string) =>
-    call(
-      client.DELETE("/api/v1/areas/{area_id}", {
-        params: { path: { area_id: id } },
-      }),
-    ),
-  );
-
-export const useCreateChannel = () =>
-  useWrite("channel", (body: Schemas["ChannelCreate"]) =>
-    call(client.POST("/api/v1/channels", { body })),
-  );
-
-export const useUpdateChannel = () =>
+export const useDeleteBot = () =>
   useWrite(
-    "channel",
-    ({ id, ...body }: Schemas["ChannelUpdate"] & { id: string }) =>
-      call(
-        client.PATCH("/api/v1/channels/{channel_id}", {
-          params: { path: { channel_id: id } },
-          body,
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/bots/{bot_id}", {
+          params: { path: { bot_id: id } },
         }),
       ),
+    keys.bots,
   );
 
-/** Sidebar drag and drop: the section's ids in their new order, shown at once. */
-export function useReorderChannels() {
-  const qc = useQueryClient();
-  const mutation = useMutation({
-    mutationFn: (ids: string[]) =>
-      call(client.PUT("/api/v1/channels/order", { body: { ids } })),
-    onSettled: () => invalidateFor(qc, "channel"),
-  });
-  return (ids: string[]) => {
-    const key = ["channels"];
-    const previous = qc.getQueryData<Schemas["ChannelsOut"]>(key);
-    void qc.cancelQueries({ queryKey: key }, { revert: false, silent: true });
-    if (previous) {
-      qc.setQueryData(key, {
-        ...previous,
-        channels: placeInSlots(previous.channels, ids),
-      });
-    }
-    mutation.mutate(ids, {
-      onError: () => {
-        if (previous) qc.setQueryData(key, previous);
-      },
-    });
-  };
-}
-
-export const useDeleteChannel = () =>
-  useWrite("channel", ({ id, force }: { id: string; force: boolean }) =>
-    call(
-      client.DELETE("/api/v1/channels/{channel_id}", {
-        params: { path: { channel_id: id }, query: { force } },
-      }),
-    ),
-  );
-
-export const usePostMessage = () =>
-  useWrite(
-    PROMOTES, // slash commands create tasks/events directly
-    ({
-      channelId,
-      ...body
-    }: Schemas["MessageCreate"] & { channelId: string }) =>
-      call(
-        client.POST("/api/v1/channels/{channel_id}/messages", {
-          params: { path: { channel_id: channelId } },
-          body,
-        }),
-      ),
-  );
-
-export const attachmentUrl = (id: string) =>
-  `${BASE}/api/v1/attachments/${encodeURIComponent(id)}/content`;
-
-/** Uploads one file for the composer; its id goes with the message later. */
-export const uploadAttachment = (file: File) =>
-  call(
-    client.POST("/api/v1/attachments", {
-      // The generated type says string (OpenAPI "binary"); the form carries the File.
-      body: { file: file as unknown as string },
-      bodySerializer: () => {
-        const form = new FormData();
-        form.append("file", file, file.name);
-        return form;
-      },
-    }),
-  );
-
-export const deleteAttachment = (id: string) =>
-  call(
-    client.DELETE("/api/v1/attachments/{attachment_id}", {
-      params: { path: { attachment_id: id } },
-    }),
-  );
-
-export const usePinMessage = () =>
-  useWrite("message", ({ id, pinned }: { id: string; pinned: boolean }) =>
-    call(
-      client.PATCH("/api/v1/messages/{message_id}", {
-        params: { path: { message_id: id } },
-        body: { pinned },
-      }),
-    ),
-  );
-
-export const useConvertMessage = () =>
-  useWrite(PROMOTES, ({ id, ...body }: PromoteFields & { id: string }) =>
-    call(
-      client.POST("/api/v1/messages/{message_id}/convert", {
-        params: { path: { message_id: id } },
-        body,
-      }),
-    ),
-  );
-
-export const useAcceptInbox = () =>
-  useWrite(PROMOTES, ({ id, ...body }: InboxAccept & { id: string }) =>
-    call(
-      client.POST("/api/v1/inbox/{item_id}/accept", {
-        params: { path: { item_id: id } },
-        body,
-      }),
-    ),
-  );
-
-export const useReclassify = () =>
-  useWrite("inbox_item", (id: string) =>
-    call(
-      client.POST("/api/v1/inbox/{item_id}/classify", {
-        params: { path: { item_id: id } },
-      }),
-    ),
-  );
-
-// --- settings -------------------------------------------------------------------
-
-export const useClassifierSettings = () =>
-  useQuery({
-    queryKey: ["settings", "classifier"],
-    queryFn: () => call(client.GET("/api/v1/settings/classifier")),
-  });
-
-export const useOllamaModels = (providerId?: string) =>
-  useQuery({
-    queryKey: ["settings", "ollama-models", providerId ?? ""],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/settings/classifier/models", {
-          params: { query: providerId ? { provider_id: providerId } : {} },
-        }),
-      ),
-    staleTime: 0,
-  });
-
-export function useSaveClassifier() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: {
-      provider?: "ollama" | "hermes" | "mlx";
-      model: string | null;
-      title_model?: string;
-      title_mode?: "parallel" | "sequential";
-      provider_id?: string;
-    }) => call(client.PUT("/api/v1/settings/classifier", { body })),
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["settings"] });
-      void qc.invalidateQueries({ queryKey: ["config"] });
-    },
-  });
-}
-
-// In-app MLX models (local_mlx.py): the catalog, downloads and deletions.
-export const useMlxModels = () =>
-  useQuery({
-    queryKey: ["settings", "mlx"],
-    queryFn: () => call(client.GET("/api/v1/settings/mlx")),
-  });
-
-export function useMlxAction() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      key,
-      action,
-    }: {
-      key: string;
-      action: "download" | "cancel" | "delete";
-    }) => {
-      const params = { path: { key } };
-      if (action === "download")
-        return call(
-          client.POST("/api/v1/settings/mlx/{key}/download", { params }),
-        );
-      if (action === "cancel")
-        return call(
-          client.DELETE("/api/v1/settings/mlx/{key}/download", { params }),
-        );
-      return call(client.DELETE("/api/v1/settings/mlx/{key}", { params }));
-    },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["settings"] });
-      void qc.invalidateQueries({ queryKey: ["config"] });
-    },
-  });
-}
-
-/** A course's recent LMS notices and their digest (instant; the digest is written in
- * the background and arrives as an lms_digest change). */
-export const useLmsDigest = (channelId: string) =>
-  useQuery({
-    queryKey: ["lms-digest", channelId],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/lms-digest", {
-          params: { path: { channel_id: channelId } },
-        }),
-      ),
-  });
-
-// --- routines -------------------------------------------------------------------
-
-export const useRoutines = () =>
-  useQuery({
-    queryKey: ["routines"],
-    queryFn: () => call(client.GET("/api/v1/routines")),
-  });
-
-export const useCreateRoutine = () =>
-  useWrite("routine", (body: Schemas["RoutineCreate"]) =>
-    call(client.POST("/api/v1/routines", { body })),
-  );
-
-export const useUpdateRoutine = () =>
-  useWrite(
-    "routine",
-    ({ id, ...body }: Schemas["RoutineUpdate"] & { id: string }) =>
-      call(
-        client.PATCH("/api/v1/routines/{routine_id}", {
-          params: { path: { routine_id: id } },
-          body,
-        }),
-      ),
-  );
-
-export const useDeleteRoutine = () =>
-  useWrite("routine", (id: string) =>
-    call(
-      client.DELETE("/api/v1/routines/{routine_id}", {
-        params: { path: { routine_id: id } },
-      }),
-    ),
-  );
-
-/** Ticks instantly; the refetch afterwards brings the real streak. */
-export function useCheckRoutine() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      id,
-      day,
-      done,
-    }: {
-      id: string;
-      day: string;
-      done: boolean;
-    }) =>
-      call(
-        client.PUT("/api/v1/routines/{routine_id}/checks/{day}", {
-          params: { path: { routine_id: id, day } },
-          body: { done },
-        }),
-      ),
-    onMutate: ({ id, done }) => {
-      const previous = qc.getQueryData<Routines>(["routines"]);
-      if (previous) {
-        qc.setQueryData<Routines>(["routines"], {
-          ...previous,
-          routines: previous.routines.map((r) =>
-            r.id === id
-              ? { ...r, done, streak: Math.max(0, r.streak + (done ? 1 : -1)) }
-              : r,
-          ),
-        });
-      }
-      return { previous };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) qc.setQueryData(["routines"], ctx.previous);
-    },
-    onSettled: () => invalidateFor(qc, "routine"),
-  });
-}
-
-// --- approvals (PLAN P5) ---------------------------------------------------------
-
-export const usePendingApprovals = () =>
-  useQuery({
-    queryKey: ["approvals", "pending"],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/approvals", {
-          params: { query: { status: "pending" } },
-        }),
-      ),
-  });
-
-export const useResolveApproval = () =>
-  useWrite(
-    ["approval", "task", "event"],
-    ({ id, approve }: { id: string; approve: boolean }) =>
-      approve
-        ? call(
-            client.POST("/api/v1/approvals/{approval_id}/approve", {
-              params: { path: { approval_id: id } },
-            }),
-          )
-        : call(
-            client.POST("/api/v1/approvals/{approval_id}/reject", {
-              params: { path: { approval_id: id } },
-            }),
-          ),
-  );
-
-// --- agents (PLAN Phase 5) --------------------------------------------------------
-
-export const useAgents = () =>
-  useQuery({
-    queryKey: ["agents"],
-    queryFn: () => call(client.GET("/api/v1/agents")),
-  });
-
-export const useAgentSettings = () =>
-  useQuery({
-    queryKey: ["settings", "agents"],
-    queryFn: () => call(client.GET("/api/v1/settings/agents")),
-  });
-
-/** Default chat's model: connection, model and reasoning effort (v0.2). */
-export const useChatSettings = () =>
-  useQuery({
-    queryKey: ["settings", "chat"],
-    queryFn: () => call(client.GET("/api/v1/settings/chat")),
-  });
-
-export function useSaveChatSettings() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Schemas["ChatSettingsIn"]) =>
-      call(client.PUT("/api/v1/settings/chat", { body })),
-    onSuccess: (data) => qc.setQueryData(["settings", "chat"], data),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ["settings"] }),
-  });
-}
-
-/** Every model the configured connections offer, for the composer's model picker. */
-export const useChatModels = (enabled = true) =>
-  useQuery({
-    queryKey: ["chat-models"],
-    queryFn: () => call(client.GET("/api/v1/chat/models")),
-    enabled,
-    staleTime: 60_000,
-  });
-
-export function useSaveDefaultAgent() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (name: string) =>
-      call(
-        client.PUT("/api/v1/settings/agents", {
-          body: { default_agent: name },
-        }),
-      ),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ["settings"] }),
-  });
-}
-
-export const useOpenDM = () =>
-  useWrite("channel", (name: string) =>
-    call(
-      client.POST("/api/v1/agents/{name}/dm", { params: { path: { name } } }),
-    ),
-  );
-
-export type Skill = Schemas["SkillOut"];
-
-/** An agent's `/name` skills; listing starts a CLI, so it is kept for a while. */
-export const useAgentSkills = (name: string | undefined) =>
-  useQuery({
-    queryKey: ["skills", name],
-    enabled: Boolean(name),
-    staleTime: 5 * 60_000,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/agents/{name}/skills", {
-          params: { path: { name: name ?? "" } },
-        }),
-      ),
-  });
-
-export type DmSession = Schemas["DmSessionOut"];
-
-/** A DM's conversations, the current (most recently active) one first. */
-export const useDmSessions = (channelId: string) =>
-  useQuery({
-    queryKey: ["dm-sessions", channelId],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/sessions", {
-          params: { path: { channel_id: channelId } },
-        }),
-      ),
-  });
-
-export const useStartDmSession = () =>
-  useWrite("dm_session", (channelId: string) =>
-    call(
-      client.POST("/api/v1/channels/{channel_id}/sessions", {
-        params: { path: { channel_id: channelId } },
-      }),
-    ),
-  );
-
-// --- chat-first channels (v0.2): sessions, files, tool steps ------------------------
-
-/** A channel's conversations for the sidebar's session tree, newest activity first. */
-export const useChannelThreads = (channelId: string | undefined) =>
-  useQuery({
-    queryKey: ["channel-threads", channelId],
-    enabled: Boolean(channelId),
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/threads", {
-          params: { path: { channel_id: channelId ?? "" } },
-        }),
-      ),
-  });
-
-export const useChannelFiles = (channelId: string, enabled = true) =>
-  useQuery({
-    queryKey: ["channel-files", channelId],
-    enabled,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/files", {
-          params: { path: { channel_id: channelId } },
-        }),
-      ),
-  });
-
-export const useChannelKnowledge = (channelId: string, enabled = true) =>
-  useQuery({
-    queryKey: ["channel-knowledge", channelId],
-    enabled,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/knowledge", {
-          params: { path: { channel_id: channelId } },
-        }),
-      ),
-  });
-
-function useChannelFilesWrite<A, R>(fn: (args: A) => Promise<R>) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["channel-files"] });
-      void qc.invalidateQueries({ queryKey: ["channel-knowledge"] });
-    },
-  });
-}
-
-export const useUploadChannelFile = () =>
-  useChannelFilesWrite(
-    ({
-      channelId,
-      file,
-      folder = "",
-    }: {
-      channelId: string;
-      file: File;
-      folder?: string;
-    }) =>
-      call(
-        client.POST("/api/v1/channels/{channel_id}/files", {
-          params: { path: { channel_id: channelId } },
-          // The generated type says string (OpenAPI "binary"); the form carries the File.
-          body: { file: file as unknown as string, folder },
-          bodySerializer: () => {
-            const form = new FormData();
-            form.append("file", file);
-            if (folder) form.append("folder", folder);
-            return form;
-          },
-        }),
-      ),
-  );
-
-export const useDeleteChannelFile = () =>
-  useChannelFilesWrite(
-    ({ channelId, path }: { channelId: string; path: string }) =>
-      call(
-        client.DELETE("/api/v1/channels/{channel_id}/files", {
-          params: { path: { channel_id: channelId }, query: { path } },
-        }),
-      ),
-  );
-
-/** Links a local folder to a channel: its agents' file tools may work there. */
-export const useLinkFolder = () =>
-  useWrite(
-    "channel",
-    ({ channelId, path }: { channelId: string; path: string }) =>
-      call(
-        client.POST("/api/v1/channels/{channel_id}/folders", {
-          params: { path: { channel_id: channelId } },
-          body: { path },
-        }),
-      ),
-  );
-
-export const useUnlinkFolder = () =>
-  useWrite(
-    "channel",
-    ({ channelId, path }: { channelId: string; path: string }) =>
-      call(
-        client.DELETE("/api/v1/channels/{channel_id}/folders", {
-          params: { path: { channel_id: channelId }, query: { path } },
-        }),
-      ),
-  );
-
-/** A native harness run's tool calls, results and approvals (after it streamed). */
-export const useRunSteps = (runId: string | undefined, enabled = true) =>
-  useQuery({
-    queryKey: ["run-steps", runId],
-    enabled: Boolean(runId) && enabled,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/runs/{run_id}/steps", {
-          params: { path: { run_id: runId ?? "" } },
-        }),
-      ),
-  });
-
-export const cancelRun = (runId: string) =>
-  call(
-    client.POST("/api/v1/runs/{run_id}/cancel", {
-      params: { path: { run_id: runId } },
-    }),
-  );
-
-// --- coding jobs (PLAN Phase 6) ---------------------------------------------------
-
-export type Job = Schemas["JobOut"];
-
-export const useStartJob = () =>
-  useWrite("task", ({ id, ...body }: Schemas["JobCreate"] & { id: string }) =>
-    call(
-      client.POST("/api/v1/tasks/{task_id}/jobs", {
-        params: { path: { task_id: id } },
-        body,
-      }),
-    ),
-  );
-
-export const useJobSettings = () =>
-  useQuery({
-    queryKey: ["settings", "jobs"],
-    queryFn: () => call(client.GET("/api/v1/settings/jobs")),
-  });
-
-export function useSaveJobRoots() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (roots: string[]) =>
-      call(client.PUT("/api/v1/settings/jobs", { body: { roots } })),
-    onSuccess: (data) => {
-      qc.setQueryData(["settings", "jobs"], data);
-      void qc.invalidateQueries({ queryKey: ["config"] });
-    },
-  });
-}
-
-// --- calendar feed (PLAN Phase 7a) ------------------------------------------------
-
-export const useCalendarFeed = () =>
-  useQuery({
-    queryKey: ["settings", "calendar"],
-    queryFn: () => call(client.GET("/api/v1/settings/calendar")),
-  });
-
-export function useRotateCalendarFeed() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.POST("/api/v1/settings/calendar/rotate")),
-    onSuccess: (data) => qc.setQueryData(["settings", "calendar"], data),
-  });
-}
-
-// --- phone access over Tailscale serve (PLAN Phase 14) ------------------------------
-
-export type Remote = Schemas["RemoteOut"];
-
-export const useRemote = () =>
-  useQuery({
-    queryKey: ["remote"],
-    queryFn: () => call(client.GET("/api/v1/remote")),
-  });
-
-export function useRemoteSwitch() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (on: boolean) =>
-      call(
-        on ? client.POST("/api/v1/remote") : client.DELETE("/api/v1/remote"),
-      ),
-    onSuccess: (data) => qc.setQueryData(["remote"], data),
-  });
-}
-
-export function useRemoteSettings() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Schemas["RemoteSettingsIn"]) =>
-      call(client.PUT("/api/v1/remote/settings", { body })),
-    onSuccess: (data) => qc.setQueryData(["remote"], data),
-  });
-}
-
-// --- iCloud calendars (PLAN Phase 7b) ----------------------------------------------
-
-export type ICloud = Schemas["ICloudOut"];
-export type Conflict = Schemas["ConflictOut"];
-
-export const useICloud = () =>
-  useQuery({
-    queryKey: ["settings", "icloud"],
-    queryFn: () => call(client.GET("/api/v1/settings/icloud")),
-    // Follow a sync that is running in the background (e.g. right after connecting).
-    refetchInterval: (q) => (q.state.data?.status.running ? 1500 : false),
-  });
-
-function useICloudWrite<A>(fn: (args: A) => Promise<ICloud>) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: (data) => {
-      qc.setQueryData(["settings", "icloud"], data);
-      for (const key of [["events"], ["today"], ["conflicts"]]) {
-        void qc.invalidateQueries({ queryKey: key });
-      }
-    },
-  });
-}
-
-export const useConnectICloud = () =>
-  useICloudWrite((body: Schemas["ICloudLogin"]) =>
-    call(client.PUT("/api/v1/settings/icloud", { body })),
-  );
-
-export const useDisconnectICloud = () =>
-  useICloudWrite(() => call(client.DELETE("/api/v1/settings/icloud")));
-
-export const useSyncCalendars = () =>
-  useICloudWrite(() => call(client.POST("/api/v1/calendar/sync")));
-
-export const useCalendarChannel = () =>
-  useICloudWrite((body: Schemas["CalendarChannelIn"]) =>
-    call(client.PUT("/api/v1/settings/icloud/channels", { body })),
-  );
-
-/** The last version whose changelog the user dismissed (Phase 19). */
-export const useChangelogSeen = () =>
-  useQuery({
-    queryKey: ["settings", "changelog"],
-    queryFn: () => call(client.GET("/api/v1/settings/changelog")),
-  });
-
-export const useSaveChangelogSeen = () => {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (seen: string) =>
-      call(client.PUT("/api/v1/settings/changelog", { body: { seen } })),
-    onSuccess: (data) => qc.setQueryData(["settings", "changelog"], data),
-  });
-};
-
-export const useCalendarOptions = () =>
-  useICloudWrite((body: Schemas["CalendarOptionsIn"]) =>
-    call(client.PUT("/api/v1/settings/icloud/options", { body })),
-  );
-
-export const useCalendarConflicts = () =>
-  useQuery({
-    queryKey: ["conflicts"],
-    queryFn: () => call(client.GET("/api/v1/calendar/conflicts")),
-  });
-
-export const useResolveConflict = () =>
-  useWrite("event", ({ id, keep }: { id: string; keep: "app" | "calendar" }) =>
-    call(
-      client.POST("/api/v1/calendar/conflicts/{link_id}", {
-        params: { path: { link_id: id } },
-        body: { keep },
-      }),
-    ),
-  );
-
-// --- Obsidian vault (PLAN Phase 8) ------------------------------------------------
-
-export type Note = Schemas["NoteOut"];
-export type NoteDetail = Schemas["NoteDetailOut"];
-export type Material = Schemas["MaterialOut"];
-export type VaultSettings = Schemas["VaultOut"];
-
-export const useVaultSettings = () =>
-  useQuery({
-    queryKey: ["settings", "vault"],
-    queryFn: () => call(client.GET("/api/v1/settings/vault")),
-    refetchInterval: (q) => (q.state.data?.status.running ? 1500 : false),
-  });
-
-function useVaultWrite<A>(fn: (args: A) => Promise<VaultSettings>) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: (data) => {
-      qc.setQueryData(["settings", "vault"], data);
-      for (const key of [["notes"], ["materials"], ["tasks"], ["vault"]]) {
-        void qc.invalidateQueries({ queryKey: key });
-      }
-    },
-  });
-}
-
-export const useSaveVault = () =>
-  useVaultWrite((body: Schemas["VaultIn"]) =>
-    call(client.PUT("/api/v1/settings/vault", { body })),
-  );
-
-export const useSyncVault = () =>
-  useVaultWrite(() => call(client.POST("/api/v1/vault/sync")));
-
-export const useVaultFolders = (enabled: boolean) =>
-  useQuery({
-    queryKey: ["vault", "folders"],
-    enabled,
-    queryFn: () => call(client.GET("/api/v1/vault/folders")),
-    retry: false,
-  });
-
-export type NoteSort = "relevance" | "modified" | "title" | "path";
-export type SortOrder = "asc" | "desc";
-
-export const useNotes = (
-  channelId: string | undefined,
-  q: string,
-  sort?: NoteSort,
-  order?: SortOrder,
+export const useMemories = (
+  spaceId?: string,
+  status: "active" | "pending" | "retracted" | "all" = "active",
 ) =>
   useQuery({
-    queryKey: ["notes", channelId ?? "all", q, sort, order],
+    queryKey: keys.memories(spaceId, status),
     queryFn: () =>
-      call(
-        client.GET("/api/v1/notes", {
-          params: {
-            query: { channel_id: channelId, q: q || undefined, sort, order },
-          },
-        }),
-      ),
-    placeholderData: (previous) => previous,
-  });
-
-export const useNote = (noteId: string | null) =>
-  useQuery({
-    queryKey: ["notes", "detail", noteId],
-    enabled: noteId !== null,
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/notes/{note_id}", {
-          params: { path: { note_id: noteId ?? "" } },
+      data(
+        api.GET("/api/v1/memories", {
+          params: { query: { space_id: spaceId, status } },
         }),
       ),
   });
 
-/** Weekly learning files the LMS sync saved into the channel. */
-export const useChannelLmsMaterials = (channelId: string) =>
-  useQuery({
-    queryKey: ["materials", channelId, "lms"],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/lms-materials", {
-          params: { path: { channel_id: channelId } },
-        }),
-      ),
-  });
-
-export const useMaterials = (channelId: string) =>
-  useQuery({
-    queryKey: ["materials", channelId],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/channels/{channel_id}/materials", {
-          params: { path: { channel_id: channelId } },
-        }),
-      ),
-  });
-
-export const vaultFileUrl = (path: string) =>
-  `${BASE}/api/v1/vault/file?path=${encodeURIComponent(path)}`;
-
-// --- plan usage (PLAN Phase 9) ------------------------------------------------------
-
-export type Usage = Schemas["UsageOut"];
-export type ProviderUsage = Schemas["ProviderUsageOut"];
-
-export const useUsage = () =>
-  useQuery({
-    queryKey: ["usage"],
-    queryFn: () => call(client.GET("/api/v1/usage")),
-    refetchInterval: 60_000, // "⏱ 2h13m" counts down; the values come by WebSocket
-  });
-
-function useUsageWrite(fn: () => Promise<Usage>) {
-  const qc = useQueryClient();
+/** content corrects (a new memory replaces this one); status confirms or retracts. */
+export const useUpdateMemory = () => {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: fn,
-    onSuccess: (data) => qc.setQueryData(["usage"], data),
-  });
-}
-
-export const useRefreshUsage = () =>
-  useUsageWrite(() => call(client.POST("/api/v1/usage/refresh")));
-
-// --- model providers (Phase 20) ---------------------------------------------------
-
-export type Provider = Schemas["ProviderOut"];
-export type ProviderForm = Schemas["ProviderIn"];
-export type ProviderModels = Schemas["ProviderModelsOut"];
-
-export const useProviders = () =>
-  useQuery({
-    queryKey: ["providers"],
-    queryFn: () => call(client.GET("/api/v1/providers")),
-  });
-
-/** `editing`: the id of the provider being changed; without it a new one is made. */
-export const useSaveProvider = () =>
-  useWrite(
-    "model_provider",
-    ({ editing, ...body }: ProviderForm & { editing?: string }) =>
-      editing
-        ? call(
-            client.PATCH("/api/v1/providers/{provider_id}", {
-              params: { path: { provider_id: editing } },
-              body,
-            }),
-          )
-        : call(client.POST("/api/v1/providers", { body })),
-  );
-
-export const useDeleteProvider = () =>
-  useWrite("model_provider", (id: string) =>
-    call(
-      client.DELETE("/api/v1/providers/{provider_id}", {
-        params: { path: { provider_id: id } },
-      }),
-    ),
-  );
-
-/** Tries an address (and key) before it is saved; changes nothing. */
-export const useTestProvider = () =>
-  useMutation({
-    mutationFn: (body: Schemas["ProviderTestIn"]) =>
-      call(client.POST("/api/v1/providers/test", { body })),
-  });
-
-export const useProviderModels = (id: string | undefined) =>
-  useQuery({
-    queryKey: ["providers", id, "models"],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/providers/{provider_id}/models", {
-          params: { path: { provider_id: id ?? "" } },
-        }),
-      ),
-    enabled: Boolean(id),
-    staleTime: 60_000,
-  });
-
-// --- custom agents and debates (PLAN Phase 10) -------------------------------------
-
-export type AgentTool = Schemas["ToolOut"];
-export type AgentForm = Schemas["AgentIn"];
-export type Debate = Schemas["DebateOut"];
-
-export const useAgentTools = () =>
-  useQuery({
-    queryKey: ["agents", "tools"],
-    queryFn: () => call(client.GET("/api/v1/agents/tools")),
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-
-/** `editing`: the @name of the agent being changed; without it a new one is made. */
-export const useSaveAgent = () =>
-  useWrite("agent", ({ editing, ...body }: AgentForm & { editing?: string }) =>
-    editing
-      ? call(
-          client.PATCH("/api/v1/agents/{name}", {
-            params: { path: { name: editing } },
-            body,
-          }),
-        )
-      : call(client.POST("/api/v1/agents", { body })),
-  );
-
-export const useDeleteAgent = () =>
-  useWrite("agent", (name: string) =>
-    call(
-      client.DELETE("/api/v1/agents/{name}", { params: { path: { name } } }),
-    ),
-  );
-
-export const useImportAgent = () =>
-  useWrite("agent", (yaml: string) =>
-    call(client.POST("/api/v1/agents/import", { body: { yaml } })),
-  );
-
-export const agentExportUrl = (name: string) =>
-  `${BASE}/api/v1/agents/${encodeURIComponent(name)}/export`;
-
-const debatePath = (id: string) => ({ params: { path: { debate_id: id } } });
-
-export const useCancelDebate = () =>
-  useWrite("debate", (id: string) =>
-    call(client.POST("/api/v1/debates/{debate_id}/cancel", debatePath(id))),
-  );
-
-export const useDebateToTask = () =>
-  useWrite(["debate", "task"], (id: string) =>
-    call(client.POST("/api/v1/debates/{debate_id}/task", debatePath(id))),
-  );
-
-export const useDebateToNote = () =>
-  useWrite(["debate", "note_ref"], (id: string) =>
-    call(client.POST("/api/v1/debates/{debate_id}/note", debatePath(id))),
-  );
-
-export const useAgentModels = (backend: string, providerId?: string | null) =>
-  useQuery({
-    queryKey: ["agents", "models", backend, providerId ?? ""],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/agents/models", {
-          params: {
-            query: {
-              backend: backend as Agent["backend"],
-              ...(providerId ? { provider_id: providerId } : {}),
-            },
-          },
-        }),
-      ),
-    staleTime: 10 * 60_000, // listing starts the CLI; the server caches too
-  });
-
-// --- notices, review, operations (PLAN Phase 11) -----------------------------------
-
-export type Notice = Schemas["NotificationOut"];
-export type NotifySettings = Schemas["NotifySettingsOut"];
-export type Ops = Schemas["OpsOut"];
-
-export const useNotifications = () =>
-  useQuery({
-    queryKey: ["notifications"],
-    queryFn: () => call(client.GET("/api/v1/notifications")),
-  });
-
-export const useReadNotification = () =>
-  useWrite("notification", (id: string) =>
-    call(
-      client.POST("/api/v1/notifications/{notification_id}/read", {
-        params: { path: { notification_id: id } },
-      }),
-    ),
-  );
-
-export const useReadAllNotifications = () =>
-  useWrite("notification", () =>
-    call(client.POST("/api/v1/notifications/read-all")),
-  );
-
-export const useNotifySettings = () =>
-  useQuery({
-    queryKey: ["settings", "notify"],
-    queryFn: () => call(client.GET("/api/v1/settings/notify")),
-  });
-
-export function useSaveNotify() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Schemas["NotifySettingsIn"]) =>
-      call(client.PUT("/api/v1/settings/notify", { body })),
-    onSuccess: (data) => qc.setQueryData(["settings", "notify"], data),
-  });
-}
-
-export const useNotifyTargets = (enabled: boolean) =>
-  useQuery({
-    queryKey: ["notify", "targets"],
-    enabled,
-    queryFn: () => call(client.GET("/api/v1/notify/targets")),
-    staleTime: 5 * 60_000,
-  });
-
-export const useTestNotify = () =>
-  useMutation({
-    mutationFn: (target: string) =>
-      call(client.POST("/api/v1/notify/test", { body: { target, label: "" } })),
-  });
-
-export const useMakeReview = () =>
-  useWrite("message", () => call(client.POST("/api/v1/review/weekly")));
-
-/** Settings' "지금 보내기": a morning digest right away (PLAN Phase 15b). */
-export const useSendDigest = () =>
-  useWrite("message", () => call(client.POST("/api/v1/notify/digest")));
-
-export const useAnalytics = () =>
-  useQuery({
-    queryKey: ["analytics"],
-    queryFn: () => call(client.GET("/api/v1/analytics")),
-  });
-
-export const useOps = () =>
-  useQuery({
-    queryKey: ["ops"],
-    queryFn: () => call(client.GET("/api/v1/ops")),
-  });
-
-function useOpsWrite<A>(fn: (args: A) => Promise<Ops>) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: (data) => qc.setQueryData(["ops"], data),
-  });
-}
-
-export const useBackupNow = () =>
-  useOpsWrite(() => call(client.POST("/api/v1/ops/backup")));
-export const useBackupKeep = () =>
-  useOpsWrite((keep: number) =>
-    call(client.PUT("/api/v1/ops/backup", { body: { keep } })),
-  );
-export const useInstallService = () =>
-  useOpsWrite((startNow: boolean) =>
-    call(client.POST("/api/v1/ops/service", { body: { start_now: startNow } })),
-  );
-export const useUninstallService = () =>
-  useOpsWrite(() => call(client.DELETE("/api/v1/ops/service")));
-
-// --- first-run setup (PLAN Phase 12) ------------------------------------------------
-
-export type Setup = Schemas["SetupOut"];
-export type SetupTool = Schemas["SetupToolOut"];
-
-export const useSetup = () =>
-  useQuery({
-    queryKey: ["setup"],
-    queryFn: () => call(client.GET("/api/v1/setup")),
-    staleTime: Number.POSITIVE_INFINITY, // tool checks run CLIs; refetch on purpose
-  });
-
-/** After connecting or removing: the tool's new state into the setup list. A tool that
- * shares its config with another (the Antigravity IDE and CLI) changed that one too, so
- * then the whole list is read again (it never goes stale on its own). */
-export function afterToolWrite(qc: QueryClient, tool: SetupTool) {
-  const old = qc.getQueryData<Setup>(["setup"]);
-  const paired =
-    !!tool.shared_with || !!old?.tools.some((t) => t.shared_with === tool.name);
-  qc.setQueryData<Setup>(["setup"], (prev) =>
-    prev
-      ? {
-          ...prev,
-          tools: prev.tools.map((t) => (t.name === tool.name ? tool : t)),
-        }
-      : prev,
-  );
-  if (paired) void qc.invalidateQueries({ queryKey: ["setup"] });
-  void qc.invalidateQueries({ queryKey: ["agents"] });
-}
-
-function useToolWrite<A extends { name: string }>(
-  fn: (args: A) => Promise<SetupTool>,
-) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: (tool) => afterToolWrite(qc, tool),
-  });
-}
-
-/** Registers Argos' MCP server and/or installs the argos skill (both by default). */
-export const useConnectTool = () =>
-  useToolWrite(
-    ({
-      name,
-      mcp = true,
-      skill = true,
-    }: {
-      name: string;
-      mcp?: boolean;
-      skill?: boolean;
-    }) =>
-      call(
-        client.POST("/api/v1/setup/tools/{name}/connect", {
-          params: { path: { name } },
-          body: { mcp, skill },
-        }),
-      ),
-  );
-
-/** Removes Argos' MCP entry and/or skill from the tool. */
-export const useDisconnectTool = () =>
-  useToolWrite(
-    ({ name, mcp, skill }: { name: string; mcp: boolean; skill: boolean }) =>
-      call(
-        client.POST("/api/v1/setup/tools/{name}/disconnect", {
-          params: { path: { name } },
-          body: { mcp, skill },
-        }),
-      ),
-  );
-
-export function useFinishSetup() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.POST("/api/v1/setup/done")),
-    onSuccess: (data) => qc.setQueryData(["setup"], data),
-  });
-}
-
-/** Which model a built-in (or custom) agent answers with; null = the tool's default. */
-export function useSetAgentModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ name, model }: { name: string; model: string | null }) =>
-      call(
-        client.PUT("/api/v1/agents/{name}/model", {
-          params: { path: { name } },
-          body: { model },
-        }),
-      ),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["agents"] }),
-  });
-}
-
-/** Uninstall, first step: takes Argos out of the agent tools, login items and Keychain. */
-export const usePrepareUninstall = () =>
-  useMutation({
-    mutationFn: () => call(client.POST("/api/v1/setup/uninstall")),
-  });
-
-export const useLmsStatus = () =>
-  useQuery({
-    queryKey: ["lms"],
-    queryFn: () => call(client.GET("/api/v1/lms/status")),
-    // A token sync started in the background reports back within seconds.
-    refetchInterval: (query) =>
-      query.state.data?.token_syncing ? 2_000 : 30_000,
-  });
-
-/** Phase 17: the Canvas access token (kept in the Keychain), the default LMS link. */
-export function useConnectLmsToken() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: { url: string; token: string }) =>
-      call(client.PUT("/api/v1/lms/token", { body })),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-export function useDisconnectLmsToken() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.DELETE("/api/v1/lms/token")),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-export function useSyncLmsNow() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.POST("/api/v1/lms/token/sync")),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-/** An LMS course continues in the user's own course channel (the LMS one goes). */
-export function useMergeLmsCourse() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: { channelId: string; targetId: string }) =>
-      call(
-        client.POST("/api/v1/lms/courses/{channel_id}/merge", {
-          params: { path: { channel_id: body.channelId } },
-          body: { target_channel_id: body.targetId },
-        }),
-      ),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-export function useLmsMaterials() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (enabled: boolean) =>
-      call(client.PUT("/api/v1/lms/materials", { body: { enabled } })),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-export function usePrepareLmsExtension() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.POST("/api/v1/lms/extension/prepare")),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["lms"] }),
-  });
-}
-
-export function useConnectLms() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.POST("/api/v1/lms/connection")),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["lms"] }),
-  });
-}
-
-export function useLmsCourseNames() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (enabled: boolean) =>
-      call(client.PUT("/api/v1/lms/course-names", { body: { enabled } })),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-export function useLmsSummarySetting() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (minChars: number) =>
-      call(
-        client.PUT("/api/v1/lms/summary", { body: { min_chars: minChars } }),
-      ),
-    onSuccess: (data) => qc.setQueryData(["lms"], data),
-  });
-}
-
-export function useDisconnectLms() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => call(client.DELETE("/api/v1/lms/connection")),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["lms"] }),
-  });
-}
-
-// ---- Private chat (Phase 21) ----------------------------------------------
-// Plain fetch, not openapi-fetch or React Query: nothing here may be cached or kept
-// beyond the in-memory store in privateChat.ts.
-
-/** A file the server read in memory: extracted text, a shrunk image or a PDF. */
-export type PrivatePart = {
-  kind: "text" | "image" | "pdf";
-  name: string;
-  text: string | null;
-  data: string | null; // base64
-  mime: string | null;
-};
-
-export type PrivateTurn = {
-  role: "user" | "assistant";
-  text: string;
-  parts: PrivatePart[];
-  error?: string;
-};
-
-const privateUrl = (agent: string, rest = "") =>
-  `${BASE}/api/v1/agents/${encodeURIComponent(agent)}/private${rest}`;
-
-/** Base64 of a file's bytes (FileReader works in every browser and in jsdom). */
-function fileBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      resolve(url.slice(url.indexOf(",") + 1));
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-async function privateFailure(response: Response): Promise<ApiError> {
-  const body = (await response.json().catch(() => ({}))) as {
-    error?: { code?: string; message?: string };
-  };
-  return new ApiError(
-    response.status,
-    body.error?.code ?? "http_error",
-    body.error?.message ?? "답을 받지 못했어요",
-  );
-}
-
-/** Sends files to be read in memory on the server; nothing is stored there. */
-export async function privateFiles(
-  agent: string,
-  files: File[],
-): Promise<PrivatePart[]> {
-  const encoded = await Promise.all(
-    files.map(async (file) => ({
-      name: file.name,
-      data: await fileBase64(file),
-    })),
-  );
-  const response = await fetch(privateUrl(agent, "/files"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ files: encoded }),
-  });
-  if (!response.ok) throw await privateFailure(response);
-  return (await response.json()) as PrivatePart[];
-}
-
-/** Streams the model's answer to the whole private conversation (NDJSON lines).
- * An `{"error"}` line throws ApiError(422); aborting `signal` ends it quietly. */
-export async function streamPrivate(
-  agent: string,
-  turns: PrivateTurn[],
-  onToken: (text: string) => void,
-  signal: AbortSignal,
-): Promise<void> {
-  const response = await fetch(privateUrl(agent), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      turns: turns.map(({ role, text, parts }) => ({ role, text, parts })),
-    }),
-    signal,
-  });
-  if (!response.ok) throw await privateFailure(response);
-  if (!response.body) return;
-  const reader = response.body.getReader();
-  const stop = () => void reader.cancel().catch(() => {});
-  signal.addEventListener("abort", stop);
-  const decoder = new TextDecoder();
-  let buffer = "";
-  /** True on the final `{"done": true}` line. */
-  const handle = (raw: string): boolean => {
-    if (!raw.trim()) return false;
-    const event = JSON.parse(raw) as {
-      token?: string;
-      done?: boolean;
-      error?: string;
-    };
-    if (event.error !== undefined)
-      throw new ApiError(422, "private_error", event.error);
-    if (event.token) onToken(event.token);
-    return event.done === true;
-  };
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
-        const raw = buffer.slice(0, newline);
-        buffer = buffer.slice(newline + 1);
-        if (handle(raw)) return;
-        newline = buffer.indexOf("\n");
-      }
-    }
-    if (!signal.aborted) handle(buffer + decoder.decode());
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
-}
-
-// --- Today companion (v0.3) ---------------------------------------------------------
-
-/** Accept, dismiss or undo a Today proposal; accepting may write tasks or events, and
- * accepting an idea from dreaming returns the `prompt` to send into #today. */
-export const useActOnSuggestion = () =>
-  useWrite(
-    ["task", "event", "inbox_item", "dream_suggestion"],
-    ({ id, ...body }: Schemas["SuggestionAct"] & { id: string }) =>
-      call(
-        client.POST("/api/v1/today/suggestions/{suggestion_id}/act", {
-          params: { path: { suggestion_id: id } },
+    mutationFn: ({ id, ...body }: Schemas["MemoryPatch"] & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/memories/{memory_id}", {
+          params: { path: { memory_id: id } },
           body,
         }),
       ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["memories"] });
+      queryClient.invalidateQueries({ queryKey: keys.today });
+    },
+  });
+};
+
+export const useCreateMemory = () =>
+  useWrite(
+    (body: { content: string; space_id?: string | null }) =>
+      data(api.POST("/api/v1/memories", { body })),
+    ["memories"],
   );
 
-/** "새로 생각해보기": one dreaming pass now; its new ideas join the proposals. */
-export const useDreamNow = () =>
-  useWrite("dream_suggestion", () => call(client.POST("/api/v1/today/dream")));
-
-export const useDreamSettings = () =>
-  useQuery({
-    queryKey: ["settings", "dream"],
-    queryFn: () => call(client.GET("/api/v1/today/dream/settings")),
-  });
-
-export function useSaveDreamSettings() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: Schemas["DreamSettingsIn"]) =>
-      call(client.PUT("/api/v1/today/dream/settings", { body })),
-    onSuccess: (data) => qc.setQueryData(["settings", "dream"], data),
-  });
-}
-
-/** Reverses something Argos did on its own ("먼저 해 둔 일"). */
-export const useUndoTodayAction = () =>
-  useWrite(["task", "event"], (id: string) =>
-    call(
-      client.POST("/api/v1/today/actions/{activity_id}/undo", {
-        params: { path: { activity_id: id } },
-      }),
-    ),
-  );
-
-export const useForgetMemory = () =>
-  useWrite("memory", (id: string) =>
-    call(
-      client.DELETE("/api/v1/memories/{memory_id}", {
+export const useDeleteMemory = () =>
+  useUndoableDelete("memory", "기억을 지웠어요", (id) =>
+    data(
+      api.DELETE("/api/v1/memories/{memory_id}", {
         params: { path: { memory_id: id } },
       }),
     ),
   );
+
+// Weekly review & follow-ups ----------------------------------------------------------
+
+export type FollowUp = Schemas["FollowUpOut"];
+export type WeeklyReview = Schemas["WeeklyReviewOut"];
+
+export const useWeeklyReview = (spaceId?: string) =>
+  useQuery({
+    queryKey: keys.review(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/review/weekly", {
+          params: { query: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+/** Only a model on this Mac or the user's network writes it (else `skipped`). */
+export const useSummarizeWeek = () =>
+  useMutation({
+    mutationFn: (spaceId?: string) =>
+      data(
+        api.POST("/api/v1/review/weekly/summarize", {
+          params: { query: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+export const useFollowUps = () =>
+  useQuery({
+    queryKey: keys.followUps,
+    queryFn: () => data(api.GET("/api/v1/follow-ups")),
+  });
+
+function useFollowUpWrite<A, R>(fn: (arg: A) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      for (const queryKey of [keys.followUps, keys.today, ["review"]])
+        queryClient.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export const useCreateFollowUp = () =>
+  useFollowUpWrite((body: Schemas["FollowUpIn"]) =>
+    data(api.POST("/api/v1/follow-ups", { body })),
+  );
+
+/** answered posts the answer in its space (a new turn); snoozed asks again later. */
+export const useUpdateFollowUp = () =>
+  useFollowUpWrite(
+    ({ id, ...body }: Schemas["FollowUpPatch"] & { id: string }) =>
+      data(
+        api.PATCH("/api/v1/follow-ups/{follow_up_id}", {
+          params: { path: { follow_up_id: id } },
+          body,
+        }),
+      ),
+  );
+
+export const useDeleteFollowUp = () =>
+  useFollowUpWrite((id: string) =>
+    data(
+      api.DELETE("/api/v1/follow-ups/{follow_up_id}", {
+        params: { path: { follow_up_id: id } },
+      }),
+    ),
+  );
+
+// Drafts (초안 나란히 검토) ------------------------------------------------------------
+
+export type Draft = Schemas["DraftOut"];
+export type DraftDetail = Schemas["DraftDetailOut"];
+export type DraftComment = Schemas["DraftCommentOut"];
+
+export const useDrafts = (spaceId: string) =>
+  useQuery({
+    queryKey: keys.drafts(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/drafts", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+export const useDraft = (draftId: string | null) =>
+  useQuery({
+    queryKey: keys.draft(draftId ?? ""),
+    enabled: !!draftId,
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/drafts/{draft_id}", {
+          params: { path: { draft_id: draftId ?? "" } },
+        }),
+      ),
+  });
+
+/** Opens the draft of a reply or artifact (the same one each time), or creates one. */
+export const useOpenDraft = () =>
+  useWrite(
+    ({ spaceId, ...body }: Schemas["DraftIn"] & { spaceId: string }) =>
+      data(
+        api.POST("/api/v1/spaces/{space_id}/drafts", {
+          params: { path: { space_id: spaceId } },
+          body,
+        }),
+      ),
+    ["drafts"],
+  );
+
+/** Every draft write refetches the drafts (on 409 draft_conflict too: the latest shows). */
+function useDraftWrite<A, R>(fn: (arg: A) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["drafts"] }),
+  });
+}
+
+export const useUpdateDraft = () =>
+  useDraftWrite(({ id, ...body }: Schemas["DraftPatch"] & { id: string }) =>
+    data(
+      api.PATCH("/api/v1/drafts/{draft_id}", {
+        params: { path: { draft_id: id } },
+        body,
+      }),
+    ),
+  );
+
+export const useCommentDraft = () =>
+  useDraftWrite(({ id, ...body }: Schemas["DraftCommentIn"] & { id: string }) =>
+    data(
+      api.POST("/api/v1/drafts/{draft_id}/comments", {
+        params: { path: { draft_id: id } },
+        body,
+      }),
+    ),
+  );
+
+/** applied needs the revision the user saw (else 409 draft_conflict). */
+export const useResolveDraftComment = () =>
+  useDraftWrite(
+    ({
+      id,
+      commentId,
+      ...body
+    }: Schemas["DraftCommentPatch"] & { id: string; commentId: string }) =>
+      data(
+        api.PATCH("/api/v1/drafts/{draft_id}/comments/{comment_id}", {
+          params: { path: { draft_id: id, comment_id: commentId } },
+          body,
+        }),
+      ),
+  );
+
+/** 다른 봇에 검토 맡기기: one review turn of that bot in the draft's space. */
+export const useHandoffDraft = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: Schemas["DraftHandoffIn"] & { id: string }) =>
+      data(
+        api.POST("/api/v1/drafts/{draft_id}/handoff", {
+          params: { path: { draft_id: id } },
+          body,
+        }),
+      ),
+    onSuccess: () => {
+      for (const queryKey of [["messages"], ["runs"], ["tasks"]])
+        queryClient.invalidateQueries({ queryKey });
+    },
+  });
+};
+
+// Today & Dreaming --------------------------------------------------------------------
+
+export const useToday = () => {
+  const away = useHeld();
+  return useQuery({
+    queryKey: keys.today,
+    queryFn: () => data(api.GET("/api/v1/today")),
+    select: (today) => ({
+      ...today,
+      approvals: today.approvals.filter((a) => !away.has(a.id)),
+    }),
+  });
+};
+
+export const useDreamNow = () =>
+  useWrite(() => data(api.POST("/api/v1/today/dream")), keys.today);
+
+export function useAcceptDream() {
+  // Its turn is answered in the default conversation: show that one.
+  const [, setThread] = useThread();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      data(
+        api.POST("/api/v1/today/dream/{dream_id}/accept", {
+          params: { path: { dream_id: id } },
+        }),
+      ),
+    onSuccess: () => setThread(null),
+    // The new #today message and run arrive over the socket.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.today }),
+  });
+}
+
+export const useDismissDream = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/today/dream/{dream_id}/dismiss", {
+          params: { path: { dream_id: id } },
+        }),
+      ),
+    keys.today,
+  );
+
+export const useDreamConfig = () =>
+  useQuery({
+    queryKey: keys.dreamConfig,
+    queryFn: () => data(api.GET("/api/v1/today/dream/config")),
+  });
+
+export const useSaveDreamConfig = () =>
+  useWrite(
+    (interval_hours: number) =>
+      data(api.PUT("/api/v1/today/dream/config", { body: { interval_hours } })),
+    keys.dreamConfig,
+  );
+
+// Command bar -------------------------------------------------------------------------
+
+/** Search hits and what Enter would do; no writes. */
+export const useCommandPreview = (text: string, spaceId?: string) =>
+  useQuery({
+    queryKey: keys.command(text, spaceId),
+    queryFn: () =>
+      data(
+        api.POST("/api/v1/command", {
+          body: { text, space_id: spaceId ?? null, run: false },
+        }),
+      ),
+    enabled: text.trim().length > 0,
+    retry: false,
+    placeholderData: (previous) => previous,
+  });
+
+export function useRunCommand() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ text, spaceId }: { text: string; spaceId?: string }) =>
+      data(
+        api.POST("/api/v1/command", {
+          body: { text, space_id: spaceId ?? null, run: true },
+        }),
+      ),
+    onSuccess: (result) => {
+      if (result.created)
+        invalidateFor(queryClient, result.created.object_type);
+      if (result.kind === "agent") {
+        queryClient.invalidateQueries({ queryKey: ["messages"] });
+        queryClient.invalidateQueries({ queryKey: ["runs"] });
+      }
+    },
+  });
+}
+
+// Knowledge ---------------------------------------------------------------------------
+
+export const useSpaceKnowledge = (spaceId: string) =>
+  useQuery({
+    queryKey: keys.knowledge(spaceId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/spaces/{space_id}/knowledge", {
+          params: { path: { space_id: spaceId } },
+        }),
+      ),
+  });
+
+/** Uploads files one by one (the raw file is the body, its name a query). */
+export const useUploadFiles = (spaceId: string) =>
+  useWrite(
+    async (files: File[]) => {
+      const out: KnowledgeDoc[] = [];
+      for (const file of files)
+        out.push(
+          await data(
+            api.POST("/api/v1/spaces/{space_id}/files", {
+              params: {
+                path: { space_id: spaceId },
+                query: { name: file.name },
+              },
+              body: file as unknown as string,
+              bodySerializer: (body: unknown) => body as BodyInit,
+              headers: { "Content-Type": "application/octet-stream" },
+            }),
+          ),
+        );
+      return out;
+    },
+    ["knowledge"],
+  );
+
+export const useDeleteDoc = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/knowledge/docs/{doc_id}", {
+          params: { path: { doc_id: id } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useLinkFolder = (spaceId: string) =>
+  useWrite(
+    (path: string) =>
+      data(
+        api.POST("/api/v1/spaces/{space_id}/folders", {
+          params: { path: { space_id: spaceId } },
+          body: { path },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useUnlinkSource = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/knowledge/sources/{source_id}", {
+          params: { path: { source_id: id } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useIndexNow = () =>
+  useWrite(
+    (args: { force?: boolean; spaceId?: string } = {}) =>
+      data(
+        api.POST("/api/v1/knowledge/index", {
+          params: {
+            query: {
+              force: args.force ?? false,
+              space_id: args.spaceId ?? null,
+            },
+          },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useKnowledgeSearch = (q: string, spaceId?: string) =>
+  useQuery({
+    queryKey: keys.knowledgeSearch(q, spaceId),
+    enabled: q.trim().length > 0,
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/knowledge/search", {
+          params: { query: { q, space_id: spaceId ?? null } },
+        }),
+      ),
+  });
+
+export const useKnowledgeSettings = () =>
+  useQuery({
+    queryKey: keys.knowledgeSettings,
+    queryFn: () => data(api.GET("/api/v1/knowledge/settings")),
+  });
+
+export const useSaveKnowledgeConfig = () =>
+  useWrite(
+    (config: KnowledgeConfig) =>
+      data(api.PUT("/api/v1/knowledge/settings", { body: config })),
+    ["knowledge"],
+  );
+
+export const useDownloadMlxModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/knowledge/mlx-models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+export const useDeleteMlxModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.DELETE("/api/v1/knowledge/mlx-models/{key}", {
+          params: { path: { key } },
+        }),
+      ),
+    ["knowledge"],
+  );
+
+// In-app MLX chat and router models ----------------------------------------------------
+
+export const useMlxModels = () =>
+  useQuery({
+    queryKey: keys.mlxModels,
+    queryFn: () => data(api.GET("/api/v1/mlx/models")),
+  });
+
+export const useDownloadMlxChatModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/mlx/models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.mlxModels,
+  );
+
+export const useDeleteMlxChatModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } }),
+      ),
+    keys.mlxModels,
+  );
+
+/** One click: an in-app connection for the model, and the router for Tev1. */
+export function useUseMlxModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) =>
+      data(
+        api.POST("/api/v1/mlx/models/{key}/use", { params: { path: { key } } }),
+      ),
+    onSuccess: () =>
+      [keys.mlxModels, keys.providers, keys.router].forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
+export const useVoiceSettings = () =>
+  useQuery({
+    queryKey: keys.voice,
+    queryFn: () => data(api.GET("/api/v1/voice/settings")),
+  });
+
+export const usePutVoiceSettings = () =>
+  useWrite(
+    (body: { model: string | null; polish_enabled: boolean }) =>
+      data(api.PUT("/api/v1/voice/settings", { body })),
+    keys.voice,
+  );
+
+export const useDownloadVoiceModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/voice/models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.voice,
+  );
+
+export const useDeleteVoiceModel = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.DELETE("/api/v1/voice/models/{key}", { params: { path: { key } } }),
+      ),
+    keys.voice,
+  );
+
+/** 16 kHz mono WAV → text on the in-app model, cleaned when cleanup is on. */
+export const transcribeVoice = (wav: Blob) =>
+  data(
+    api.POST("/api/v1/voice/transcribe", {
+      body: wav as unknown as string,
+      bodySerializer: (body: unknown) => body as BodyInit,
+      headers: { "Content-Type": "audio/wav" },
+    }),
+  );
+
+export const polishVoice = (text: string) =>
+  data(api.POST("/api/v1/voice/polish", { body: { text } }));
+
+export const useSaveObsidian = () =>
+  useWrite(
+    (body: { path: string | null; space_id?: string | null }) =>
+      data(api.PUT("/api/v1/knowledge/obsidian", { body })),
+    ["knowledge"],
+  );
+
+// Connectors, automations, notifications, backups -----------------------------------------
+
+export const useConnectors = () =>
+  useQuery({
+    queryKey: keys.connectors,
+    queryFn: () => data(api.GET("/api/v1/connectors")),
+  });
+
+export const useSaveConnector = () =>
+  useWrite(
+    ({ key, patch }: { key: Connector["key"]; patch: ConnectorPatch }) =>
+      data(
+        api.PATCH("/api/v1/connectors/{key}", {
+          params: { path: { key } },
+          body: patch,
+        }),
+      ),
+    keys.connectors,
+  );
+
+export const useSyncConnector = () =>
+  useWrite(
+    (key: Connector["key"]) =>
+      data(
+        api.POST("/api/v1/connectors/{key}/sync", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.connectors,
+  );
+
+export const useCalendarConflicts = (enabled: boolean) =>
+  useQuery({
+    queryKey: keys.conflicts,
+    queryFn: () => data(api.GET("/api/v1/connectors/caldav/conflicts")),
+    enabled,
+  });
+
+export const useResolveConflict = () =>
+  useWrite(
+    ({ id, keep }: { id: string; keep: "app" | "calendar" }) =>
+      data(
+        api.POST("/api/v1/connectors/caldav/conflicts/{link_id}", {
+          params: { path: { link_id: id } },
+          body: { keep },
+        }),
+      ),
+    keys.connectors,
+  );
+
+export const useAutomations = () =>
+  useQuery({
+    queryKey: keys.automations,
+    queryFn: () => data(api.GET("/api/v1/automations")),
+  });
+
+export const useCreateAutomation = () =>
+  useWrite(
+    (body: AutomationInput) => data(api.POST("/api/v1/automations", { body })),
+    keys.automations,
+  );
+
+export const useUpdateAutomation = () =>
+  useWrite(
+    ({ id, patch }: { id: string; patch: AutomationPatch }) =>
+      data(
+        api.PATCH("/api/v1/automations/{rule_id}", {
+          params: { path: { rule_id: id } },
+          body: patch,
+        }),
+      ),
+    keys.automations,
+  );
+
+export const useDeleteAutomation = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.DELETE("/api/v1/automations/{rule_id}", {
+          params: { path: { rule_id: id } },
+        }),
+      ),
+    keys.automations,
+  );
+
+export const useRunAutomation = () =>
+  useWrite(
+    (id: string) =>
+      data(
+        api.POST("/api/v1/automations/{rule_id}/run", {
+          params: { path: { rule_id: id } },
+        }),
+      ),
+    keys.automations,
+  );
+
+export const useNotifications = () =>
+  useQuery({
+    queryKey: keys.notifications,
+    queryFn: () => data(api.GET("/api/v1/notifications")),
+  });
+
+export const useSaveNotifications = () =>
+  useWrite(
+    (body: NotificationConfig) =>
+      data(api.PUT("/api/v1/notifications", { body })),
+    keys.notifications,
+  );
+
+export const useSubscribePush = () =>
+  useWrite(
+    (body: PushSubscriptionInput) =>
+      data(api.POST("/api/v1/notifications/subscriptions", { body })),
+    keys.notifications,
+  );
+
+export const useUnsubscribePush = () =>
+  useWrite(
+    (endpoint: string) =>
+      data(
+        api.POST("/api/v1/notifications/subscriptions/delete", {
+          body: { endpoint },
+        }),
+      ),
+    keys.notifications,
+  );
+
+export const useTestNotification = () =>
+  useMutation({
+    mutationFn: () => data(api.POST("/api/v1/notifications/test")),
+  });
+
+export const useBackups = () =>
+  useQuery({
+    queryKey: keys.backups,
+    queryFn: () => data(api.GET("/api/v1/backups")),
+  });
+
+export const useBackupNow = () =>
+  useWrite(() => data(api.POST("/api/v1/backups")), keys.backups);
+
+export const useBackupKeep = () =>
+  useWrite(
+    (keep: number) =>
+      data(api.PUT("/api/v1/backups/config", { body: { keep } })),
+    keys.backups,
+  );
+
+// OS perception (opt-in) and the Shortcuts token -------------------------------------------
+
+export const usePerception = () =>
+  useQuery({
+    queryKey: keys.perception,
+    queryFn: () => data(api.GET("/api/v1/perception")),
+  });
+
+export const useUpdatePerception = () =>
+  useWrite(
+    (body: PerceptionConfig) => data(api.PUT("/api/v1/perception", { body })),
+    keys.perception,
+  );
+
+export const useCapturePerception = () =>
+  useWrite(() => data(api.POST("/api/v1/perception/capture")), keys.perception);
+
+export const useClearPerception = () =>
+  useWrite(
+    () => data(api.DELETE("/api/v1/perception/recent")),
+    keys.perception,
+  );
+
+/** The new token comes back once, in this mutation's data. */
+export const useRotateShortcutToken = () =>
+  useWrite(
+    () => data(api.POST("/api/v1/perception/shortcut/token")),
+    keys.perception,
+  );
+
+// render_artifact mini apps -----------------------------------------------------------------
+
+export const useArtifactState = (stepId: string) =>
+  useQuery({
+    queryKey: keys.artifactState(stepId),
+    queryFn: () =>
+      data(
+        api.GET("/api/v1/artifacts/{step_id}/state", {
+          params: { path: { step_id: stepId } },
+        }),
+      ),
+  });
+
+/** Saves on top of `expected_updated_at` (the version the frame holds). Another
+ * writer's newer state comes back as `{ conflict: true }` (409), never overwritten. */
+export const useSaveArtifactState = (stepId: string) =>
+  useMutation({
+    mutationFn: async ({
+      state,
+      expected,
+    }: {
+      state: unknown;
+      expected: string | null;
+    }) => {
+      const call = api.PUT("/api/v1/artifacts/{step_id}/state", {
+        params: { path: { step_id: stepId } },
+        body: { state, expected_updated_at: expected },
+      });
+      const { response } = await call;
+      if (response.status === 409) return { conflict: true as const };
+      return { conflict: false as const, saved: await data(call) };
+    },
+  });

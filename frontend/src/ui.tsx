@@ -1,30 +1,26 @@
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
+  type KeyboardEvent,
   type ReactNode,
-  type RefObject,
-  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
-import { ddayLabel, ddayTone } from "./dates";
-import { tr } from "./i18n";
-import { CheckIcon } from "./icons";
+import { CheckIcon, ChevronDownIcon } from "./icons";
+import { formatWhen } from "./when";
 
-// Shared class strings (Tokens: pill buttons, 24px cards, CTA orange only on actions).
-// Buttons never shrink or wrap: "내려받기" must not break into "내려받/기".
+// Shared class strings (docs/design-system.md 5): pill buttons, 24px cards, orange only
+// on the one main action. Buttons never shrink or wrap ("내려받기" must not break).
+const press =
+  "inline-flex shrink-0 whitespace-nowrap items-center cursor-pointer transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97] disabled:cursor-default disabled:active:scale-100";
 export const btn = {
-  cta: "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full bg-cta px-[18px] text-[13.5px] font-medium text-on-cta shadow-raised cursor-pointer disabled:opacity-50",
-  outline:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-line bg-card px-4 text-[13.5px] font-medium text-text cursor-pointer disabled:opacity-50",
-  ghost:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 cursor-pointer hover:text-ink",
-  icon: "inline-flex shrink-0 whitespace-nowrap size-8 items-center justify-center rounded-full text-text-3 cursor-pointer hover:bg-inset hover:text-ink",
-  danger:
-    "inline-flex shrink-0 whitespace-nowrap h-9 items-center gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger cursor-pointer disabled:opacity-50",
+  // Off, it is a quiet grey, not a washed-out orange.
+  cta: `${press} h-9 gap-1.5 rounded-full bg-cta px-[18px] text-[13.5px] font-medium text-on-cta shadow-raised disabled:bg-inset disabled:text-meta disabled:shadow-none`,
+  outline: `${press} h-9 gap-1.5 rounded-full border border-line bg-card px-4 text-[13.5px] font-medium text-text hover:border-step-3 disabled:opacity-50`,
+  ghost: `${press} h-9 gap-1.5 rounded-full px-2.5 text-[13.5px] text-text-3 hover:text-ink disabled:opacity-50`,
+  icon: `${press} size-8 justify-center rounded-lg text-text-3 hover:bg-inset hover:text-ink`,
+  danger: `${press} h-9 gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger disabled:opacity-50`,
 };
 
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
@@ -33,31 +29,197 @@ export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
 export const popover = "rounded-2xl border border-line bg-card shadow-lift";
 
 export const field =
-  "h-10 w-full border-0 border-b border-line bg-transparent px-0.5 text-[14px] text-text outline-none placeholder:text-meta focus:border-ink";
+  "h-10 w-full border-0 border-b border-line bg-transparent px-0.5 text-[15px] text-text outline-none placeholder:text-meta focus:border-ink";
 
-export const label = "text-[11.5px] font-medium text-meta";
+export const label = "text-[12px] font-medium text-meta";
 
 export function Chip({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-full bg-inset px-[9px] py-0.5 text-[11.5px] font-medium whitespace-nowrap text-text-2">
+    <span className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2">
       {children}
     </span>
   );
 }
 
-export function DdayBadge({ days }: { days: number }) {
-  const tone = ddayTone(days);
-  const cls = {
-    danger: "bg-danger-bg text-danger font-medium px-[9px] py-0.5",
-    strong: "bg-inset text-text border border-line font-semibold px-2 py-px",
-    muted: "bg-inset text-text-2 font-medium px-[9px] py-0.5",
-  }[tone];
+/** Every page sits in this one column, so titles never jump between screens. */
+export const page =
+  "mx-auto flex w-full max-w-[840px] flex-col px-10 pt-10 max-md:px-4 max-md:pt-6";
+
+/** The page's title line; `children` is the quiet slot on its right. */
+export function PageHeader({
+  title,
+  children,
+}: {
+  title: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-9 items-start gap-4 max-md:gap-3">
+      <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-light tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
+        {title}
+      </h1>
+      {children}
+    </div>
+  );
+}
+
+/** Tabs with one underline that slides to the chosen one. */
+export function Tabs<T extends string>({
+  label: name,
+  value,
+  tabs,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  tabs: readonly (readonly [T, ReactNode])[];
+  onChange: (value: T) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [line, setLine] = useState<{ left: number; width: number }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: value moves the line
+  useLayoutEffect(() => {
+    const root = list.current;
+    if (!root) return;
+    const measure = () => {
+      const tab = root.querySelector<HTMLElement>("[aria-selected=true]");
+      if (tab) setLine({ left: tab.offsetLeft, width: tab.offsetWidth });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    // Fonts arriving and counts changing resize the tabs too.
+    const observer = new ResizeObserver(measure);
+    for (const tab of root.children) observer.observe(tab);
+    return () => observer.disconnect();
+  }, [value]);
+  return (
+    <div
+      ref={list}
+      role="tablist"
+      aria-label={name}
+      className="relative flex shrink-0 gap-5 overflow-x-auto border-b border-line-soft [scrollbar-width:none]"
+    >
+      {tabs.map(([id, text]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={value === id}
+          className={`h-10 shrink-0 cursor-pointer text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
+            value === id ? "font-medium text-ink" : "text-text-3 hover:text-ink"
+          }`}
+          onClick={() => onChange(id)}
+        >
+          {text}
+        </button>
+      ))}
+      {line && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-0 left-0 h-0.5 rounded-full bg-ink transition-[translate,width] duration-200 ease-out"
+          style={{ width: line.width, translate: `${line.left}px 0` }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** One of a few, side by side (theme, filters): the chosen one sits on a quiet plate. */
+export const segment = (on: boolean) =>
+  `${press} h-8 gap-1.5 rounded-lg px-3 text-[13.5px] ${
+    on ? "bg-inset font-medium text-ink" : "text-text-3 hover:text-ink"
+  }`;
+
+// Agents' own muted colors, in the order the bots are listed; Argos itself is ink.
+const BOT_COLORS = [
+  "var(--tutor)",
+  "var(--hermes-text)",
+  "var(--codex-text)",
+  "var(--claude-text)",
+];
+export function botColor(bots: { id: string }[], id?: string | null): string {
+  const at = bots.findIndex((b) => b.id === id);
+  return at < 0 ? "var(--ink)" : BOT_COLORS[at % BOT_COLORS.length];
+}
+
+export function BotDot({ color, busy }: { color: string; busy?: boolean }) {
   return (
     <span
-      className={`inline-block min-w-[46px] shrink-0 rounded-full text-center font-mono text-[11.5px] whitespace-nowrap ${cls}`}
-    >
-      {ddayLabel(days)}
+      aria-hidden="true"
+      className={`size-[7px] shrink-0 rounded-full ${busy ? "busy-dot" : ""}`}
+      style={{ background: color }}
+    />
+  );
+}
+
+export function Skeleton({ compact = false }: { compact?: boolean }) {
+  return (
+    <span role="status" className="flex flex-col gap-4 py-1">
+      <span className="sr-only">불러오는 중…</span>
+      <span className="skeleton h-3 w-3/5 max-w-64 rounded-full" />
+      {!compact && (
+        <>
+          <span className="skeleton h-3 w-4/5 max-w-96 rounded-full" />
+          <span className="skeleton h-3 w-2/5 max-w-48 rounded-full" />
+        </>
+      )}
     </span>
+  );
+}
+
+export function Count({ value }: { value: number }) {
+  return (
+    <span key={value} className="count-in inline-block tabular-nums">
+      {value}
+    </span>
+  );
+}
+
+/** A task's state as one mark that fills up: waiting, in progress, in review, done. */
+export function TaskCheck({
+  title,
+  status,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  status: "todo" | "in_progress" | "review" | "done";
+  disabled?: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <span className="relative inline-flex size-[18px] shrink-0">
+      <input
+        type="checkbox"
+        aria-label={`${title} 끝냄`}
+        // The ring is 18px; the ::before makes 34px of it clickable.
+        className="task-check relative size-full cursor-pointer appearance-none rounded-full border-[1.5px] border-step-3 before:absolute before:-inset-2 before:content-[''] checked:border-step-5 checked:bg-step-5 hover:border-ink forced-colors:appearance-auto"
+        checked={status === "done"}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      {(status === "in_progress" || status === "review") && (
+        <span
+          className={`pointer-events-none absolute inset-1 rounded-full forced-colors:hidden ${
+            status === "review"
+              ? "bg-[conic-gradient(var(--step-3)_75%,transparent_0)]"
+              : "bg-[conic-gradient(var(--step-3)_50%,transparent_0)]"
+          }`}
+        />
+      )}
+      <span className="task-tick pointer-events-none absolute inset-0 grid place-items-center text-on-dark forced-colors:hidden">
+        <CheckIcon size={12} />
+      </span>
+    </span>
+  );
+}
+
+export function ErrorText({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <p role="alert" className="error-in m-0 text-[12px] text-danger">
+      {error instanceof Error ? error.message : String(error)}
+    </p>
   );
 }
 
@@ -66,14 +228,11 @@ export function Dialog({
   open,
   onClose,
   title,
-  wide = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
-  /** Forms with many fields (bot editor) get a wider sheet. */
-  wide?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -88,9 +247,9 @@ export function Dialog({
       ref={ref}
       onClose={onClose}
       aria-label={title}
-      className={`m-auto ${wide ? "w-[540px]" : "w-[420px]"} max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30`}
+      className="dialog-motion m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
     >
-      <h2 className="m-0 mb-5 text-[22px] font-light tracking-[-0.02em] text-ink">
+      <h2 className="m-0 mb-5 text-[20px] font-light tracking-[-0.02em] text-ink">
         {title}
       </h2>
       {children}
@@ -98,467 +257,279 @@ export function Dialog({
   );
 }
 
-export function ErrorText({ error }: { error: unknown }) {
-  if (!error) return null;
-  return (
-    <p role="alert" className="m-0 text-[12.5px] text-danger">
-      {error instanceof Error ? error.message : String(error)}
-    </p>
-  );
+/** Empty state: one quiet line (docs/design-system.md 5.8). */
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="m-0 text-[13.5px] text-meta">{children}</p>;
 }
 
-export function ContextMenu({
-  x,
-  y,
-  label,
-  onClose,
-  onAction,
-  items = [],
+const timeFormat = new Intl.DateTimeFormat("ko-KR", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+/** Viewer's local time, e.g. "12. 6. 17:30". */
+export function formatTime(iso: string): string {
+  return timeFormat.format(new Date(iso));
+}
+
+/** When a task is due, the way people say it; red once it has passed. */
+export function DueLabel({
+  at,
+  done,
+  now = new Date(),
 }: {
-  x: number;
-  y: number;
-  label: string;
-  onClose: () => void;
-  onAction: () => void;
-  /** Plain actions listed before the (destructive) `label` one. */
-  items?: { label: string; onAction: () => void }[];
+  at: string | null;
+  done?: boolean;
+  now?: Date;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector("button")?.focus();
-    const outside = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
-    };
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", onEscape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", onEscape);
-    };
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={ref}
-      role="menu"
-      aria-label={tr("삭제 메뉴")}
-      className={`fixed z-50 min-w-40 p-1 ${popover}`}
-      style={{
-        left: Math.max(8, Math.min(x, window.innerWidth - 168)),
-        // One ~40px row per item plus the destructive action, and the menu's padding.
-        top: Math.max(
-          8,
-          Math.min(y, window.innerHeight - (items.length + 1) * 40 - 12),
-        ),
-      }}
-      onContextMenu={(event) => event.preventDefault()}
+  if (!at) return null;
+  const late = !done && new Date(at) < now;
+  return (
+    <span
+      className={`shrink-0 text-[12px] whitespace-nowrap tabular-nums ${late ? "text-danger" : "text-meta"}`}
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-ink hover:bg-inset"
-          onClick={() => {
-            item.onAction();
-            onClose();
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
-      <button
-        type="button"
-        role="menuitem"
-        className="w-full cursor-pointer rounded-lg px-3 py-2 text-left text-[13px] text-danger hover:bg-danger-bg"
-        onClick={() => {
-          onAction();
-          onClose();
-        }}
-      >
-        {label}
-      </button>
-    </div>,
-    document.body,
+      {late && <span className="sr-only">지남 </span>}
+      {formatWhen(at, now)}
+    </span>
   );
 }
 
-/** Plays a short fade-and-rise on `ref` whenever `key` changes (not on first render),
- * without remounting what is inside. Skipped when the system asks for less motion. */
-export function useEnterOnChange(
-  ref: RefObject<HTMLElement | null>,
-  key: unknown,
-  from = "0 6px",
-) {
-  const first = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs because `key` changed
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    ref.current?.animate(
-      [
-        { opacity: 0, translate: from },
-        { opacity: 1, translate: "0 0" },
-      ],
-      { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-    );
-  }, [key, ref, from]);
+const LOCALITY_LABEL = {
+  device: "이 기기",
+  lan: "내 네트워크",
+  cloud: "클라우드",
+} as const;
+
+export type Locality = keyof typeof LOCALITY_LABEL;
+
+export function localityLabel(locality: string): string {
+  return LOCALITY_LABEL[locality as Locality] ?? locality;
 }
 
-// Phones get the single-column shell (drawer navigation, full-screen panels).
-const MOBILE_QUERY = "(max-width: 767px)";
-
-/** True while the viewport is phone-sized. */
-export function useIsMobile(): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia(MOBILE_QUERY);
-      query.addEventListener("change", onChange);
-      return () => query.removeEventListener("change", onChange);
-    },
-    () => window.matchMedia(MOBILE_QUERY).matches,
+/** Where a model runs. "클라우드" is a notice, not a danger: --warn, never rose. */
+export function LocalityBadge({ locality }: { locality: string }) {
+  return (
+    <span
+      className={`rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap ${
+        locality === "cloud" ? "text-warn" : "text-text-2"
+      }`}
+    >
+      {localityLabel(locality)}
+    </span>
   );
 }
 
-// --- SelectMenu: the app's own dropdown (replaces the native select element) -----------------------
-
-export type SelectOption<V extends string = string> = {
-  value: V;
-  label: ReactNode;
-  /** One line under the label (e.g. what a mode does). */
-  description?: ReactNode;
-  icon?: ReactNode;
-  disabled?: boolean;
-  /** Plain text for type-ahead and the trigger when `label` is not a string. */
-  text?: string;
+export type Option<T extends string> = {
+  value: T;
+  label: string;
+  hint?: string;
 };
 
-/** A themed popover list: rounded floating card, icon + title + one-line description,
- * a dot on the chosen item. Rendered in a portal (into the open <dialog> when inside
- * one, so modals do not clip or cover it) with fixed positioning that flips and
- * clamps to stay on screen. Keyboard: ↑↓ / Home / End to move, Enter or Space to
- * pick, Escape to close; a click outside closes it. */
-export function SelectMenu<V extends string>({
+/** The themed select (docs/design-system.md 5.3): an underlined field that opens a
+ * listbox popover. ↑↓ Home End Enter Space Esc. */
+export function SelectMenu<T extends string>({
   value,
-  onChange,
   options,
-  id,
-  ariaLabel,
-  className = field,
-  placement = "bottom",
-  disabled = false,
-  placeholder,
-  title,
-  menuWidth,
-  renderValue,
+  onChange,
+  label: name,
+  placeholder = "선택",
+  disabled,
+  pill = false,
+  up = false,
 }: {
-  value: V;
-  onChange: (value: V) => void;
-  options: SelectOption<V>[];
-  id?: string;
-  ariaLabel?: string;
-  /** The trigger's look; defaults to the form field underline. */
-  className?: string;
-  placement?: "top" | "bottom";
-  disabled?: boolean;
+  value: T | undefined;
+  options: Option<T>[];
+  onChange: (value: T) => void;
+  label: string;
   placeholder?: string;
-  title?: string;
-  /** Minimum menu width in px (defaults to the trigger's width, at least 220). */
-  menuWidth?: number;
-  /** What the closed trigger shows (defaults to the chosen option's label). */
-  renderValue?: (option: SelectOption<V> | undefined) => ReactNode;
+  disabled?: boolean;
+  /** A rounded chip-sized button (toolbars) instead of an underlined field. */
+  pill?: boolean;
+  /** Opens above the button (controls pinned to the bottom of the screen). */
+  up?: boolean;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [active, setActive] = useState(0);
-  const [box, setBox] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-    width: number;
-    maxHeight: number;
-  } | null>(null);
   const listId = useId();
-  const chosen = options.find((o) => o.value === value);
-  const enabled = options
-    .map((o, i) => (o.disabled ? -1 : i))
-    .filter((i) => i >= 0);
+  const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const current = options.find((o) => o.value === value);
 
-  const place = useCallback(() => {
-    const el = trigger.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const margin = 8;
-    const width = Math.min(
-      Math.max(r.width, menuWidth ?? 220),
-      window.innerWidth - margin * 2,
-    );
-    const left = Math.max(
-      margin,
-      Math.min(r.left, window.innerWidth - width - margin),
-    );
-    const below = window.innerHeight - r.bottom - margin;
-    const above = r.top - margin;
-    const up =
-      placement === "top"
-        ? above >= 160 || above > below
-        : below < 200 && above > below;
-    setBox(
-      up
-        ? {
-            left,
-            bottom: window.innerHeight - r.top + 6,
-            width,
-            maxHeight: above - 6,
-          }
-        : { left, top: r.bottom + 6, width, maxHeight: below - 6 },
-    );
-  }, [placement, menuWidth]);
+  useEffect(() => {
+    if (!open) {
+      // Keep the inert list only for its CSS exit, including rapid reopen and reduced motion.
+      const animations = list.current?.getAnimations?.() ?? [];
+      if (!animations.length) {
+        setMounted(false);
+        return;
+      }
+      let cancelled = false;
+      void Promise.allSettled(
+        animations.map((animation) => animation.finished),
+      ).then(() => {
+        if (!cancelled) setMounted(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    list.current?.focus();
+    const away = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
 
   const show = () => {
-    if (disabled) return;
-    const at = options.findIndex((o) => o.value === value);
-    setActive(at >= 0 ? at : (enabled[0] ?? 0));
-    place();
+    setActive(Math.max(0, options.indexOf(current as Option<T>)));
+    setMounted(true);
     setOpen(true);
   };
-  const close = (refocus = true) => {
+  const choose = (option: Option<T>) => {
     setOpen(false);
-    if (refocus) trigger.current?.focus();
-  };
-  const pick = (i: number) => {
-    const option = options[i];
-    if (!option || option.disabled) return;
+    button.current?.focus();
     if (option.value !== value) onChange(option.value);
-    close();
   };
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: listeners only follow open
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!list.current?.contains(target) && !trigger.current?.contains(target))
-        close(false);
+  const onKey = (event: KeyboardEvent) => {
+    const last = options.length - 1;
+    const moves: Record<string, number> = {
+      ArrowDown: Math.min(last, active + 1),
+      ArrowUp: Math.max(0, active - 1),
+      Home: 0,
+      End: last,
     };
-    const reflow = () => place();
-    document.addEventListener("pointerdown", outside, true);
-    window.addEventListener("resize", reflow);
-    window.addEventListener("scroll", reflow, true);
-    list.current?.focus();
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("resize", reflow);
-      window.removeEventListener("scroll", reflow, true);
-    };
-  }, [open, place]);
-
-  const move = (step: number) => {
-    if (enabled.length === 0) return;
-    const at = enabled.indexOf(active);
-    const next = enabled[(at + step + enabled.length) % enabled.length];
-    setActive(next);
-  };
-  const onListKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "ArrowDown") move(1);
-    else if (e.key === "ArrowUp") move(-1);
-    else if (e.key === "Home") setActive(enabled[0] ?? 0);
-    else if (e.key === "End") setActive(enabled.at(-1) ?? 0);
-    else if (e.key === "Enter" || e.key === " ") pick(active);
-    else if (e.key === "Escape") {
-      e.stopPropagation(); // a surrounding <dialog> stays open
-      close();
-    } else if (e.key === "Tab") close(false);
-    else if (e.key.length === 1) {
-      const key = e.key.toLowerCase();
-      const hit = enabled.find((i) => {
-        const o = options[i];
-        const text = o.text ?? (typeof o.label === "string" ? o.label : "");
-        return text.toLowerCase().startsWith(key);
-      });
-      if (hit !== undefined) setActive(hit);
-      return;
+    if (event.key in moves) setActive(moves[event.key]);
+    else if (event.key === "Enter" || event.key === " ")
+      choose(options[active]);
+    else if (event.key === "Escape") {
+      setOpen(false);
+      button.current?.focus();
     } else return;
-    e.preventDefault();
+    event.preventDefault();
   };
-  const onTriggerKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
-      e.preventDefault();
-      show();
-    }
-  };
-
-  const host =
-    typeof document === "undefined"
-      ? null
-      : ((trigger.current?.closest("dialog[open]") as HTMLElement | null) ??
-        document.body);
 
   return (
-    <>
+    <div ref={root} className="relative">
       <button
-        ref={trigger}
-        id={id}
+        ref={button}
         type="button"
-        aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        title={title}
+        aria-label={name}
         disabled={disabled}
-        data-value={value}
-        onClick={() => (open ? close() : show())}
-        onKeyDown={onTriggerKey}
-        className={`${className} inline-flex min-w-0 cursor-pointer items-center gap-2 text-left disabled:cursor-default disabled:opacity-50`}
+        onClick={() => (open ? setOpen(false) : show())}
+        className={`${
+          pill
+            ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+            : field
+        } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
       >
-        {chosen?.icon && (
-          <span className="shrink-0 text-text-3">{chosen.icon}</span>
-        )}
-        <span className={`min-w-0 grow truncate ${chosen ? "" : "text-meta"}`}>
-          {renderValue
-            ? renderValue(chosen)
-            : (chosen?.label ?? placeholder ?? "")}
+        <span className={`truncate ${current ? "" : "text-meta"}`}>
+          {current?.label ?? placeholder}
         </span>
-        <svg
-          aria-hidden="true"
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          className={`shrink-0 text-meta transition-transform ${open ? "rotate-180" : ""}`}
+        <span
+          className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
         >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
+          <ChevronDownIcon />
+        </span>
       </button>
-      {open &&
-        box &&
-        host &&
-        createPortal(
-          <div
-            ref={list}
-            id={listId}
-            role="listbox"
-            tabIndex={-1}
-            aria-label={
-              ariaLabel ??
-              (typeof chosen?.label === "string" ? chosen.label : undefined)
-            }
-            aria-activedescendant={`${listId}-${active}`}
-            onKeyDown={onListKey}
-            style={{
-              position: "fixed",
-              left: box.left,
-              top: box.top,
-              bottom: box.bottom,
-              width: box.width,
-              maxHeight: Math.max(120, Math.min(box.maxHeight, 360)),
-            }}
-            className={`z-[1000] flex flex-col gap-0.5 overflow-y-auto p-1.5 text-text outline-none ${popover}`}
-          >
-            {options.map((o, i) => {
-              const selected = o.value === value;
-              return (
-                <div
-                  key={o.value || `empty-${i}`}
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={selected}
-                  aria-disabled={o.disabled || undefined}
-                  data-value={o.value}
-                  data-active={i === active || undefined}
-                  ref={
-                    i === active
-                      ? (el) => el?.scrollIntoView?.({ block: "nearest" })
-                      : undefined
-                  }
-                  tabIndex={-1}
-                  onPointerMove={() => !o.disabled && setActive(i)}
-                  onClick={() => pick(i)}
-                  onKeyDown={onListKey}
-                  className={`flex items-start gap-2.5 rounded-xl px-2.5 py-2 ${o.disabled ? "cursor-default opacity-45" : "cursor-pointer"} data-active:bg-inset`}
-                >
-                  {o.icon && (
-                    <span className="mt-0.5 shrink-0 text-text-2">
-                      {o.icon}
-                    </span>
-                  )}
-                  <span className="flex min-w-0 grow flex-col">
-                    <span
-                      className={`truncate text-[13.5px] ${selected ? "font-medium text-ink" : "text-text"}`}
-                    >
-                      {o.label}
-                    </span>
-                    {o.description && (
-                      <span className="text-[12px] leading-snug text-meta">
-                        {o.description}
-                      </span>
-                    )}
-                  </span>
-                  {/* The same check mark as the model picker. */}
+      {mounted && (
+        <div
+          hidden={!open}
+          inert={!open}
+          ref={list}
+          id={listId}
+          role="listbox"
+          aria-label={name}
+          aria-activedescendant={`${listId}-${active}`}
+          tabIndex={-1}
+          onKeyDown={onKey}
+          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} left-0 z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+        >
+          {options.map((option, index) => {
+            const selected = option.value === value;
+            return (
+              // Keys go to the listbox (aria-activedescendant), so options take no focus.
+              // biome-ignore lint/a11y/useKeyWithClickEvents: listbox handles the keyboard
+              <div
+                key={option.value}
+                id={`${listId}-${index}`}
+                role="option"
+                tabIndex={-1}
+                aria-selected={selected}
+                onMouseEnter={() => setActive(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(option)}
+                className={`flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-2 ${
+                  index === active ? "bg-inset" : ""
+                }`}
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
                   <span
-                    aria-hidden="true"
-                    className={`mt-0.5 shrink-0 text-ink ${selected ? "" : "invisible"}`}
+                    className={`text-[13.5px] ${selected ? "font-medium text-ink" : "text-text"}`}
                   >
+                    {option.label}
+                  </span>
+                  {option.hint && (
+                    <span className="text-[12px] text-meta">{option.hint}</span>
+                  )}
+                </span>
+                {selected && (
+                  <span className="text-ink">
                     <CheckIcon size={15} />
                   </span>
-                </div>
-              );
-            })}
-          </div>,
-          host,
-        )}
-    </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
-/** Asks before something irreversible, in the app's own dialog (never the browser's own confirm box). */
+/** Asks before an action that cannot be undone (instead of window.confirm). */
 export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel,
-  danger = false,
+  confirm,
+  danger,
   onConfirm,
   onClose,
 }: {
   open: boolean;
   title: string;
-  message: ReactNode;
-  confirmLabel: string;
+  message: string;
+  confirm: string;
   danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={title}>
-      <div className="flex flex-col gap-5">
-        <p className="m-0 text-[13.5px] leading-relaxed text-text-2">
-          {message}
-        </p>
-        <div className="flex justify-end gap-2">
-          <button type="button" className={btn.ghost} onClick={onClose}>
-            {tr("취소")}
-          </button>
-          <button
-            type="button"
-            className={danger ? btn.danger : btn.cta}
-            onClick={() => {
-              onConfirm();
-              onClose();
-            }}
-          >
-            {confirmLabel}
-          </button>
-        </div>
+      <p className="m-0 text-[13.5px] text-text-2">{message}</p>
+      <div className="mt-6 flex justify-end gap-2">
+        <button type="button" className={btn.ghost} onClick={onClose}>
+          취소
+        </button>
+        <button
+          type="button"
+          className={danger ? btn.danger : btn.cta}
+          onClick={() => {
+            onConfirm();
+            onClose();
+          }}
+        >
+          {confirm}
+        </button>
       </div>
     </Dialog>
   );

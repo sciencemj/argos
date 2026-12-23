@@ -1,156 +1,299 @@
-import { useAnalytics, useChannels, useMakeReview, useMessages } from "../api";
-import { fmt } from "../dates";
-import { t, tr } from "../i18n";
-import { Markdown } from "../markdown";
-import { btn, card, ErrorText, label } from "../ui";
+import { type FormEvent, type ReactNode, useState } from "react";
+import {
+  type Approval,
+  useCreateFollowUp,
+  useFollowUps,
+  useSpaces,
+  useSummarizeWeek,
+  useWeeklyReview,
+} from "../api";
+import { FollowUpCard } from "../followUps";
+import {
+  btn,
+  card,
+  Empty,
+  ErrorText,
+  field,
+  formatTime,
+  PageHeader,
+  page,
+  SelectMenu,
+  Skeleton,
+} from "../ui";
 
-/** How the weeks go (PLAN Phase 11): done per week, days from creation to done per
- * channel, and the weekly review on demand. */
-export function ReviewPage() {
-  const stats = useAnalytics();
-  const make = useMakeReview();
-  const channels = useChannels();
-  const today = channels.data?.channels.find(
-    (c) => c.kind === "system" && c.name === "today",
-  );
-  const messages = useMessages(today?.id ?? "");
-  const reviews = (messages.data?.pages ?? [])
-    .flatMap((page) => [...page.items].reverse())
-    .filter((message) =>
-      ["# 주간 리뷰", "# Weekly Review"].some((heading) =>
-        message.body.startsWith(heading),
-      ),
-    );
-  const weekly = stats.data?.weekly_done ?? [];
-  const most = Math.max(1, ...weekly.map((w) => w.count));
-  const processing = stats.data?.processing ?? [];
-  const slowest = Math.max(1, ...processing.map((p) => p.hours));
+const inline = field.replace("w-full ", "");
 
+const SKIPPED: Record<string, string> = {
+  no_local_provider:
+    "이 Mac이나 내 네트워크의 모델이 없어 요약하지 않았어요. 아래 기록은 그대로 볼 수 있어요.",
+  model_error: "모델이 답하지 못했어요. 잠시 뒤 다시 해 보세요.",
+  empty: "지난 7일 동안 기록이 없어 요약할 것이 없어요.",
+};
+
+const dayFormat = new Intl.DateTimeFormat("ko-KR", {
+  month: "numeric",
+  day: "numeric",
+});
+
+function Section({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: number;
+  children: ReactNode;
+}) {
   return (
-    <div className="min-h-0 grow overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-9 max-md:px-4 pt-8 pb-8">
-        <div
-          data-tauri-drag-region="deep"
-          className="flex items-baseline gap-3"
-        >
-          <h1 className="m-0 grow text-[28px] leading-tight font-light tracking-[-0.02em] text-ink">
-            {tr("리뷰")}
-          </h1>
-          <button
-            type="button"
-            className={btn.outline}
-            disabled={make.isPending}
-            onClick={() => make.mutate()}
-          >
-            {make.isPending ? tr("만드는 중…") : tr("이번 주 리뷰 만들기")}
-          </button>
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
+      <h2 className="m-0 text-[13.5px] font-medium text-ink">
+        {title}{" "}
+        <span className="font-normal text-meta tabular-nums">{count}</span>
+      </h2>
+      {count === 0 ? (
+        <Empty>없어요.</Empty>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">{children}</ul>
+      )}
+    </section>
+  );
+}
+
+function Row({
+  when,
+  children,
+}: {
+  when?: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <li className="flex min-h-9 items-center gap-2 border-b border-line-soft text-[13.5px] last:border-b-0">
+      <span className="min-w-0 flex-1 select-text">{children}</span>
+      {when && (
+        <span className="shrink-0 tabular-nums text-[12px] text-meta">
+          {formatTime(when)}
+        </span>
+      )}
+    </li>
+  );
+}
+
+const asked = (a: Approval) => {
+  const p = a.payload_json as Record<string, string | undefined>;
+  return p.question ?? p.title ?? p.tool ?? "요청";
+};
+
+function decided(a: Approval) {
+  const p = a.payload_json as { choice?: string; note?: string };
+  return p.choice ?? p.note ?? (a.status === "approved" ? "승인" : "거절");
+}
+
+/** "후속 질문 약속": Argos asks this once, at that time, in that space. */
+function FollowUpForm() {
+  const { data: spaces = [] } = useSpaces();
+  const create = useCreateFollowUp();
+  const [spaceId, setSpaceId] = useState<string>();
+  const [prompt, setPrompt] = useState("");
+  const [day, setDay] = useState("");
+  const [time, setTime] = useState("09:00");
+  const target = spaceId ?? spaces.find((s) => s.kind === "system")?.id;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!target || !prompt.trim() || !day) return;
+    create.mutate(
+      {
+        space_id: target,
+        prompt: prompt.trim(),
+        due_at: new Date(`${day}T${time || "09:00"}`).toISOString(),
+      },
+      { onSuccess: () => setPrompt("") },
+    );
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      <input
+        aria-label="후속 질문"
+        className={field}
+        placeholder="나중에 물어볼 것 (예: 발표는 어땠어? 다음 할 일 정리할까?)"
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+      />
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-[180px]">
+          <SelectMenu
+            label="물어볼 영역"
+            value={target}
+            options={spaces.map((s) => ({
+              value: s.id,
+              label: s.kind === "system" ? "오늘" : s.name,
+            }))}
+            onChange={setSpaceId}
+          />
         </div>
-        <p className="m-0 text-[13px] leading-relaxed text-text-3">
-          {tr(
-            "주간 리뷰는 설정한 요일·시간에 이곳에 자동으로 쌓여요. 끝낸 일, 오래된 백로그, 비슷한 수집함 메모를 모아 보여줘요.",
-          )}
-        </p>
-        <ErrorText error={stats.error ?? make.error ?? messages.error} />
-        <section
-          aria-label={tr("주간 리뷰 기록")}
-          className="flex flex-col gap-3"
+        <input
+          type="date"
+          aria-label="물어볼 날짜"
+          className={`${inline} w-[150px]`}
+          value={day}
+          onChange={(e) => setDay(e.target.value)}
+          required
+        />
+        <input
+          type="time"
+          aria-label="물어볼 시각"
+          className={`${inline} w-[110px]`}
+          value={time}
+          onChange={(e) => setTime(e.target.value)}
+        />
+        <button
+          type="submit"
+          className={`${btn.cta} ml-auto`}
+          disabled={!prompt.trim() || !day || create.isPending}
         >
-          <span className={label}>{tr("주간 리뷰 기록")}</span>
-          {messages.isSuccess && reviews.length === 0 && (
-            <div className={`${card} px-6 py-8 text-[13px] text-text-3`}>
-              {messages.hasNextPage
-                ? tr(
-                    "불러온 기록에 리뷰가 없어요. 이전 기록을 더 볼 수 있어요.",
-                  )
-                : tr("아직 작성된 리뷰가 없어요.")}
-            </div>
+          약속하기
+        </button>
+      </div>
+      <ErrorText error={create.error} />
+    </form>
+  );
+}
+
+/** 주간 회고: the last 7 days from the database, an optional local summary, and the
+ * follow-up questions Argos promised to ask. */
+export function ReviewPage() {
+  const { data: week, isPending } = useWeeklyReview();
+  const { data: followUps = [] } = useFollowUps();
+  const summarize = useSummarizeWeek();
+  const summary = summarize.data;
+  const open = week
+    ? week.open_approvals.length +
+      week.overdue_tasks.length +
+      week.open_follow_ups.length
+    : 0;
+  return (
+    <div className={`${page} gap-8 pb-10`}>
+      <PageHeader title="주간 회고">
+        {week && (
+          <span className="shrink-0 pt-2.5 text-[13.5px] whitespace-nowrap text-meta tabular-nums max-md:hidden">
+            {dayFormat.format(new Date(week.since))} –{" "}
+            {dayFormat.format(new Date(week.until))}
+          </span>
+        )}
+        <button
+          type="button"
+          className={btn.outline}
+          disabled={summarize.isPending}
+          title="이 Mac이나 내 네트워크의 모델만 써요"
+          onClick={() => summarize.mutate(undefined)}
+        >
+          {summarize.isPending ? (
+            <span className="working-text">요약하는 중…</span>
+          ) : (
+            "로컬 모델로 요약"
           )}
-          {reviews.map((message, index) => (
-            <details
-              key={message.id}
-              open={index === 0}
-              className={`${card} p-5`}
-            >
-              <summary className="cursor-pointer text-[14px] font-medium text-ink">
-                {tr("주간 리뷰 ·") + " "}
-                {fmt(message.created_at, "yyyy.M.d")}
-              </summary>
-              <div className="mt-4 text-[13px] leading-relaxed text-text-2 select-text">
-                <Markdown text={message.body} />
-              </div>
-            </details>
-          ))}
-          {messages.hasNextPage && (
-            <button
-              type="button"
-              className={btn.ghost}
-              onClick={() => void messages.fetchNextPage()}
-            >
-              {tr("이전 기록 더 보기")}
-            </button>
+        </button>
+      </PageHeader>
+
+      {(summary || summarize.error) && (
+        <section
+          aria-label="요약"
+          aria-live="polite"
+          className={`${card} flex flex-col gap-1 p-5`}
+        >
+          <ErrorText error={summarize.error} />
+          {summary?.summary ? (
+            <>
+              <p className="content-in m-0 text-[15px] leading-relaxed text-text select-text">
+                {summary.summary}
+              </p>
+              {summary.model && (
+                <p className="m-0 tabular-nums text-[12px] text-meta">
+                  {summary.model}
+                </p>
+              )}
+            </>
+          ) : (
+            summary?.skipped && (
+              <p className="m-0 text-[13.5px] text-meta">
+                {SKIPPED[summary.skipped] ?? summary.skipped}
+              </p>
+            )
           )}
         </section>
-        <section
-          aria-label={tr("주간 완료")}
-          className={`${card} flex flex-col gap-3 p-6`}
-        >
-          <span className={label}>{tr("주마다 끝낸 할 일")}</span>
-          <div className="flex h-36 items-end gap-3">
-            {weekly.map((w, i) => (
+      )}
+
+      {isPending ? (
+        <Skeleton />
+      ) : !week ? (
+        <Empty>기록을 불러오지 못했어요.</Empty>
+      ) : (
+        <div className="content-in grid grid-cols-2 gap-x-10 gap-y-8 max-md:grid-cols-1">
+          <Section title="완료한 일" count={week.done_tasks.length}>
+            {week.done_tasks.map((t) => (
+              <Row key={t.id} when={t.updated_at}>
+                {t.title}
+              </Row>
+            ))}
+          </Section>
+          <Section title="내린 결정" count={week.decisions.length}>
+            {week.decisions.map((a) => (
+              <Row key={a.id} when={a.resolved_at}>
+                {asked(a)} <span className="text-text-3">→ {decided(a)}</span>
+              </Row>
+            ))}
+          </Section>
+          <Section title="새로 기억한 것" count={week.memories.length}>
+            {week.memories.map((m) => (
+              <Row key={m.id} when={m.created_at}>
+                {m.content}
+              </Row>
+            ))}
+          </Section>
+          <Section title="남은 질문 · 미결" count={open}>
+            {week.open_approvals.map((a) => (
+              <Row key={a.id} when={a.created_at}>
+                <span className="text-text-3">결정 대기</span> {asked(a)}
+              </Row>
+            ))}
+            {week.overdue_tasks.map((t) => (
+              <Row key={t.id} when={t.due_at}>
+                <span className="text-danger">마감 지남</span> {t.title}
+              </Row>
+            ))}
+            {week.open_follow_ups.map((f) => (
+              <Row key={f.id} when={f.due_at}>
+                <span className="text-text-3">후속 질문</span> {f.prompt}
+              </Row>
+            ))}
+          </Section>
+        </div>
+      )}
+
+      <section
+        aria-label="후속 질문 약속"
+        className="flex flex-col gap-4 border-t border-line-soft pt-6"
+      >
+        <h2 className="m-0 text-[13.5px] font-medium text-ink">
+          후속 질문 약속
+        </h2>
+        <FollowUpForm />
+        {followUps.length === 0 ? (
+          <Empty>
+            약속한 후속 질문이 없어요. 에이전트도 대화 중에 약속할 수 있어요.
+          </Empty>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {followUps.map((f) => (
               <div
-                key={w.week}
-                className="flex grow flex-col items-center gap-1.5"
+                key={f.id}
+                className="rounded-2xl border border-line-soft bg-card p-4"
               >
-                <span className="font-mono text-[11px] text-text-3">
-                  {w.count}
-                </span>
-                <div
-                  className={`w-full rounded-t-md ${i === weekly.length - 1 ? "bg-ink" : "bg-step-4"}`}
-                  style={{ height: `${Math.max(2, (w.count / most) * 100)}px` }}
-                />
-                <span className="font-mono text-[10.5px] text-meta">
-                  {fmt(`${w.week}T12:00:00`, "M/d")}
-                </span>
+                <FollowUpCard followUp={f} />
               </div>
             ))}
           </div>
-        </section>
-        <section
-          aria-label={tr("처리 시간")}
-          className={`${card} flex flex-col gap-3 p-6`}
-        >
-          <span className={label}>
-            {tr("만든 뒤 끝내기까지 평균 (최근 30일)")}
-          </span>
-          {processing.length === 0 && (
-            <span className="text-[13px] text-text-3">
-              {tr("아직 끝낸 할 일이 없어요.")}
-            </span>
-          )}
-          {processing.map((p) => (
-            <div
-              key={p.channel}
-              className="flex items-center gap-3 text-[13px]"
-            >
-              <span className="w-32 shrink-0 truncate text-ink">
-                # {p.channel}
-              </span>
-              <div className="h-2 grow overflow-hidden rounded-full bg-inset">
-                <div
-                  className="h-full rounded-full bg-step-4"
-                  style={{ width: `${(p.hours / slowest) * 100}%` }}
-                />
-              </div>
-              <span className="w-28 shrink-0 text-right font-mono text-[12px] text-text-3">
-                {t(
-                  `${(p.hours / 24).toFixed(1)}일 · ${p.count}개`,
-                  `${(p.hours / 24).toFixed(1)} days · ${p.count} tasks`,
-                )}
-              </span>
-            </div>
-          ))}
-        </section>
-      </div>
+        )}
+      </section>
     </div>
   );
 }

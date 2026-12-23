@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Design tokens from docs/design/Tokens.dc.html. Light is the default; index.html
+/* Design tokens from docs/design-system.md. Light is the default; index.html
    resolves the saved preference (or the OS setting) to data-theme before first paint. */
 :root {
   --page: #f7f7f7;
@@ -239,288 +239,370 @@ body {
   }
 }
 
-/* FullCalendar: map its theme variables onto ours. */
-.fc {
-  --fc-border-color: var(--line-soft);
-  --fc-page-bg-color: var(--card);
-  --fc-neutral-bg-color: var(--inset);
-  --fc-today-bg-color: var(--inset);
-  --fc-now-indicator-color: var(--ink);
-  --fc-event-bg-color: var(--inset);
-  --fc-event-border-color: var(--line);
-  --fc-event-text-color: var(--ink);
-  --fc-highlight-color: color-mix(in srgb, var(--cta) 18%, transparent);
-  font-size: 13px;
-}
-.fc .fc-col-header-cell-cushion,
-.fc .fc-daygrid-day-number,
-.fc .fc-timegrid-slot-label-cushion {
-  color: var(--meta);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 400;
-}
-.fc .fc-event {
-  border-radius: 8px;
-  padding: 1px 4px;
-}
-.fc .fc-event.argos-deadline {
-  --fc-event-bg-color: var(--danger-bg);
-  --fc-event-border-color: var(--danger-line);
-  --fc-event-text-color: var(--danger);
-}
-.fc .fc-scrollgrid {
-  border-radius: 16px;
-  overflow: hidden;
-}
-.fc .fc-button,
-.fc .fc-button-primary {
-  height: 32px;
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--text-3);
-  font-family: inherit;
-  font-size: 12.5px;
-  padding: 0 12px;
-  box-shadow: none;
-  text-transform: none;
-}
-.fc .fc-button-primary:not(:disabled).fc-button-active,
-.fc .fc-button-primary:not(:disabled):active {
-  background: var(--inset);
-  border-color: var(--line);
-  color: var(--ink);
-  font-weight: 500;
-}
-.fc .fc-button-primary:hover {
-  background: var(--inset);
-  color: var(--ink);
-}
-.fc .fc-button-primary:disabled {
-  background: var(--card);
-  border-color: var(--line-soft);
-  color: var(--meta);
-}
-.fc .fc-button:focus,
-.fc .fc-button-primary:focus {
-  box-shadow: none;
-}
-.fc .fc-button-group {
-  gap: 4px;
-}
-/* FullCalendar squares the inner corners of grouped buttons with a more specific rule. */
-.fc .fc-toolbar .fc-button-group > .fc-button.fc-button {
-  margin: 0;
-  border-radius: 999px;
-}
-.fc .fc-addEvent-button,
-.fc .fc-addEvent-button:hover,
-.fc .fc-addEvent-button:not(:disabled):active {
-  border-color: transparent;
-  background: var(--cta);
-  color: var(--on-cta);
-  font-weight: 500;
-}
-/* Today's column header and day number stand out from the rest of the week. */
-.fc .fc-col-header-cell.fc-day-today .fc-col-header-cell-cushion,
-.fc .fc-day-today .fc-daygrid-day-number {
-  color: var(--ink);
-  font-weight: 600;
-}
-.fc .fc-col-header-cell.fc-day-today {
-  background: var(--inset);
-}
-/* Grid scrollers keep a thin bar so it is clear the hours continue. */
-.fc .fc-scroller {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
-.fc .fc-scroller::-webkit-scrollbar {
-  width: 8px;
-}
-.fc .fc-scroller::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--line);
-}
-.fc .fc-toolbar-title {
-  font-size: 20px;
-  font-weight: 300;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-}
+/* Motion (docs/design-system.md 5.9) ------------------------------------------------ */
 
-/* Running job bar on a kanban card: a short segment sliding across (Phase 6). */
-@keyframes job-slide {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(300%);
-  }
-}
-
-/* Design polish (docs/backlog.md) ------------------------------------------------- */
-
-/* Paw prints stepping forward: each appears, holds, fades; delays stagger them. */
-@keyframes paw-step {
-  0%,
-  8% {
+/* The main column when the route changes. */
+@keyframes view-in {
+  from {
     opacity: 0;
-    scale: 0.6;
+    translate: 0 6px;
   }
-  22% {
+}
+.view-in {
+  animation: view-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Keep the native checkbox for keyboard and forced-color input. */
+.task-tick path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+}
+.task-check:checked + .task-tick path {
+  stroke-dashoffset: 0;
+}
+
+/* Buttons that belong to a row (delete, move) show on hover or focus. Touch has no
+   hover, so there they always show. */
+@media (hover: hover) {
+  .row-tools {
+    opacity: 0;
+  }
+  :is(li, .group):is(:hover, :focus-within) > .row-tools,
+  :is(li, .group):is(:hover, :focus-within) > * > .row-tools {
     opacity: 1;
-    scale: 1;
   }
-  62% {
-    opacity: 1;
-  }
-  90%,
-  100% {
+}
+
+/* One orange at a time: once the composer has text, sending is the main action and the
+   recommended choice above it steps back. */
+.desk:has(textarea:not(:placeholder-shown)) .tray-choice {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.forward-link > span {
+  margin-inline-start: 0.25em;
+}
+
+.skeleton {
+  background-color: var(--line-soft);
+}
+
+@keyframes fade-in {
+  from {
     opacity: 0;
   }
 }
-.paw-step {
-  opacity: 0;
-  animation: paw-step 1.6s ease-out infinite;
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
 }
-
-/* The completion tick draws itself. */
-@keyframes check-draw {
+@keyframes icon-in {
+  from {
+    opacity: 0;
+    scale: 0.78;
+    rotate: -10deg;
+  }
+}
+@keyframes count-in {
+  from {
+    opacity: 0;
+    scale: 0.88;
+  }
+  55% {
+    scale: 1.08;
+  }
+}
+@keyframes check-in {
   from {
     stroke-dashoffset: 24;
   }
-  to {
-    stroke-dashoffset: 0;
+}
+@keyframes error-in {
+  25% {
+    translate: -2px;
+  }
+  55% {
+    translate: 2px;
+  }
+  80% {
+    translate: -1px;
   }
 }
-.check-draw {
-  stroke-dasharray: 24;
-  animation: check-draw 0.35s ease-out both;
-}
-.check-box[aria-pressed="true"] {
-  animation: check-pop 0.3s ease-out;
-}
-@keyframes check-pop {
-  50% {
-    scale: 1.15;
-  }
-}
-
-/* A row being completed: struck through, then fading while it leaves. */
-.completing {
-  text-decoration: line-through;
-  text-decoration-color: var(--meta);
-  opacity: 0.55;
-  transition: opacity 0.5s ease;
-}
-
-@keyframes toast-in {
+@keyframes rise-in {
   from {
     opacity: 0;
     translate: 0 8px;
   }
 }
-.toast-in {
-  animation: toast-in 0.2s ease-out;
-}
-
-/* Quick capture (desktop): grows in like Spotlight, shrinks away when closed. */
-@keyframes quick-in {
+@keyframes sent-in {
   from {
     opacity: 0;
-    scale: 0.96;
-  }
-}
-.quick-in {
-  animation: quick-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.04) both;
-}
-@keyframes quick-out {
-  to {
-    opacity: 0;
+    translate: 0 10px;
     scale: 0.97;
   }
 }
-.quick-out {
-  animation: quick-out 0.12s ease-in both;
-}
-
-/* Private chat: the layer grows as a circle from the ghost button (--x, --y set by the
-   component) and shrinks back into it; a faint ring spreads from the same point. */
-/* Only the radius animates: the centre jumps to the pressed button at once. Animating
-   clip-path itself would also slide the centre from the previous origin. */
-@property --private-r {
-  syntax: "<length-percentage>";
-  inherits: false;
-  initial-value: 0px;
-}
-.private-layer {
-  --private-r: 0px;
-  clip-path: circle(var(--private-r) at var(--x) var(--y));
-  visibility: hidden;
-  pointer-events: none;
-}
-.private-layer[data-open="true"] {
-  --private-r: 150%;
-  visibility: visible;
-  pointer-events: auto;
-}
-.private-animate {
-  transition:
-    --private-r 0.65s cubic-bezier(0.3, 0.7, 0.2, 1),
-    visibility 0s linear 0.65s;
-}
-.private-animate[data-open="true"] {
-  transition:
-    --private-r 0.65s cubic-bezier(0.3, 0.7, 0.2, 1),
-    visibility 0s;
-}
-@keyframes private-ring {
+@keyframes panel-in {
   from {
-    opacity: 0.55;
-    transform: scale(1);
+    opacity: 0;
+    translate: 16px 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+    scale: 0.985;
+  }
+}
+@keyframes grow-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+@keyframes busy {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes sweep {
+  from {
+    background-position: 100% 50%;
   }
   to {
+    background-position: 0% 50%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .content-in:not(:empty) {
+    animation: fade-in 180ms ease-out;
+  }
+  /* A new thing in the conversation or the tray. */
+  .rise-in {
+    animation: rise-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .sent-in {
+    transform-origin: bottom right;
+    animation: sent-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .panel-in {
+    animation: panel-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .pop-in {
+    animation: pop-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .shade-in {
+    animation: fade-in 170ms ease-out;
+  }
+  /* The day draws itself from morning to night, once. */
+  .day-in {
+    animation: grow-in 620ms cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+  .busy-dot {
+    animation: busy 1.8s ease-in-out infinite;
+  }
+  .row-tools {
+    transition: opacity 120ms ease-out;
+  }
+  .tray-choice {
+    transition:
+      background-color 160ms,
+      box-shadow 160ms;
+  }
+  .auto-height {
+    transition: height 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .dialog-motion {
+    transition:
+      opacity 160ms ease-out,
+      translate 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      overlay 180ms allow-discrete,
+      display 180ms allow-discrete;
+  }
+  .dialog-motion::backdrop {
+    transition:
+      opacity 180ms ease-out,
+      overlay 180ms allow-discrete,
+      display 180ms allow-discrete;
+  }
+  .dialog-motion:not([open]),
+  .dialog-motion:not([open])::backdrop {
     opacity: 0;
-    transform: scale(70);
+  }
+  .dialog-motion:not([open]) {
+    translate: 0 8px;
+  }
+  @starting-style {
+    .dialog-motion[open],
+    .dialog-motion[open]::backdrop {
+      opacity: 0;
+    }
+    .dialog-motion[open] {
+      translate: 0 8px;
+    }
+  }
+  /* Disclosures open smoothly where the browser can size to content. */
+  @supports (interpolate-size: allow-keywords) {
+    details {
+      interpolate-size: allow-keywords;
+    }
+    details::details-content {
+      height: 0;
+      overflow-y: clip; /* rows keep their × out in the page's side margin */
+      transition:
+        height 200ms ease-out,
+        content-visibility 200ms allow-discrete;
+    }
+    details[open]::details-content {
+      height: auto;
+    }
+  }
+  .swap-in {
+    animation: swap-in 150ms ease-out;
+  }
+  .icon-in {
+    animation: icon-in 160ms ease-out;
+  }
+  .count-in {
+    animation: count-in 230ms ease-out;
+  }
+  .error-in {
+    animation: error-in 220ms ease-out;
+  }
+  .task-check {
+    transition:
+      background-color 140ms,
+      border-color 140ms;
+  }
+  .task-tick path {
+    transition: stroke-dashoffset 240ms ease-out;
+  }
+  .task-tick {
+    scale: 0.75;
+    transition: scale 260ms cubic-bezier(0.22, 1.6, 0.4, 1);
+  }
+  .task-check:checked + .task-tick {
+    scale: 1;
+  }
+  .success-check {
+    animation: count-in 260ms ease-out;
+  }
+  .success-check path {
+    stroke-dasharray: 24;
+    animation: check-in 260ms ease-out;
+  }
+
+  /* The whole answer fades in once. Only waiting text keeps moving. */
+  .skeleton {
+    background-image: linear-gradient(
+      105deg,
+      var(--line-soft) 36%,
+      var(--inset) 50%,
+      var(--line-soft) 64%
+    );
+    background-size: 240% 100%;
+    animation: sweep 1.8s ease-in-out infinite;
+  }
+  @supports (background-clip: text) {
+    .working-text {
+      background-image: linear-gradient(
+        105deg,
+        var(--meta) 36%,
+        var(--ink) 50%,
+        var(--meta) 64%
+      );
+      background-size: 240% 100%;
+      background-clip: text;
+      color: transparent;
+      animation: sweep 2.4s ease-in-out infinite;
+    }
+  }
+
+  /* Keep exit frames visible, while hidden controls leave the tab order immediately. */
+  .menu-motion,
+  .toast-motion,
+  .clear-motion {
+    transition:
+      opacity 130ms ease-out,
+      scale 150ms ease-out,
+      transform 150ms ease-out,
+      filter 130ms ease-out,
+      display 150ms allow-discrete;
+  }
+  .menu-motion[hidden],
+  .toast-motion[hidden],
+  .clear-motion[hidden] {
+    opacity: 0;
+  }
+  .menu-motion[hidden] {
+    scale: 0.97 0.94;
+  }
+  .toast-motion[hidden] {
+    transform: translateY(var(--toast-from, -6px));
+  }
+  .clear-motion[hidden] {
+    scale: 0.8;
+    filter: blur(3px);
+  }
+  @starting-style {
+    .menu-motion {
+      opacity: 0;
+      scale: 0.97 0.94;
+    }
+    .toast-motion {
+      opacity: 0;
+      transform: translateY(var(--toast-from, -6px));
+    }
+    .clear-motion {
+      opacity: 0;
+      scale: 0.8;
+    }
+  }
+
+  .command-input::placeholder {
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+  .command-input:placeholder-shown::placeholder {
+    opacity: 1;
+  }
+  .forward-link > span {
+    transition: translate 150ms ease-out;
+  }
+  .forward-link:is(:hover, :focus-visible) > span {
+    translate: 2px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .lift-card {
+      transition:
+        translate 160ms ease-out,
+        box-shadow 160ms ease-out;
+    }
+    .lift-card:hover:not(:active) {
+      translate: 0 -1px;
+      box-shadow: var(--shadow-raised);
+    }
   }
 }
-.private-ring {
-  width: 10px;
-  height: 10px;
-  margin: -5px;
-  opacity: 0;
-  animation: private-ring 0.7s ease-out;
+
+/* Only while theme.ts swaps the colours. */
+.theme-switch,
+.theme-switch *,
+.theme-switch *::before,
+.theme-switch *::after {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .private-animate,
-  .private-animate[data-open="true"] {
-    transition: none;
-  }
-  .private-ring {
+  .view-in,
+  *,
+  *::before,
+  *::after {
     animation: none;
-  }
-  .paw-step {
-    animation: none;
-    opacity: 0.8;
-  }
-  .check-draw,
-  .check-box[aria-pressed="true"],
-  .toast-in,
-  .quick-in,
-  .quick-out {
-    animation: none;
-  }
-}
-
-/* Area rail: the active pill slides to the picked button. */
-.rail-pill {
-  transition: top 0.32s cubic-bezier(0.3, 1.3, 0.5, 1);
-}
-@media (prefers-reduced-motion: reduce) {
-  .rail-pill {
     transition: none;
   }
 }
@@ -532,20 +614,4 @@ body {
   select {
     font-size: 16px; /* unlayered: beats the text-[..] utilities */
   }
-}
-
-/* Desktop app (no title bar): the window buttons sit centered at the top of the rail,
-   and a thin strip along the top edge moves the window (double click zooms). */
-html[data-desktop] nav[data-area-rail] {
-  padding-top: 46px;
-}
-.window-drag {
-  display: none;
-}
-html[data-desktop] .window-drag {
-  display: block;
-  position: fixed;
-  inset: 0 0 auto 0;
-  height: 20px;
-  z-index: 40;
 }

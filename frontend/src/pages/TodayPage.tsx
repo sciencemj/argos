@@ -1,360 +1,383 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
-  ApiError,
-  type Suggestion,
+  type CalendarEvent,
+  type Dream,
+  type DreamRun,
   type Task,
-  useActOnSuggestion,
-  useChannels,
-  useOpenInbox,
-  useRoutines,
-  useTasks,
-  useThread,
+  useAcceptDream,
+  useDismissDream,
+  useDreamNow,
+  useFinishTask,
+  useSpaces,
   useToday,
-  useTodayCompanion,
 } from "../api";
-import { dday, fmt } from "../dates";
-import { Composer } from "../feed";
-import { language, t, tr, tt } from "../i18n";
-import { DogIcon } from "../icons";
-import { MascotSlot } from "../mascot/MascotSlot";
-import { countOverdue, deriveMood } from "../mascot/mood";
+import { ApprovalCard, SpaceChat } from "../chat";
+import { FirstRun } from "../firstRun";
+import { FollowUpCard } from "../followUps";
+import { MemoryRow } from "../memories";
+import { calm } from "../motion";
+import { DayRibbon } from "../ribbon";
+import type { Ask } from "../tray";
 import {
-  AskSection,
-  DayRibbon,
-  DidSection,
-  KnowsSection,
-  keepTodaySession,
-  loc,
-  nextEventText,
-  QuickChips,
-  Tiles,
-  TodayConversation,
-  useTodaySession,
-} from "../todayCompanion";
-import { btn, card, ErrorText } from "../ui";
+  btn,
+  Count,
+  DueLabel,
+  ErrorText,
+  PageHeader,
+  page,
+  Skeleton,
+  TaskCheck,
+} from "../ui";
+import { countWord, formatSpan } from "../when";
 
-function useNow(intervalMs = 30_000): Date {
+const dayFormat = new Intl.DateTimeFormat("ko-KR", {
+  month: "long",
+  day: "numeric",
+  weekday: "long",
+});
+
+const SKIPPED: Record<string, string> = {
+  no_local_provider:
+    "이 Mac이나 내 네트워크의 모델이 없어 제안을 만들지 않았어요. 설정에서 로컬 모델을 연결해 주세요.",
+  model_error: "모델 답을 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
+  none_new: "새로 제안할 일이 없어요.",
+};
+
+/** The current minute, so countdowns and the ribbon keep up. */
+function useMinute(): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), intervalMs);
-    return () => clearInterval(id);
-  }, [intervalMs]);
+    const timer = setTimeout(
+      () => setNow(new Date()),
+      60_000 - (now.getTime() % 60_000),
+    );
+    return () => clearTimeout(timer);
+  }, [now]);
   return now;
 }
 
-/** "금요일 아침 브리핑" from the hour the briefing was made. */
-function briefingName(at: Date): string {
-  const hour = Number(fmt(at, "H"));
-  const part =
-    hour < 12
-      ? t("아침", "morning")
-      : hour < 18
-        ? t("오후", "afternoon")
-        : t("저녁", "evening");
-  return t(
-    `${fmt(at, "EEEE")} ${part} 브리핑`,
-    `${fmt(at, "EEEE")} ${part} briefing`,
+/** The day in at most two sentences: what is next, then what is due. */
+export function headline(
+  events: CalendarEvent[],
+  tasks: Task[],
+  now: Date,
+): string {
+  const at = (iso: string | null) => (iso ? new Date(iso).getTime() : 0);
+  const next = events.find((e) => at(e.starts_at) > now.getTime());
+  const current = events.find(
+    (e) => at(e.starts_at) <= now.getTime() && at(e.ends_at) > now.getTime(),
+  );
+  const late = tasks.filter((t) => at(t.due_at) < now.getTime()).length;
+  const left = tasks.length - late;
+  const first = current
+    ? `${current.title}, ${formatSpan(at(current.ends_at) - now.getTime())} 뒤에 끝나요.`
+    : next
+      ? `${next.title}까지 ${formatSpan(at(next.starts_at) - now.getTime())}.`
+      : "";
+  const second = left
+    ? `오늘 마감은 ${countWord(left)} 남았어요.`
+    : late
+      ? `지난 마감이 ${countWord(late)} 있어요.`
+      : "";
+  return (
+    [first, second].filter(Boolean).join(" ") ||
+    (events.length
+      ? "오늘 일정은 다 끝났어요."
+      : "오늘은 일정도 마감도 없어요.")
   );
 }
 
-/** Home (v0.3, 시안 A): Argos speaks first. One 920px column: the briefing with the
- * day ribbon and four summary tiles, what Argos already did, what to decide together,
- * why Argos sees it that way. Under it the main chat (#today): the open conversation
- * inline, and one composer that starts or continues it. */
-export function TodayPage() {
-  const now = useNow();
-  const companion = useTodayCompanion();
-  const today = useToday();
-  const tasks = useTasks();
-  const inbox = useOpenInbox();
-  const routines = useRoutines();
-  const channels = useChannels();
-  const all = channels.data?.channels ?? [];
-  const byId = new Map(all.map((c) => [c.id, c]));
-  const system = (name: string) =>
-    all.find((c) => c.kind === "system" && c.name === name);
-
-  const data = companion.data;
-  const { upcoming, overdue } = splitDue(today.data?.due_tasks ?? [], now);
-  const mood = deriveMood({
-    overdue: countOverdue(tasks.data ?? [], now),
-    dueToday: today.data?.due_tasks.length ?? 0,
-    inbox: today.data?.inbox_count ?? 0,
-    doneThisWeek: today.data?.done_this_week ?? 0,
-  });
-  const at = data ? new Date(data.generated_at) : now;
-  const chat = system("today");
-  const [session, setSession, dropSession] = useTodaySession();
-  const thread = useThread(session);
-  const conversation =
-    chat && thread.data?.root.channel_id === chat.id ? thread.data : undefined;
-  // Only a definite miss drops the conversation; a network blip or 5xx keeps it.
-  const missing =
-    thread.error instanceof ApiError && thread.error.status === 404;
-  const lost =
-    session !== null && (missing || (!!thread.data && !!chat && !conversation));
-  // Until the thread resolves, a send could start a new root instead of replying.
-  const resolving = session !== null && !conversation && !lost;
-  // A kept conversation that is gone (deleted, not #today): back to a fresh chat.
+/** Stays at the top once the headline has scrolled away; a click goes back up. */
+function SlimBar({ children }: { children: ReactNode }) {
+  const mark = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
   useEffect(() => {
-    if (lost && session) dropSession(session);
-  });
-  const openId = conversation?.root.id;
-  // A `?session=` link that loads as #today is remembered for the next visit too.
-  useEffect(() => {
-    if (openId) keepTodaySession(openId);
-  }, [openId]);
-  const scroller = useRef<HTMLDivElement>(null);
-  // A dream idea's prompt waits in the composer; the idea counts as accepted only once
-  // the user sends it, so a closed page or failed send leaves the card where it was.
-  const [draft, setDraft] = useState<{ text: string; key: number }>();
-  const [dreamed, setDreamed] = useState<Suggestion | null>(null);
-  const acceptDream = useActOnSuggestion();
-
+    if (!mark.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setAway(!entry.isIntersecting && entry.boundingClientRect.top < 0),
+    );
+    observer.observe(mark.current);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <div className="flex min-h-0 grow flex-col">
-      <div ref={scroller} className="min-h-0 grow overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[920px] flex-col px-10 pt-8 pb-6 max-md:px-4 max-md:pt-4">
-          <section
-            aria-label={tr("브리핑", "Briefing")}
-            className={`${card} rounded-[28px] px-8 pt-[26px] pb-[22px] max-md:rounded-3xl max-md:px-[18px] max-md:pt-5 max-md:pb-[18px]`}
-          >
-            <div
-              data-tauri-drag-region="deep"
-              className="flex items-center gap-3 text-[13px] text-text-3"
-            >
-              <MascotSlot
-                mood={mood}
-                doneCount={today.data?.done_this_week ?? 0}
-                className="size-[64px] max-md:size-[52px]"
-                fallback={
-                  <span className="text-ink">
-                    <DogIcon size={44} />
-                  </span>
-                }
-              />
-              <div>
-                <strong className="text-[15px] font-medium text-ink">
-                  Argos
-                </strong>
-                <br />
-                {briefingName(at)}
-              </div>
-              <span className="ml-auto text-[12px] text-meta max-md:hidden">
-                {t(
-                  `${fmt(at, "M월 d일 HH:mm")}에 정리`,
-                  `Prepared ${fmt(at, "MMM d, HH:mm")}`,
-                )}
-              </span>
-            </div>
-            {data ? (
-              <>
-                <h1 className="m-0 mt-5 text-[clamp(27px,3.3vw,38px)] leading-[1.28] font-light tracking-[-0.03em] text-balance text-ink">
-                  {loc(data.briefing.headline)}
-                </h1>
-                <p className="m-0 mt-3.5 max-w-[64ch] text-[16px] leading-[1.8] text-text-2 max-md:text-[15.5px]">
-                  {loc(data.briefing.body)}
-                </p>
-              </>
-            ) : (
-              <h1 className="m-0 mt-5 text-[clamp(27px,3.3vw,38px)] leading-[1.28] font-light tracking-[-0.03em] text-ink">
-                {companion.isError
-                  ? tr(
-                      "브리핑을 불러오지 못했어요.",
-                      "Couldn't load the briefing.",
-                    )
-                  : tr("오늘을 정리하고 있어요…", "Putting today together…")}
-              </h1>
-            )}
-            <ErrorText error={companion.error} />
-
-            <section
-              aria-label={tr("오늘 한눈에", "Today at a glance")}
-              className="mt-6 border-t border-line-soft pt-5"
-            >
-              <div className="flex items-baseline gap-2.5 text-[12.5px] text-text-3">
-                <strong className="text-[13.5px] font-medium text-ink">
-                  {tr("오늘 한눈에", "Today at a glance")}
-                </strong>
-                {data && (
-                  <span className="truncate">{nextEventText(data.ribbon)}</span>
-                )}
-                <span
-                  aria-hidden="true"
-                  className="ml-auto flex shrink-0 gap-3.5 text-[12px] text-meta max-md:hidden"
-                >
-                  <Legend swatch="bg-step-4">{tr("일정", "Events")}</Legend>
-                  <Legend swatch="border-[1.5px] border-dashed border-step-3">
-                    {tr(
-                      "Argos가 쓰자고 한 빈 시간",
-                      "Free time Argos suggests",
-                    )}
-                  </Legend>
-                </span>
-              </div>
-              {data && <DayRibbon ribbon={data.ribbon} />}
-              <Tiles
-                upcoming={upcoming}
-                overdue={overdue}
-                routines={routines.data}
-                inbox={inbox.data?.items ?? []}
-                inboxChannel={system("inbox")}
-                byId={byId}
-                now={now}
-              />
-            </section>
-          </section>
-
-          {data && (
-            <>
-              <DidSection actions={data.autonomous_actions} />
-              <AskSection
-                suggestions={data.suggestions}
-                byId={byId}
-                now={now}
-                onDraft={(s) => {
-                  setDraft({ text: s.prompt ?? "", key: Date.now() });
-                  setDreamed(s);
-                }}
-              />
-              <KnowsSection memories={data.memories} />
-            </>
-          )}
-
-          {chat && conversation && (
-            <TodayConversation
-              channel={chat}
-              root={conversation.root}
-              replies={conversation.replies}
-              scroller={scroller}
-              onNew={() => setSession(null)}
-            />
-          )}
-        </div>
+    <>
+      <div ref={mark} aria-hidden="true" className="absolute top-24 h-px" />
+      <div className="sticky top-0 z-20 -mb-6 h-0">
+        <button
+          type="button"
+          hidden={!away}
+          title="맨 위로"
+          className="toast-motion absolute -inset-x-2 top-0 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
+          onClick={(event) => {
+            event.currentTarget.blur(); // hiding a focused button stops the scroll
+            mark.current
+              ?.closest("main")
+              ?.scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" });
+          }}
+        >
+          <span className="truncate">{children}</span>
+        </button>
       </div>
-      {chat && (
-        <div className="mx-auto w-full max-w-[920px]">
-          {resolving && thread.isError && (
-            <div className="flex flex-wrap items-center gap-2 px-8 pt-2 max-md:px-4">
-              <ErrorText error={thread.error} />
-              <button
-                type="button"
-                className={btn.outline}
-                onClick={() => thread.refetch()}
-              >
-                {tr("다시 시도", "Retry")}
-              </button>
-              <button
-                type="button"
-                className={btn.outline}
-                onClick={() => setSession(null)}
-              >
-                {tr("새 대화", "New conversation")}
-              </button>
-            </div>
-          )}
-          <QuickChips
-            channel={chat}
-            root={conversation?.root}
-            disabled={resolving}
-            onStarted={(message) => setSession(message.id)}
-          />
-          <ErrorText error={acceptDream.error} />
-          <Composer
-            channel={chat}
-            root={conversation?.root}
-            disabled={resolving}
-            agentSession
-            chatBar
-            draft={draft}
-            onPosted={(message) => {
-              if (!conversation) setSession(message.id);
-              if (!dreamed) return;
-              setDreamed(null); // the draft left the composer either way
-              // Accepted only when what was sent still carries the drafted prompt; a
-              // cleared or replaced draft leaves the idea open.
-              if (!sentDraft(message.body, dreamed.prompt)) return;
-              acceptDream.mutate({
-                id: dreamed.id,
-                action: "accept",
-                token: dreamed.token,
-                option: null,
-                language: language(),
-              });
-            }}
-            placeholder={tr(
-              "Argos에게 말하기. 메모만 남겨도 알아서 정리해요",
-              "Talk to Argos. A quick note is fine too",
-            )}
-            historyChars={
-              conversation
-                ? [conversation.root, ...conversation.replies].reduce(
-                    (n, m) => n + m.body.length,
-                    0,
-                  )
-                : 0
-            }
-          />
-        </div>
+    </>
+  );
+}
+
+function TaskRow({ task, now }: { task: Task; now: Date }) {
+  const finish = useFinishTask();
+  const done = task.status === "done";
+  return (
+    <li className="flex min-h-10 items-center gap-3 border-b border-line-soft text-[13.5px] last:border-b-0">
+      <TaskCheck
+        title={task.title}
+        status={task.status}
+        disabled={done}
+        onChange={() => finish(task)}
+      />
+      <span
+        className={`min-w-0 flex-1 truncate transition-colors duration-200 ${done ? "text-meta" : "text-text"}`}
+      >
+        {task.title}
+      </span>
+      <DueLabel at={task.due_at} done={done} now={now} />
+    </li>
+  );
+}
+
+function DreamCard({
+  dream,
+  accept,
+}: {
+  dream: Dream;
+  accept: ReturnType<typeof useAcceptDream>;
+}) {
+  const dismiss = useDismissDream();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="flex min-h-5 items-center pr-36 text-[12px] font-medium text-text-2">
+        Argos의 제안
+      </span>
+      <p className="m-0 text-[15px] font-medium break-keep text-ink">
+        {dream.title}
+      </p>
+      {dream.body && (
+        <p className="m-0 text-[13.5px] break-keep text-text-2">{dream.body}</p>
       )}
+      <ErrorText
+        error={
+          dismiss.error ?? (accept.variables === dream.id ? accept.error : null)
+        }
+      />
+      <div className="mt-1.5 flex gap-1">
+        {/* The server starts the #today turn; a refused one leaves this pending. */}
+        <button
+          type="button"
+          className={`${btn.cta} tray-choice`}
+          disabled={accept.isPending}
+          onClick={() => accept.mutate(dream.id)}
+        >
+          수락
+        </button>
+        <button
+          type="button"
+          className={btn.ghost}
+          disabled={dismiss.isPending}
+          onClick={() => dismiss.mutate(dream.id)}
+        >
+          넘기기
+        </button>
+      </div>
     </div>
   );
 }
 
-/** Whether a sent message still carries a drafted prompt (spacing aside), so editing
- * around it counts but replacing it does not. */
-export function sentDraft(
-  body: string,
-  prompt: string | null | undefined,
-): boolean {
-  const plain = (s: string) => s.replace(/\s+/g, " ").trim();
-  const want = plain(prompt ?? "");
-  return want !== "" && plain(body).includes(want);
-}
+const list = "m-0 flex list-none flex-col p-0";
 
-function Legend({ swatch, children }: { swatch: string; children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <i className={`h-2 w-3.5 rounded-[3px] ${swatch}`} />
-      {children}
-    </span>
+/** Today: the day in a sentence and on a ribbon, what is due, then the #today
+ * conversation. What waits for a decision sits on the composer, one at a time. */
+export function TodayPage() {
+  const { data: today, error, isPending } = useToday();
+  const { data: spaces = [] } = useSpaces();
+  const todaySpace = spaces.find((s) => s.id === today?.today_space_id);
+  const accept = useAcceptDream();
+  const dream = useDreamNow();
+  const lastRun = dream.data as DreamRun | undefined;
+  const now = useMinute();
+
+  const events = today?.events ?? [];
+  // A task ticked here stays in its place, done, until the page is left.
+  const [listed, setListed] = useState<string[]>([]);
+  const due = today?.due_tasks ?? [];
+  const doneHere = (today?.done_tasks ?? []).filter((t) =>
+    listed.includes(t.id),
   );
-}
+  const tasks = [...due, ...doneHere].sort((a, b) =>
+    (a.due_at ?? "").localeCompare(b.due_at ?? ""),
+  );
+  const missing = due.some((t) => !listed.includes(t.id));
+  useEffect(() => {
+    if (missing) setListed((ids) => [...ids, ...due.map((t) => t.id)]);
+  }, [missing, due]);
 
-// --- deadlines ----------------------------------------------------------------
+  const open = due.filter((t) => t.status !== "done");
+  const allDay = events.filter((e) => !e.starts_at);
+  const sentence = headline(events, open, now);
+  const done = today?.done_tasks ?? [];
+  const memories = today?.memories ?? [];
+  const pending = today?.pending_memories ?? [];
+  const more = [
+    done.length && `끝낸 일 ${done.length}`,
+    memories.length && `기억 ${memories.length}`,
+    pending.length && `확인할 기억 ${pending.length}`,
+  ].filter(Boolean);
 
-/** The due tasks the backend sends (overdue and the next few days), split. */
-export function splitDue(due: Task[], now: Date) {
-  const overdue = due.filter((x) => dday(x.due_at ?? "", now) < 0);
-  return { upcoming: due.filter((x) => !overdue.includes(x)), overdue };
-}
+  const date = today && dayFormat.format(new Date(`${today.day}T12:00:00`));
 
-const SHOWN = 5;
+  const asks: Ask[] = [
+    ...(today?.approvals ?? []).map((a) => ({
+      id: a.id,
+      runId: a.run_id,
+      card: <ApprovalCard approval={a} />,
+    })),
+    ...(today?.follow_ups ?? []).map((f) => ({
+      id: f.id,
+      card: <FollowUpCard followUp={f} />,
+    })),
+    ...(today?.suggestions ?? []).map((s) => ({
+      id: s.id,
+      card: <DreamCard dream={s} accept={accept} />,
+    })),
+  ];
 
-/** The first few rows, the rest behind "N개 더 보기". */
-export function Capped<T>({
-  items,
-  render,
-}: {
-  items: T[];
-  render: (item: T) => ReactNode;
-}) {
-  const [all, setAll] = useState(false);
-  const shown = all ? items : items.slice(0, SHOWN);
   return (
-    <>
-      {shown.map(render)}
-      {items.length > SHOWN && (
-        <button
-          type="button"
-          className="cursor-pointer self-start text-[12.5px] text-text-3 underline underline-offset-[3px] hover:text-ink"
-          onClick={() => setAll(!all)}
-        >
-          {all
-            ? tr("접기", "Show less")
-            : tt`${items.length - SHOWN}개 더 보기`}
-        </button>
+    <div className={`${page} relative min-h-full gap-6`}>
+      <SlimBar>{sentence}</SlimBar>
+      <PageHeader
+        title={
+          today ? (
+            <span key={sentence} className="content-in">
+              {sentence}
+            </span>
+          ) : (
+            "오늘"
+          )
+        }
+      >
+        <span className="shrink-0 pt-2.5 text-[13.5px] whitespace-nowrap text-meta max-md:hidden">
+          {date}
+        </span>
+      </PageHeader>
+      <p className="m-0 -mt-4 text-[13.5px] text-meta md:hidden">{date}</p>
+      <ErrorText error={error} />
+      <FirstRun />
+      {isPending ? (
+        <Skeleton />
+      ) : (
+        <>
+          {allDay.length > 0 && (
+            <p className="m-0 -mt-3 text-[13.5px] text-text-2">
+              종일 {allDay.map((e) => e.title).join(", ")}
+            </p>
+          )}
+          <DayRibbon
+            events={events}
+            tasks={tasks.filter(
+              (t) =>
+                t.due_at &&
+                new Date(t.due_at).toDateString() === now.toDateString(),
+            )}
+            now={now}
+          />
+          {tasks.length > 0 && (
+            <section aria-label="마감">
+              <ul className={list}>
+                {tasks.map((t) => (
+                  <TaskRow key={t.id} task={t} now={now} />
+                ))}
+              </ul>
+            </section>
+          )}
+          <details className="group/more text-[13.5px]">
+            <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
+              {more.length ? more.join(", ") : "끝낸 일과 기억"}
+            </summary>
+            <div className="flex flex-col gap-5 pt-4">
+              {done.length > 0 && (
+                <section aria-label="끝낸 일">
+                  <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
+                    끝낸 일
+                  </h2>
+                  <ul className={`${list} gap-1`}>
+                    {done.map((t) => (
+                      <li key={t.id} className="truncate text-text-2">
+                        {t.title}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {pending.length > 0 && (
+                <section aria-label="확인 대기">
+                  <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
+                    확인할 기억 <Count value={pending.length} />
+                  </h2>
+                  <ul className={list}>
+                    {pending.map((m) => (
+                      <MemoryRow key={m.id} memory={m} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {memories.length > 0 && (
+                <section aria-label="기억">
+                  <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
+                    기억
+                  </h2>
+                  <ul className={list}>
+                    {memories.map((m) => (
+                      <MemoryRow key={m.id} memory={m} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {more.length === 0 && (
+                <p className="m-0 text-meta">
+                  지난 하루 동안 끝낸 일도, 남긴 기억도 없어요.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className={btn.outline}
+                  title="지금 데이터를 보고 같이 정할 일을 제안해요"
+                  disabled={dream.isPending}
+                  onClick={() => dream.mutate()}
+                >
+                  {dream.isPending ? (
+                    <span className="working-text">제안 만드는 중…</span>
+                  ) : (
+                    "지금 제안 생성"
+                  )}
+                </button>
+                <span className="text-[12px] text-meta" aria-live="polite">
+                  {lastRun?.skipped &&
+                    (SKIPPED[lastRun.skipped] ?? lastRun.skipped)}
+                </span>
+                <ErrorText error={dream.error} />
+              </div>
+            </div>
+          </details>
+        </>
       )}
-    </>
+
+      {todaySpace && today && (
+        <SpaceChat
+          space={todaySpace}
+          asks={asks}
+          since={new Date(`${today.day}T00:00:00`).getTime()}
+          placeholder="Argos에게 말 걸기. 메모만 남겨도 정리해요"
+          empty="일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
+        />
+      )}
+    </div>
   );
 }

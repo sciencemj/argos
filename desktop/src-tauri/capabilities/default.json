@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The Argos pages (served by the bundled server on 127.0.0.1:8000) may call the app's own commands only: notifications, the quick-capture window, opening the main window, opening a chat attachment in its default app (copied from the app's own data folder), updates, uninstalling (moving the app to the Trash, after a confirmation in settings) and the interface zoom (⌘= / ⌘- / ⌘0). No shell, no files.",
+  "description": "The Argos pages (served by the bundled server on 127.0.0.1:8000) may call the app's own commands only: notifications, the quick command window (⌘⇧Space), opening the main window, updates, uninstalling (moving the app to the Trash, after a confirmation in settings) and the interface zoom (⌘= / ⌘- / ⌘0). No shell, no files.",
   "windows": [
     "main",
     "quick"
@@ -19,8 +19,6 @@
     "allow-notify",
     "allow-hide-quick",
     "allow-open-main",
-    "allow-open-attachment",
-    "allow-open-lms-extension",
     "allow-update-status",
     "allow-check-update",
     "allow-restart-to-update",

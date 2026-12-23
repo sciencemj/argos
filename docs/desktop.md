@@ -1,4 +1,4 @@
-# 데스크톱 앱 (Phase 12)
+# 데스크톱 앱
 
 Argos를 macOS 앱으로 설치해서 쓴다. 앱 안에 Argos 서버(PyInstaller로 묶은 백엔드)와 빌드된 화면이 들어
 있고, 창은 서버가 `http://127.0.0.1:8000`에서 서빙하는 화면을 연다. 도커는 쓰지 않는다(이 Mac의
@@ -91,7 +91,7 @@ make release VERSION=0.2.0   # 버전 올림 → 커밋 → 태그 v0.2.0 → �
 ## 다른 기기
 
 앱 서버는 `127.0.0.1`에만 열린다. 다른 기기는 Tailscale serve를 거쳐서만 들어온다(아래).
-폰·아이패드에서 쓰려면 설정 → 연결 → "폰에서 열기"를 켠다(PLAN Phase 14, Tailscale 필요). 같은 Tailscale
+폰·아이패드에서 쓰려면 설정 → 연결 → "폰에서 열기"를 켠다(PLAN Phase 14: 폰에서 열기, Tailscale 필요). 같은 Tailscale
 계정으로 로그인한 기기만 들어오고, 주소는 `https://<기기>.<tailnet>.ts.net/argos/`.
 개발할 때는 Tailscale serve로 개발 서버(5273)를 tailnet의 `/argos` 경로에 열어 쓰고(`tailscale serve --bg
 --set-path /argos http://127.0.0.1:5273/argos`), 그때 캘린더 구독 링크 주소는 `backend/.env`의

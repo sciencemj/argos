@@ -11,7 +11,7 @@ migrate:
 # desktop app's (the one agents and other devices use), so both can run at once.
 dev: migrate
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT INT TERM; \
-	(cd backend && ARGOS_PORT=8100 ARGOS_CALDAV_POLL_MINUTES=0 ARGOS_REMOTE_TARGET=http://127.0.0.1:5273 exec uv run uvicorn argos.main:app --reload --reload-dir src --host 127.0.0.1 --port 8100) & \
+	(cd backend && ARGOS_PORT=8100 exec uv run uvicorn argos.main:app --reload --reload-dir src --host 127.0.0.1 --port 8100) & \
 	(cd frontend && exec bun run dev) & \
 	wait
 
@@ -30,17 +30,17 @@ format:
 # Regenerates frontend/src/api-types.ts from the FastAPI OpenAPI schema.
 api-types:
 	cd backend && uv run python -c "import json; from argos.main import app; print(json.dumps(app.openapi()))" > ../frontend/openapi.json
-	cd frontend && bunx openapi-typescript openapi.json -o src/api-types.ts && rm openapi.json
+	cd frontend && bunx openapi-typescript openapi.json --default-non-nullable false -o src/api-types.ts && rm openapi.json
 
-# The desktop app (PLAN Phase 12): frontend build + PyInstaller server folder (onedir,
-# copied into Contents/Resources by tauri.conf.json, with mlx-lm and, from the `lfm3`
-# extra, mlx-vlm) + Tauri shell. Output: desktop/build/Argos.app and
-# desktop/build/Argos.dmg (drag to Applications).
+# The desktop app: frontend build + PyInstaller server folder (onedir, copied into
+# Contents/Resources by tauri.conf.json, with in-app MLX on Apple Silicon) + Tauri shell.
+# Output: desktop/build/Argos.app and desktop/build/Argos.dmg (drag to Applications).
 # The dmg is made with hdiutil: Tauri's styled dmg drives Finder over AppleScript, which
-# needs an automation permission a terminal often lacks.
+# needs an automation permission a terminal often lacks. Signing and notarizing happen in
+# the release workflow, not here.
 app:
 	cd frontend && bun run build
-	cd backend && uv run --group desktop --extra lfm3 pyinstaller --noconfirm --clean \
+	cd backend && uv run --group desktop pyinstaller --noconfirm --clean \
 		--distpath ../desktop/build/dist --workpath ../desktop/build/work ../desktop/argos-server.spec
 	# Update artifacts need the updater key: CI gets it from secrets; locally it is read from
 	# ~/.tauri/argos-updater.key (password in the Keychain). Without it: no update files.
@@ -60,12 +60,12 @@ app:
 
 # Publishes a new app version: bumps the version, commits, tags and pushes; the Release
 # workflow builds, signs and uploads it, and installed apps update themselves.
-# Usage: make release VERSION=0.2.0
+# Usage: make release VERSION=x.y.z
 release:
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z"; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "commit or stash your changes first"; exit 1; }
 	@grep -q "^## $(VERSION) · " CHANGELOG.md || { echo "CHANGELOG.md has no '## $(VERSION) · YYYY-MM-DD' section"; exit 1; }
-	python3 -c "import json,sys; p='desktop/src-tauri/tauri.conf.json'; d=json.load(open(p)); d['version']='$(VERSION)'; open(p,'w').write(json.dumps(d, indent=2, ensure_ascii=False)+'\n')"
+	uv run --project backend python -c "import json; p='desktop/src-tauri/tauri.conf.json'; d=json.load(open(p)); d['version']='$(VERSION)'; open(p,'w').write(json.dumps(d, indent=2, ensure_ascii=False)+'\\n')"
 	sed -i '' 's/^version = ".*"/version = "$(VERSION)"/' desktop/src-tauri/Cargo.toml
 	cd desktop/src-tauri && cargo update -p argos-desktop --offline -q
 	git commit -am "chore: release v$(VERSION)"

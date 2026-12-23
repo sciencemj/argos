@@ -1,6 +1,7 @@
-"""The server inside the desktop app (PLAN Phase 12): a PyInstaller sidecar the Tauri
-shell starts. It finds the user's tools, applies migrations, then serves the API and the
-built frontend on one port. Run from a checkout with `uv run python -m argos.desktop`."""
+"""The server inside the desktop app: a PyInstaller sidecar the Tauri shell starts. It
+finds the user's tools (a Finder-started app gets a bare PATH), applies migrations (after a
+backup when an update brings new ones), then serves the API and the built frontend on one
+loopback port. Run from a checkout with `uv run python -m argos.desktop`."""
 
 import logging
 import multiprocessing
@@ -17,15 +18,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from argos.config import Settings
 
-# Bundled files (migrations, seed, built frontend): PyInstaller unpacks them to
-# sys._MEIPASS; in a checkout they sit in backend/ (and frontend/dist).
+# Bundled files (migrations, built frontend): PyInstaller unpacks them to sys._MEIPASS; in
+# a checkout they sit in backend/ (and frontend/dist).
 BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 DEFAULT_DATA = Path.home() / "Library" / "Application Support" / "Argos"
+STARTUP_ERROR = "ARGOS_STARTUP_ERROR: "  # the app shows the rest of this stderr line
 
 
 def login_path(shell: str | None = None) -> str | None:
-    """Apps opened from Finder get a bare PATH (/usr/bin:/bin…), so claude, codex, hermes,
-    ollama and tailscale would not be found. Ask the user's login shell once."""
+    """PATH from the user's login shell (claude, codex, ollama, tailscale live there)."""
     shell = shell or os.environ.get("SHELL") or "/bin/zsh"
     try:
         done = subprocess.run(
@@ -47,32 +48,27 @@ def merged_path(found: str | None, current: str) -> str:
     return ":".join(dict.fromkeys(p for p in parts if p))
 
 
+def frontend_dir() -> Path | None:
+    web = BUNDLE / "web" if (BUNDLE / "web").is_dir() else BUNDLE.parent / "frontend" / "dist"
+    return web if (web / "index.html").is_file() else None
+
+
 def prepare_environment() -> Path:
     """Environment for Settings, set before argos.config is imported."""
     os.environ["PATH"] = merged_path(login_path(), os.environ.get("PATH", ""))
     data = Path(os.environ.setdefault("ARGOS_DATA_DIR", str(DEFAULT_DATA))).expanduser()
     data.mkdir(parents=True, exist_ok=True)
     os.chdir(data)  # an optional .env next to the data is read from here
-    os.environ.setdefault("ARGOS_SEED_PATH", str(BUNDLE / "seed.desktop.toml"))
-    web = BUNDLE / "web" if (BUNDLE / "web").is_dir() else BUNDLE.parent / "frontend" / "dist"
-    if (web / "index.html").is_file():
+    if (web := frontend_dir()) is not None:
         os.environ.setdefault("ARGOS_STATIC_DIR", str(web))
     return data
 
 
-STARTUP_ERROR = "ARGOS_STARTUP_ERROR: "  # the app shows the rest of this stderr line
-
-
 class NewerDatabase(Exception):
-    """The data was migrated by a newer Argos than this one (e.g. after going back a
-    version): this version cannot read it and must not touch it."""
+    """The data was migrated by a newer Argos than this one: not touched."""
 
 
 def migrate(settings: "Settings") -> None:
-    """Brings the database up to this version. When an update brings new migrations, the
-    database is backed up first, so a bad migration can be undone by hand."""
-    import sqlite3
-    from datetime import datetime
 
     from alembic.config import Config
     from alembic.runtime.migration import MigrationContext
@@ -80,35 +76,34 @@ def migrate(settings: "Settings") -> None:
     from sqlalchemy import create_engine
 
     from alembic import command
-    from argos import ops
+    from argos import backup
+    from argos.models import utcnow
 
     config = Config()
     config.set_main_option("script_location", str(BUNDLE / "alembic"))
-    if settings.db_path.exists():
-        engine = create_engine(f"sqlite:///{settings.db_path}")
+    db = settings.db_file
+    if db.exists():
+        engine = create_engine(f"sqlite:///{db}")
         with engine.connect() as conn:
             current = MigrationContext.configure(conn).get_current_revision()
         engine.dispose()
         scripts = ScriptDirectory.from_config(config)
-        head = scripts.get_current_head()
         if current is not None and current not in {s.revision for s in scripts.walk_revisions()}:
             raise NewerDatabase(
                 "이 데이터는 더 새 버전의 Argos에서 만들어졌어요. 최신 Argos로 업데이트해 주세요."
             )
-        if current is not None and current != head:
+        if current is not None and current != scripts.get_current_head():
             try:
-                ops.backup_db(
-                    settings.db_path, settings.backup_dir, settings.backup_keep, datetime.now()
-                )
-            except (OSError, sqlite3.Error):
+                backup.backup_db(db, settings.data_dir / "backups", settings.backup_keep, utcnow())
+            except Exception:  # never blocks the start; the log keeps why
                 logging.exception("backup before migrating failed")
     command.upgrade(config, "head")
 
 
 @contextmanager
 def startup_errors() -> Generator[None]:
-    """A failure while starting goes to server.log with its traceback (stderr is not kept)
-    and, as one line, to the app, which shows it instead of a bare exit code."""
+    """A failure while starting goes to server.log with its traceback and, as one line,
+    to the app, which shows it instead of a bare exit code."""
     try:
         yield
     except NewerDatabase as exc:
@@ -126,9 +121,7 @@ def startup_errors() -> Generator[None]:
 
 
 def exit_with_parent() -> None:
-    """If the app is killed without stopping us, don't keep holding the port. The app
-    passes its own pid (with PyInstaller's one-file loader in between, our parent is the
-    loader, not the app)."""
+    """If the app is killed without stopping us, don't keep holding the port."""
     try:
         app = int(os.environ.get("ARGOS_PARENT_PID", ""))
     except ValueError:
@@ -148,10 +141,8 @@ def exit_with_parent() -> None:
 
 
 def main() -> None:
-    # Frozen, `sys.executable` is this server: a helper process multiprocessing starts
-    # (its resource tracker, used by tqdm's lock while mlx-vlm loads a model) would start
-    # a second server, which marks the first one's running answers as interrupted. This
-    # runs such a helper instead and exits.
+    # Frozen, sys.executable is this server: a helper process multiprocessing starts would
+    # start a second server. This runs such a helper instead and exits.
     multiprocessing.freeze_support()
     data = prepare_environment()
     logs = data / "logs"
@@ -162,13 +153,13 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     exit_with_parent()
-
     with startup_errors():
         import uvicorn
 
-        from argos.config import settings
+        from argos.config import Settings
         from argos.main import create_app
 
+        settings = Settings()
         migrate(settings)
         uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=None)
 

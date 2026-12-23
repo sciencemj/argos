@@ -1,6 +1,3 @@
-def main() -> None:
-    import uvicorn
+"""Argos Personal AI OS kernel."""
 
-    from argos.config import settings
-
-    uvicorn.run("argos.main:app", host=settings.host, port=settings.port)
+__version__ = "0.4.0"

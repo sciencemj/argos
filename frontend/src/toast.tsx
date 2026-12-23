@@ -1,83 +1,88 @@
-import { useSyncExternalStore } from "react";
-import { tr } from "./i18n";
-import { UndoIcon } from "./icons";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-/** Short messages at the bottom of the screen: a headline, an optional detail (e.g. the
- * task's title on its own line) and an optional undo button. */
 type Toast = {
-  id: number;
   text: string;
-  detail?: string;
+  /** Shows 되돌리기; it runs instead of `commit`. */
   undo?: () => void;
+  /** Runs once when the toast leaves without 되돌리기: time is up, another toast takes
+   * its place, or the page closes. For writes that wait for the user's second thought. */
+  commit?: () => void;
 };
 
-let toasts: Toast[] = [];
-let nextId = 1;
+const UNDO_MS = 5000;
+const NOTE_MS = 2600;
+
+let current: Toast | null = null;
 const listeners = new Set<() => void>();
-const emit = () => {
-  for (const l of listeners) l();
-};
 
-export function toast(
-  text: string,
-  {
-    detail,
-    undo,
-    ms = 5000,
-  }: { detail?: string; undo?: () => void; ms?: number } = {},
-) {
-  const id = nextId++;
-  toasts = [...toasts.slice(-2), { id, text, detail, undo }];
-  emit();
-  setTimeout(() => dismiss(id), ms);
+function set(next: Toast | null) {
+  current = next;
+  for (const listener of listeners) listener();
 }
 
-function dismiss(id: number) {
-  toasts = toasts.filter((t) => t.id !== id);
-  emit();
+function settle(toast: Toast | null) {
+  if (!toast || toast !== current) return;
+  set(null);
+  toast.commit?.();
 }
 
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => listeners.delete(l);
-};
+export function showToast(toast: Toast) {
+  settle(current);
+  set(toast);
+}
 
+/** One notice at a time, above everything: what just happened, and a way back. */
 export function Toaster() {
-  const list = useSyncExternalStore(subscribe, () => toasts);
+  const toast = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => current,
+  );
+  const [held, setHeld] = useState(false); // pointer or focus on it: time stops
+  // The last text stays while the toast fades out.
+  const last = useRef<Toast | null>(null);
+  if (toast) last.current = toast;
+  useEffect(() => {
+    if (!toast || held) return;
+    const timer = setTimeout(
+      () => settle(toast),
+      toast.undo ? UNDO_MS : NOTE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [toast, held]);
+  useEffect(() => {
+    const leave = () => settle(current);
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
+  const shown = toast ?? last.current;
   return (
     <div
-      aria-live="polite"
-      className="pointer-events-none fixed bottom-[calc(3rem+env(safe-area-inset-bottom))] left-1/2 z-50 flex w-max max-w-[min(440px,calc(100vw-32px))] -translate-x-1/2 flex-col items-center gap-2"
+      role="status"
+      hidden={!toast}
+      onMouseEnter={() => setHeld(true)}
+      onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+      className="toast-motion fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 rounded-xl bg-step-5 px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift"
     >
-      {list.map((t) => (
-        <div
-          key={t.id}
-          className="toast-in pointer-events-auto flex max-w-full items-center gap-3 rounded-[20px] bg-step-5 py-2 pr-2 pl-4 text-[13px] text-on-dark shadow-lift"
+      <span className="min-w-0 truncate">{shown?.text}</span>
+      {shown?.undo && (
+        <button
+          type="button"
+          className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
+          onClick={() => {
+            setHeld(false);
+            const undo = toast?.undo;
+            set(null);
+            undo?.();
+          }}
         >
-          <span className="flex min-w-0 flex-col py-0.5">
-            <span className="font-medium">{t.text}</span>
-            {t.detail && (
-              <span className="line-clamp-2 break-words opacity-75">
-                {t.detail}
-              </span>
-            )}
-          </span>
-          {t.undo && (
-            <button
-              type="button"
-              aria-label={tr("되돌리기")}
-              title={tr("되돌리기")}
-              onClick={() => {
-                t.undo?.();
-                dismiss(t.id);
-              }}
-              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-on-dark hover:bg-on-dark/10"
-            >
-              <UndoIcon />
-            </button>
-          )}
-        </div>
-      ))}
+          되돌리기
+        </button>
+      )}
     </div>
   );
 }

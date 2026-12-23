@@ -1,12 +1,9 @@
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 
-/** Picks `value` in a SelectMenu (the app's dropdown) the way a user does: open it,
- * click the option. */
-export function selectValue(trigger: HTMLElement, value: string) {
-  fireEvent.click(trigger);
-  const option = [
-    ...document.querySelectorAll<HTMLElement>("[role=option]"),
-  ].find((o) => o.dataset.value === value);
-  if (!option) throw new Error(`no option with value ${JSON.stringify(value)}`);
-  fireEvent.click(option);
+/** Picks `option` in the SelectMenu labelled `name`. */
+export async function pickOption(name: string, option: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+  fireEvent.click(
+    await screen.findByRole("option", { name: new RegExp(option) }),
+  );
 }

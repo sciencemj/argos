@@ -1,116 +1,145 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { onAgentEvent } from "./agentStream";
-import { invalidateFor } from "./api";
-import { BASE } from "./base";
-import { desktopNotify, inDesktopApp } from "./desktop";
+import type { QueryClient } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
+import { appendToken, clearStream } from "./agentStream";
+import { basePath, invalidateFor, keys } from "./api";
 
-export type LinkState = "connecting" | "open" | "closed";
+export type RealtimeStatus = "connecting" | "open" | "closed";
 
-type ServerEvent = {
-  type: string;
-  data: { object_type?: string; id?: string } & Record<string, unknown>;
-  ts: string;
-};
+type Message =
+  | { type: `object.${string}`; object_type: string }
+  | { type: "job.updated"; job?: { kind?: string } }
+  | { type: "agent.token"; run_id: string; text: string }
+  | {
+      type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
+      run_id: string;
+    }
+  | { type: "budget.downgraded" }
+  | { type: "connector.updated"; key: string }
+  | { type: "automation.ran"; rule_id: string };
 
-/** A system notification for a new Argos notice, when the user allowed them (settings)
- * and this page is in the background. */
-function showBrowserNotice(data: Record<string, unknown>) {
-  if (inDesktopApp()) {
-    // The app's window may be closed to the menu bar; notify unless it is in front.
-    if (!document.hasFocus())
-      void desktopNotify(
-        String(data.title ?? "Argos"),
-        data.body ? String(data.body) : undefined,
-      );
-    return;
-  }
-  if (!("Notification" in window) || Notification.permission !== "granted")
-    return;
-  if (document.visibilityState === "visible") return; // the badge is enough on screen
-  try {
-    new Notification(String(data.title ?? "Argos"), {
-      body: data.body ? String(data.body) : undefined,
-      tag: String(data.id ?? ""),
-    });
-  } catch {
-    // some browsers (iPad Safari without a home-screen app) cannot show them
-  }
+let status: RealtimeStatus = "connecting";
+const listeners = new Set<() => void>();
+
+function setStatus(next: RealtimeStatus) {
+  status = next;
+  for (const listener of listeners) listener();
 }
 
-/** Keeps one WebSocket to /ws open. object.* events refresh the queries they affect;
- * after a reconnect everything is refetched, since events may have been missed (PLAN §7.2). */
-export function useRealtime(): LinkState {
-  const qc = useQueryClient();
-  const [state, setState] = useState<LinkState>("connecting");
+export function useRealtimeStatus(): RealtimeStatus {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => status,
+  );
+}
 
-  useEffect(() => {
-    let ws: WebSocket | null = null;
-    let retry = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
-    let everOpened = false;
+// A burst of writes (indexing a folder, a run's steps) refetches each query once.
+const BATCH_MS = 100;
+const queued = new WeakMap<QueryClient, Set<string>>();
 
-    const connect = () => {
-      const scheme = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${scheme}://${location.host}${BASE}/ws`);
-      setState("connecting");
-      ws.onopen = () => {
-        retry = 0;
-        setState("open");
-        if (everOpened) void qc.invalidateQueries();
-        everOpened = true;
-      };
-      ws.onmessage = (msg) => {
-        const event = JSON.parse(String(msg.data)) as ServerEvent;
-        if (event.type === "notification.created") {
-          void qc.invalidateQueries({ queryKey: ["notifications"] });
-          showBrowserNotice(event.data);
-          return;
-        }
-        if (event.type === "notification.read") {
-          void qc.invalidateQueries({ queryKey: ["notifications"] });
-          return;
-        }
-        if (event.type === "usage.updated") {
-          void qc.invalidateQueries({ queryKey: ["usage"] });
-          return;
-        }
-        if (event.type.startsWith("agent.")) {
-          onAgentEvent(event.type, event.data);
-          if (event.type === "agent.approval") {
-            // A run is waiting: the approval badge and inline buttons need it now.
-            void qc.invalidateQueries({ queryKey: ["approvals"] });
-          }
-          if (event.type === "agent.done" || event.type === "agent.error") {
-            invalidateFor(qc, "agent_run");
-            void qc.invalidateQueries({ queryKey: ["usage"] }); // job counts
-          }
-          return;
-        }
-        if (
-          (event.type.startsWith("object.") ||
-            event.type === "message.created") &&
-          event.data.object_type
-        ) {
-          invalidateFor(qc, event.data.object_type, event.data.id);
-        }
-      };
-      ws.onclose = () => {
-        setState("closed");
-        if (stopped) return;
-        timer = setTimeout(connect, Math.min(1000 * 2 ** retry, 10_000));
-        retry += 1;
-      };
+function flush(queryClient: QueryClient) {
+  const types = queued.get(queryClient);
+  if (!types) return;
+  queued.delete(queryClient);
+  invalidateFor(queryClient, ...types);
+}
+
+function invalidateSoon(queryClient: QueryClient, objectType: string) {
+  let types = queued.get(queryClient);
+  if (!types) {
+    types = new Set();
+    queued.set(queryClient, types);
+    setTimeout(() => flush(queryClient), BATCH_MS);
+  }
+  types.add(objectType);
+}
+
+export function handleMessage(queryClient: QueryClient, message: Message) {
+  switch (message.type) {
+    case "job.updated":
+      queryClient.invalidateQueries({ queryKey: keys.jobs });
+      // A model download started, finished or failed: its state in Settings.
+      if (message.job?.kind === "download") {
+        queryClient.invalidateQueries({ queryKey: keys.knowledgeSettings });
+        queryClient.invalidateQueries({ queryKey: keys.mlxModels });
+        queryClient.invalidateQueries({ queryKey: keys.voice });
+      }
+      if (message.job?.kind === "sync")
+        queryClient.invalidateQueries({ queryKey: keys.connectors });
+      if (message.job?.kind === "backup")
+        queryClient.invalidateQueries({ queryKey: keys.backups });
+      return;
+    case "connector.updated":
+      queryClient.invalidateQueries({ queryKey: keys.connectors });
+      return;
+    case "automation.ran":
+      queryClient.invalidateQueries({ queryKey: keys.automations });
+      return;
+    case "agent.token":
+      appendToken(message.run_id, message.text);
+      return;
+    case "agent.done":
+    case "agent.error":
+      flush(queryClient); // the reply's own event must not wait behind this one
+      // The saved reply (agent.done) arrives with its own object.created event.
+      void queryClient
+        .invalidateQueries({ queryKey: ["runs"] })
+        .then(() => clearStream(message.run_id));
+      queryClient.invalidateQueries({ queryKey: keys.usage });
+      return;
+    case "agent.step":
+    case "agent.status":
+      invalidateSoon(queryClient, "agent_run");
+      return;
+    case "budget.downgraded":
+      queryClient.invalidateQueries({ queryKey: keys.usage });
+      return;
+  }
+  if ("object_type" in message)
+    invalidateSoon(queryClient, message.object_type);
+}
+
+/** One /ws connection for the app; reconnects with backoff and refetches everything
+ * whenever it (re)connects. Returns a stop function. */
+export function connectRealtime(queryClient: QueryClient): () => void {
+  let socket: WebSocket | undefined;
+  let retry = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+
+  const open = () => {
+    const url = new URL(`${basePath}/ws`, location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    setStatus("connecting");
+    socket = new WebSocket(url);
+    socket.onopen = () => {
+      // Refetch on every open, the first too: writes between the first HTTP loads and
+      // this connection (or during a gap) sent events nobody heard. A load still in
+      // flight from before the socket may predate those writes: cancel it, then refetch.
+      queryClient.invalidateQueries({ refetchType: "none" });
+      void queryClient
+        .cancelQueries()
+        .then(() => queryClient.refetchQueries({ type: "active" }));
+      retry = 0;
+      setStatus("open");
     };
-
-    connect();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      ws?.close();
+    socket.onmessage = (event) => {
+      handleMessage(queryClient, JSON.parse(event.data as string) as Message);
     };
-  }, [qc]);
+    socket.onclose = () => {
+      setStatus("closed");
+      if (stopped) return;
+      timer = setTimeout(open, Math.min(30_000, 1000 * 2 ** retry));
+      retry += 1;
+    };
+  };
 
-  return state;
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    socket?.close();
+  };
 }

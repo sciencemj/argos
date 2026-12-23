@@ -1,0 +1,774 @@
+"""Runtime API: model connections, the router, budgets, chat turns, runs and approvals."""
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from argos import budgets, services, today
+from argos.api import USER, HubDep, Session
+from argos.keychain import SecretStore, provider_key
+from argos.mcp_server import MCP_ACTION, run_approved
+from argos.mlx_models import MlxChatModels
+from argos.models import (
+    AgentRun,
+    AgentRunStep,
+    Approval,
+    ArtifactState,
+    Bot,
+    BudgetPolicy,
+    Message,
+    ModelProvider,
+    Space,
+    Task,
+    new_id,
+)
+from argos.providers import locality
+from argos.router import RouterConfig, TierTarget, load_config, route, save_config
+from argos.runner import Runner
+from argos.schemas import (
+    ApprovalOut,
+    ApprovalResolve,
+    ArtifactStateIn,
+    ArtifactStateOut,
+    BudgetOut,
+    BudgetPatch,
+    BudgetUsage,
+    MessageIn,
+    MessageOut,
+    MlxModelOut,
+    MlxModelsOut,
+    PostedOut,
+    ProviderIn,
+    ProviderOut,
+    ProviderPatch,
+    RunOut,
+    StepOut,
+    ThreadOut,
+)
+from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
+from argos.ws import Hub
+
+router = APIRouter(prefix="/api/v1")
+
+
+def _secrets(request: Request) -> SecretStore:
+    return request.app.state.secrets
+
+
+def _runner(request: Request) -> Runner:
+    return request.app.state.runner
+
+
+Secrets = Annotated[SecretStore, Depends(_secrets)]
+RunnerDep = Annotated[Runner, Depends(_runner)]
+
+
+def _check_url(url: str | None) -> None:
+    if url is not None and urlsplit(url).scheme not in ("http", "https"):
+        raise services.InvalidError("base_url must be an http(s) URL", "bad_url")
+
+
+async def _provider_out(provider: ModelProvider, secrets: SecretStore) -> ProviderOut:
+    out = ProviderOut.model_validate(provider)
+    out.has_key = bool(await secrets.get(provider_key(provider.id)))
+    return out
+
+
+# Providers ------------------------------------------------------------------------------
+
+
+@router.get("/providers")
+async def list_providers(session: Session, secrets: Secrets) -> list[ProviderOut]:
+    rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
+    return [await _provider_out(p, secrets) for p in rows]
+
+
+@router.post("/providers", status_code=201)
+async def create_provider(
+    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets
+) -> ProviderOut:
+    _check_url(body.base_url)
+    data = body.model_dump(exclude={"api_key"})
+    data["locality"] = locality(body.kind, body.base_url)
+    provider = await services.create(session, hub, ModelProvider, data, USER)
+    if body.api_key:
+        await secrets.set(provider_key(provider.id), body.api_key)
+    return await _provider_out(provider, secrets)
+
+
+@router.patch("/providers/{provider_id}")
+async def update_provider(
+    provider_id: str, body: ProviderPatch, session: Session, hub: HubDep, secrets: Secrets
+) -> ProviderOut:
+    changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
+    if "base_url" in changes:
+        _check_url(changes["base_url"])
+        current = await session.get(ModelProvider, provider_id)
+        if current is None:
+            raise services.NotFoundError(f"model_provider {provider_id} not found")
+        changes["locality"] = locality(current.kind, changes["base_url"])
+    provider = await services.update(session, hub, ModelProvider, provider_id, changes, USER)
+    if body.api_key is not None:
+        if body.api_key:
+            await secrets.set(provider_key(provider_id), body.api_key)
+        else:
+            await secrets.delete(provider_key(provider_id))
+    return await _provider_out(provider, secrets)
+
+
+@router.delete("/providers/{provider_id}", status_code=204)
+async def delete_provider(
+    provider_id: str, session: Session, hub: HubDep, secrets: Secrets
+) -> None:
+    await services.delete(session, hub, ModelProvider, provider_id, USER)
+    await secrets.delete(provider_key(provider_id))
+
+
+# Router -----------------------------------------------------------------------------------
+
+
+@router.get("/router")
+async def get_router(session: Session) -> RouterConfig:
+    return await load_config(session)
+
+
+@router.put("/router")
+async def put_router(body: RouterConfig, session: Session, hub: HubDep) -> RouterConfig:
+    ids = {body.provider_id} | {t.provider_id for t in body.tiers.values() if t is not None}
+    ids.discard(None)
+    found = set(await session.scalars(select(ModelProvider.id).where(ModelProvider.id.in_(ids))))
+    if ids - found:
+        raise services.NotFoundError("model connection not found", "no_provider")
+    if body.adapter == "custom_model" and body.provider_id is None:
+        raise services.InvalidError("pick the router's model connection", "router_provider")
+    await save_config(session, hub, body, USER)
+    return body
+
+
+# In-app MLX chat and router models ------------------------------------------------------------
+
+
+def _mlx(request: Request) -> MlxChatModels:
+    return request.app.state.mlx_models
+
+
+MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
+
+
+def _in_use(repo: str, mine: list[ModelProvider], config: RouterConfig) -> bool:
+    """An enabled connection runs it, or the router or a tier points at it."""
+    ids = {p.id for p in mine}
+    targets = [(config.provider_id, config.model_id)] + [
+        (t.provider_id, t.model_id) for t in config.tiers.values() if t is not None
+    ]
+    return any(p.enabled for p in mine) or any(
+        pid in ids or model == repo for pid, model in targets
+    )
+
+
+async def _mlx_providers(session: AsyncSession) -> list[ModelProvider]:
+    rows = await session.scalars(
+        select(ModelProvider)
+        .where(ModelProvider.kind == "mlx_local")
+        .order_by(ModelProvider.created_at)
+    )
+    return list(rows)
+
+
+async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
+    providers = await _mlx_providers(session)
+    config = await load_config(session)
+    models: list[MlxModelOut] = []
+    for m in store.catalog.values():
+        mine = [p for p in providers if p.model_id == m.repo]
+        job = store.job(m.key)
+        models.append(
+            MlxModelOut(
+                key=m.key,
+                label=m.label,
+                repo=m.repo,
+                role=m.role,
+                size=m.size,
+                license=m.license,
+                note=m.note,
+                state=store.state(m.key),
+                in_use=_in_use(m.repo, mine, config),
+                provider_id=mine[0].id if mine else None,
+                job_id=job.id if job else None,
+            )
+        )
+    return MlxModelsOut(unavailable=store.check(), models=models)
+
+
+@router.get("/mlx/models")
+async def list_mlx_models(session: Session, store: MlxDep) -> MlxModelsOut:
+    return await _mlx_out(session, store)
+
+
+@router.post("/mlx/models/{key}/download")
+async def download_mlx_chat_model(key: str, session: Session, store: MlxDep) -> MlxModelsOut:
+    """Starts the "모델 받기" job (progress in /activity); already downloaded: nothing."""
+    async with store.lock:
+        store.download(key)
+    return await _mlx_out(session, store)
+
+
+@router.delete("/mlx/models/{key}")
+async def delete_mlx_chat_model(key: str, session: Session, store: MlxDep) -> MlxModelsOut:
+    model = store.entry(key)
+    async with store.lock:  # checked and removed with nothing put to use in between
+        if store.job(key) is not None:
+            raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        mine = [p for p in await _mlx_providers(session) if p.model_id == model.repo]
+        if _in_use(model.repo, mine, await load_config(session)):
+            raise services.ConflictError(
+                "the model is in use: turn its connection off or pick another router first",
+                "mlx_in_use",
+            )
+        await store.delete(key)
+    return await _mlx_out(session, store)
+
+
+@router.post("/mlx/models/{key}/use")
+async def use_mlx_chat_model(
+    key: str, session: Session, hub: HubDep, store: MlxDep
+) -> MlxModelsOut:
+    """One click: an in-app connection for the model (made, or turned back on), and for a
+    router model the router set to it."""
+    model = store.entry(key)
+    async with store.lock:
+        if (why := store.check()) is not None:
+            raise services.ConflictError("MLX cannot run on this computer", why)
+        if not store.downloaded(key):
+            raise services.ConflictError("download the model first", "mlx_not_downloaded")
+        mine = [p for p in await _mlx_providers(session) if p.model_id == model.repo]
+        if mine:
+            provider = mine[0]
+            if not provider.enabled:
+                provider = await services.update(
+                    session, hub, ModelProvider, provider.id, {"enabled": True}, USER
+                )
+        else:
+            data: dict[str, Any] = {
+                "name": f"이 Mac · {model.label}",
+                "kind": "mlx_local",
+                "base_url": None,
+                "model_id": model.repo,
+                "enabled": True,
+                "config_json": {},
+                "locality": locality("mlx_local", None),
+            }
+            provider = await services.create(session, hub, ModelProvider, data, USER)
+        if model.role == "router":
+            config = await load_config(session)
+            config.adapter = "tev"
+            config.provider_id = provider.id
+            config.model_id = model.repo
+            await save_config(session, hub, config, USER)
+    return await _mlx_out(session, store)
+
+
+# Budgets ----------------------------------------------------------------------------------
+
+
+@router.get("/budgets")
+async def list_budgets(session: Session, hub: HubDep) -> list[BudgetOut]:
+    await budgets.global_policy(session, hub)
+    rows = await session.scalars(select(BudgetPolicy).order_by(BudgetPolicy.scope))
+    return [BudgetOut.model_validate(r) for r in rows]
+
+
+@router.patch("/budgets")
+async def patch_budget(
+    body: BudgetPatch, request: Request, session: Session, hub: HubDep
+) -> BudgetOut:
+    """Upserts the policy for (scope, scope_id); fields left out keep their value."""
+    if (body.scope == "global") != (body.scope_id is None):
+        raise services.InvalidError(
+            "global has no scope_id; space and bot need one", "budget_scope"
+        )
+    same_id = (
+        BudgetPolicy.scope_id.is_(None)
+        if body.scope_id is None
+        else BudgetPolicy.scope_id == body.scope_id
+    )
+    query = select(BudgetPolicy).where(BudgetPolicy.scope == body.scope, same_id)
+    changes = body.model_dump(exclude_unset=True, exclude={"scope", "scope_id"})
+    policy = await session.scalar(query)
+    if policy is None:
+        data = {"scope": body.scope, "scope_id": body.scope_id, **changes}
+        policy = await services.create(session, hub, BudgetPolicy, data, USER)
+    else:
+        policy = await services.update(session, hub, BudgetPolicy, policy.id, changes, USER)
+    if policy.scope == "global":
+        await request.app.state.runner.gate.set_limit(policy.max_concurrent_jobs)
+    return BudgetOut.model_validate(policy)
+
+
+@router.get("/budgets/usage")
+async def budget_usage(
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    scope: Literal["global", "space", "bot"] = "global",
+    scope_id: str | None = None,
+) -> BudgetUsage:
+    timezone = request.app.state.settings.timezone
+    if scope == "global":
+        policy: BudgetPolicy | None = await budgets.global_policy(session, hub)
+    else:
+        policy = await session.scalar(
+            select(BudgetPolicy).where(
+                BudgetPolicy.scope == scope, BudgetPolicy.scope_id == scope_id
+            )
+        )
+    used = await budgets.usage(session, timezone, scope, scope_id)
+    return BudgetUsage(
+        scope=scope,
+        scope_id=scope_id,
+        today_tokens=used.today_tokens,
+        month_cost_usd=used.month_cost_usd,
+        daily_token_limit=policy.daily_token_limit if policy else None,
+        monthly_cost_usd_limit=policy.monthly_cost_usd_limit if policy else None,
+    )
+
+
+# Chat -------------------------------------------------------------------------------------
+
+
+@router.get("/spaces/{space_id}/messages")
+async def list_messages(
+    space_id: str,
+    session: Session,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    thread: str | None = None,
+) -> list[MessageOut]:
+    """The latest `limit` messages of one conversation (`thread`, else the default one),
+    oldest first."""
+    rows = await session.scalars(
+        select(Message)
+        .where(Message.space_id == space_id, Message.thread_id == thread)
+        .order_by(Message.created_at.desc())
+        .limit(limit)
+    )
+    return [MessageOut.model_validate(m) for m in list(rows)[::-1]]
+
+
+@router.get("/spaces/{space_id}/threads")
+async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
+    """The space's conversations, the one written in last first."""
+    last = (
+        select(Message.thread_id, func.max(Message.created_at).label("at"))
+        .where(Message.space_id == space_id, Message.thread_id.is_not(None))
+        .group_by(Message.thread_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(Message.id, Message.body, last.c.at)
+        .join(last, last.c.thread_id == Message.id)
+        .order_by(last.c.at.desc())
+        .limit(100)
+    )
+    return [ThreadOut(id=i, title=" ".join(body.split())[:60], last_at=at) for i, body, at in rows]
+
+
+@router.post("/spaces/{space_id}/messages", status_code=201)
+async def post_message(
+    space_id: str,
+    body: MessageIn,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
+) -> PostedOut:
+    return await start_turn(request, session, hub, runner, space_id, body)
+
+
+async def fresh_write(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    write: Callable[[AsyncSession], Awaitable[None]],
+) -> None:
+    """Cleanup after a failed or cancelled request: drops the request's transaction and
+    writes on a new session. Run it under asyncio.shield so a cancellation can't stop it."""
+    await session.rollback()
+    async with sessionmaker() as fresh:
+        await write(fresh)
+
+
+async def start_turn(
+    request: Request,
+    session: AsyncSession,
+    hub: Hub,
+    runner: Runner,
+    space_id: str,
+    body: MessageIn,
+) -> PostedOut:
+    """Routes the message (before saving it, so a refused turn leaves nothing behind),
+    saves it and starts the agent run that answers it. Also the command bar's agent turn."""
+    return await begin_turn(request.app.state, session, hub, runner, space_id, body)
+
+
+async def begin_turn(
+    state: Any,
+    session: AsyncSession,
+    hub: Hub,
+    runner: Runner,
+    space_id: str,
+    body: MessageIn,
+    *,
+    actor: str = USER,
+    force_mode: str | None = None,
+    message_id: str | None = None,
+) -> PostedOut:
+    """start_turn without a request (`state` is app.state): automations post as
+    `actor`, `force_mode` ("ask") makes every write of the run wait for approval, and
+    `message_id` names the message so a restart can tell whether it was posted."""
+    space = await session.get(Space, space_id)
+    if space is None:
+        raise services.NotFoundError(f"space {space_id} not found")
+    bot = await session.get(Bot, body.bot_id) if body.bot_id else None
+    if body.bot_id and bot is None:
+        raise services.NotFoundError(f"bot {body.bot_id} not found")
+    pin: TierTarget | None = None
+    if body.provider_id:
+        pin = TierTarget(provider_id=body.provider_id, model_id=body.model_id)
+    elif bot is not None and bot.provider_id:
+        pin = TierTarget(provider_id=bot.provider_id, model_id=bot.model)
+    if body.thread_id is not None:
+        root = await session.get(Message, body.thread_id)
+        if root is None or root.space_id != space_id or root.thread_id != root.id:
+            raise services.NotFoundError("conversation not found", "no_thread")
+    settings = state.settings
+    decision = await route(
+        session,
+        hub,
+        text=body.body,
+        space=space,
+        bot_id=bot.id if bot else None,
+        pin=pin,
+        llm_factory=state.llm_factory,
+        router_timeout=settings.router_timeout,
+        timezone=settings.timezone,
+        where=state.locality,
+        sessionmaker=state.sessionmaker,
+    )
+    data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
+    data["thread_id"] = body.thread_id
+    if body.new_thread:  # a conversation's first message points at itself
+        data["id"] = data["thread_id"] = message_id or new_id()
+    elif message_id is not None:
+        data["id"] = message_id
+    message = await services.create(session, hub, Message, data, actor)
+    try:
+        run = await runner.start(
+            session, space=space, message=message, decision=decision, bot=bot, force_mode=force_mode
+        )
+    except BaseException:
+        # No run to answer it (an error or a cancelled request): take the message back so
+        # a retry doesn't post it twice.
+        sessionmaker = state.sessionmaker
+
+        async def take_back(fresh: AsyncSession) -> None:
+            await services.delete(fresh, hub, Message, message.id, "system")
+
+        await asyncio.shield(fresh_write(session, sessionmaker, take_back))
+        raise
+    return PostedOut(message=MessageOut.model_validate(message), run=RunOut.model_validate(run))
+
+
+# Runs -------------------------------------------------------------------------------------
+
+
+@router.get("/runs")
+async def list_runs(
+    session: Session,
+    space_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    steps: bool = True,
+) -> list[RunOut]:
+    query = (
+        select(AgentRun)
+        .where(AgentRun.kind == "turn")
+        .order_by(AgentRun.created_at.desc())
+        .limit(limit)
+    )
+    if space_id is not None:
+        query = query.where(AgentRun.space_id == space_id)
+    runs = list(await session.scalars(query))
+    found: dict[str, list[StepOut]] = {r.id: [] for r in runs}
+    if steps:
+        rows = await session.scalars(
+            select(AgentRunStep).where(AgentRunStep.run_id.in_(found)).order_by(AgentRunStep.seq)
+        )
+        for step in rows:
+            found[step.run_id].append(StepOut.model_validate(step))
+    out: list[RunOut] = []
+    for run in runs:
+        item = RunOut.model_validate(run)
+        item.steps = found[run.id]
+        out.append(item)
+    return out
+
+
+@router.post("/runs/{run_id}/cancel", status_code=202)
+async def cancel_run(run_id: str, session: Session, runner: RunnerDep) -> RunOut:
+    run = await session.get(AgentRun, run_id)
+    if run is None:
+        raise services.NotFoundError(f"run {run_id} not found")
+    if not runner.cancel(run_id):
+        raise services.ConflictError("run is not active", "run_inactive")
+    return RunOut.model_validate(run)
+
+
+# Approvals --------------------------------------------------------------------------------
+
+
+@router.get("/approvals")
+async def list_approvals(
+    session: Session,
+    status: Literal["pending", "approved", "denied", "expired", "failed"] | None = None,
+) -> list[ApprovalOut]:
+    query = select(Approval).order_by(Approval.created_at.desc()).limit(200)
+    if status is not None:
+        query = query.where(Approval.status == status)
+    return await today.approvals_out(session, await session.scalars(query))
+
+
+async def _mark_failed(
+    sessionmaker: async_sessionmaker[AsyncSession], hub: Hub, approval_id: str
+) -> None:
+    """Unless this approval's own delete committed after all (the tool stamps `executed`
+    in the delete's transaction): a cut-off await is not a failed delete."""
+    async with sessionmaker() as session, services.write_lock(session):
+        approval = await session.get(Approval, approval_id, populate_existing=True)
+        if approval is None or approval.status != "approved":
+            return
+        if not approval.payload_json.get("executed"):
+            changes = {"status": "failed"}
+            await services.update(session, hub, Approval, approval_id, changes, "system")
+
+
+async def carry_out(
+    approval: Approval,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    hub: Hub,
+    registry: ToolRegistry,
+    tracked: set[asyncio.Future[None]],
+) -> None:
+    """Runs an approved MCP call to its end even if the request is cancelled, and marks
+    the approval failed only when the call itself did not succeed (target gone, now
+    private, a crash): a cancellation after the delete committed leaves it approved."""
+    work = asyncio.ensure_future(run_approved(approval, sessionmaker, hub, registry))
+
+    async def settle() -> None:
+        try:
+            await work
+        except BaseException:
+            await _mark_failed(sessionmaker, hub, approval.id)
+
+    settling = asyncio.ensure_future(settle())
+    tracked.add(settling)  # the app drains these at shutdown (`drain`)
+    settling.add_done_callback(tracked.discard)
+    try:
+        await asyncio.shield(work)
+    except BaseException:
+        if work.done():  # the call failed: answer only after the approval says so
+            await asyncio.shield(settling)
+        raise
+
+
+async def drain(tracked: set[asyncio.Future[None]], grace: float) -> None:
+    """Shutdown: lets approved calls finish for `grace` seconds, then cancels the rest
+    (their approval turns failed) and waits, all while the engine is still open."""
+    if pending := set(tracked):
+        _, late = await asyncio.wait(pending, timeout=grace)
+        for task in late:
+            task.cancel()
+        await asyncio.gather(*late, return_exceptions=True)
+
+
+DECISION = "decision"
+
+
+def _decision_answer(approval: Approval, body: ApprovalResolve) -> dict[str, Any]:
+    if not body.approve:
+        return {"choice": None, "note": body.note}
+    options: list[str] = approval.payload_json.get("options") or []
+    if body.choice is None and not (body.note or "").strip():
+        raise services.InvalidError("pick an option or write an answer", "decision_choice")
+    if body.choice is not None and body.choice not in options:
+        raise services.InvalidError("not one of the options", "decision_choice")
+    return {"choice": body.choice, "note": (body.note or "").strip() or None}
+
+
+async def thread_of(session: AsyncSession, message_id: str | None, space_id: str) -> str | None:
+    """The conversation of a message, so a follow-up lands where it was asked."""
+    message = await session.get(Message, message_id) if message_id else None
+    return message.thread_id if message and message.space_id == space_id else None
+
+
+async def post_answer(
+    state: Any,
+    session: AsyncSession,
+    hub: Hub,
+    runner: Runner,
+    space_id: str,
+    text: str,
+    bot_id: str | None = None,
+    thread_id: str | None = None,
+) -> str | None:
+    """The user's answer (to a decision card or a follow-up question) as their message in
+    `space_id`, starting a fresh turn (with `bot_id` if it still exists). If no turn can
+    start (no model, refused), the message is still posted. Returns the run's id, if any;
+    nothing when the space is gone."""
+    if await session.get(Space, space_id) is None:
+        return None
+    if bot_id and await session.get(Bot, bot_id) is None:
+        bot_id = None
+    try:
+        posted = await begin_turn(
+            state,
+            session,
+            hub,
+            runner,
+            space_id,
+            MessageIn(body=text, bot_id=bot_id, thread_id=thread_id),
+        )
+        return posted.run.id
+    except services.KernelError:
+        data = {"space_id": space_id, "role": "user", "body": text, "thread_id": thread_id}
+        await services.create(session, hub, Message, data, USER)
+        return None
+
+
+def _decision_text(payload: dict[str, Any]) -> str:
+    lines = [f"[결정] {payload.get('question', '')}"]
+    if payload.get("choice"):
+        lines.append(f"선택: {payload['choice']}")
+    if payload.get("note"):
+        lines.append(f"메모: {payload['note']}")
+    return "\n".join(lines)
+
+
+async def _follow_up(
+    state: Any, session: AsyncSession, hub: Hub, runner: Runner, approval: Approval
+) -> None:
+    """After a decision is resolved (once: a second click got 409 before this): the
+    choice goes into the space it was asked in as the user's message, starting a fresh
+    turn that reads the conversation (the draft included) and the choice. Nothing the
+    asking run did is run again. If no turn can start (no model, refused), the message
+    is still posted. A linked task waits on the bot while that turn runs, else on no one."""
+    payload = approval.payload_json
+    space_id: str | None = payload.get("space_id")
+    run_id: str | None = None
+    if approval.status == "approved" and space_id:
+        text = _decision_text(payload)
+        asking = await session.get(AgentRun, approval.run_id) if approval.run_id else None
+        thread = await thread_of(session, asking.message_id if asking else None, space_id)
+        run_id = await post_answer(
+            state,
+            session,
+            hub,
+            runner,
+            space_id,
+            text,
+            payload.get("bot_id"),
+            thread,
+        )
+    task_id: str | None = payload.get("task_id")
+    if task_id is not None:
+        await wait_on_run(session, hub, task_id, run_id)
+
+
+async def wait_on_run(session: AsyncSession, hub: Hub, task_id: str, run_id: str | None) -> None:
+    """The task points at the turn now working on it and shows "봇 작업 중" while that
+    turn still runs (checked under the write lock: a turn that already ended leaves it
+    waiting on no one, as settle_tasks would)."""
+    async with services.write_lock(session):
+        task = await session.get(Task, task_id, populate_existing=True)
+        if task is None:
+            return
+        run = await session.get(AgentRun, run_id, populate_existing=True) if run_id else None
+        working = run is not None and run.status in ("queued", "running", "waiting_approval")
+        changes: dict[str, Any] = {"waiting_on": "bot" if working else "none"}
+        if run_id:
+            changes["run_id"] = run_id
+        await services.update(session, hub, Task, task_id, changes, USER)
+
+
+@router.post("/approvals/{approval_id}/resolve")
+async def resolve_approval(
+    approval_id: str,
+    body: ApprovalResolve,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    runner: RunnerDep,
+) -> ApprovalOut:
+    status = "approved" if body.approve else "denied"
+    found = await session.get(Approval, approval_id)
+    answer = _decision_answer(found, body) if found and found.action == DECISION else None
+    approval = await services.resolve_approval(session, hub, approval_id, status, USER, answer)
+    runner.waits.notify(approval_id, status)
+    if approval.action == DECISION:
+        await _follow_up(request.app.state, session, hub, runner, approval)
+    if approval.action == MCP_ACTION and status == "approved":
+        # An MCP agent's destructive call runs now, as that agent, under the same guards.
+        sessionmaker = request.app.state.sessionmaker
+        tracked = request.app.state.approval_work
+        await carry_out(approval, sessionmaker, hub, runner.registry, tracked)
+    return ApprovalOut.model_validate(approval)
+
+
+# Artifacts (render_artifact mini apps) -----------------------------------------------------
+
+
+async def _artifact_space(session: AsyncSession, step_id: str) -> str:
+    step = await session.get(AgentRunStep, step_id)
+    if step is None or step.kind != "tool_call" or step.tool_name != "render_artifact":
+        raise services.NotFoundError(f"artifact {step_id} not found")
+    run = await session.get(AgentRun, step.run_id)
+    if run is None or run.space_id is None:
+        raise services.NotFoundError(f"artifact {step_id} has no space")
+    return run.space_id
+
+
+@router.get("/artifacts/{step_id}/state")
+async def get_artifact_state(step_id: str, session: Session) -> ArtifactStateOut:
+    await _artifact_space(session, step_id)
+    row = await session.get(ArtifactState, step_id)
+    if row is None:
+        return ArtifactStateOut(id=step_id)
+    return ArtifactStateOut(id=step_id, state=row.state_json, updated_at=row.updated_at)
+
+
+@router.put("/artifacts/{step_id}/state")
+async def put_artifact_state(
+    step_id: str, body: ArtifactStateIn, session: Session, hub: HubDep
+) -> ArtifactStateOut:
+    """Saves a mini app's state (through services: in event_log, live on other screens)."""
+    if len(json.dumps(body.state)) > MAX_ARTIFACT_STATE:
+        raise services.InvalidError("artifact state is too large", "artifact_state_size")
+    async with services.write_lock(session):
+        space_id = await _artifact_space(session, step_id)
+        step = await session.get(AgentRunStep, step_id)  # loaded under this lock just now
+        if step is None or step.args_json is None:  # scrubbed: its OS context was cleared
+            raise services.ConflictError("the artifact was cleared", "artifact_cleared")
+        row = await session.get(ArtifactState, step_id, populate_existing=True)
+        current = row.updated_at if row else None
+        if current != body.expected_updated_at:
+            raise services.ConflictError("the state changed elsewhere", "state_conflict")
+        if row is None:
+            data = {"id": step_id, "space_id": space_id, "state_json": body.state}
+            row = await services.create(session, hub, ArtifactState, data, USER)
+        else:
+            changes = {"state_json": body.state}
+            row = await services.update(session, hub, ArtifactState, step_id, changes, USER)
+    return ArtifactStateOut(id=step_id, state=row.state_json, updated_at=row.updated_at)

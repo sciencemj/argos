@@ -1,7 +1,11 @@
-from collections.abc import AsyncIterator
+import logging
+import shutil
+import sqlite3
+import tempfile
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -10,24 +14,50 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
-# Full-text index of vault notes (PLAN Phase 8). SQLAlchemy has no FTS5 type, so the
-# migration creates it with this statement; the trigram tokenizer also matches inside
-# Korean words ("알고리즘" in "알고리즘의").
-NOTE_FTS_DDL = (
-    "CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5("
-    "note_id UNINDEXED, title, body, tokenize='trigram')"
-)
-
-
-# Text of uploaded files and LMS materials (v0.2 Stage 1.2), same tokenizer as notes.
-KNOWLEDGE_FTS_DDL = (
-    "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5("
-    "doc_id UNINDEXED, title, body, tokenize='trigram')"
-)
+log = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class LegacyDatabaseError(RuntimeError):
+    """The file is a v0.3 Argos database (channels, not spaces)."""
+
+
+def _tables(path: Path, *, immutable: bool) -> set[str]:
+    # immutable=1: no locks, no -shm, no recovery, no checkpoint; reads the main file only.
+    uri = f"{path.resolve().as_uri()}?mode=ro" + ("&immutable=1" if immutable else "")
+    connection = sqlite3.connect(uri, uri=True)
+    try:
+        rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {r[0] for r in rows}
+    finally:
+        connection.close()
+
+
+def refuse_legacy_database(path: Path) -> None:
+    """Raises LegacyDatabaseError for a v0.3 database without changing a byte of it or of
+    its -wal/-shm files (a read-write connection would checkpoint them on close). Runs
+    before any engine opens the file."""
+    # SQLite follows a symlink and keeps -wal/-shm next to the target, not the alias.
+    path = path.resolve()
+    if not path.is_file() or path.stat().st_size == 0:
+        return
+    tables = _tables(path, immutable=True)
+    wal = path.with_name(path.name + "-wal")
+    if "channel" not in tables and not tables & {"space", "event_log"} and wal.is_file():
+        # Not decided by the main file alone (e.g. tables still only in the WAL): look at
+        # a copy, so recovery and checkpointing happen to the copy.
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "db"
+            shutil.copyfile(path, copy)
+            shutil.copyfile(wal, copy.with_name("db-wal"))
+            tables = _tables(copy, immutable=False)
+    if "channel" in tables:
+        raise LegacyDatabaseError(
+            f"{path} is a v0.3 Argos database; point ARGOS_DB_PATH at a new file"
+        )
 
 
 def _set_sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
@@ -36,9 +66,35 @@ def _set_sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA busy_timeout=5000")
     cursor.close()
+    _load_sqlite_vec(dbapi_conn)
+
+
+def _load_sqlite_vec(dbapi_conn: Any) -> None:
+    """sqlite-vec's vector functions (vec_distance_cosine) for knowledge search. Optional:
+    without it (no wheel, a Python built without extension loading) search computes the
+    distances in Python instead (knowledge.vector_backend)."""
+    try:
+        import sqlite_vec  # pyright: ignore[reportMissingTypeStubs]
+
+        path: str = sqlite_vec.loadable_path()
+
+        async def load(conn: Any) -> None:
+            await conn.enable_load_extension(True)
+            try:
+                await conn.load_extension(path)
+            finally:
+                await conn.enable_load_extension(False)
+
+        dbapi_conn.run_async(load)
+    except Exception as exc:
+        log.info("sqlite-vec not loaded (%s); vector search runs in Python", exc)
 
 
 def make_engine(url: str) -> AsyncEngine:
+    """Refuses a v0.3 database first (read-only), so app start and Alembic never open it."""
+    database = make_url(url).database
+    if database and database != ":memory:":
+        refuse_legacy_database(Path(database))
     engine = create_async_engine(url)
     event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
     return engine
@@ -46,25 +102,3 @@ def make_engine(url: str) -> AsyncEngine:
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
-
-
-async def begin_read(session: AsyncSession) -> None:
-    """Pins the reads that follow to one SQLite snapshot. The sqlite3 driver only opens a
-    transaction before a write, so each SELECT otherwise reads the newest WAL state: a
-    page built from several SELECTs could mix rows from before and after another
-    session's commit. Read-only endpoints call this first; the transaction is rolled
-    back when the session closes. Write sessions keep the driver's default (a
-    transaction from their first write), so they never hold a stale read snapshot."""
-    connection = await session.connection()
-    raw = await connection.get_raw_connection()
-    driver: Any = raw.driver_connection
-    if getattr(driver, "in_transaction", True):
-        return  # not SQLite, or a transaction is already open
-    await connection.exec_driver_sql("BEGIN")
-
-
-async def session_scope(
-    sessionmaker: async_sessionmaker[AsyncSession],
-) -> AsyncIterator[AsyncSession]:
-    async with sessionmaker() as session:
-        yield session

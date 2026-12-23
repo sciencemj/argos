@@ -1,126 +1,127 @@
+"""Fake models for runtime tests: scripted turns, no network; fake embeddings and parser
+for the knowledge engine."""
+
 import asyncio
+import hashlib
+import re
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
-from argos.agents import AgentEvent, AgentUnavailable, Status, Token, Turn
-from argos.classifier import ClassifierError, ClassifyContext, Suggestion
-from argos.config import Settings
-from argos.models import Agent
-from argos.summarizer import SummaryError
+from argos.mlx_embed import EmbeddingModel
+from argos.models import ModelProvider
+from argos.parsers import Parsed, Section
+from argos.perception import ActiveWindow
+from argos.runtime import LLM, Completion, Event, Msg, TextDelta, ToolCall, ToolSpec
 
 
-class FakeClassifier:
-    """Returns a fixed suggestion (or raises) and remembers what it was asked."""
+class FakeLLM:
+    """Plays `turns` in order, one per model call; records what it was sent."""
 
-    def __init__(self, suggestion: Suggestion | None = None, error: str | None = None) -> None:
-        self.suggestion = suggestion
-        self.error = error
-        self.calls: list[tuple[str, ClassifyContext]] = []
+    def __init__(self, *turns: Completion, delay: float = 0.0) -> None:
+        self.turns = list(turns)
+        self.calls: list[list[Msg]] = []
+        self.tools: list[list[ToolSpec]] = []
+        self.delay = delay
 
-    async def classify(self, text: str, context: ClassifyContext) -> Suggestion:
-        self.calls.append((text, context))
-        if self.error or self.suggestion is None:
-            raise ClassifierError(self.error or "no suggestion configured")
-        return self.suggestion
-
-
-class FakeAgent:
-    """Streams preset tokens (PLAN §8.6 FakeAgentAdapter). `hold` keeps it streaming until
-    released, so a test can cancel it mid-answer."""
-
-    def __init__(self, name: str, tokens: list[str], hold: asyncio.Event | None = None) -> None:
-        self.name = name
-        self.tokens = tokens
-        self.hold = hold
-        self.transcripts: list[list[Turn]] = []
-        self.contexts: list[str] = []
-        self.sessions: list[str] = []
-        self.workspaces: list[Any] = []  # job_workspace per call (None for chat)
-        self.no_tools: list[bool] = []  # per call: asked to answer without Argos tools
-        self.coding: list[bool] = []  # per call: coding mode in a project folder
-
-    async def stream(
-        self, transcript: list[Turn], context: str, session: str
-    ) -> AsyncIterator[AgentEvent]:
-        self.transcripts.append(transcript)
-        self.contexts.append(context)
-        self.sessions.append(session)
-        yield Status("thinking")
-        for token in self.tokens:
-            yield Token(token)
-            if self.hold is not None:
-                await self.hold.wait()
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        self.calls.append(list(messages))
+        self.tools.append(tools)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        turn = self.turns.pop(0)
+        for word in turn.text.split(" "):
+            if word:
+                yield TextDelta(word + " ")
+        yield turn
 
 
-def fake_agents(**agents: FakeAgent) -> Any:
-    """Adapter factory for Runner: agent name → fake; unknown names fail like a real
-    unreachable backend."""
-
-    def factory(
-        agent: Agent,
-        settings: Settings,
-        sessions: Any = None,
-        job_workspace: Any = None,
-        no_tools: bool = False,
-        coding: bool = False,
-        harness: Any = None,
-    ) -> FakeAgent:
-        if agent.name not in agents:
-            raise AgentUnavailable(f"{agent.name} unavailable in tests")
-        fake = agents[agent.name]
-        fake.workspaces.append(job_workspace)
-        fake.no_tools.append(no_tools)
-        fake.coding.append(coding)
-        return fake
-
-    return factory
+def answer(text: str, tokens: tuple[int, int] = (10, 5)) -> Completion:
+    return Completion(text, input_tokens=tokens[0], output_tokens=tokens[1])
 
 
-class FakeSummarizer:
-    """Answers a fixed summary (or fails) and remembers (title, text) it was given."""
-
-    def __init__(self, answer: str = "- 요약", error: bool = False) -> None:
-        self.answer = answer
-        self.error = error
-        self.calls: list[tuple[str, str]] = []
-
-    async def summarize(self, title: str, text: str, language: str) -> str:
-        self.calls.append((title, text))
-        if self.error:
-            raise SummaryError("fake failure")
-        return self.answer
+def call(name: str, args: dict[str, Any], call_id: str = "c1") -> Completion:
+    return Completion("", [ToolCall(call_id, name, args)], input_tokens=10, output_tokens=5)
 
 
-class FakeKeychain:
-    """In-memory providers.Keychain; `fail` makes set() raise like a locked Keychain."""
+class Factory:
+    """app.state.llm_factory: one LLM per model id (or `default`); logs every build."""
 
-    def __init__(self, fail: bool = False) -> None:
-        self.saved: dict[str, str] = {}
-        self.fail = fail  # set() and delete() raise
-        self.fail_get = False
+    def __init__(self, default: LLM | None = None, **by_model: LLM) -> None:
+        self.default = default
+        self.by_model = by_model
+        self.built: list[tuple[str, str]] = []
 
-    def get(self, key: str) -> str | None:
-        if self.fail_get:
-            from keyring.errors import KeyringError
-
-            raise KeyringError("locked")
-        return self.saved.get(key)
-
-    def set(self, key: str, value: str) -> None:
-        if self.fail:
-            from keyring.errors import PasswordSetError
-
-            raise PasswordSetError("locked")
-        self.saved[key] = value
-
-    def delete(self, key: str) -> None:
-        if self.fail:
-            from keyring.errors import PasswordDeleteError
-
-            raise PasswordDeleteError("locked")
-        self.saved.pop(key, None)
+    async def __call__(self, provider: ModelProvider, model_id: str) -> LLM:
+        self.built.append((provider.id, model_id))
+        llm = self.by_model.get(model_id.replace("-", "_").replace(".", "_"), self.default)
+        assert llm is not None, f"no fake for {model_id}"
+        return llm
 
 
-# A run that will not change any more. Polling helpers wait for one of these: "queued"
-# (a job waiting for a slot) is not "running" either, but it is not finished.
-TERMINAL = frozenset({"done", "error", "cancelled"})
+class FakeEmbedder:
+    """Deterministic bag-of-words vectors: texts sharing words are close (cosine)."""
+
+    def __init__(self, model: str = "qwen3", dim: int = 64) -> None:
+        self.model = model
+        self.dim = dim
+        self.calls: list[list[str]] = []
+        self.queries: list[str] = []
+
+    async def embed(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
+        self.calls.append(list(texts))
+        if query:
+            self.queries += texts
+        out: list[list[float]] = []
+        for text in texts:
+            vector = [0.0] * self.dim
+            for word in re.findall(r"\w+", text.lower()):
+                vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % self.dim] += 1.0
+            out.append(vector)
+        return out
+
+
+class FakeMlxEmbedder(FakeEmbedder):
+    """Stands in for mlx_embed.MlxEmbedder: the catalog model's name and dimension, no
+    MLX and no download."""
+
+    def __init__(self, model: EmbeddingModel, path: Path) -> None:
+        super().__init__(f"mlx:{model.repo}", model.dim // 16)  # 64 or 24: small, distinct
+        self.entry = model
+        self.path = path
+
+
+class EmbedderFactory:
+    def __init__(self, embedder: FakeEmbedder | None = None) -> None:
+        self.embedder = embedder or FakeEmbedder()
+        self.built: list[tuple[str, str]] = []
+
+    async def __call__(self, provider: Any, model: str) -> FakeEmbedder:
+        self.built.append((provider.id, model))
+        self.embedder.model = model
+        return self.embedder
+
+
+class FakeParser:
+    """No real parsing: each line of the file is a section on its own page."""
+
+    def parse(self, path: Path) -> Parsed:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        sections = [Section(line, page=i + 1) for i, line in enumerate(lines) if line.strip()]
+        return Parsed("fake", sections, path.stem, len(lines))
+
+
+class FakeOsPerceptionReader:
+    """Stands in for pbpaste/osascript: tests set what the clipboard and front window hold."""
+
+    def __init__(self, clipboard: str = "", window: ActiveWindow | None = None) -> None:
+        self.text = clipboard
+        self.window = window
+        self.reads = 0
+
+    async def clipboard(self) -> str:
+        self.reads += 1
+        return self.text
+
+    async def active_window(self) -> ActiveWindow | None:
+        return self.window

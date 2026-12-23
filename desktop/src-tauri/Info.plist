@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 누르고 말하기 in the command bar (WebKit speech recognition): macOS asks for these
+       the first time; without them the mic request ends the app. Audio is never saved. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>명령 창에서 누르고 말하는 동안만 마이크를 써요. 소리는 저장하지 않아요.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>누르고 말한 내용을 글자로 바꿔 명령 창에 넣어요.</string>
+</dict>
+</plist>

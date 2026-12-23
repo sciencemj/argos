@@ -96,13 +96,13 @@ fn argos_answers() -> bool {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-    let request = "GET /api/v1/config HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+    let request = "GET /api/v1/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
     }
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
-    reply.starts_with("HTTP/1.1 200") && reply.contains("\"timezone\"")
+    reply.starts_with("HTTP/1.1 200") && reply.contains("\"status\":\"ok\"")
 }
 
 fn port_taken() -> bool {
@@ -371,7 +371,7 @@ fn quick_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .visible(false)
         .center()
-        .disable_drag_drop_handler() // file drops reach the page (attachments)
+        .disable_drag_drop_handler() // file drops reach the page (knowledge uploads)
         .build()
 }
 
@@ -398,65 +398,6 @@ fn open_main(app: AppHandle, path: String) {
         let _ = quick.hide(); // opened from quick capture: that window goes away
     }
     show_main(&app, Some(&path));
-}
-
-/// Extensions opened in their default app (Preview, Pages, …). Anything else — scripts,
-/// `.command`, apps — is only shown in Finder, so a click never runs a file.
-const OPENABLE: &[&str] = &[
-    "pdf", "png", "jpg", "jpeg", "gif", "webp", "heic", "txt", "md", "csv", "json", "rtf", "doc",
-    "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "hwp", "hwpx", "zip", "mp3",
-    "m4a", "wav", "mp4", "mov",
-];
-
-/// Opens a chat attachment (data_dir/attachments/<id>). The stored file has no name, so a
-/// copy with its real name goes to the cache first.
-#[tauri::command]
-fn open_attachment(id: String, name: String) -> Result<(), String> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return Err("bad attachment id".into());
-    }
-    let file_name = std::path::Path::new(&name)
-        .file_name()
-        .ok_or("bad attachment name")?
-        .to_owned();
-    let source = data_dir().join("attachments").join(&id);
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let folder = home.join("Library/Caches/Argos/opened").join(&id);
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let target = folder.join(file_name);
-    std::fs::copy(&source, &target).map_err(|e| e.to_string())?;
-    let openable = target
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| OPENABLE.contains(&e.to_ascii_lowercase().as_str()));
-    let mut open = std::process::Command::new("open");
-    if !openable {
-        open.arg("-R"); // reveal in Finder
-    }
-    open.arg(&target).status().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-/// Fixed destinations only: the installation guide cannot open arbitrary files or URLs.
-#[tauri::command]
-fn open_lms_extension(browser: bool) -> Result<(), String> {
-    let mut open = std::process::Command::new("open");
-    if browser {
-        open.args(["-a", "Google Chrome", "chrome://extensions/"]);
-    } else {
-        let folder = data_dir().join("browser-extensions/learningx");
-        if !folder.join("manifest.json").is_file() {
-            return Err("먼저 확장 프로그램 파일을 준비해 주세요".into());
-        }
-        open.arg(folder);
-    }
-    let status = open.status().map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("Chrome 또는 확장 프로그램 폴더를 열지 못했어요".into());
-    }
-    Ok(())
 }
 
 /// The last step of "Argos 완전 삭제" (settings), after the server has removed what it
@@ -524,8 +465,6 @@ pub fn run() {
             notify,
             hide_quick,
             open_main,
-            open_attachment,
-            open_lms_extension,
             update::update_status,
             update::check_update,
             update::restart_to_update,

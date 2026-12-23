@@ -17,7 +17,12 @@ export function readThemePref(): ThemePref {
 /** Mirrors the inline script in index.html; also follows OS changes while on "system". */
 export function applyTheme(pref: ThemePref) {
   const dark = pref === "dark" || (pref === "system" && media().matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const root = document.documentElement;
+  // Colours change in one step: fading each at its own pace puts dark text on dark.
+  root.classList.add("theme-switch");
+  root.dataset.theme = dark ? "dark" : "light";
+  void root.offsetHeight; // settle the new colours before transitions come back
+  root.classList.remove("theme-switch");
   try {
     if (pref === "system") localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, pref);

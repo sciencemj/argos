@@ -1,8 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
-localStorage.setItem("argos-language", "ko");
-
-// jsdom has <dialog> but not its modal API (the app's Dialog / ConfirmDialog use it).
+// jsdom has <dialog> but not its modal API (the app's Dialog uses it).
 if (
   typeof HTMLDialogElement !== "undefined" &&
   !HTMLDialogElement.prototype.showModal
@@ -17,3 +15,9 @@ if (
     this.dispatchEvent(new Event("close"));
   };
 }
+
+// Unmount between tests (vitest runs without globals, so Testing Library cannot hook in).
+import { cleanup } from "@testing-library/react";
+import { afterEach } from "vitest";
+
+afterEach(cleanup);

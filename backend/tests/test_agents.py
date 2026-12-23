@@ -1,765 +1,930 @@
-"""Agent routing and streaming with fake adapters (no network, no CLIs)."""
-
 import json
 import time
 from collections.abc import Iterator
-from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from fakes import TERMINAL, FakeAgent, FakeClassifier, fake_agents
-from fastapi import FastAPI
+from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
-from files import png, text_pdf
 
-from argos.agents import Failure, Status, Token, parse_claude_line, parse_codex_line
-from argos.attachments import AttachmentRef
 from argos.config import Settings
 from argos.main import create_app
+from argos.router import DECISION_SYSTEM
+from argos.runtime import Completion
 
-FIXTURES = Path(__file__).parent / "fixtures" / "agents"
-
-
-@pytest.fixture
-def local() -> FakeAgent:
-    return FakeAgent("local", ["안녕", "하세요"])
+API = "/api/v1"
 
 
 @pytest.fixture
-def claude() -> FakeAgent:
-    return FakeAgent("claude", ["Forwarding은 ", "바로 넘겨요."])
+def app_client(settings: Settings) -> Iterator[tuple[Any, TestClient]]:
+    app = create_app(settings)
+    with TestClient(app) as client:
+        yield app, client
 
 
-@pytest.fixture
-def codex() -> FakeAgent:
-    return FakeAgent("codex", ["코드로 보면 ", "mux예요."])
-
-
-@pytest.fixture
-def app(
-    settings: Settings, local: FakeAgent, claude: FakeAgent, codex: FakeAgent
-) -> Iterator[TestClient]:
-    config = settings.model_copy(update={"default_agent": "local"})
-    with TestClient(create_app(config)) as client:
-        client.app.state.runner.adapter_factory = fake_agents(  # type: ignore[attr-defined]
-            local=local, claude=claude, codex=codex
-        )
-        client.app.state.classifier = FakeClassifier(error="no model")  # type: ignore[attr-defined]
-        yield client
-
-
-def channel_id(client: TestClient, name: str) -> str:
-    return next(
-        c["id"] for c in client.get("/api/v1/channels").json()["channels"] if c["name"] == name
-    )
-
-
-def send(client: TestClient, channel: str, body: str, **extra: Any) -> dict[str, Any]:
-    response = client.post(f"/api/v1/channels/{channel}/messages", json={"body": body, **extra})
+def provider(client: TestClient, kind: str, model: str, **extra: Any) -> dict[str, Any]:
+    body = {"name": f"{kind} {model}", "kind": kind, "model_id": model, **extra}
+    response = client.post(f"{API}/providers", json=body)
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def settle(client: TestClient, channel: str, count: int = 1) -> list[dict[str, Any]]:
-    """Polls the feed until `count` agent replies under the newest message finished."""
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        top: list[dict[str, Any]] = client.get(f"/api/v1/channels/{channel}/messages").json()[
-            "items"
-        ]
-        replies: list[dict[str, Any]] = top[-1]["agent_replies"] if top else []
-        done = [r for r in replies if r["run"] and r["run"]["status"] in TERMINAL]
-        if len(done) >= count:
-            return replies
-        time.sleep(0.02)
-    raise AssertionError("agent runs did not finish")
+def space(client: TestClient, slug: str, **extra: Any) -> dict[str, Any]:
+    response = client.post(f"{API}/spaces", json={"name": slug, "slug": slug, **extra})
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
-def test_plain_message_is_capture_not_conversation(app: TestClient, local: FakeAgent) -> None:
-    course = channel_id(app, "컴퓨터구조")
-    message = send(app, course, "금요일까지 과제2")
-    assert message["ref_type"] == "inbox_item"
-    time.sleep(0.1)
-    assert local.transcripts == []
+def set_router(client: TestClient, **config: Any) -> None:
+    response = client.put(f"{API}/router", json=config)
+    assert response.status_code == 200, response.text
 
 
-def test_ask_goes_to_default_agent_and_sticks(app: TestClient, local: FakeAgent) -> None:
-    course = channel_id(app, "컴퓨터구조")
-    asked = send(app, course, "/ask forwarding이 뭐야")
-    [reply] = settle(app, course)
-    assert (reply["author_id"], reply["body"]) == ("local", "안녕하세요")
-    assert reply["run"]["status"] == "done"
-    assert app.get("/api/v1/inbox").json()["items"] == []  # a question is not capture
-    assert "#컴퓨터구조 (과목)" in local.contexts[0]
-
-    send(app, course, "좀 더 쉽게", thread_root_id=asked["id"])  # sticky: local answers again
-    thread = _wait_thread(app, asked["id"], agent_replies=2)
-    assert [r["author_id"] for r in thread["replies"] if r["author_type"] == "agent"] == [
-        "local",
-        "local",
-    ]
-    assert [t.text for t in local.transcripts[1]][-1] == "좀 더 쉽게"
-    assert local.sessions == [f"argos-thread-{asked['id']}"] * 2  # one conversation per thread
+def wait_run(client: TestClient, run_id: str, *status: str) -> dict[str, Any]:
+    wanted = status or ("done", "error", "cancelled")
+    run: dict[str, Any] = {}
+    for _ in range(300):
+        run = next(r for r in client.get(f"{API}/runs").json() if r["id"] == run_id)
+        if run["status"] in wanted:
+            return run
+        time.sleep(0.01)
+    raise AssertionError(f"run stayed {run['status']}")
 
 
-def test_mention_sticks_thread_to_that_agent(app: TestClient, claude: FakeAgent) -> None:
-    course = channel_id(app, "컴퓨터구조")
-    root = send(app, course, "@Claude forwarding이 뭐야")
-    [reply] = settle(app, course)
-    assert reply["author_id"] == "claude"
-    send(app, course, "예시도", thread_root_id=root["id"])
-    thread = _wait_thread(app, root["id"], agent_replies=2)
-    assert {r["author_id"] for r in thread["replies"] if r["author_type"] == "agent"} == {"claude"}
+def post(client: TestClient, space_id: str, body: str, **extra: Any) -> Any:
+    return client.post(f"{API}/spaces/{space_id}/messages", json={"body": body, **extra})
 
 
-def test_two_mentions_stream_in_parallel_without_mixing(
-    app: TestClient, claude: FakeAgent, codex: FakeAgent
+# Providers -------------------------------------------------------------------------------
+
+
+def test_provider_keys_live_in_the_keychain_only(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    created = provider(client, "anthropic", "claude-opus-5-5", api_key="sk-secret")
+    assert created["has_key"] and created["locality"] == "cloud"
+    assert app.state.secrets.values == {f"provider:{created['id']}": "sk-secret"}
+    log = client.get(f"{API}/events-log", params={"object_type": "model_provider"}).json()
+    assert "sk-secret" not in json.dumps(log) and "api_key" not in json.dumps(log)
+
+    patched = client.patch(f"{API}/providers/{created['id']}", json={"api_key": ""}).json()
+    assert not patched["has_key"] and app.state.secrets.values == {}
+
+    lan = provider(client, "openai", "qwen", base_url="http://192.168.1.5:8000/v1")
+    assert lan["locality"] == "lan"
+    moved = client.patch(f"{API}/providers/{lan['id']}", json={"base_url": "https://x.ai/v1"})
+    assert moved.json()["locality"] == "cloud"
+    bad = client.post(
+        f"{API}/providers",
+        json={"name": "x", "kind": "openai", "model_id": "m", "base_url": "file:///etc"},
+    )
+    assert bad.status_code == 422 and bad.json()["code"] == "bad_url"
+    assert client.delete(f"{API}/providers/{lan['id']}").status_code == 204
+
+
+# A whole turn -----------------------------------------------------------------------------
+
+
+def test_turn_runs_tools_through_services_and_streams(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    local = provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "os")
+    llm = FakeLLM(call("create_task", {"title": "과제 제출"}), answer("추가했어요", (30, 8)))
+    app.state.llm_factory = Factory(llm)
+
+    with client.websocket_connect("/ws") as ws:
+        response = post(client, target["id"], "과제 제출 할 일 추가해줘")
+        assert response.status_code == 201, response.text
+        run_id = response.json()["run"]["id"]
+        kinds: list[str] = []
+        while "agent.done" not in kinds:
+            kinds.append(ws.receive_json()["type"])
+    assert {"agent.status", "agent.token", "agent.step"} <= set(kinds)
+
+    run = wait_run(client, run_id)
+    assert run["status"] == "done", run["error_text"]
+    assert run["provider_id"] == local["id"] and run["router_decision_json"]["adapter"] == "rule"
+    assert (run["input_tokens"], run["output_tokens"], run["cost_usd"]) == (40, 13, 0.0)
+    assert [s["kind"] for s in run["steps"]] == ["tool_call", "tool_result"]
+    assert run["steps"][1]["result_json"]["title"] == "과제 제출"
+
+    tasks = client.get(f"{API}/tasks", params={"space_id": target["id"]}).json()
+    assert [t["title"] for t in tasks] == ["과제 제출"]
+    log = client.get(f"{API}/events-log", params={"object_type": "task"}).json()
+    assert log[0]["actor"] == "agent:argos"  # undoable like any other write
+    messages = client.get(f"{API}/spaces/{target['id']}/messages").json()
+    assert [(m["role"], m["run_id"]) for m in messages] == [("user", None), ("assistant", run_id)]
+    assert messages[1]["body"] == "추가했어요"
+    # The second model call got the tool result back.
+    assert llm.calls[1][-1].role == "tool" and "과제 제출" in llm.calls[1][-1].content
+
+
+# Router -----------------------------------------------------------------------------------
+
+
+def router_reply(tier: str, privacy: str = "normal") -> Completion:
+    body = {
+        "intent": "chat",
+        "complexity": "high",
+        "privacy": privacy,
+        "needs_tools": False,
+        "target_tier": tier,
+        "reason": "test",
+    }
+    return answer(json.dumps(body))
+
+
+TEV_LETTERS = {
+    "fast_local": "A",
+    "balanced": "B",
+    "strong_cloud": "C",
+    "normal": "A",
+    "sensitive": "B",
+    "yes": "A",
+    "no": "B",
+}
+
+
+def tev(tier: str, privacy: str = "normal", tools: str = "no") -> FakeLLM:
+    """Tev1 through a chat endpoint: one lettered answer per decision question."""
+    return FakeLLM(*(answer(TEV_LETTERS[k]) for k in (tier, privacy, tools)))
+
+
+def two_tiers(client: TestClient) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    tev = provider(client, "mlx_local", "Tev1-0.8B")
+    local = provider(client, "ollama", "qwen3")
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(
+        client,
+        adapter="tev",
+        tiers={
+            "fast_local": {"provider_id": local["id"]},
+            "balanced": {"provider_id": local["id"]},
+            "strong_cloud": {"provider_id": cloud["id"]},
+        },
+    )
+    return tev, local, cloud
+
+
+def test_tev_router_is_the_default_and_picks_the_tier(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    assert client.get(f"{API}/router").json()["adapter"] == "tev"
+    _, _, cloud = two_tiers(client)
+    target = space(client, "work")
+    chat = FakeLLM(answer("ok"))
+    router = tev("strong_cloud")
+    app.state.llm_factory = Factory(chat, Tev1_0_8B=router)
+    run = post(client, target["id"], "이 증명을 설명해줘").json()["run"]
+    # Tev1 got its decision format: its instruction, the message as state, lettered options.
+    system, user = router.calls[0]
+    assert system.content == DECISION_SYSTEM
+    task = json.loads(user.content)
+    assert task["state"] == "이 증명을 설명해줘"
+    assert [o["label"] for o in task["options"]] == ["A", "B", "C"]
+    assert len(router.calls) == 3  # tier, privacy, tools
+    decision = run["router_decision_json"]
+    assert (decision["source"], decision["adapter"], decision["tier"]) == (
+        "router",
+        "tev",
+        "strong_cloud",
+    )
+    assert run["provider_id"] == cloud["id"] and decision["locality"] == "cloud"
+    assert wait_run(client, run["id"])["status"] == "done"
+
+
+@pytest.mark.parametrize("broken", ["not json at all", "slow"])
+def test_router_failure_falls_back_to_rules(
+    app_client: tuple[Any, TestClient], settings: Settings, broken: str
 ) -> None:
-    course = channel_id(app, "컴퓨터구조")
-    with app.websocket_connect("/ws") as ws:
-        send(app, course, "@Claude @Codex 차이 설명해줘")
-        tokens: dict[str, str] = {}
-        finished: set[str] = set()
-        while len(finished) < 2:
+    app, client = app_client
+    settings.router_timeout = 0.05
+    _, local, _ = two_tiers(client)
+    target = space(client, "work")
+    router = FakeLLM(
+        answer("{}" if broken == "slow" else broken), delay=1 if broken == "slow" else 0
+    )
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")), Tev1_0_8B=router)
+    run = post(client, target["id"], "안녕").json()["run"]
+    decision = run["router_decision_json"]
+    assert (decision["source"], decision["adapter"]) == ("fallback", "rule")
+    assert decision["fallback_reason"] in ("ValueError", "TimeoutError")
+    assert run["provider_id"] == local["id"]  # short chat -> fast_local
+
+
+def test_pin_bypasses_the_router_but_is_logged(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    _, local, _ = two_tiers(client)
+    target = space(client, "work")
+    factory = Factory(FakeLLM(answer("ok")))  # no router fake: building it would fail
+    app.state.llm_factory = factory
+    run = post(client, target["id"], "hi", provider_id=local["id"], model_id="qwen3:32b").json()[
+        "run"
+    ]
+    decision = run["router_decision_json"]
+    assert (decision["source"], run["model_id"]) == ("pinned", "qwen3:32b")
+    assert factory.built == []  # the router model was never asked
+
+
+def test_private_space_never_reaches_the_cloud(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    _, local, cloud = two_tiers(client)
+    secret = space(client, "diary", private=True)
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")), Tev1_0_8B=tev("strong_cloud"))
+    # The router asks for the cloud; the guardrail keeps it local.
+    run = post(client, secret["id"], "이 긴 글을 분석해줘").json()["run"]
+    assert run["provider_id"] == local["id"] and run["router_decision_json"]["private"]
+    # A pinned cloud model is refused outright.
+    pinned = post(client, secret["id"], "hi", provider_id=cloud["id"])
+    assert pinned.status_code == 403 and pinned.json()["code"] == "private_cloud_blocked"
+    # A cloud router model never sees a private message.
+    set_router(client, adapter="custom_model", provider_id=cloud["id"])
+    factory = Factory(FakeLLM(answer("ok")))
+    app.state.llm_factory = factory
+    run = post(client, secret["id"], "hi").json()["run"]
+    reason = run["router_decision_json"]["fallback_reason"]
+    assert reason == "local-only message: cloud router skipped"
+    assert all(pid != cloud["id"] for pid, _ in factory.built)
+
+
+def test_sensitive_message_stays_local_and_needs_a_local_model(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(client, adapter="rule", tiers={"strong_cloud": {"provider_id": cloud["id"]}})
+    target = space(client, "work")
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")))
+    refused = post(client, target["id"], "내 계좌 비밀번호 정리해서 코드로 구현해줘")
+    assert refused.status_code == 422 and refused.json()["code"] == "no_local_provider"
+    assert client.get(f"{API}/spaces/{target['id']}/messages").json() == []  # nothing saved
+    local = provider(client, "ollama", "qwen3")
+    run = post(client, target["id"], "내 계좌 비밀번호 정리해서 코드로 구현해줘").json()["run"]
+    assert run["provider_id"] == local["id"]
+    assert run["router_decision_json"]["classification"]["privacy"] == "sensitive"
+
+
+# Budgets ----------------------------------------------------------------------------------
+
+
+def test_cloud_budget_downgrades_then_refuses(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    cloud = provider(
+        client,
+        "anthropic",
+        "claude-opus-5-5",
+        api_key="k",
+        config_json={"prices": {"*": {"input": 4, "output": 20}}},
+    )
+    set_router(client, adapter="rule", tiers={"strong_cloud": {"provider_id": cloud["id"]}})
+    patched = client.patch(f"{API}/budgets", json={"daily_token_limit": 100})
+    assert patched.status_code == 200 and patched.json()["scope"] == "global"
+    target = space(client, "work")
+    app.state.llm_factory = Factory(FakeLLM(answer("ok", (90, 20)), answer("ok"), answer("ok")))
+
+    first = post(client, target["id"], "이 코드를 리팩터해줘").json()["run"]
+    assert first["provider_id"] == cloud["id"]
+    done = wait_run(client, first["id"])
+    assert done["cost_usd"] == pytest.approx((90 * 4 + 20 * 20) / 1_000_000)
+    usage = client.get(f"{API}/budgets/usage").json()
+    assert usage["today_tokens"] == 110 and usage["daily_token_limit"] == 100
+
+    # Over the limit and no local model: refused before anything is saved.
+    refused = post(client, target["id"], "이 코드를 리팩터해줘")
+    assert refused.status_code == 429 and refused.json()["code"] == "budget_exceeded"
+
+    local = provider(client, "ollama", "qwen3")
+    with client.websocket_connect("/ws") as ws:
+        run = post(client, target["id"], "이 코드를 리팩터해줘").json()["run"]
+        event = ws.receive_json()
+        while event["type"] != "budget.downgraded":
             event = ws.receive_json()
-            if event["type"] == "agent.token":
-                tokens[event["data"]["agent_id"]] = (
-                    tokens.get(event["data"]["agent_id"], "") + event["data"]["text"]
-                )
-            if event["type"] == "agent.done":
-                finished.add(event["data"]["agent_id"])
-                assert {"run_id", "agent_id", "message_id"} <= event["data"].keys()
-    assert tokens == {"claude": "Forwarding은 바로 넘겨요.", "codex": "코드로 보면 mux예요."}
-    replies = settle(app, course, count=2)
-    assert {r["author_id"]: r["body"] for r in replies} == tokens
+    assert event["limit"] == "daily_tokens" and event["provider_id"] == local["id"]
+    decision = run["router_decision_json"]
+    assert decision["downgraded"] and decision["tier"] == "fast_local"
+    assert run["provider_id"] == local["id"]
 
 
-def test_cancel_stops_the_run(settings: Settings) -> None:
+def test_budget_scope_validation(app_client: tuple[Any, TestClient]) -> None:
+    _, client = app_client
+    bad = client.patch(f"{API}/budgets", json={"scope": "space"})
+    assert bad.status_code == 422 and bad.json()["code"] == "budget_scope"
+    listed = client.get(f"{API}/budgets").json()
+    assert [b["scope"] for b in listed] == ["global"]
+
+
+# Approvals --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_destructive_tool_waits_for_approval(
+    app_client: tuple[Any, TestClient], approve: bool
+) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+    task = client.post(f"{API}/tasks", json={"space_id": target["id"], "title": "old"}).json()
+    llm = FakeLLM(call("delete_task", {"id": task["id"]}), answer("처리했어요"))
+    app.state.llm_factory = Factory(llm)
+    # full_auto still asks before deleting.
+    client.patch(f"{API}/spaces/{target['id']}", json={"permission_mode": "full_auto"})
+
+    run = post(client, target["id"], "old 지워줘").json()["run"]
+    wait_run(client, run["id"], "waiting_approval")
+    pending = client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    assert len(pending) == 1 and pending[0]["run_id"] == run["id"]
+    assert pending[0]["payload_json"]["tool"] == "delete_task"
+    assert len(client.get(f"{API}/tasks").json()) == 1  # not yet
+
+    resolved = client.post(f"{API}/approvals/{pending[0]['id']}/resolve", json={"approve": approve})
+    assert resolved.status_code == 200
+    again = client.post(f"{API}/approvals/{pending[0]['id']}/resolve", json={"approve": approve})
+    assert again.status_code == 409 and again.json()["code"] == "approval_resolved"
+    done = wait_run(client, run["id"])
+    assert done["status"] == "done"
+    assert len(client.get(f"{API}/tasks").json()) == (0 if approve else 1)
+    result = [s for s in done["steps"] if s["kind"] == "tool_result"][0]["result_json"]
+    assert ("error" in result) is not approve
+
+
+def test_ask_mode_asks_before_writes_and_reads_run(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work", permission_mode="ask")
+    app.state.llm_factory = Factory(
+        FakeLLM(call("list_tasks", {}), call("create_task", {"title": "x"}, "c2"), answer("ok"))
+    )
+    run = post(client, target["id"], "할 일 정리").json()["run"]
+    wait_run(client, run["id"], "waiting_approval")
+    pending = client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    assert [p["payload_json"]["tool"] for p in pending] == ["create_task"]  # list ran freely
+    client.post(f"{API}/approvals/{pending[0]['id']}/resolve", json={"approve": True})
+    assert wait_run(client, run["id"])["status"] == "done"
+
+
+def test_cancel_stops_a_run_and_expires_its_approval(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work", permission_mode="ask")
+    app.state.llm_factory = Factory(FakeLLM(call("create_task", {"title": "x"})))
+    run = post(client, target["id"], "할 일 추가").json()["run"]
+    wait_run(client, run["id"], "waiting_approval")
+    assert client.post(f"{API}/runs/{run['id']}/cancel").status_code == 202
+    assert wait_run(client, run["id"])["status"] == "cancelled"
+    statuses = [a["status"] for a in client.get(f"{API}/approvals").json()]
+    assert statuses == ["expired"]
+    again = client.post(f"{API}/runs/{run['id']}/cancel")
+    assert again.status_code == 409 and again.json()["code"] == "run_inactive"
+
+
+def test_restart_fails_runs_left_active(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        provider(client, "ollama", "qwen3")
+        set_router(client, adapter="rule")
+        target = space(client, "work", permission_mode="ask")
+        app = client.app
+        app.state.llm_factory = Factory(FakeLLM(call("create_task", {"title": "x"})))  # type: ignore[attr-defined]
+        run = post(client, target["id"], "할 일 추가").json()["run"]
+        wait_run(client, run["id"], "waiting_approval")
+    # Shutdown cancelled it; a crash would leave it active. Either way, restart settles it.
+    with TestClient(create_app(settings)) as client:
+        run = client.get(f"{API}/runs").json()[0]
+        assert run["status"] in ("cancelled", "error")
+        assert [a["status"] for a in client.get(f"{API}/approvals").json()] == ["expired"]
+
+
+async def test_gate_limits_runs_and_frees_slots_while_waiting() -> None:
     import asyncio
 
-    hold = asyncio.Event()  # never set: the fake waits after its first token
-    slow = FakeAgent("claude", ["첫 줄", "다음 줄"], hold=hold)
-    with TestClient(create_app(settings)) as client:
-        client.app.state.runner.adapter_factory = fake_agents(claude=slow)  # type: ignore[attr-defined]
-        course = channel_id(client, "운영체제")
-        with client.websocket_connect("/ws") as ws:
-            send(client, course, "@claude 길게 설명해줘")
-            run_id = None
-            while run_id is None:
-                event = ws.receive_json()
-                if event["type"] == "agent.token":
-                    run_id = event["data"]["run_id"]
-            ws.send_json({"type": "run.cancel", "data": {"run_id": run_id}})
-            while (event := ws.receive_json())["type"] != "agent.done":
-                pass
-        assert event["data"]["status"] == "cancelled"
-        [reply] = settle(client, course)
-        assert (reply["run"]["status"], reply["body"]) == ("cancelled", "첫 줄")
+    from argos.runner import Gate
+
+    gate = Gate(1)
+    order: list[str] = []
+    approval = asyncio.Event()
+
+    async def waiting() -> None:
+        async with gate.slot() as slot:
+            order.append("a in")
+            async with gate.released(slot):  # paused on an approval
+                await approval.wait()
+            order.append("a back")
+
+    async def other() -> None:
+        async with gate.slot():
+            order.append("b in")
+            approval.set()
+            await asyncio.sleep(0.01)
+            order.append("b out")
+
+    first = asyncio.create_task(waiting())
+    await asyncio.sleep(0.01)
+    await asyncio.gather(first, other())
+    assert order == ["a in", "b in", "b out", "a back"]  # a waits for b's slot to come back
+    assert gate.active == 0
 
 
-def test_unavailable_agent_shows_error(app: TestClient) -> None:
-    course = channel_id(app, "컴퓨터구조")
-    send(app, course, "@hermes 안녕")  # no fake registered for hermes
-    [reply] = settle(app, course)
-    assert reply["run"]["status"] == "error"
-    assert "unavailable" in reply["run"]["error"]
+def test_ollama_cloud_models_count_as_cloud(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    ollama = provider(client, "ollama", "gpt-oss:120b-cloud")
+    assert ollama["locality"] == "device"  # the server is on this Mac…
+    set_router(client, adapter="rule")
+    secret = space(client, "diary", private=True)
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")))
+    # …but the model runs on ollama.com: a private space may not use it.
+    pinned = post(client, secret["id"], "hi", provider_id=ollama["id"])
+    assert pinned.status_code == 403 and pinned.json()["code"] == "private_cloud_blocked"
+    refused = post(client, secret["id"], "hi")
+    assert refused.status_code == 422 and refused.json()["code"] == "no_local_provider"
+    provider(client, "ollama", "qwen3")
+    run = post(client, secret["id"], "hi").json()["run"]
+    assert run["model_id"] == "qwen3" and run["router_decision_json"]["locality"] == "device"
 
 
-def test_dm_conversation(app: TestClient, local: FakeAgent) -> None:
-    dm = app.post("/api/v1/agents/local/dm").json()
-    assert dm["kind"] == "dm"
-    assert app.post("/api/v1/agents/local/dm").json()["id"] == dm["id"]  # reused
-    send(app, dm["id"], "오늘 뭐 해야 해?")
-    items: list[dict[str, Any]] = []
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        items = app.get(f"/api/v1/channels/{dm['id']}/messages").json()["items"]
-        if len(items) == 2 and items[1]["run"]["status"] == "done":
-            break
-        time.sleep(0.02)
-    assert [m["author_type"] for m in items] == ["user", "agent"]  # top-level, chat-like
-    assert app.get("/api/v1/inbox").json()["items"] == []
+# Review fixes: privacy -----------------------------------------------------------------------
 
 
-def _dm_settled(client: TestClient, dm: str, count: int) -> list[dict[str, Any]]:
-    """Waits until the DM holds `count` top-level messages, every answer finished."""
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        items: list[dict[str, Any]] = client.get(f"/api/v1/channels/{dm}/messages").json()["items"]
-        if len(items) == count and all(m["run"]["status"] in TERMINAL for m in items if m["run"]):
-            return items
-        time.sleep(0.02)
-    raise AssertionError("DM did not settle")
+def test_sensitive_text_never_reaches_a_cloud_router(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    local = provider(client, "ollama", "qwen3")
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(client, adapter="custom_model", provider_id=cloud["id"])
+    target = space(client, "work")
+    factory = Factory(FakeLLM(answer("ok")))  # a cloud router build would fail: no fake
+    app.state.llm_factory = factory
+    run = post(client, target["id"], "내 계좌 비밀번호 좀 정리해줘").json()["run"]
+    decision = run["router_decision_json"]
+    assert decision["fallback_reason"] == "local-only message: cloud router skipped"
+    assert decision["local_only"] and run["provider_id"] == local["id"]
+    wait_run(client, run["id"])
+    assert factory.built == [(local["id"], "qwen3")]  # only the local answer model
 
 
-def test_dm_conversations_are_separate_sessions(app: TestClient, local: FakeAgent) -> None:
-    dm = app.post("/api/v1/agents/local/dm").json()["id"]
-    first = send(app, dm, "첫 대화야")
-    _dm_settled(app, dm, 2)
-    send(app, dm, "이어서")
-    items = _dm_settled(app, dm, 4)
-    assert {m["session_id"] for m in items} == {first["session_id"]}
-    assert [t.text for t in local.transcripts[-1]][0] == "첫 대화야"  # same conversation
-
-    new = app.post(f"/api/v1/channels/{dm}/sessions").json()
-    # Pressing "새 대화" again reuses the still-empty conversation.
-    assert app.post(f"/api/v1/channels/{dm}/sessions").json()["id"] == new["id"]
-    second = send(app, dm, "새 주제")
-    assert second["session_id"] == new["id"]
-    _dm_settled(app, dm, 6)
-    assert [t.text for t in local.transcripts[-1]] == ["새 주제"]
-    assert local.sessions[-1] != local.sessions[0]  # a fresh backend session too
-
-    sessions = app.get(f"/api/v1/channels/{dm}/sessions").json()
-    assert [s["id"] for s in sessions] == [new["id"], first["session_id"]]
-    assert [s["title"] for s in sessions] == ["새 주제", "첫 대화야"]
-    page = app.get(f"/api/v1/channels/{dm}/messages", params={"session_id": new["id"]}).json()
-    assert [m["body"] for m in page["items"]][0] == "새 주제"
-    assert len(page["items"]) == 2
-
-    # Picking the old conversation continues it and makes it current again.
-    again = send(app, dm, "처음 얘기로", session_id=first["session_id"])
-    assert again["session_id"] == first["session_id"]
-    _dm_settled(app, dm, 8)
-    assert [t.text for t in local.transcripts[-1]][:2] == ["첫 대화야", "안녕하세요"]
-    assert local.sessions[-1] == local.sessions[0]
-    current = app.get(f"/api/v1/channels/{dm}/sessions").json()[0]
-    assert current["id"] == first["session_id"]
+def test_cloud_pin_keeps_the_guardrails(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")))
+    sensitive = post(client, target["id"], "내 비밀번호 알려줘", provider_id=cloud["id"])
+    assert sensitive.status_code == 403 and sensitive.json()["code"] == "sensitive_cloud_blocked"
+    # A zero budget means no cloud: a pinned cloud model is refused, not swapped.
+    client.patch(f"{API}/budgets", json={"daily_token_limit": 0})
+    over = post(client, target["id"], "안녕", provider_id=cloud["id"])
+    assert over.status_code == 429 and over.json()["code"] == "budget_exceeded"
+    assert client.get(f"{API}/spaces/{target['id']}/messages").json() == []
 
 
-def test_dm_starts_new_session_after_idle(app: TestClient) -> None:
-    state = cast(FastAPI, app.app).state
-    settings = cast(Settings, state.settings)
-    state.settings = settings.model_copy(update={"dm_session_idle_hours": 0})
-    dm = app.post("/api/v1/agents/local/dm").json()["id"]
-    first = send(app, dm, "하나")
-    _dm_settled(app, dm, 2)
-    second = send(app, dm, "둘")
-    assert second["session_id"] != first["session_id"]
-    _dm_settled(app, dm, 4)
-
-
-def test_sessions_only_in_dm(app: TestClient) -> None:
-    course = channel_id(app, "컴퓨터구조")
-    assert app.post(f"/api/v1/channels/{course}/sessions").status_code == 422
-    assert send(app, course, "금요일까지 과제2")["session_id"] is None
-
-
-def test_agent_list_and_default_setting(app: TestClient) -> None:
-    agents = {a["name"]: a for a in app.get("/api/v1/agents").json()}
-    assert set(agents) == {"hermes", "claude", "codex", "local"}
-    assert agents["hermes"]["available"] is False  # no API key in tests
-    assert app.get("/api/v1/settings/agents").json()["default_agent"] == "local"
-    assert app.put("/api/v1/settings/agents", json={"default_agent": "codex"}).status_code == 200
-    assert app.put("/api/v1/settings/agents", json={"default_agent": "nobody"}).status_code == 422
-
-
-def _wait_thread(client: TestClient, root_id: str, agent_replies: int) -> dict[str, Any]:
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        thread = client.get(f"/api/v1/messages/{root_id}/thread").json()
-        agents = [r for r in thread["replies"] if r["author_type"] == "agent"]
-        if len(agents) >= agent_replies and all(r["run"]["status"] in TERMINAL for r in agents):
-            return thread
-        time.sleep(0.02)
-    raise AssertionError("thread did not settle")
-
-
-# --- CLI stream parsers against real samples (PLAN §8.4) -------------------------------
-
-
-def _events(name: str, parse: Any) -> list[Any]:
-    lines = (FIXTURES / name).read_text().splitlines()
-    return [e for line in lines if (e := parse(json.loads(line))) is not None]
-
-
-def test_claude_stream_fixture() -> None:
-    events = _events("claude_stream.jsonl", parse_claude_line)
-    text = "".join(e.text for e in events if isinstance(e, Token))
-    assert text.startswith("오늘은") and "마감" in text
-    assert Status("도구 사용 중: get_today") in events
-    assert not any(isinstance(e, Failure) for e in events)
-
-
-def test_codex_stream_fixture() -> None:
-    events = _events("codex_exec.jsonl", parse_codex_line)
-    assert Status("도구 사용 중: get_today") in events
-    tokens = [e.text for e in events if isinstance(e, Token)]
-    assert len(tokens) == 2 and "마감" in tokens[-1]
-
-
-def test_parsers_tolerate_unknown_lines() -> None:
-    assert parse_claude_line({"type": "something_new"}) is None
-    assert parse_codex_line({"type": "item.completed", "item": {"type": "reasoning"}}) is None
-    assert parse_claude_line(
-        {"type": "result", "is_error": True, "result": "Not logged in"}
-    ) == Failure("Not logged in")
-
-
-async def test_cli_adapter_strips_echoed_name(tmp_path: Path) -> None:
-    """A model echoing the transcript format ("[codex] …") must not leak it into the reply."""
-    from argos.agents import CLIAdapter, Turn, is_codex_final
-
-    script = tmp_path / "fake-cli"
-    message = {
-        "type": "item.completed",
-        "item": {"type": "agent_message", "text": "[codex] 답이에요"},
-    }
-    lines = [json.dumps(message, ensure_ascii=False), json.dumps({"type": "turn.completed"})]
-    script.write_text("#!/bin/sh\n" + "".join(f"echo '{line}'\n" for line in lines))
-    script.chmod(0o755)
-    adapter = CLIAdapter([str(script)], tmp_path, parse_codex_line, is_codex_final, "codex")
-    events = [e async for e in adapter.stream([Turn("user", "질문")], "context", "s")]
-    assert events == [Token("답이에요\n\n")]
-
-
-async def test_hermes_adapter_streams_fixture_and_names_conversation() -> None:
-    """Real Hermes SSE (with tool calls) through the SDK; only new turns are sent."""
-    import httpx2
-    from openai import AsyncOpenAI
-
-    from argos.agents import HermesResponsesAdapter, Turn
-
-    sent: list[dict[str, Any]] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        sent.append(json.loads(request.content))
-        body = (FIXTURES / "hermes_responses.sse").read_bytes()
-        return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
-
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    client = AsyncOpenAI(base_url="http://hermes.test/v1", api_key="k", http_client=http)
-    adapter = HermesResponsesAdapter(client, "hermes-agent", "hermes")
-    transcript = [
-        Turn("user", "첫 질문"),
-        Turn("hermes", "첫 답"),
-        Turn("claude", "끼어든 답"),
-        Turn("user", "오늘 날짜는?"),
-    ]
-    events = [e async for e in adapter.stream(transcript, "ctx", "argos-thread-1")]
-
-    assert sent[0]["conversation"] == "argos-thread-1"
-    assert sent[0]["instructions"] == "ctx"
-    assert sent[0]["input"] == "[claude]: 끼어든 답\n[사용자]: 오늘 날짜는?"  # after Hermes spoke
-    assert Status("도구 사용 중: execute_code") in events
-    text = "".join(e.text for e in events if isinstance(e, Token))
-    assert "9월 25일" in text
-
-
-def _sdk_messages(text: str, error: str | None = None) -> list[Any]:
-    from claude_agent_sdk import ResultMessage, StreamEvent
-
-    tool = {
-        "type": "content_block_start",
-        "content_block": {"type": "tool_use", "name": "mcp__argos__get_today"},
-    }
-    delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}
-    result = ResultMessage(
-        subtype="success", duration_ms=1, duration_api_ms=1, is_error=error is not None,
-        num_turns=1, session_id="s", result=error,
-    )  # fmt: skip
-    return [StreamEvent("u1", "s", tool), StreamEvent("u2", "s", delta), result]
-
-
-@pytest.fixture
-def fake_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Replaces the SDK's query/get_session_info; records options and prompts."""
-    import argos.agents as agents_module
-    from argos.agents import ClaudeSDKAdapter
-
-    sessions: set[str] = set()
-    calls: list[tuple[str, Any]] = []
-
-    async def fake_query(*, prompt: Any, options: Any) -> Any:
-        calls.append((prompt, options))
-        sessions.add(options.session_id or options.resume)
-        for message in _sdk_messages(f"turn{len(calls)}"):
-            yield message
-
-    monkeypatch.setattr(agents_module, "query", fake_query)
-
-    def fake_info(session_id: str, directory: str | None = None) -> str | None:
-        return session_id if session_id in sessions else None
-
-    monkeypatch.setattr(agents_module, "get_session_info", fake_info)
-    adapter = ClaudeSDKAdapter(
-        "claude", "haiku", tmp_path, "http://127.0.0.1:8000/mcp?agent=claude", None
-    )
-    return adapter, calls
-
-
-async def test_claude_sdk_session_new_then_resume(fake_sdk: Any) -> None:
-    from argos.agents import Turn
-
-    adapter, calls = fake_sdk
-    first = [
-        e async for e in adapter.stream([Turn("user", "암호는 초록사과")], "ctx", "argos-thread-1")
-    ]
-    assert first == [Status("도구 사용 중: get_today"), Token("turn1")]
-    prompt, options = calls[0]
-    assert options.session_id and options.resume is None
-    assert "암호는 초록사과" in prompt
-    # Isolation: no built-in tools but Skill, the user's skills without their hooks,
-    # Argos MCP only, Argos context.
-    assert options.tools == ["Skill"] and options.skills == "all"
-    assert options.setting_sources == ["user"]
-    assert json.loads(options.settings) == {"disableAllHooks": True}
-    assert options.allowed_tools == ["mcp__argos"] and options.strict_mcp_config
-    assert options.mcp_servers == {
-        "argos": {"type": "http", "url": "http://127.0.0.1:8000/mcp?agent=claude"}
-    }
-    assert options.system_prompt == "ctx"
-
-    transcript = [
-        Turn("user", "암호는 초록사과"),
-        Turn("claude", "알겠어"),
-        Turn("user", "암호는?"),
-    ]
-    [e async for e in adapter.stream(transcript, "ctx", "argos-thread-1")]
-    prompt, options = calls[1]
-    assert options.resume == calls[0][1].session_id and options.session_id is None
-    assert prompt == "암호는?"  # only what Claude has not seen
-
-
-async def test_claude_sdk_skill_call_is_sent_as_slash_command(fake_sdk: Any) -> None:
-    from argos.agents import Turn
-
-    adapter, calls = fake_sdk
-    turn = Turn("user", "Use your `review` skill…", skill="review", args="PR 12")
-    [e async for e in adapter.stream([turn], "ctx", "argos-thread-1")]
-    assert calls[0][0] == "/review PR 12"
-
-
-async def test_claude_sdk_coding_mode_works_like_claude_code(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_local_only_turns_stay_out_of_later_cloud_history(
+    app_client: tuple[Any, TestClient],
 ) -> None:
-    import argos.agents as agents_module
-    from argos.agents import ClaudeSDKAdapter, Turn
-
-    calls: list[Any] = []
-
-    async def fake_query(*, prompt: Any, options: Any) -> Any:
-        calls.append(options)
-        for message in _sdk_messages("done"):
-            yield message
-
-    monkeypatch.setattr(agents_module, "query", fake_query)
-
-    def no_session(session_id: str, directory: str | None = None) -> None:
-        return None
-
-    monkeypatch.setattr(agents_module, "get_session_info", no_session)
-    adapter = ClaudeSDKAdapter("claude", None, tmp_path, "http://x/mcp", None, 2.0, coding=True)
-    [e async for e in adapter.stream([Turn("user", "테스트 고쳐줘")], "ctx", "argos-thread-1")]
-    options = calls[0]
-    assert options.cwd == str(tmp_path)
-    assert options.setting_sources == ["user", "project", "local"]  # CLAUDE.md, skills, hooks
-    assert options.tools == {"type": "preset", "preset": "claude_code"}
-    assert options.permission_mode == "dontAsk" and "WebFetch" in options.allowed_tools
-    # Edits only inside the folder: no bare Write/Edit rule.
-    assert f"Edit(/{tmp_path}/**)" in options.allowed_tools
-    assert not {"Write", "Edit", "NotebookEdit"} & set(options.allowed_tools)
-    assert options.sandbox["enabled"] and not options.sandbox["allowUnsandboxedCommands"]
-    assert options.sandbox["network"] == {"allowedDomains": ["*"]}
-    assert options.max_budget_usd == 2.0
-
-
-def test_claude_sdk_error_result_becomes_failure() -> None:
-    from argos.agents import claude_sdk_event
-
-    *_, result = _sdk_messages("x", error="Not logged in")
-    assert claude_sdk_event(result) == Failure("Not logged in")
-
-
-FAKE_APP_SERVER = r"""#!/usr/bin/env python3
-import json, os, pathlib, sys
-state = pathlib.Path(os.environ["FAKE_CODEX_STATE"])
-empty = {"threads": [], "requests": [], "replies": []}
-data = json.loads(state.read_text()) if state.exists() else empty
-fixture = [json.loads(l) for l in open(os.environ["FAKE_CODEX_FIXTURE"])]
-def out(obj): print(json.dumps(obj, ensure_ascii=False), flush=True)
-def save():  # atomic, so a reader never sees a half-written file
-    tmp = state.with_suffix(".tmp"); tmp.write_text(json.dumps(data, ensure_ascii=False))
-    os.replace(tmp, state)
-for line in sys.stdin:
-    msg = json.loads(line)
-    if "method" not in msg:  # the client's answer to our approval request
-        data["replies"].append(msg); save(); continue
-    data["requests"].append(msg); save()
-    method, rid, params = msg["method"], msg.get("id"), msg.get("params", {})
-    if method == "initialize":
-        out({"id": rid, "result": {}})
-    elif method == "thread/start":
-        tid = "thread-" + str(len(data["threads"]) + 1); data["threads"].append(tid); save()
-        out({"method": "thread/started", "params": {"thread": {"id": tid}}})
-        out({"id": rid, "result": {"thread": {"id": tid}}})
-    elif method == "thread/resume":
-        if params["threadId"] in data["threads"]:
-            out({"id": rid, "result": {"thread": {"id": params["threadId"]}}})
-        else:
-            out({"id": rid, "error": {"code": -32000, "message": "thread not found"}})
-    elif method == "turn/start":
-        out({"id": rid, "result": {"turn": {"id": "turn-1"}}})
-        out({"id": 99, "method": "item/commandExecution/requestApproval", "params": {}})
-        for note in fixture:
-            method = note.get("method", "")
-            if method.startswith(("item/", "turn/")) and method != "turn/started":
-                out(note)
-"""
-
-
-@pytest.fixture
-def fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    from argos.agents import CodexAppServerAdapter
-
-    script = tmp_path / "codex"
-    script.write_text(FAKE_APP_SERVER)
-    script.chmod(0o755)
-    state = tmp_path / "state.json"
-    monkeypatch.setenv("FAKE_CODEX_STATE", str(state))
-    monkeypatch.setenv("FAKE_CODEX_FIXTURE", str(FIXTURES / "codex_appserver.jsonl"))
-
-    class Ids:
-        def __init__(self) -> None:
-            self.values: dict[str, str] = {}
-
-        async def get(self, key: str) -> str | None:
-            return self.values.get(key)
-
-        async def set(self, key: str, value: str) -> None:
-            self.values[key] = value
-
-    ids = Ids()
-    adapter = CodexAppServerAdapter(
-        "codex", None, tmp_path, "http://127.0.0.1:8000/mcp?agent=codex", str(script), tmp_path, ids
+    app, client = app_client
+    local = provider(client, "ollama", "qwen3")
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+    remote = FakeLLM(answer("맑아요"))
+    app.state.llm_factory = Factory(
+        qwen3=FakeLLM(answer("안전하게 적어 둘게요"), answer("좋아요")), claude_opus_5_5=remote
     )
-
-    def seen() -> dict[str, Any]:
-        return json.loads(state.read_text())
-
-    return adapter, ids, seen
-
-
-async def test_codex_app_server_new_thread_streams_and_refuses_approvals(fake_codex: Any) -> None:
-    from argos.agents import Turn
-
-    adapter, ids, seen = fake_codex
-    events = [
-        e
-        async for e in adapter.stream([Turn("user", "오늘 할 일 몇 개?")], "ctx", "argos-thread-1")
-    ]
-    assert ids.values == {"argos-thread-1": "thread-1"}
-    text = "".join(e.text for e in events if isinstance(e, Token))
-    assert "확인하겠습니다.\n\nArgos에서 확인한" in text  # two agent messages, separated
-    assert Status("도구 사용 중: get_today") in events
-    methods = [r["method"] for r in seen()["requests"]]
-    assert methods == ["initialize", "initialized", "thread/start", "turn/start"]
-    start = seen()["requests"][2]["params"]
-    assert (start["sandbox"], start["approvalPolicy"], start["developerInstructions"]) == (
-        "read-only", "never", "ctx",
-    )  # fmt: skip
-    assert seen()["replies"][0]["error"]["message"] == "not supported by Argos"
+    secret = post(client, target["id"], "내 카드 번호는 1234-5678이야").json()["run"]
+    assert secret["provider_id"] == local["id"]
+    wait_run(client, secret["id"])
+    plain = post(client, target["id"], "고마워").json()["run"]
+    wait_run(client, plain["id"])
+    run = post(client, target["id"], "오늘 날씨 어때?", provider_id=cloud["id"]).json()["run"]
+    assert wait_run(client, run["id"])["status"] == "done"
+    sent = [m.content for m in remote.calls[0][1:]]  # after the system prompt
+    assert sent == ["고마워", "좋아요", "오늘 날씨 어때?"]  # no sensitive turn, no reply to it
 
 
-async def test_codex_app_server_resumes_and_recovers(fake_codex: Any) -> None:
-    from argos.agents import Turn
-
-    adapter, ids, seen = fake_codex
-    [e async for e in adapter.stream([Turn("user", "첫 질문")], "ctx", "argos-thread-1")]
-    transcript = [Turn("user", "첫 질문"), Turn("codex", "첫 답"), Turn("user", "다음 질문")]
-    [e async for e in adapter.stream(transcript, "ctx", "argos-thread-1")]
-    requests = seen()["requests"]
-    assert requests[-2]["method"] == "thread/resume"
-    assert requests[-1]["params"]["input"] == [{"type": "text", "text": "다음 질문"}]
-
-    ids.values["argos-thread-2"] = "thread-gone"  # e.g. Codex history was cleared
-    [e async for e in adapter.stream(transcript, "ctx", "argos-thread-2")]
-    assert [r["method"] for r in seen()["requests"][-3:]] == [
-        "thread/resume",
-        "thread/start",
-        "turn/start",
-    ]
-    assert ids.values["argos-thread-2"] == "thread-2"
-    assert "첫 답" in seen()["requests"][-1]["params"]["input"][0]["text"]  # whole thread again
-
-
-async def test_codex_coding_mode_and_skill_input(fake_codex: Any, tmp_path: Path) -> None:
-    from argos.agents import CodexAppServerAdapter, Turn
-
-    _adapter, ids, seen = fake_codex
-    binary = str(tmp_path / "codex")  # the fake app-server script
-    coding = CodexAppServerAdapter(
-        "codex", None, tmp_path, None, binary, tmp_path, ids, coding=True
+def test_cloud_tools_cannot_see_or_touch_private_spaces(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(client, adapter="rule")
+    work = space(client, "work")
+    diary = space(client, "diary", private=True)
+    open_task = client.post(f"{API}/tasks", json={"space_id": work["id"], "title": "보고서"})
+    hidden = client.post(f"{API}/tasks", json={"space_id": diary["id"], "title": "비밀 일기"})
+    hidden_id = hidden.json()["id"]
+    app.state.llm_factory = Factory(
+        FakeLLM(
+            call("list_spaces", {}, "c1"),
+            call("list_tasks", {}, "c2"),
+            call("list_tasks", {"space_id": diary["id"]}, "c3"),
+            call("update_task", {"task_id": hidden_id, "title": "x"}, "c4"),
+            call("create_task", {"space_id": diary["id"], "title": "y"}, "c5"),
+            answer("ok"),
+        )
     )
-    turn = Turn(
-        "user", "Use your `lint` skill…", skill="lint", args="", skill_path="/s/lint/SKILL.md"
-    )
-    [e async for e in coding.stream([turn], "ctx", "argos-thread-9")]
-    requests = seen()["requests"]
-    assert requests[-2]["params"]["sandbox"] == "workspace-write"
-    params = requests[-1]["params"]
-    assert params["sandboxPolicy"] == {"type": "workspaceWrite", "networkAccess": True}
-    assert params["input"][0] == {"type": "skill", "name": "lint", "path": "/s/lint/SKILL.md"}
-    assert "features.shell_tool=true" in coding._argv()  # pyright: ignore[reportPrivateUsage]
+    run = post(client, work["id"], "정리해줘", provider_id=cloud["id"]).json()["run"]
+    done = wait_run(client, run["id"])
+    assert done["status"] == "done", done["error_text"]
+    results = [s["result_json"] for s in done["steps"] if s["kind"] == "tool_result"]
+    slugs = [s["slug"] for s in results[0]]
+    assert "work" in slugs and "diary" not in slugs
+    assert [t["title"] for t in results[1]] == [open_task.json()["title"]]
+    assert all(r["code"] == "private_space" for r in results[2:])
+    tasks = client.get(f"{API}/tasks", params={"space_id": diary["id"]}).json()
+    assert [t["title"] for t in tasks] == ["비밀 일기"]  # untouched
 
 
-def test_builtin_agent_models_are_set_in_settings(client: TestClient) -> None:
-    claude = client.put("/api/v1/agents/claude/model", json={"model": "claude-sonnet-5"})
-    assert claude.status_code == 200 and claude.json()["model"] == "claude-sonnet-5"
-    assert (
-        client.put("/api/v1/agents/codex/model", json={"model": "gpt-5.5"}).json()["model"]
-        == "gpt-5.5"
-    )
-    back = client.put("/api/v1/agents/claude/model", json={"model": ""}).json()
-    assert back["model"] is None  # the CLI's own default again
-    assert client.put("/api/v1/agents/hermes/model", json={"model": "x"}).status_code == 422
-    assert client.put("/api/v1/agents/nobody/model", json={"model": "x"}).status_code == 404
+# Review fixes: locality checked live ---------------------------------------------------------
 
 
-# --- attachments -------------------------------------------------------------------------
+def test_ollama_remote_models_count_as_cloud_without_the_suffix(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
 
+    def handler(request: Any) -> Any:
+        import httpx2
 
-def _file(tmp_path: Path, name: str, data: bytes, kind: str, mime: str) -> AttachmentRef:
-    path = tmp_path / name
-    path.write_bytes(data)
-    return AttachmentRef(path, name, mime, kind, len(data))
+        if request.url.path == "/api/tags":
+            models = [{"name": "big:latest", "remote_host": "https://ollama.com:443"}]
+            return httpx2.Response(200, json={"models": models})
+        return httpx2.Response(404)
 
-
-async def test_claude_sdk_sends_images_and_pdfs_as_blocks(fake_sdk: Any, tmp_path: Path) -> None:
-    from argos.agents import Turn
-
-    adapter, calls = fake_sdk
-    files = (
-        _file(tmp_path, "a.png", png(), "image", "image/png"),
-        _file(tmp_path, "p.pdf", text_pdf("X"), "pdf", "application/pdf"),
-    )
-    [e async for e in adapter.stream([Turn("user", "봐줘", attachments=files)], "ctx", "t-1")]
-    prompt, _options = calls[0]
-    [message] = [m async for m in prompt]
-    content = message["message"]["content"]
-    assert [b["type"] for b in content] == ["image", "document", "text"]
-    assert content[0]["source"]["media_type"] == "image/png"
-    assert content[1]["title"] == "p.pdf"
-    assert "봐줘" in content[2]["text"] and "[첨부: a.png — 함께 보냄]" in content[2]["text"]
-
-
-async def test_claude_sdk_without_attachments_still_sends_a_string(fake_sdk: Any) -> None:
-    from argos.agents import Turn
-
-    adapter, calls = fake_sdk
-    [e async for e in adapter.stream([Turn("user", "안녕")], "ctx", "t-2")]
-    assert isinstance(calls[0][0], str)
-
-
-async def test_codex_app_server_sends_image_input(fake_codex: Any, tmp_path: Path) -> None:
-    from argos.agents import Turn
-
-    adapter, _ids, seen = fake_codex
-    image = _file(tmp_path, "a.png", png(), "image", "image/png")
-    [e async for e in adapter.stream([Turn("user", "봐줘", attachments=(image,))], "ctx", "t-3")]
-    turn = next(r for r in seen()["requests"] if r["method"] == "turn/start")
-    kinds = [item["type"] for item in turn["params"]["input"]]
-    assert kinds == ["text", "image"]
-    assert turn["params"]["input"][1]["url"].startswith("data:image/png;base64,")
-
-
-async def test_hermes_sends_input_image(tmp_path: Path) -> None:
     import httpx2
-    from openai import AsyncOpenAI
 
-    from argos.agents import HermesResponsesAdapter, Turn
+    app.state.locality.transport = httpx2.MockTransport(handler)
+    remote = provider(client, "ollama", "big")
+    set_router(client, adapter="rule")
+    diary = space(client, "diary", private=True)
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")))
+    pinned = post(client, diary["id"], "hi", provider_id=remote["id"])
+    assert pinned.status_code == 403 and pinned.json()["code"] == "private_cloud_blocked"
 
-    sent: list[dict[str, Any]] = []
+
+def test_stale_stored_locality_is_not_trusted(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    lan = provider(client, "openai", "qwen3", base_url="http://192.168.1.5:8000/v1")
+    set_router(client, adapter="rule")
+    diary = space(client, "diary", private=True)
+    client.patch(f"{API}/budgets", json={"max_concurrent_jobs": 1})
+    slow = provider(client, "ollama", "slow")
+    work = space(client, "work")
+    app.state.llm_factory = Factory(
+        slow=FakeLLM(answer("ok"), delay=0.5), qwen3=FakeLLM(answer("ok"))
+    )
+    # The first run holds the only slot; the private turn waits in the queue …
+    first = post(client, work["id"], "hi", provider_id=slow["id"]).json()["run"]
+    queued = post(client, diary["id"], "hi", provider_id=lan["id"]).json()["run"]
+    # … while its connection moves to the cloud.
+    client.patch(f"{API}/providers/{lan['id']}", json={"base_url": "https://api.x.ai/v1"})
+    wait_run(client, first["id"])
+    run = wait_run(client, queued["id"])
+    assert run["status"] == "error" and "cloud" in run["error_text"]
+
+
+# Review fixes: Tev1 through Ollama ------------------------------------------------------------
+
+
+def test_tev_router_through_ollama_uses_systemone(app_client: tuple[Any, TestClient]) -> None:
+    import httpx2
+
+    app, client = app_client
+    asked: list[dict[str, Any]] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        sent.append(json.loads(request.content))
-        body = (FIXTURES / "hermes_responses.sse").read_bytes()
-        return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        if request.url.path == "/v1/systemone":
+            asked.append(json.loads(request.content))
+            answers = {
+                "tier": {"choice": "strong_cloud"},
+                "privacy": {"choice": "normal"},
+                "tools": {"choice": "no"},
+            }
+            return httpx2.Response(200, json={"answers": answers})
+        return httpx2.Response(404)
 
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    client = AsyncOpenAI(base_url="http://hermes.test/v1", api_key="k", http_client=http)
-    adapter = HermesResponsesAdapter(client, "hermes-agent", "hermes")
-    files = (
-        _file(tmp_path, "a.png", png(), "image", "image/png"),
-        _file(tmp_path, "p.pdf", text_pdf("PDFTEXT"), "pdf", "application/pdf"),
+    app.state.locality.transport = httpx2.MockTransport(handler)
+    router_model = provider(client, "ollama", "tev1:0.8b")
+    local = provider(client, "ollama", "qwen3")
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(
+        client,
+        adapter="tev",
+        provider_id=router_model["id"],
+        tiers={
+            "fast_local": {"provider_id": local["id"]},
+            "strong_cloud": {"provider_id": cloud["id"]},
+        },
     )
-    [e async for e in adapter.stream([Turn("user", "봐줘", attachments=files)], "ctx", "c")]
-    [message] = sent[0]["input"]
-    assert message["role"] == "user"
-    assert [p["type"] for p in message["content"]] == ["input_text", "input_image"]
-    assert "PDFTEXT" in message["content"][0]["text"]  # PDFs go as text to Hermes
-    assert message["content"][1]["image_url"].startswith("data:image/png;base64,")
+    target = space(client, "work")
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")))
+    run = post(client, target["id"], "이 증명을 설명해줘").json()["run"]
+    decision = run["router_decision_json"]
+    assert (decision["source"], decision["tier"]) == ("router", "strong_cloud")
+    assert asked[0]["model"] == "tev1:0.8b" and asked[0]["state"] == "이 증명을 설명해줘"
+    assert set(asked[0]["questions"]) == {"tier", "privacy", "tools"}
 
 
-def _ollama(handler: Any, vision: bool) -> Any:
+# Review fixes: metering and gating every cloud call ---------------------------------------------
+
+
+def test_every_cloud_call_is_metered_and_gated(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+    client.patch(f"{API}/budgets", json={"daily_token_limit": 10})
+    app.state.llm_factory = Factory(
+        FakeLLM(call("list_spaces", {}), answer("never sent"))  # 15 tokens, then the gate
+    )
+    run = post(client, target["id"], "정리해줘", provider_id=cloud["id"]).json()["run"]
+    done = wait_run(client, run["id"])
+    assert done["status"] == "error" and "budget" in done["error_text"]
+    assert [s["kind"] for s in done["steps"]] == ["tool_call", "tool_result"]
+    assert client.get(f"{API}/budgets/usage").json()["today_tokens"] == 15
+
+
+def test_cloud_router_calls_are_metered(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    local = provider(client, "ollama", "qwen3")
+    cloud = provider(
+        client,
+        "anthropic",
+        "claude-opus-5-5",
+        api_key="k",
+        config_json={"prices": {"*": {"input": 4, "output": 20}}},
+    )
+    set_router(
+        client,
+        adapter="custom_model",
+        provider_id=cloud["id"],
+        tiers={"fast_local": {"provider_id": local["id"]}},
+    )
+    target = space(client, "work")
+    route = answer(json.dumps({"target_tier": "fast_local", "reason": "짧음"}), (100, 20))
+    app.state.llm_factory = Factory(FakeLLM(answer("ok", (50, 5))), claude_opus_5_5=FakeLLM(route))
+    run = post(client, target["id"], "안녕").json()["run"]
+    assert run["provider_id"] == local["id"]  # the answer is local …
+    done = wait_run(client, run["id"])
+    usage = client.get(f"{API}/budgets/usage").json()
+    assert usage["today_tokens"] == 120  # … but the cloud router call counts
+    assert done["cost_usd"] == 0.0  # the local answer is free …
+    assert usage["month_cost_usd"] == pytest.approx((100 * 4 + 20 * 20) / 1_000_000)
+    # … the router call is its own metered row, not listed as a turn.
+    assert [r["id"] for r in client.get(f"{API}/runs").json()] == [run["id"]]
+
+
+# Review fixes: concurrency -----------------------------------------------------------------------
+
+
+async def test_gate_survives_cancel_while_taking_the_slot_back() -> None:
+    import asyncio
+
+    from argos.runner import Gate
+
+    gate = Gate(1)
+    approved = asyncio.Event()
+    holder_in = asyncio.Event()
+    holder_go = asyncio.Event()
+
+    async def waiting() -> None:
+        async with gate.slot() as slot:
+            async with gate.released(slot):
+                await approved.wait()
+            await asyncio.sleep(10)  # never reached in this test
+
+    async def holder() -> None:
+        async with gate.slot():
+            holder_in.set()
+            await holder_go.wait()
+
+    first = asyncio.create_task(waiting())
+    await asyncio.sleep(0.01)
+    second = asyncio.create_task(holder())
+    await holder_in.wait()
+    approved.set()  # the first run now waits to take a slot back …
+    await asyncio.sleep(0.01)
+    first.cancel()  # … and is cancelled while waiting
+    await asyncio.gather(first, return_exceptions=True)
+    holder_go.set()
+    await second
+    assert gate.active == 0  # not -1: the cancelled run gave back only what it held
+
+
+def test_expiry_never_overwrites_a_user_decision(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+
+    async def scenario() -> tuple[str, str]:
+        from argos import services
+        from argos.models import Approval
+
+        async with app.state.sessionmaker() as session:
+            approval = await services.create(
+                session, app.state.hub, Approval, {"action": "tool", "payload_json": {}}, "system"
+            )
+            await services.resolve_approval(session, app.state.hub, approval.id, "approved", "user")
+        final = await app.state.runner.expire(approval.id)
+        async with app.state.sessionmaker() as session:
+            row = await session.get(Approval, approval.id)
+            assert row is not None
+            return final, row.status
+
+    assert client.portal.call(scenario) == ("approved", "approved")  # type: ignore[union-attr]
+
+
+# Review fixes, round 2 -----------------------------------------------------------------------
+
+
+def test_cloud_tool_write_and_private_flip_are_serialized(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, client = app_client
+    work = space(client, "work")
+
+    async def scenario() -> list[str]:
+        import asyncio
+
+        from sqlalchemy import select
+
+        from argos import services, tools
+        from argos.models import EventLog, Space
+
+        original = tools._guard  # pyright: ignore[reportPrivateUsage]
+        flips: list[asyncio.Task[Any]] = []
+
+        async def flip() -> None:
+            async with app.state.sessionmaker() as session:
+                await services.update(
+                    session, app.state.hub, Space, work["id"], {"private": True}, "user"
+                )
+
+        async def guard_then_flip(session: Any, ctx: Any, *ids: str | None) -> None:
+            await original(session, ctx, *ids)
+            if not flips:  # the user makes the space private right after the check …
+                flips.append(asyncio.create_task(flip()))
+                await asyncio.sleep(0.2)  # … which, unlocked, would commit before the write
+
+        monkeypatch.setattr(tools, "_guard", guard_then_flip)
+        ctx = tools.ToolContext(
+            app.state.sessionmaker, app.state.hub, "agent:t", work["id"], cloud=True
+        )
+        await tools.create_task(ctx, tools.CreateTaskArgs(title="보고서"))
+        await flips[0]
+        async with app.state.sessionmaker() as session:
+            order = await session.scalars(
+                select(EventLog.object_type)
+                .where(EventLog.object_type.in_(("task", "space")))
+                .order_by(EventLog.seq)
+            )
+            return list(order)[-2:]
+
+    # The write held the lock from check to commit: the flip landed after it.
+    assert client.portal.call(scenario) == ["task", "space"]  # type: ignore[union-attr]
+
+
+def test_rejected_turn_still_meters_its_cloud_router_call(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(
+        client,
+        adapter="custom_model",
+        provider_id=cloud["id"],
+        tiers={"strong_cloud": {"provider_id": cloud["id"]}},
+    )
+    client.patch(f"{API}/budgets", json={"daily_token_limit": 100})
+    target = space(client, "work")
+    route = answer(json.dumps({"target_tier": "strong_cloud", "reason": "어려움"}), (100, 20))
+    app.state.llm_factory = Factory(claude_opus_5_5=FakeLLM(route))
+    refused = post(client, target["id"], "이 코드를 리팩터해줘")
+    # The router call pushed usage over the limit and no local model exists: refused …
+    assert refused.status_code == 429 and refused.json()["code"] == "budget_exceeded"
+    # … but the router's cloud tokens were spent and are counted.
+    assert client.get(f"{API}/budgets/usage").json()["today_tokens"] == 120
+
+
+def test_each_tev_question_is_gated_by_the_budget(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    remote_tev = provider(client, "openai", "tev1", base_url="https://router.example.com/v1")
+    local = provider(client, "ollama", "qwen3")
+    set_router(
+        client,
+        adapter="tev",
+        provider_id=remote_tev["id"],
+        tiers={"fast_local": {"provider_id": local["id"]}},
+    )
+    client.patch(f"{API}/budgets", json={"daily_token_limit": 20})
+    target = space(client, "work")
+    router = tev("strong_cloud")  # 15 tokens per question
+    app.state.llm_factory = Factory(FakeLLM(answer("ok")), tev1=router)
+    run = post(client, target["id"], "안녕").json()["run"]
+    decision = run["router_decision_json"]
+    assert decision["fallback_reason"] == "BudgetExceededError"
+    assert len(router.calls) == 2  # the third question was stopped at the gate
+    assert client.get(f"{API}/budgets/usage").json()["today_tokens"] == 30
+    assert run["provider_id"] == local["id"]
+
+
+# Review fixes, round 3 -----------------------------------------------------------------------
+
+
+def test_cloud_lists_filter_privacy_in_the_reading_query(
+    app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, client = app_client
+    diary = space(client, "diary")
+    client.post(f"{API}/tasks", json={"space_id": diary["id"], "title": "비밀 일기"})
+    day = {"space_id": diary["id"], "title": "상담", "start_date": "2026-12-07"}
+    client.post(f"{API}/events", json={**day, "end_date": "2026-12-08"})
+
+    async def scenario() -> tuple[list[Any], list[Any]]:
+        from argos import services, tools
+        from argos.models import Space
+
+        original = tools._private_ids  # pyright: ignore[reportPrivateUsage]
+        snapshot: list[list[str]] = []
+
+        async def stale_then_flip(session: Any) -> list[str]:
+            # Every separate read of the private spaces is from before the flip.
+            if not snapshot:
+                snapshot.append(await original(session))
+                async with app.state.sessionmaker() as other:
+                    await services.update(
+                        other, app.state.hub, Space, diary["id"], {"private": True}, "user"
+                    )
+            return snapshot[0]
+
+        monkeypatch.setattr(tools, "_private_ids", stale_then_flip)
+        ctx = tools.ToolContext(
+            app.state.sessionmaker, app.state.hub, "agent:t", diary["id"], cloud=True
+        )
+        tasks = await tools.list_tasks(ctx, tools.ListTasksArgs())
+        events = await tools.list_events(ctx, tools.ListEventsArgs())
+        return tasks, events
+
+    tasks, events = client.portal.call(scenario)  # type: ignore[union-attr]
+    assert tasks == [] and events == []
+
+
+def test_empty_space_can_be_deleted_after_a_refused_cloud_turn(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")
+    set_router(
+        client,
+        adapter="custom_model",
+        provider_id=cloud["id"],
+        tiers={"strong_cloud": {"provider_id": cloud["id"]}},
+    )
+    client.patch(f"{API}/budgets", json={"daily_token_limit": 100})
+    target = space(client, "scratch")
+    route = answer(json.dumps({"target_tier": "strong_cloud", "reason": "어려움"}), (100, 20))
+    app.state.llm_factory = Factory(claude_opus_5_5=FakeLLM(route))
+    assert post(client, target["id"], "이 코드를 리팩터해줘").status_code == 429
+    # Only the router's metering row points at the space: it does not block deleting it …
+    assert client.delete(f"{API}/spaces/{target['id']}").status_code == 204
+    # … and the usage stays counted.
+    assert client.get(f"{API}/budgets/usage").json()["today_tokens"] == 120
+
+
+def test_remote_systemone_is_skipped_under_a_cloud_budget(
+    app_client: tuple[Any, TestClient],
+) -> None:
     import httpx2
-    from openai import AsyncOpenAI
 
-    from argos.agents import OpenAICompatAdapter
-
-    async def sees() -> bool:
-        return vision
-
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    client = AsyncOpenAI(base_url="http://ollama.test/v1", api_key="k", http_client=http)
-    return OpenAICompatAdapter(client, "gemma", "local", vision=sees)
-
-
-def _sse_done(sent: list[dict[str, Any]]) -> Any:
-    import httpx2
+    app, client = app_client
+    asked: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        sent.append(json.loads(request.content))
-        delta = {"index": 0, "delta": {"content": "ok"}, "finish_reason": None}
-        chunk = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m",
-                 "choices": [delta]}  # fmt: skip
-        body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n"
-        return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        if request.url.path == "/api/tags":
+            models = [{"name": "tev1:0.8b"}, {"name": "qwen3:latest"}]
+            return httpx2.Response(200, json={"models": models})
+        asked.append(str(request.url))
+        answers = {
+            "tier": {"choice": "fast_local"},
+            "privacy": {"choice": "normal"},
+            "tools": {"choice": "no"},
+        }
+        return httpx2.Response(200, json={"answers": answers})
 
-    return handler
-
-
-async def test_ollama_vision_model_gets_image_url(tmp_path: Path) -> None:
-    from argos.agents import Turn
-
-    sent: list[dict[str, Any]] = []
-    adapter = _ollama(_sse_done(sent), vision=True)
-    image = _file(tmp_path, "a.png", png(), "image", "image/png")
-    [e async for e in adapter.stream([Turn("user", "봐줘", attachments=(image,))], "ctx", "s")]
-    user = sent[0]["messages"][-1]
-    assert [p["type"] for p in user["content"]] == ["text", "image_url"]
-
-
-async def test_ollama_text_model_is_told_it_cannot_see(tmp_path: Path) -> None:
-    from argos.agents import Turn
-
-    sent: list[dict[str, Any]] = []
-    adapter = _ollama(_sse_done(sent), vision=False)
-    image = _file(tmp_path, "a.png", png(), "image", "image/png")
-    [e async for e in adapter.stream([Turn("user", "봐줘", attachments=(image,))], "ctx", "s")]
-    user = sent[0]["messages"][-1]
-    assert isinstance(user["content"], str) and "이미지를 볼 수 없어" in user["content"]
-
-
-async def test_cli_adapter_passes_images_as_files(tmp_path: Path) -> None:
-    from argos.agents import CLIAdapter, Turn, is_codex_final
-
-    script = tmp_path / "fake-cli"
-    record = tmp_path / "argv.txt"
-    done = json.dumps({"type": "turn.completed"})
-    script.write_text(
-        f'#!/bin/sh\nfor a in "$@"; do echo "$a" >> {record}; done\n'
-        f'for a in "$@"; do case "$a" in --image=*) test -s "${{a#--image=}}" '
-        f"&& echo exists >> {record};; esac; done\necho '{done}'\n"
+    app.state.locality.transport = httpx2.MockTransport(handler)
+    remote = provider(client, "ollama", "tev1:0.8b", base_url="https://ollama.example.com/v1")
+    local = provider(client, "ollama", "qwen3")
+    set_router(
+        client,
+        adapter="tev",
+        provider_id=remote["id"],
+        tiers={"fast_local": {"provider_id": local["id"]}},
     )
-    script.chmod(0o755)
-    adapter = CLIAdapter(
-        [str(script)], tmp_path, parse_codex_line, is_codex_final, "codex", image_flag="--image"
-    )
-    image = _file(tmp_path, "a.png", png(), "image", "image/png")
-    [e async for e in adapter.stream([Turn("user", "봐줘", attachments=(image,))], "ctx", "s")]
-    lines = record.read_text().splitlines()
-    [image_arg] = [line for line in lines if line.startswith("--image=")]
-    assert image_arg.endswith(".png") and "exists" in lines
-    prompt_at = next(i for i, line in enumerate(lines) if "봐줘" in line)
-    assert lines.index(image_arg) < prompt_at  # the prompt is still a separate, last argument
+    target = space(client, "work")
+    app.state.llm_factory = Factory(FakeLLM(answer("ok"), answer("ok")))
+    client.patch(f"{API}/budgets", json={"monthly_cost_usd_limit": 5})
+    # It reports no usage, so it could not be debited: rules decide instead.
+    run = post(client, target["id"], "안녕").json()["run"]
+    reason = run["router_decision_json"]["fallback_reason"]
+    assert reason == "cloud budget: unmetered router skipped" and asked == []
+    # Without a cloud budget there is nothing to debit: it is used.
+    client.patch(f"{API}/budgets", json={"monthly_cost_usd_limit": None})
+    run = post(client, target["id"], "안녕").json()["run"]
+    assert run["router_decision_json"]["source"] == "router"
+    assert asked == ["https://ollama.example.com/v1/systemone"]

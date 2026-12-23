@@ -1,250 +1,190 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import {
-  Link,
-  Navigate,
-  Outlet,
-  useLocation,
-  useParams,
-  useSearchParams,
-} from "react-router";
-import { registerAgents } from "../agents";
-import { useAgents, useChannels, useConfig, useSetup } from "../api";
-import { setZone } from "../dates";
-import { tr } from "../i18n";
-import { DogIcon, MenuIcon, SearchIcon } from "../icons";
-import { useRealtime } from "../realtime";
+import { type CSSProperties, useEffect, useState } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router";
+import { useSpaces } from "../api";
+import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
+import { onMainNavigate } from "../desktop";
+import { MenuIcon, PanelLeftIcon } from "../icons";
+import { useRealtimeStatus } from "../realtime";
 import { Toaster } from "../toast";
-import { btn, useEnterOnChange, useIsMobile } from "../ui";
-import { WhatsNew } from "../whatsNew";
-import { isBrowsing } from "./drawer";
-import { QuickSwitcher } from "./QuickSwitcher";
-import { Rail } from "./Rail";
+import { btn } from "../ui";
 import { Sidebar } from "./Sidebar";
-import { StatusBar } from "./StatusBar";
-import { TaskPanel } from "./TaskPanel";
-import { ThreadPanel } from "./ThreadPanel";
 
-/** Rail | sidebar | main | (task panel) over a 32px status bar — docs/design/Main.dc.html. */
-export function Shell() {
-  const link = useRealtime();
-  const config = useConfig();
-  const channels = useChannels();
-  const agents = useAgents();
-  const setup = useSetup();
-  // Custom agents' names and avatars for every place that shows an agent.
-  if (agents.data) registerAgents(agents.data);
-  const { channelId, areaId: areaParam } = useParams();
-  const [params] = useSearchParams();
-  const taskId = params.get("task");
-  const threadId = taskId ? null : params.get("thread");
-  // "넓게 보기": the thread takes the feed's place instead of the side panel.
-  const wide = Boolean(threadId && params.get("wide"));
-  const panel = Boolean(taskId || threadId) && !wide;
-  const [pickedArea, setPickedArea] = useState<string | null>(null);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const mobile = useIsMobile();
+const COLLAPSED_KEY = "argos.sidebarCollapsed";
 
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Sidebar folded away on desktop, remembered per device; ⌘\ (Ctrl+\) toggles. */
+function useCollapsed(): [boolean, () => void] {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggle = () =>
+    setCollapsed((was) => {
+      try {
+        localStorage.setItem(COLLAPSED_KEY, was ? "0" : "1");
+      } catch {
+        // private mode: the choice lasts this session only
+      }
+      return !was;
+    });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: toggle only uses the setter
   useEffect(() => {
-    if (config.data) setZone(config.data.timezone);
-  }, [config.data]);
-
-  // Inside a channel the rail follows that channel's area; elsewhere the user's pick.
-  const channelArea = channels.data?.channels.find(
-    (c) => c.id === channelId,
-  )?.area_id;
-  const areaId = channelArea ?? (channelId ? null : (areaParam ?? pickedArea));
-
-  // The page eases in when the area changes (the feed stays mounted).
-  const main = useRef<HTMLElement>(null);
-  useEnterOnChange(main, areaId);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSwitcherOpen((open) => !open);
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+        event.preventDefault();
+        toggle();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  return [collapsed, toggle];
+}
 
-  // First run: the setup screen comes before everything else (it can be skipped).
-  if (setup.data && !setup.data.done) return <Navigate to="/welcome" replace />;
+/** What the phone header names: the page or the space. */
+function usePageTitle(pathname: string): string {
+  const { data: spaces = [] } = useSpaces();
+  if (pathname.startsWith("/s/")) {
+    const space = spaces.find((s) => s.id === pathname.split("/")[2]);
+    return space ? `# ${space.name}` : "스페이스";
+  }
+  const titles: [string, string][] = [
+    ["/today", "오늘"],
+    ["/settings", "설정"],
+    ["/activity", "활동/프로세스"],
+    ["/approvals", "승인 대기"],
+    ["/review", "주간 회고"],
+  ];
+  return titles.find(([path]) => pathname.startsWith(path))?.[1] ?? "Argos";
+}
 
-  if (mobile)
-    return (
-      <MobileShell
-        areaId={areaId}
-        onPickArea={setPickedArea}
-        threadId={threadId}
-        taskId={taskId}
-        switcherOpen={switcherOpen}
-        setSwitcherOpen={setSwitcherOpen}
-      >
-        <main
-          ref={main}
-          className="relative flex min-h-0 min-w-0 grow flex-col"
-        >
-          <Outlet />
-        </main>
-      </MobileShell>
-    );
-
+/** Shown only while the live connection is down (after a short grace, so a normal
+ * page load never flashes it). */
+function ConnectionBanner() {
+  const status = useRealtimeStatus();
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (status === "open") return setLate(false);
+    const timer = setTimeout(() => setLate(true), 2000);
+    return () => clearTimeout(timer);
+  }, [status]);
   return (
     <div
-      className="grid h-full overflow-hidden bg-page"
-      style={{
-        gridTemplateColumns: panel
-          ? "68px 256px minmax(0,1fr) 352px"
-          : "68px 256px minmax(0,1fr)",
-        gridTemplateRows: "minmax(0,1fr) 32px",
-      }}
+      role="status"
+      hidden={status === "open" || !late}
+      className="toast-motion pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
     >
-      {/* Desktop app: the window has no title bar, so its top edge moves it. */}
-      <div data-tauri-drag-region className="window-drag" />
-      <Rail areaId={areaId} onPickArea={setPickedArea} />
-      <Sidebar areaId={areaId} onOpenSwitcher={() => setSwitcherOpen(true)} />
-      {/* relative: absolutely positioned bits in a page (visually hidden inputs) are
-          clipped by the shell instead of growing the document and scrolling it. */}
-      <main
-        ref={main}
-        className="relative flex min-h-0 min-w-0 flex-col bg-page"
-      >
-        {wide && threadId ? (
-          <ThreadPanel messageId={threadId} wide />
-        ) : (
-          <Outlet />
-        )}
-      </main>
-      {taskId && <TaskPanel taskId={taskId} />}
-      {threadId && !wide && <ThreadPanel messageId={threadId} />}
-      <StatusBar link={link} />
-      <Toaster />
-      <WhatsNew />
-      <QuickSwitcher
-        open={switcherOpen}
-        onClose={() => setSwitcherOpen(false)}
-      />
+      실시간 연결이 끊겼어요 · 다시 연결하는 중…
     </div>
   );
 }
 
-/** The phone drawer's open state. Any navigation closes it, including one a button
- * starts after a request (an agent's DM opens once its channel exists), except an
- * area picked on the rail (BROWSING). */
-export function useDrawer(): [boolean, (open: boolean) => void] {
-  const [open, setOpen] = useState(false);
-  const location = useLocation();
-  const [seenKey, setSeenKey] = useState(location.key);
-  if (seenKey !== location.key) {
-    setSeenKey(location.key);
-    if (!isBrowsing(location.state)) setOpen(false);
-  }
-  return [open, setOpen];
-}
-
-/** Phone layout: a top bar, the page full width, and the rail + sidebar in a drawer.
- * Task and thread panels cover the page instead of sitting beside it. */
-function MobileShell({
-  areaId,
-  onPickArea,
-  threadId,
-  taskId,
-  switcherOpen,
-  setSwitcherOpen,
-  children,
-}: {
-  areaId: string | null;
-  onPickArea: (id: string | null) => void;
-  threadId: string | null;
-  taskId: string | null;
-  switcherOpen: boolean;
-  setSwitcherOpen: (open: boolean) => void;
-  children: ReactNode;
-}) {
-  const [drawer, setDrawer] = useDrawer();
+/** Sidebar 224px (foldable) · main. Phones (≤767px): top bar and the sidebar in a drawer. */
+export function Shell() {
+  const { pathname } = useLocation();
+  const [drawer, setDrawer] = useState(false);
+  const [collapsed, toggleCollapsed] = useCollapsed();
+  const title = usePageTitle(pathname);
+  useCommandShortcut();
+  const navigate = useNavigate();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: subscribe once
+  useEffect(() => onMainNavigate((path) => navigate(path)), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation
+  useEffect(() => setDrawer(false), [pathname]);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-page pb-[env(safe-area-inset-bottom)]">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line-soft bg-page px-2 pt-[env(safe-area-inset-top)] box-content">
+    <div
+      // Where the main column starts, so a toast centers on it.
+      style={{ "--side": collapsed ? "0px" : "224px" } as CSSProperties}
+      className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
+    >
+      {/* Width animates; the inner column stays 224px so labels never rewrap mid-slide. */}
+      <div
+        data-testid="sidebar-slot"
+        aria-hidden={collapsed}
+        inert={collapsed}
+        className={`min-h-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
+          collapsed ? "w-0" : "w-[224px]"
+        }`}
+      >
+        <div
+          className={`h-full w-[224px] transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
+            collapsed ? "-translate-x-6 opacity-0" : "translate-x-0 opacity-100"
+          }`}
+        >
+          <Sidebar onCollapse={toggleCollapsed} />
+        </div>
+      </div>
+      <header className="hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]">
         <button
           type="button"
-          aria-label={tr("메뉴")}
-          aria-expanded={drawer}
           className={btn.icon}
+          aria-label="메뉴 열기"
           onClick={() => setDrawer(true)}
         >
           <MenuIcon />
         </button>
-        <span className="flex grow justify-center">
-          <Link
-            to="/today"
-            aria-label={tr("홈 · 오늘")}
-            onClick={() => onPickArea(null)}
-            className="flex items-center gap-1.5 rounded-full px-2 py-1 text-[15px] font-medium text-ink"
-          >
-            <DogIcon size={20} />
-            Argos
-          </Link>
+        <span className="min-w-0 truncate text-[15px] font-medium text-ink">
+          {title}
         </span>
         <button
           type="button"
-          aria-label={tr("채널·할 일 찾기")}
-          className={btn.icon}
-          onClick={() => setSwitcherOpen(true)}
+          className={`${btn.ghost} ml-auto`}
+          onClick={() => setCommandBar(true)}
         >
-          <SearchIcon size={17} />
+          검색·명령
         </button>
       </header>
-      {children}
-      <WhatsNew />
-      {(taskId || threadId) && (
-        <div className="fixed inset-0 z-30 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] bg-sidebar pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-          {taskId ? (
-            <TaskPanel taskId={taskId} />
-          ) : (
-            threadId && <ThreadPanel messageId={threadId} />
-          )}
+      <main className="relative min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+        {collapsed && (
+          <button
+            type="button"
+            aria-label="사이드바 펼치기"
+            title="사이드바 펼치기 (⌘\)"
+            onClick={toggleCollapsed}
+            className="fixed top-3 left-3 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
+          >
+            <PanelLeftIcon />
+          </button>
+        )}
+        <div key={pathname} className="view-in h-full">
+          <Outlet />
         </div>
-      )}
+      </main>
+      <ConnectionBanner />
+      <Toaster />
+      <CommandBar />
+      {/* Stays mounted so it can slide out; hidden and inert while closed. */}
       <div
-        className={`fixed inset-0 z-40 transition-[visibility] ${drawer ? "visible" : "invisible delay-200"}`}
+        data-testid="drawer"
+        aria-hidden={!drawer}
+        inert={!drawer}
+        className={`fixed inset-0 z-40 transition-[visibility] duration-200 motion-reduce:transition-none md:hidden ${
+          drawer ? "visible" : "invisible"
+        }`}
       >
         <button
           type="button"
-          aria-label={tr("닫기")}
-          tabIndex={-1}
-          className={`absolute inset-0 cursor-default bg-black/30 transition-opacity duration-200 ${drawer ? "opacity-100" : "opacity-0"}`}
+          aria-label="메뉴 닫기"
+          className={`absolute inset-0 bg-black/30 transition-opacity duration-200 motion-reduce:transition-none ${
+            drawer ? "opacity-100" : "opacity-0"
+          }`}
           onClick={() => setDrawer(false)}
         />
-        {/* Following a link or another destination (a channel, an agent's DM,
-            settings) closes the drawer; picking an area in the rail keeps it open to
-            show that area's channels. */}
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates link clicks */}
-        {/* biome-ignore lint/a11y/useKeyWithClickEvents: links handle their own keys */}
         <div
-          onClick={(e) => {
-            if ((e.target as HTMLElement).closest("a, [data-navigates]"))
-              setDrawer(false);
-          }}
-          className={`absolute inset-y-0 left-0 grid w-[324px] max-w-[88vw] grid-cols-[68px_minmax(0,1fr)] bg-sidebar pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-lift transition-transform duration-200 ease-out ${drawer ? "translate-x-0" : "-translate-x-full"}`}
+          role="dialog"
+          aria-label="메뉴"
+          className={`absolute inset-y-0 left-0 w-[264px] max-w-[85vw] bg-sidebar pt-[env(safe-area-inset-top)] shadow-lift transition-transform duration-200 ease-out motion-reduce:transition-none ${
+            drawer ? "translate-x-0" : "-translate-x-full"
+          }`}
         >
-          <Rail areaId={areaId} onPickArea={onPickArea} />
-          <Sidebar
-            areaId={areaId}
-            onOpenSwitcher={() => {
-              setDrawer(false);
-              setSwitcherOpen(true);
-            }}
-          />
+          <Sidebar />
         </div>
       </div>
-      <Toaster />
-      <QuickSwitcher
-        open={switcherOpen}
-        onClose={() => setSwitcherOpen(false)}
-      />
     </div>
   );
 }
