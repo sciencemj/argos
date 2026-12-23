@@ -16,13 +16,14 @@ import pytest
 from fakes import EmbedderFactory, FakeEmbedder, FakeParser
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_agents import provider, space
 from test_os import portal, spaces_by_slug, tool
 
 from argos import knowledge, parsers, services
 from argos.config import Settings
 from argos.main import create_app
-from argos.models import KnowledgeSource, Task
+from argos.models import KnowledgeChunk, KnowledgeSource, Task
 from argos.parsers import DefaultParser, Parsed, ParseError, Section, builtin_parse, chunk
 from argos.tools import SearchKnowledgeArgs, ToolContext, search_knowledge
 
@@ -558,15 +559,22 @@ def test_cloud_search_rechecks_privacy_when_reading_citations(
     flip = space(client, "flip")
     upload(client, flip["id"], "a.md", b"# a\nquarterly roadmap draft")
     index(client)
-    fuse = knowledge.rrf
+    execute = AsyncSession.execute
+    flipped: list[bool] = []
 
-    def made_private_meanwhile(*rankings: Any, k: int = knowledge.RRF_K) -> dict[str, float]:
-        write_db(settings, "UPDATE space SET private = 1 WHERE id = ?", flip["id"])
-        return fuse(*rankings, k=k)
+    async def made_private_meanwhile(self: Any, statement: Any, *args: Any, **kw: Any) -> Any:
+        # Right before the search reads what it returns. In a thread: a blocked event loop
+        # would keep a background writer from releasing the lock ("database is locked").
+        columns: Any = getattr(statement, "column_descriptions", None)  # selects only
+        if not flipped and columns and columns[0]["entity"] is KnowledgeChunk:
+            flipped.append(True)
+            sql = "UPDATE space SET private = 1 WHERE id = ?"
+            await asyncio.to_thread(write_db, settings, sql, flip["id"])
+        return await execute(self, statement, *args, **kw)
 
-    monkeypatch.setattr(knowledge, "rrf", made_private_meanwhile)
+    monkeypatch.setattr(AsyncSession, "execute", made_private_meanwhile)
     error, hits = tool(client, "search_knowledge", {"query": "roadmap"})
-    assert not error and hits == []
+    assert flipped and not error and hits == []
 
 
 def test_a_stale_index_pass_does_not_overwrite_a_newer_version(
