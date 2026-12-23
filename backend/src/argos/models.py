@@ -398,6 +398,8 @@ class KnowledgeChunk(Base):
     token_count: Mapped[int] = mapped_column(Integer, default=0)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary)
     embed_dim: Mapped[int | None] = mapped_column(Integer)
+    # knowledge_fts rowid: chunk_id is not indexed there, so rows are deleted by rowid.
+    fts_rowid: Mapped[int | None] = mapped_column(Integer)
 
 
 class SourceLink(Record):

@@ -26,9 +26,9 @@ import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import CursorResult, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
@@ -54,6 +54,8 @@ log = logging.getLogger(__name__)
 SETTING = "knowledge"
 SYSTEM = "system"
 RRF_K = 60  # the usual Reciprocal Rank Fusion constant
+BATCH_DOCS = 20  # documents per write transaction
+BATCH_PAUSE = 0.05  # lets a writer waiting on the busy timeout in between
 CANDIDATES = 50  # per search list, before fusion
 MAX_PARSE_BYTES = 200 * 1024 * 1024
 SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
@@ -335,16 +337,13 @@ class Source:
 
 
 async def _drop_chunks(session: AsyncSession, doc_id: str) -> None:
-    ids = list(
-        await session.scalars(select(KnowledgeChunk.id).where(KnowledgeChunk.doc_id == doc_id))
+    await session.execute(
+        text(
+            "DELETE FROM knowledge_fts WHERE rowid IN "
+            "(SELECT fts_rowid FROM knowledge_chunk WHERE doc_id = :doc_id)"
+        ),
+        {"doc_id": doc_id},
     )
-    for start in range(0, len(ids), 500):
-        batch = ids[start : start + 500]
-        marks = ",".join(f":c{i}" for i in range(len(batch)))
-        await session.execute(
-            text(f"DELETE FROM knowledge_fts WHERE chunk_id IN ({marks})"),
-            {f"c{i}": cid for i, cid in enumerate(batch)},
-        )
     await session.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc_id))
 
 
@@ -356,15 +355,25 @@ async def remove_doc(session: AsyncSession, hub: Hub, doc_id: str, actor: str) -
 
 
 async def remove_source(session: AsyncSession, hub: Hub, source_id: str, actor: str) -> None:
-    """A linked folder (or the vault) and everything indexed from it; files untouched."""
-    async with services.write_lock(session):
-        docs = await session.scalars(
-            select(KnowledgeDoc.id).where(KnowledgeDoc.source_id == source_id)
-        )
-        for doc_id in list(docs):
-            await _drop_chunks(session, doc_id)
-            await services.delete(session, hub, KnowledgeDoc, doc_id, actor)
-        await services.delete(session, hub, KnowledgeSource, source_id, actor)
+    """A linked folder (or the vault) and everything indexed from it; files untouched.
+    Documents go in small transactions so other writers get their turn; the source goes
+    with the last one, which also sweeps anything a scan added meanwhile."""
+    while True:
+        async with services.write_lock(session):
+            docs = list(
+                await session.scalars(
+                    select(KnowledgeDoc.id)
+                    .where(KnowledgeDoc.source_id == source_id)
+                    .limit(BATCH_DOCS)
+                )
+            )
+            for doc_id in docs:
+                await _drop_chunks(session, doc_id)
+                await services.delete(session, hub, KnowledgeDoc, doc_id, actor)
+            if len(docs) < BATCH_DOCS:
+                await services.delete(session, hub, KnowledgeSource, source_id, actor)
+                return
+        await asyncio.sleep(BATCH_PAUSE)
 
 
 # The engine ----------------------------------------------------------------------------------
@@ -463,14 +472,20 @@ class Knowledge:
         return await asyncio.shield(job.task)
 
     async def mark_pending(self, space_id: str | None = None) -> None:
-        """Every document (of a space) waits to be indexed again."""
-        async with self.sessionmaker() as session, services.write_lock(session):
+        """Every document (of a space) waits to be indexed again, a batch at a time."""
+        async with self.sessionmaker() as session:
             query = select(KnowledgeDoc.id).where(KnowledgeDoc.status != "pending")
             if space_id:
                 query = query.where(KnowledgeDoc.space_id == space_id)
-            for doc_id in list(await session.scalars(query)):
-                changes = {"status": "pending", "error": None}
-                await services.update(session, self.hub, KnowledgeDoc, doc_id, changes, SYSTEM)
+            ids = list(await session.scalars(query))
+        for start in range(0, len(ids), BATCH_DOCS):
+            batch = ids[start : start + BATCH_DOCS]
+            async with self.sessionmaker() as session, services.write_lock(session):
+                found = select(KnowledgeDoc.id).where(KnowledgeDoc.id.in_(batch))
+                for doc_id in list(await session.scalars(found)):
+                    changes = {"status": "pending", "error": None}
+                    await services.update(session, self.hub, KnowledgeDoc, doc_id, changes, SYSTEM)
+            await asyncio.sleep(BATCH_PAUSE)
 
     async def loop(self) -> None:
         """The watcher: a pass when kicked, else every knowledge_scan_interval seconds."""
@@ -692,11 +707,12 @@ class Knowledge:
             ]
             session.add_all(rows)
             await session.flush()
-            if rows:
-                await session.execute(
+            for row in rows:
+                result = await session.execute(
                     text("INSERT INTO knowledge_fts (content, chunk_id) VALUES (:c, :id)"),
-                    [{"c": r.content, "id": r.id} for r in rows],
+                    {"c": row.content, "id": row.id},
                 )
+                row.fts_rowid = cast("CursorResult[Any]", result).lastrowid
             changes = {
                 "status": "ready",
                 "error": None,
@@ -753,6 +769,20 @@ def fts_query(query: str) -> str | None:
     return " OR ".join('"' + w.replace('"', '""') + '"' for w in dict.fromkeys(words))
 
 
+def like_words(query: str) -> list[str]:
+    """The words to match with LIKE when the query has a two-character word FTS cannot see
+    (most Korean keywords: 과제, 시험; acronyms: OS), else none. Lowercase "of", "is" do
+    not count."""
+    words = list(dict.fromkeys(re.findall(r"\w+", query)))
+    short = [w for w in words if len(w) == 2 and (not w.isascii() or w.isupper())]
+    return [w for w in words if len(w) >= 3 or w in short] if short else []
+
+
+def _like(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def rrf(*rankings: Sequence[str], k: int = RRF_K) -> dict[str, float]:
     """Reciprocal Rank Fusion: each list adds 1 / (k + rank) for the ids it ranks."""
     scores: dict[str, float] = {}
@@ -794,15 +824,28 @@ async def search(
     limit: int = 8,
 ) -> list[Citation]:
     """Hybrid search: FTS5 trigram (bm25) and, with `vector`, embeddings of the same
-    model (cosine), fused with RRF. Words under 3 characters fall back to LIKE."""
+    model (cosine), fused with RRF. Two-character words are matched with LIKE."""
     where, params = _filters(space_id, cloud)
     joins = (
         "FROM knowledge_chunk c JOIN knowledge_doc d ON d.id = c.doc_id "
         "JOIN space s ON s.id = d.space_id"
     )
     lexical: list[str] = []
+    words = like_words(query)
     match = fts_query(query)
-    if match:
+    if words:
+        # shortcut: scans every chunk and ranks by the number of words found, not bm25;
+        # use a bigram index if a library outgrows this.
+        tests = [f"(c.content LIKE :w{i} ESCAPE '\\')" for i in range(len(words))]
+        rows = await session.execute(
+            text(
+                f"SELECT c.id {joins} WHERE ({' OR '.join(tests)}) AND {where} "
+                f"ORDER BY {' + '.join(tests)} DESC, length(c.content) LIMIT {CANDIDATES}"
+            ),
+            {**params, **{f"w{i}": _like(w) for i, w in enumerate(words)}},
+        )
+        lexical = [r[0] for r in rows]
+    elif match:
         rows = await session.execute(
             text(
                 f"SELECT c.id FROM knowledge_fts f JOIN knowledge_chunk c ON c.id = f.chunk_id "
@@ -814,15 +857,12 @@ async def search(
         )
         lexical = [r[0] for r in rows]
     elif query.strip():
-        like = (
-            "%" + query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        )
         rows = await session.execute(
             text(
                 f"SELECT c.id {joins} WHERE c.content LIKE :like ESCAPE '\\' AND {where} "
                 f"LIMIT {CANDIDATES}"
             ),
-            {**params, "like": like},
+            {**params, "like": _like(query.strip())},
         )
         lexical = [r[0] for r in rows]
     semantic: list[str] = []

@@ -2,6 +2,7 @@
 linked folders and the Obsidian vault (change detection), indexing jobs, hybrid search
 with citations, and the private-space boundary for cloud and MCP callers."""
 
+import asyncio
 import os
 import shutil
 import sqlite3
@@ -14,12 +15,14 @@ from typing import Any
 import pytest
 from fakes import EmbedderFactory, FakeEmbedder, FakeParser
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from test_agents import provider, space
 from test_os import portal, spaces_by_slug, tool
 
-from argos import knowledge, parsers
+from argos import knowledge, parsers, services
 from argos.config import Settings
 from argos.main import create_app
+from argos.models import KnowledgeSource, Task
 from argos.parsers import DefaultParser, Parsed, ParseError, Section, builtin_parse, chunk
 from argos.tools import SearchKnowledgeArgs, ToolContext, search_knowledge
 
@@ -772,3 +775,53 @@ def test_recovery_never_cleans_through_a_linked_scratch_folder(
     scratch.symlink_to(outside, target_is_directory=True)
     client.portal.call(app.state.knowledge.recover)  # type: ignore[union-attr]
     assert (outside / "index-keep.txt").read_text() == "not ours"
+
+
+def test_two_letter_korean_words_are_searched(knowledge_app: tuple[Any, TestClient]) -> None:
+    _, client = knowledge_app
+    target = space(client, "os")["id"]
+    upload(client, target, "a.md", "운영체제 개론".encode())
+    upload(client, target, "b.md", "운영체제 과제 안내: 시험 전까지".encode())
+    index(client)
+
+    def found(query: str) -> list[str]:
+        response = client.get(f"{API}/knowledge/search", params={"q": query, "space_id": target})
+        return [c["rel_path"] for c in response.json()]
+
+    assert found("과제 시험") == ["b.md"]
+    assert found("과제 언제까지야") == ["b.md"]
+    assert found("운영체제 과제") == ["b.md", "a.md"]  # both words rank above one
+
+
+def test_unlinking_a_folder_lets_other_writes_through(
+    knowledge_app: tuple[Any, TestClient], outside: Path
+) -> None:
+    app, client = knowledge_app
+    notes = outside / "many"
+    notes.mkdir()
+    for n in range(60):
+        (notes / f"{n}.md").write_text(f"동적 계획법 {n}")
+    target = space(client, "algo")["id"]
+    source = client.post(f"{API}/spaces/{target}/folders", json={"path": str(notes)}).json()
+    index(client)
+
+    async def scenario() -> tuple[bool, int]:
+        async def unlink() -> None:
+            async with app.state.sessionmaker() as session:
+                await knowledge.remove_source(session, app.state.hub, source["id"], "user")
+
+        removing = asyncio.create_task(unlink())
+        await asyncio.sleep(0.01)  # the removal holds the write lock first
+        async with app.state.sessionmaker() as session:
+            await services.create(
+                session, app.state.hub, Task, {"space_id": target, "title": "t"}, "user"
+            )
+            during = await session.get(KnowledgeSource, source["id"]) is not None
+        await removing
+        async with app.state.sessionmaker() as session:
+            left = await session.scalar(text("SELECT COUNT(*) FROM knowledge_fts"))
+        return during, int(left or 0)
+
+    during, left = client.portal.call(scenario)  # type: ignore[union-attr]
+    assert during  # the task was saved while the folder was still being removed
+    assert left == 0
