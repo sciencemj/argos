@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useSetup, useSpaces } from "../api";
+import { BrowserPanel } from "../browserPanel";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
 import { onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
@@ -104,7 +105,7 @@ export function Shell() {
     <div
       // Where the main column starts, so a toast centers on it.
       style={{ "--side": collapsed ? "0px" : "224px" } as CSSProperties}
-      className="grid h-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
+      className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
     >
       {/* Width animates; the inner column stays 224px so labels never rewrap mid-slide. */}
       <div
@@ -159,6 +160,7 @@ export function Shell() {
           <Outlet />
         </div>
       </main>
+      <BrowserPanel />
       <ConnectionBanner />
       <Toaster />
       <CommandBar />

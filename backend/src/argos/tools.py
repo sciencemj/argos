@@ -520,7 +520,8 @@ async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
         # Approved by its name: a button that became something else is not pressed.
         if element.risky and args.target != element.name:
             raise BrowserError("the button changed; read the page again")
-        await driver.click(args.ref)
+        if at := await driver.click(args.ref):
+            _browser(ctx).point(*at)
         return await _page(driver)
 
     return await _browse(ctx, "누르는 중", work)

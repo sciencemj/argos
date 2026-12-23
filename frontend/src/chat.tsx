@@ -79,6 +79,11 @@ export const TOOL_LABEL: Record<string, string> = {
   os_context: "최근 맥락 보기",
   create_draft: "초안 만들기",
   propose_draft_edit: "초안 수정 제안",
+  browser_open: "웹 열기",
+  browser_read: "웹 읽기",
+  browser_back: "웹 뒤로 가기",
+  browser_click: "웹에서 누르기",
+  browser_type: "웹에 입력",
 };
 
 const toolLabel = (name?: string | null) =>

@@ -1734,3 +1734,15 @@ export const useDeleteDeadlines = () =>
       data(api.POST("/api/v1/setup/duplicates/delete", { body: { hrefs } })),
     ["setup", "duplicates"],
   );
+
+// The agent's browser (its state arrives over /ws/browser) ----------------------
+
+export const useInstallBrowser = () =>
+  useMutation({
+    mutationFn: (_: undefined) => data(api.POST("/api/v1/browser/install")),
+  });
+
+export const useCloseBrowser = () =>
+  useMutation({
+    mutationFn: (_: undefined) => data(api.DELETE("/api/v1/browser")),
+  });

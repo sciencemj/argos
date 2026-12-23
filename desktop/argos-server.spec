@@ -24,6 +24,7 @@ hidden = [
     *collect_submodules("keyring.backends"),
     *collect_submodules("sqlalchemy.dialects.sqlite"),
     "aiosqlite",
+    *collect_submodules("playwright"),
 ]
 datas = [
     (str(BACKEND / "alembic"), "alembic"),
@@ -32,6 +33,9 @@ datas = [
     *collect_data_files("icalendar"),
     # The sqlite-vec loadable extension (vec0.dylib) sits beside its package.
     *collect_data_files("sqlite_vec"),
+    # The agent browser's driver (node and its package), run as a subprocess. The browser
+    # itself is downloaded on first use (agent_browser.py).
+    *collect_data_files("playwright"),
 ]
 binaries = []
 

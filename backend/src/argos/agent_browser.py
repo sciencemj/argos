@@ -47,7 +47,7 @@ class Driver(Protocol):
     async def back(self) -> None: ...
     async def snapshot(self) -> str: ...
     async def describe(self, ref: str) -> Element: ...
-    async def click(self, ref: str) -> None: ...
+    async def click(self, ref: str) -> tuple[float, float] | None: ...  # where
     async def fill(self, ref: str, text: str) -> None: ...
     async def mouse(self, x: float, y: float) -> None: ...
     async def key(self, key: str) -> None: ...
@@ -147,8 +147,12 @@ class PlaywrightDriver:
     async def describe(self, ref: str) -> Element:
         return Element(**await self._ref(ref).evaluate(_DESCRIBE, timeout=5_000))
 
-    async def click(self, ref: str) -> None:
-        await self._ref(ref).click(timeout=10_000)
+    async def click(self, ref: str) -> tuple[float, float] | None:
+        target = self._ref(ref)
+        await target.scroll_into_view_if_needed(timeout=10_000)
+        box = await target.bounding_box()
+        await target.click(timeout=10_000)
+        return (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2) if box else None
 
     async def fill(self, ref: str, text: str) -> None:
         await self._ref(ref).fill(text, timeout=10_000)
@@ -268,6 +272,10 @@ class AgentBrowser:
             if queue.full():  # a slow screen skips frames, never falls behind
                 queue.get_nowait()
             queue.put_nowait(message)
+
+    def point(self, x: float, y: float) -> None:
+        """Where the agent just pressed, for the watching user."""
+        self._send({"type": "pointer", "x": x, "y": y})
 
     def _changed(self) -> None:
         self._send({"type": "state", **self.state()})

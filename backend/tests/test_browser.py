@@ -43,8 +43,9 @@ class FakeDriver:
     async def describe(self, ref: str) -> Element:
         return self.elements[ref]
 
-    async def click(self, ref: str) -> None:
+    async def click(self, ref: str) -> tuple[float, float] | None:
         self.done.append(("click", ref))
+        return (1, 2)
 
     async def fill(self, ref: str, text: str) -> None:
         self.done.append(("fill", text))

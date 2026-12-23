@@ -1,0 +1,219 @@
+import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
+import { useCancelRun, useCloseBrowser, useInstallBrowser } from "./api";
+import { sendBrowser, showBrowser, useBrowser } from "./browserStore";
+import { btn, card, ErrorText, field, label } from "./ui";
+
+/** The browser's own size: clicks are sent in these pixels. */
+const WIDTH = 1000;
+const HEIGHT = 700;
+const KEYS = new Set([
+  "Enter",
+  "Backspace",
+  "Delete",
+  "Tab",
+  "Escape",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+]);
+
+function Screen({ controlled }: { controlled: boolean }) {
+  const { frame, pointer } = useBrowser();
+  const typing = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
+  // Whatever the field holds (typed, pasted or a finished Hangul syllable) goes over.
+  const flush = () => {
+    const input = typing.current;
+    if (!input?.value) return;
+    sendBrowser({ type: "text", text: input.value });
+    input.value = "";
+  };
+  const click = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!controlled) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    sendBrowser({
+      type: "click",
+      x: ((event.clientX - box.left) / box.width) * WIDTH,
+      y: ((event.clientY - box.top) / box.height) * HEIGHT,
+    });
+    typing.current?.focus();
+  };
+  const key = (event: KeyboardEvent) => {
+    if (composing.current || event.nativeEvent.isComposing) return;
+    const shortcut = (event.metaKey || event.ctrlKey) && event.key === "a";
+    if (!KEYS.has(event.key) && !shortcut) return;
+    event.preventDefault();
+    sendBrowser({ type: "key", key: shortcut ? "ControlOrMeta+a" : event.key });
+  };
+  return (
+    <div
+      className={`relative w-full shrink-0 overflow-hidden rounded-xl border bg-card ${controlled ? "border-cta" : "border-line"}`}
+      style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
+      onWheel={(event) => {
+        if (controlled) sendBrowser({ type: "scroll", dy: event.deltaY });
+      }}
+    >
+      <button
+        type="button"
+        aria-label="브라우저 화면"
+        className={`block size-full border-0 bg-transparent p-0 ${controlled ? "cursor-pointer" : "cursor-default"}`}
+        onClick={click}
+      >
+        {frame && (
+          <img
+            alt=""
+            draggable={false}
+            className="size-full"
+            src={`data:image/jpeg;base64,${frame}`}
+          />
+        )}
+      </button>
+      {pointer && (
+        <span
+          key={pointer.n}
+          aria-hidden="true"
+          className="browser-ping pointer-events-none absolute size-6 rounded-full border-2 border-cta opacity-0"
+          style={{
+            left: `${(pointer.x / WIDTH) * 100}%`,
+            top: `${(pointer.y / HEIGHT) * 100}%`,
+          }}
+        />
+      )}
+      <textarea
+        ref={typing}
+        aria-label="브라우저에 입력"
+        tabIndex={controlled ? 0 : -1}
+        className="absolute bottom-0 left-0 h-px w-px resize-none border-0 p-0 opacity-0"
+        onKeyDown={key}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={() => {
+          composing.current = false;
+          flush();
+        }}
+        onInput={() => {
+          if (!composing.current) flush();
+        }}
+      />
+    </div>
+  );
+}
+
+/** The agent's browser beside the page: watch it, take over, hand it back, stop it. */
+export function BrowserPanel() {
+  const { state, shown } = useBrowser();
+  const cancel = useCancelRun();
+  const close = useCloseBrowser();
+  const [address, setAddress] = useState("");
+  if (!state || !shown) return null;
+  const { controlled } = state;
+  return (
+    <aside
+      aria-label="에이전트 브라우저"
+      className="panel-in flex min-h-0 w-[clamp(360px,42vw,760px)] flex-col gap-3 overflow-y-auto border-l border-line-soft bg-sidebar p-4 max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full max-md:pt-[calc(16px+env(safe-area-inset-top))]"
+    >
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden="true"
+          className={`size-2 rounded-full ${state.action ? "bg-cta motion-safe:animate-pulse" : "bg-line"}`}
+        />
+        <h2 className="m-0 text-[14px] font-medium text-ink">
+          에이전트 브라우저
+        </h2>
+        <button
+          type="button"
+          className={`${btn.ghost} ml-auto`}
+          onClick={() => showBrowser(false)}
+        >
+          접기
+        </button>
+      </div>
+      {controlled ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (address.trim()) {
+              sendBrowser({ type: "goto", url: address.trim() });
+              setAddress("");
+            }
+          }}
+        >
+          <input
+            className={field}
+            aria-label="주소"
+            placeholder={state.url || "주소를 적고 Enter"}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+          />
+        </form>
+      ) : (
+        <p className="m-0 truncate text-[12.5px] text-meta" title={state.url}>
+          {state.url || "열린 페이지가 없어요"}
+        </p>
+      )}
+      <Screen controlled={controlled} />
+      <p role="status" className="m-0 min-h-5 text-[13px] text-text-2">
+        {controlled ? "직접 조작 중이에요. 에이전트는 기다려요." : state.action}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={controlled ? btn.cta : btn.outline}
+          onClick={() => sendBrowser({ type: "control", on: !controlled })}
+        >
+          {controlled ? "이어서 해" : "내가 하기"}
+        </button>
+        {state.open && (
+          <button
+            type="button"
+            className={btn.danger}
+            onClick={() => {
+              if (state.run_id && state.action) cancel.mutate(state.run_id);
+              close.mutate(undefined);
+            }}
+          >
+            중지하고 닫기
+          </button>
+        )}
+      </div>
+      {close.error && <ErrorText error={close.error} />}
+    </aside>
+  );
+}
+
+/** Settings: the one-time download and a way to open the browser yourself. */
+export function BrowserSection() {
+  const { state } = useBrowser();
+  const install = useInstallBrowser();
+  if (!state) return null;
+  return (
+    <section className={`${card} flex flex-col items-start gap-2 p-5`}>
+      <span className={label}>에이전트 브라우저</span>
+      <p className="m-0 break-keep text-[13.5px] text-text-2">
+        에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인
+        정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요.
+      </p>
+      {state.installed ? (
+        <button
+          type="button"
+          className={btn.outline}
+          onClick={() => showBrowser(true)}
+        >
+          브라우저 패널 열기
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={btn.cta}
+          disabled={state.installing || install.isPending}
+          onClick={() => install.mutate(undefined)}
+        >
+          {state.installing ? "내려받는 중… (활동에서 진행 확인)" : "내려받기"}
+        </button>
+      )}
+      {install.error && <ErrorText error={install.error} />}
+    </section>
+  );
+}
