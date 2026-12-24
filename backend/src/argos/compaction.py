@@ -16,13 +16,13 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
 from argos.context_window import Room, clip, tokens
-from argos.models import AgentRun, ContextSummary, Message, utcnow
-from argos.router import SENSITIVE, local_only
+from argos.models import ContextSummary, Message, utcnow
+from argos.privacy import shareable
 from argos.runtime import LLMError
 
 log = logging.getLogger(__name__)
@@ -80,26 +80,6 @@ def _fingerprint(messages: list[tuple[str, str]]) -> str:
 
 def _pairs(messages: list[Message]) -> list[tuple[str, str]]:
     return [(m.id, m.body) for m in messages]
-
-
-async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
-    """History a cloud model may see: no message of a local-only turn (the user's message
-    or the reply to it) and no user message the rules call sensitive."""
-    ids = [m.id for m in history]
-    run_ids = [m.run_id for m in history if m.run_id]
-    runs = await session.scalars(
-        select(AgentRun).where(or_(AgentRun.message_id.in_(ids), AgentRun.id.in_(run_ids)))
-    )
-    blocked_runs = [r for r in runs if local_only(r.router_decision_json)]
-    blocked = {r.message_id for r in blocked_runs}
-    blocked_run_ids = {r.id for r in blocked_runs}
-    return [
-        m
-        for m in history
-        if m.id not in blocked
-        and m.run_id not in blocked_run_ids
-        and not (m.role == "user" and SENSITIVE.search(m.body))
-    ]
 
 
 async def load(session: AsyncSession, space_id: str, thread: str | None, cloud: bool) -> Past:

@@ -315,6 +315,9 @@ class AgentBrowser:
         self.action = ""
         self.run_id: str | None = None
         self.space_id: str | None = None  # whose conversation shows it
+        # Whose pages and logins these are: a space, and whether only local models may see
+        # them. None: opened by the user alone.
+        self._owner: tuple[str | None, bool] | None = None
 
     # State and watchers -------------------------------------------------------------------
 
@@ -385,6 +388,16 @@ class AgentBrowser:
         with contextlib.suppress(Exception):
             self.url, self.title = await driver.current()
 
+    def _may_see(self, space_id: str | None, cloud: bool) -> bool:
+        if self._driver is None or self._owner is None:
+            return False
+        owner, local = self._owner
+        return owner == space_id and not (cloud and local)
+
+    def local_page(self) -> bool:
+        """Whether what is open is for local models only."""
+        return self._owner is not None and self._owner[1]
+
     async def use[T](
         self,
         run_id: str | None,
@@ -392,14 +405,28 @@ class AgentBrowser:
         work: Callable[[Driver], Awaitable[T]],
         wait: float = CONTROL_WAIT,
         space_id: str | None = None,
+        cloud: bool = False,
+        local: bool = False,  # the run stays off cloud models: so does what it opens
+        opens: bool = False,
     ) -> T:
-        """One agent step, after the user (if they took over) hands the browser back."""
+        """One agent step, after the user (if they took over) hands the browser back. A run
+        sees only pages of its own space, and a cloud run none that a turn kept off cloud
+        models had open. Without that right it can only open a page, in a new browser: no
+        page, history or login of the old one is left."""
         try:
             await asyncio.wait_for(self._free.wait(), wait)
         except TimeoutError:
             raise BrowserError("the user is using the browser; end your turn and ask") from None
         async with self._lock:
+            if not self._may_see(space_id, cloud):
+                if not opens:
+                    raise BrowserError(
+                        "no page of this conversation is open: open one with browser_open"
+                    )
+                if self._driver is not None:
+                    await self.close()
             driver = await self._open()
+            self._owner = (space_id, local or self.local_page())
             self.run_id, self.space_id, self.action = run_id, space_id, action
             self._used = asyncio.get_running_loop().time()
             self._changed()
@@ -414,9 +441,10 @@ class AgentBrowser:
                 self.action = ""
                 self._changed()
 
-    async def describe(self, ref: str) -> Element | None:
-        """What a ref points at, to decide whether to ask first. None: not on the page."""
-        if self._driver is None:
+    async def describe(self, ref: str, space_id: str | None, cloud: bool) -> Element | None:
+        """What a ref points at, to decide whether to ask first. None: not on a page that
+        this run may see."""
+        if self._driver is None or not self._may_see(space_id, cloud):
             return None
         try:
             return await self._driver.describe(ref)
@@ -461,7 +489,7 @@ class AgentBrowser:
     async def close(self) -> None:
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
-        self.run_id = self.space_id = None
+        self.run_id = self.space_id = self._owner = None
         self._free.set()
         if driver is not None:
             await driver.close()

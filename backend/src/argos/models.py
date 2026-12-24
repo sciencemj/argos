@@ -152,6 +152,9 @@ class Message(Base):
     images_json: Mapped[list[str] | None] = mapped_column(JSON)
     # The agent_run that wrote this assistant reply.
     run_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # Never sent to a cloud model: it quotes what a local turn read (privacy.py). A turn's
+    # own messages need no mark, their run has it.
+    local_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
@@ -185,6 +188,8 @@ class FollowUp(Record):
     # What it follows up on (a task, event or message id), for dedupe.
     target_ref: Mapped[str | None] = mapped_column(String(100))
     asked_message_id: Mapped[str | None] = mapped_column(String(36))
+    # Promised in a turn that stays off cloud models: so do the question and its answer.
+    local_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class Draft(Record):
@@ -202,6 +207,8 @@ class Draft(Record):
     source_step_id: Mapped[str | None] = mapped_column(String(36), index=True)
     source_message_id: Mapped[str | None] = mapped_column(String(36), index=True)
     task_id: Mapped[str | None] = mapped_column(String(36))
+    # Written in or taken from a turn that stays off cloud models: so do its reviews.
+    local_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
 
 class DraftComment(Record):

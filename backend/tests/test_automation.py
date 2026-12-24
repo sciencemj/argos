@@ -27,11 +27,13 @@ class Starts:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.local: list[bool] = []
 
     async def __call__(
-        self, session: Any, rule: AutomationRule, body: str, message_id: str
+        self, session: Any, rule: AutomationRule, body: str, message_id: str, local: bool
     ) -> tuple[str, str]:
         self.calls.append((rule.id, body))
+        self.local.append(local)
         return message_id, "r"
 
 
@@ -261,7 +263,7 @@ def test_a_rule_whose_turn_cannot_start_records_why(app: tuple[Any, TestClient, 
     application, client, _ = app
 
     async def refuse(
-        session: Any, rule_row: AutomationRule, body: str, message_id: str
+        session: Any, rule_row: AutomationRule, body: str, message_id: str, local: bool
     ) -> tuple[str, str]:
         raise services.InvalidError("no model", "no_provider")
 
@@ -444,7 +446,7 @@ def test_a_pass_never_starts_a_live_manual_run_again(
     gate: dict[str, asyncio.Event] = {}
 
     async def slow(
-        session: Any, rule_row: AutomationRule, body: str, message_id: str
+        session: Any, rule_row: AutomationRule, body: str, message_id: str, local: bool
     ) -> tuple[str, str]:
         calls.append(message_id)
         if len(calls) == 1:  # the manual run: still routing its turn

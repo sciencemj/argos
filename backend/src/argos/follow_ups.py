@@ -112,6 +112,7 @@ class FollowUps:
                         "space_id": follow_up.space_id,
                         "role": "assistant",
                         "body": f"후속 질문: {follow_up.prompt}",
+                        "local_only": follow_up.local_only,
                     }
                     message = await services.create(session, self.hub, Message, data, ACTOR)
                     changes = {"status": "asked", "asked_message_id": message.id}

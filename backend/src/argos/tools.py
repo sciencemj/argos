@@ -5,7 +5,7 @@ one is refused."""
 
 import json
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Any, Literal
 
@@ -13,9 +13,9 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import ColumnElement, and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import drafts, follow_ups, knowledge, page_text, perception, services
+from argos import drafts, follow_ups, knowledge, page_text, perception, privacy, services
 from argos.agent_browser import AgentBrowser, BrowserError, Driver
-from argos.models import Approval, Draft, Event, Memory, Message, Space, Task, utcnow
+from argos.models import AgentRun, Approval, Draft, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import ToolSpec
 from argos.schemas import (
     MAX_DRAFT,
@@ -50,6 +50,9 @@ class ToolContext:
     # Embeds a search query with the local embedding model (None: lexical search only).
     embed_query: knowledge.QueryEmbed | None = None
     browser: AgentBrowser | None = None  # Argos's own chat only
+    # Whose items the tools returned: a run that read a private space stays off cloud models
+    # (privacy.py). Shared with the runner, which stores it with each result.
+    spaces: set[str] = field(default_factory=set[str])
 
 
 @dataclass
@@ -267,11 +270,18 @@ def usable_memory(now: datetime | None = None) -> ColumnElement[bool]:
 def shareable_memory() -> ColumnElement[bool]:
     """Memories a cloud model may see: main ones and those of existing non-private
     spaces, and only if they came from no space or an existing non-private one (a main
-    memory said in a private space stays local). An allow-list: a deleted space's (or a
-    bot's) memories never qualify."""
+    memory said in a private space stays local), and not from a turn that stays here. An
+    allow-list: a deleted space's (or a bot's) memories never qualify."""
     public = select(Space.id).where(Space.private.is_(False))
     scoped = select(literal("space:") + Space.id).where(Space.private.is_(False))
+    local = select(AgentRun.message_id).where(
+        AgentRun.message_id.is_not(None),
+        AgentRun.router_decision_json["local_only"].as_boolean().is_(True),
+        # Said in a private space: its own rule below, which ends when the space opens up.
+        AgentRun.router_decision_json["private"].as_boolean().is_not(True),
+    )
     return and_(
+        or_(Memory.source_message_id.is_(None), Memory.source_message_id.not_in(local)),
         or_(Memory.scope == "main", Memory.scope.in_(scoped)),
         or_(Memory.source_space_id.is_(None), Memory.source_space_id.in_(public)),
     )
@@ -304,21 +314,19 @@ async def _private_ids(session: AsyncSession) -> list[str]:
 
 
 async def _guard(session: AsyncSession, ctx: ToolContext, *space_ids: str | None) -> None:
-    if not ctx.cloud:
-        return
-    private = set(await _private_ids(session))
-    if any(s in private for s in space_ids if s):
+    spaces = {s for s in space_ids if s}
+    if ctx.cloud and spaces & set(await _private_ids(session)):
         raise services.ForbiddenError(
             "a cloud model cannot read or change a private space", "private_space"
         )
+    ctx.spaces |= spaces
 
 
 async def _guard_item(
     session: AsyncSession, ctx: ToolContext, model: type[Task] | type[Event], item_id: str
 ) -> None:
-    if ctx.cloud:
-        item = await session.get(model, item_id, populate_existing=True)
-        await _guard(session, ctx, item.space_id if item else None)
+    item = await session.get(model, item_id, populate_existing=True)
+    await _guard(session, ctx, item.space_id if item else None)
 
 
 # Writes check the guard and write under one write lock (services.write_lock nests): a
@@ -330,8 +338,9 @@ async def list_spaces(ctx: ToolContext, _: NoArgs) -> list[dict[str, Any]]:
     if ctx.cloud:
         query = query.where(Space.private.is_(False))
     async with ctx.sessionmaker() as session:
-        rows = await session.scalars(query)
-        return [SpaceOut.model_validate(r).model_dump(mode="json") for r in rows]
+        rows = list(await session.scalars(query))
+    ctx.spaces.update(r.id for r in rows)
+    return [SpaceOut.model_validate(r).model_dump(mode="json") for r in rows]
 
 
 async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, Any]]:
@@ -344,9 +353,9 @@ async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, An
         query = query.join(Space, Space.id == Task.space_id).where(Space.private.is_(False))
     async with ctx.sessionmaker() as session:
         await _guard(session, ctx, args.space_id)
-        return [
-            TaskOut.model_validate(r).model_dump(mode="json") for r in await session.scalars(query)
-        ]
+        rows = list(await session.scalars(query))
+    ctx.spaces.update(r.space_id for r in rows)
+    return [TaskOut.model_validate(r).model_dump(mode="json") for r in rows]
 
 
 async def create_task(ctx: ToolContext, args: CreateTaskArgs) -> dict[str, Any]:
@@ -405,6 +414,7 @@ async def schedule_follow_up(ctx: ToolContext, args: ScheduleFollowUpArgs) -> di
     data = {**args.model_dump(), "space_id": ctx.space_id}
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard(session, ctx, ctx.space_id)
+        data["local_only"] = await privacy.run_stays(session, ctx.run_id)
         row, new = await follow_ups.schedule(session, ctx.hub, data, ctx.actor)
         return {**FollowUpOut.model_validate(row).model_dump(mode="json"), "duplicate": not new}
 
@@ -413,6 +423,7 @@ async def create_draft(ctx: ToolContext, args: CreateDraftArgs) -> dict[str, Any
     data = {**args.model_dump(), "space_id": ctx.space_id}
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard(session, ctx, ctx.space_id)
+        data["local_only"] = await privacy.run_stays(session, ctx.run_id)
         draft, _ = await drafts.create(session, ctx.hub, data, ctx.actor)
         return {"id": draft.id, "title": draft.title, "revision": draft.revision}
 
@@ -442,6 +453,10 @@ async def propose_draft_edit(ctx: ToolContext, args: ProposeDraftEditArgs) -> di
             )
         else:
             raise services.InvalidError("name a comment or a paragraph", "draft_paragraph")
+        if not draft.local_only and await privacy.run_stays(session, ctx.run_id):
+            await services.update(
+                session, ctx.hub, Draft, draft.id, {"local_only": True}, ctx.actor
+            )
         return {"comment_id": row.id, "paragraph_index": row.paragraph_index, "applied": False}
 
 
@@ -472,6 +487,7 @@ async def search_knowledge(ctx: ToolContext, args: SearchKnowledgeArgs) -> list[
             vector=vector,
             limit=args.limit,
         )
+    ctx.spaces.update(h.space_id for h in hits)
     return [h.model_dump(mode="json") for h in hits]
 
 
@@ -517,9 +533,32 @@ async def _page(driver: Driver, whole: bool = False) -> dict[str, Any]:
     }
 
 
-async def _browse(ctx: ToolContext, action: str, work: Callable[[Driver], Awaitable[Any]]) -> Any:
+async def _browse(
+    ctx: ToolContext,
+    action: str,
+    work: Callable[[Driver], Awaitable[Any]],
+    opens: bool = False,
+) -> Any:
+    browser, local = _browser(ctx), False
+    if ctx.run_id is not None:
+        async with ctx.sessionmaker() as session:
+            local = await privacy.run_stays(session, ctx.run_id)
+
+    async def step(driver: Driver) -> Any:
+        if not local and browser.local_page():  # what it reads now keeps its answer here too
+            ctx.spaces.add(privacy.NOWHERE)
+        return await work(driver)
+
     try:
-        return await _browser(ctx).use(ctx.run_id, action, work, space_id=ctx.space_id)
+        return await browser.use(
+            ctx.run_id,
+            action,
+            step,
+            space_id=ctx.space_id,
+            cloud=ctx.cloud,
+            local=local,
+            opens=opens,
+        )
     except BrowserError as exc:
         return {"error": str(exc)}
 
@@ -533,7 +572,7 @@ async def browser_open(ctx: ToolContext, args: BrowserOpenArgs) -> Any:
         await driver.goto(url)
         return await _page(driver)
 
-    return await _browse(ctx, f"여는 중: {url[:80]}", work)
+    return await _browse(ctx, f"여는 중: {url[:80]}", work, opens=True)
 
 
 async def browser_read(ctx: ToolContext, args: BrowserReadArgs) -> Any:
@@ -590,7 +629,8 @@ async def browser_back(ctx: ToolContext, args: NoArgs) -> Any:
 
 
 async def confirm_click(ctx: ToolContext, arguments: dict[str, Any]) -> str | None:
-    element = await _browser(ctx).describe(str(arguments.get("ref", "")))
+    ref = str(arguments.get("ref", ""))
+    element = await _browser(ctx).describe(ref, ctx.space_id, ctx.cloud)
     return element.name if element and element.risky else None
 
 
@@ -653,7 +693,7 @@ async def list_events(ctx: ToolContext, args: ListEventsArgs) -> list[dict[str, 
     async with ctx.sessionmaker() as session:
         await _guard(session, ctx, args.space_id)
         events = [EventOut.model_validate(r) for r in await session.scalars(query)]
-
+    ctx.spaces.update(e.space_id for e in events)
     if not args.start:
         events.reverse()  # oldest first, as before
     return [e.model_dump(mode="json") for e in events]
@@ -718,7 +758,18 @@ async def recall(ctx: ToolContext, args: RecallArgs) -> list[dict[str, Any]]:
         await _guard(session, ctx, args.space_id)
         if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
             query = query.where(shareable_memory())
-        rows = await session.scalars(query)
+        rows = list(await session.scalars(query))
+        ids = [m.id for m in rows]
+        public = await session.scalars(
+            select(Memory.id).where(Memory.id.in_(ids), shareable_memory())
+        )
+        if set(ids) - set(public):
+            ctx.spaces.add(privacy.NOWHERE)
+        # A memory of a public space that is made private later takes the answer with it.
+        ctx.spaces.update(m.source_space_id for m in rows if m.source_space_id)
+        ctx.spaces.update(
+            m.scope.removeprefix("space:") for m in rows if m.scope.startswith("space:")
+        )
         return [MemoryOut.model_validate(m).model_dump(mode="json") for m in rows]
 
 

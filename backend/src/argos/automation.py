@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import privacy, services
 from argos.config import Settings
 from argos.connectors import get_state, put_state, seed_cursor
 from argos.models import (
@@ -44,9 +44,9 @@ from argos.models import (
     AutomationRule,
     AutomationRun,
     Bot,
+    Draft,
     EventLog,
     Message,
-    Space,
     new_id,
     utcnow,
 )
@@ -194,11 +194,25 @@ async def _hidden_spaces(session: AsyncSession, entry: EventLog) -> set[str]:
         if isinstance(run_id, str):
             run = await session.get(AgentRun, run_id)
             touched.add(run.space_id if run and run.space_id else f"missing:{run_id}")
-    if not touched:
-        return set()
-    rows = await session.execute(select(Space.id, Space.private).where(Space.id.in_(touched)))
-    public = {space_id for space_id, private in rows if not private}
-    return touched - public
+    if draft_id := (entry.after_json or entry.before_json or {}).get("draft_id"):
+        draft = await session.get(Draft, draft_id)
+        touched.add(draft.space_id if draft else f"missing:{draft_id}")
+    return await privacy.hidden(session, touched)
+
+
+async def _stays_local(session: AsyncSession, entry: EventLog) -> bool:
+    """Whether it comes from a turn that no cloud model may be told of: a rule may fire on
+    it, but its own turn then stays here too."""
+    data = entry.after_json or entry.before_json or {}
+    draft = await session.get(Draft, data.get("draft_id") or "")
+    if data.get("local_only") or (draft is not None and draft.local_only):
+        return True
+    said = data.get("source_message_id")
+    asked = [i for i in (said, entry.object_id if entry.object_type == "message" else None) if i]
+    runs = await session.scalars(
+        select(AgentRun).where((AgentRun.id == data.get("run_id")) | AgentRun.message_id.in_(asked))
+    )
+    return bool(await privacy.staying(session, list(runs)))
 
 
 def may_see(rule: AutomationRule, hidden: set[str]) -> bool:
@@ -253,7 +267,8 @@ def values_for(
 # Starts the rule's turn: (session, rule, prompt) -> (message id, run id). The app passes
 # api_agents.begin_turn; tests pass a recorder.
 # The message gets `message_id`, so a crash after it is written is seen as a start.
-Starter = Callable[[AsyncSession, AutomationRule, str, str], Awaitable[tuple[str, str]]]
+# The last argument keeps the turn off cloud models.
+Starter = Callable[[AsyncSession, AutomationRule, str, str, bool], Awaitable[tuple[str, str]]]
 
 
 class Automations:
@@ -453,13 +468,14 @@ class Automations:
                         return await self._finish(session, row, "skipped", error="cooldown")
                 elif row.trigger == "cron" and not rule.enabled:
                     return await self._finish(session, row, "skipped", error="disabled")
+                local = entry is not None and await _stays_local(session, entry)
                 prompt = render(rule.prompt_template, values_for(rule, entry, now, self.tz))
                 body = f"[자동화 · {rule.name}]\n{prompt}"
                 row.status = "starting"
                 message_id = new_id()
                 row.message_id = message_id
             try:
-                _, run_id = await self.starter(session, rule, body, message_id)
+                _, run_id = await self.starter(session, rule, body, message_id, local)
             except asyncio.CancelledError:
                 raise
             except services.KernelError as exc:

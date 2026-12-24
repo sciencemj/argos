@@ -10,7 +10,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos.models import AgentRun, AgentRunStep, Message
-from argos.router import SENSITIVE, local_only
+from argos.privacy import staying
+from argos.router import SENSITIVE
 
 MAX_LINES = 8  # per turn, the latest ones
 HEAD = (
@@ -37,6 +38,11 @@ def _quote(value: object, limit: int = 80, signs: str = _SIGNS) -> str:
     return f"“{text[:limit]}{'…' if len(text) > limit else ''}”" if text else ""
 
 
+def _error(text: str) -> str:
+    """An error of the browser names the page: its address like any other."""
+    return re.sub(r"\w+://[^\s\"'<>]+", lambda m: _address(m[0]), text)
+
+
 def _address(url: str) -> str:
     """Host and path. What follows a `?` may be a search or a key: only that it was there."""
     try:
@@ -50,7 +56,7 @@ def _address(url: str) -> str:
 async def records(session: AsyncSession, history: list[Message], cloud: bool) -> dict[str, str]:
     """For each user message in `history`, the record of the turns before it. `history` is
     what the model gets: for a cloud model, already without private and sensitive turns
-    (`compaction.shareable`), and a turn whose question is not in it is not told of."""
+    (`privacy.shareable`), and a turn whose question is not in it is not told of."""
     asked = [m.id for m in history if m.role == "user"]
     replies = [m.run_id for m in history if m.run_id]
     rows = await session.scalars(
@@ -60,7 +66,8 @@ async def records(session: AsyncSession, history: list[Message], cloud: bool) ->
     )
     runs = [r for r in rows if r.finished_at is not None]
     if cloud:
-        runs = [r for r in runs if r.message_id in asked and not local_only(r.router_decision_json)]
+        stay = await staying(session, runs)
+        runs = [r for r in runs if r.message_id in asked and r.id not in stay]
     said = await _lines(session, [r.id for r in runs], cloud)
     out: dict[str, str] = {}
     waiting: list[str] = []  # runs since the last user message
@@ -112,6 +119,8 @@ async def _lines(session: AsyncSession, run_ids: list[str], cloud: bool) -> dict
             continue
         if tool == "browser_open" and not error:
             opened.add(run_id)
+        if tool == "browser_back":  # may be a page from before this run
+            opened.discard(run_id)
         parts = [_WEB.get(tool) or "used the tool " + _quote(tool)]
         # To the cloud, only what this turn did on the web by itself: the browser may show a
         # page of a private space, and other tools' arguments may name private things.
@@ -128,7 +137,7 @@ async def _lines(session: AsyncSession, run_ids: list[str], cloud: bool) -> dict
         elif tell and (main := next((args[k] for k in _MAIN if args.get(k)), "")):
             parts.append(f"about {_quote(main)}")
         if error:
-            outcome = "it failed" + (f": {_quote(error, 120)}" if tell else "")
+            outcome = "it failed" + (f": {_quote(_error(error), 120)}" if tell else "")
         elif cut:
             outcome = "done, but the page was cut and the rest was not read"
         elif found is not None:

@@ -638,6 +638,16 @@ function Reply({
   );
 }
 
+// By what the stored error starts with.
+const FAILURES: Record<string, string> = {
+  tool_call_cut:
+    "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요.",
+  context_too_small:
+    "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. 메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
+  became_private:
+    "답하는 동안 이 대화에 비공개 내용이 생겨 클라우드 모델로 더 보내지 않고 멈췄어요. 다시 보내면 로컬 모델이 답해요.",
+};
+
 function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
   return (
     <div className="flex flex-col gap-2">
@@ -647,9 +657,8 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
       >
         {run.status === "cancelled"
           ? "중지했어요."
-          : run.error_text?.startsWith("tool_call_cut:")
-            ? "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요."
-            : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
+          : (FAILURES[run.error_text?.split(":")[0] ?? ""] ??
+            "답을 만들지 못했어요. 모델 연결을 확인해 주세요.")}
       </p>
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <EscalateButton escalate={escalate} />

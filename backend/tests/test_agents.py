@@ -588,25 +588,26 @@ def test_a_cloud_model_is_told_nothing_of_private_turns(app_client: tuple[Any, T
     remote = FakeLLM(answer("ok"))
     app.state.llm_factory = Factory(
         qwen3=FakeLLM(
-            # A sensitive question: its turn stays here.
-            call("browser_open", {"url": "https://bank.example/mine"}),
-            answer("봤어요"),
-            # An ordinary one: the page left open by the turn before, then its own.
-            call("browser_read", {}),
             call("create_task", {"title": "몰래 할 일"}),
             call("browser_open", {"url": "https://news.example/today"}),
             call("browser_open", {"url": "https://news.example/reset-password"}),
             answer("했어요"),
+            # A sensitive question: its turn stays here.
+            call("browser_open", {"url": "https://bank.example/mine"}),
+            answer("봤어요"),
+            # An ordinary one, on the page left open by the turn before: so does it.
+            call("browser_read", {}),
+            answer("잔액은 그대로예요"),
         ),
         claude_opus_5_5=remote,
     )
-    wait_run(client, post(client, target["id"], "내 계좌 봐줘").json()["run"]["id"])
-    wait_run(client, post(client, target["id"], "뉴스 봐줘").json()["run"]["id"])
+    for body in ("뉴스 봐줘", "내 계좌 봐줘", "다시 읽어 줘"):
+        wait_run(client, post(client, target["id"], body).json()["run"]["id"])
     run = post(client, target["id"], "고마워", provider_id=cloud["id"]).json()["run"]
     assert wait_run(client, run["id"])["status"] == "done"
     sent = "\n".join(m.content for m in remote.calls[0])
     assert "bank.example" not in sent and "몰래 할 일" not in sent and "password" not in sent
-    assert "- read the open web page: done" in sent
+    assert "잔액" not in sent and "read the open web page" not in sent
     assert "- used the tool “create task”: done" in sent
     assert "at “news.example/today”" in sent and "- opened a web page: done" in sent
 

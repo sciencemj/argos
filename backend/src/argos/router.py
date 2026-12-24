@@ -166,8 +166,13 @@ class RouterMeter:
     async def before_call(self) -> None:
         async with self.sessionmaker() as session:
             limit = await budgets.exceeded(session, self.timezone, self.space.id, self.bot_id)
+            private = await session.scalar(select(Space.private).where(Space.id == self.space.id))
         if limit is not None:
             raise budgets.BudgetExceededError(f"cloud budget exceeded ({limit})")
+        if private is not False:  # made private (or deleted) since the turn was read
+            raise services.ForbiddenError(
+                "a private space never uses a cloud model", "private_cloud_blocked"
+            )
 
     async def usage(self, completion: Completion) -> None:
         # Shielded: a router timeout must not cut the write in half.
@@ -473,7 +478,9 @@ async def route(
     timezone: str,
     where: LocalityProbe,
     sessionmaker: async_sessionmaker[AsyncSession],
+    keep_local: bool = False,
 ) -> RouteDecision:
+    """`keep_local`: the text quotes a turn that stays off cloud models (privacy.py)."""
     providers = list(
         await session.scalars(
             select(ModelProvider)
@@ -489,7 +496,7 @@ async def route(
     rule = RuleRouterAdapter()
     # Checked before any model sees the text: a sensitive message never leaves the Mac,
     # not even to be routed.
-    sensitive = bool(SENSITIVE.search(text))
+    sensitive = keep_local or bool(SENSITIVE.search(text))
 
     if pin is not None:
         provider = next((p for p in providers if p.id == pin.provider_id), None)

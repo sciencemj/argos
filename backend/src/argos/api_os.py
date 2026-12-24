@@ -281,6 +281,7 @@ async def update_follow_up(
             text,
             thread_id=thread,
             new_thread_id=early,
+            local=row.local_only,
         )
     return FollowUpOut.model_validate(row)
 
@@ -355,7 +356,14 @@ async def comment_draft(
         text = drafts.revision_request(draft, row)
         thread = await thread_of(session, draft.source_message_id, draft.space_id)
         await post_answer(
-            request.app.state, session, hub, runner, draft.space_id, text, thread_id=thread
+            request.app.state,
+            session,
+            hub,
+            runner,
+            draft.space_id,
+            text,
+            thread_id=thread,
+            local=draft.local_only,
         )
     return DraftCommentOut.model_validate(row)
 
@@ -401,7 +409,9 @@ async def handoff_draft(
     text = drafts.handoff_text(draft, bot, body.instruction)
     thread = await thread_of(session, draft.source_message_id, space.id)
     message = MessageIn(body=text, bot_id=bot.id, thread_id=thread)
-    posted = await begin_turn(state, session, hub, runner, space.id, message)
+    posted = await begin_turn(
+        state, session, hub, runner, space.id, message, local=draft.local_only
+    )
     if body.include_task and draft.task_id:
         await wait_on_run(session, hub, draft.task_id, posted.run.id)
     return posted

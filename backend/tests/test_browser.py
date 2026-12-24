@@ -189,10 +189,11 @@ def test_a_screenshot_reaches_the_model_and_is_not_stored(tmp_path: Path) -> Non
         ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
         hooks = Hooks()
         messages: list[Msg] = []
-        script = Script(ToolCall("1", "browser_screenshot", {}))
+        opened = ToolCall("0", "browser_open", {"url": "example.com"})
+        script = Script(opened, ToolCall("1", "browser_screenshot", {}))
         await run_loop(script, messages, core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
         assert messages[-1].images == ["anBn"]
-        assert "anBn" not in messages[-1].content and "_image" not in hooks.results[0]
+        assert "anBn" not in messages[-1].content and "_image" not in hooks.results[1]
         result = anthropic_messages(messages)[1][-1]["content"][0]
         assert result["content"][1]["source"]["data"] == "anBn"
         sent = openai_messages(messages)
@@ -208,7 +209,7 @@ def test_the_agent_waits_while_the_user_has_it(tmp_path: Path) -> None:
     async def go() -> None:
         driver = FakeDriver()
         browser = make(tmp_path, driver)
-        await browser.use("r", "open", lambda d: d.goto("https://a.example"))
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
         await browser.input({"type": "click", "x": 1, "y": 2})  # not theirs: ignored
         browser.control(True)
         with pytest.raises(BrowserError):
@@ -230,7 +231,7 @@ def test_without_the_download_it_says_so(tmp_path: Path) -> None:
     async def go() -> None:
         browser = AgentBrowser(tmp_path, JobSupervisor(), driver=lambda _p: FakeDriver())
         with pytest.raises(BrowserError, match="not downloaded"):
-            await browser.use("r", "x", lambda d: d.snapshot())
+            await browser.use("r", "x", lambda d: d.snapshot(), opens=True)
 
     asyncio.run(go())
 

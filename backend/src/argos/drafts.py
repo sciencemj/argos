@@ -14,7 +14,7 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import services
+from argos import privacy, services
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -81,25 +81,30 @@ async def create(
     async with services.write_lock(session):
         if await session.get(Space, space_id) is None:
             raise services.NotFoundError(f"space {space_id} not found")
-        source, same = None, select(Draft).where(Draft.space_id == space_id).limit(1)
+        local, source = bool(data.get("local_only")), None
+        same = select(Draft).where(Draft.space_id == space_id).limit(1)
         if ref := data.get("source_message_id"):
             message = await session.get(Message, ref)
             if message is None or message.space_id != space_id:
                 raise services.NotFoundError(f"message {ref} not found")
             source, same = message.body, same.where(Draft.source_message_id == ref)
+            local = not await privacy.shareable(session, [message])
         elif ref := data.get("source_step_id"):
-            source = await _artifact_source(session, ref, space_id)
+            source, run_id = await _artifact_source(session, ref, space_id)
+            local = await privacy.run_stays(session, run_id)
             same = same.where(Draft.source_step_id == ref)
         if source is not None:
             if (existing := await session.scalar(same)) is not None:
                 return existing, False
             if not data.get("content"):
                 data = {**data, "content": source}
+            data = {**data, "local_only": local}
         return await services.create(session, hub, Draft, data, actor), True
 
 
-async def _artifact_source(session: AsyncSession, step_id: str, space_id: str) -> str:
-    """The artifact's code as one fenced block: shown as text, never run here."""
+async def _artifact_source(session: AsyncSession, step_id: str, space_id: str) -> tuple[str, str]:
+    """The artifact's code as one fenced block (shown as text, never run here) and the run
+    that drew it."""
     step = await session.get(AgentRunStep, step_id)
     run = step and await session.get(AgentRun, step.run_id)
     if (
@@ -114,7 +119,7 @@ async def _artifact_source(session: AsyncSession, step_id: str, space_id: str) -
     if not isinstance(raw, dict):
         raise services.NotFoundError(f"artifact {step_id} was cleared")
     args = cast(dict[str, Any], raw)
-    return f"```{args.get('kind', '')}\n{args.get('code', '')}\n```"
+    return f"```{args.get('kind', '')}\n{args.get('code', '')}\n```", run.id
 
 
 async def edit(
