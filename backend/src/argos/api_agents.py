@@ -100,8 +100,13 @@ def _runtime(request: Request) -> MlxLocalRuntime:
     return request.app.state.mlx
 
 
+def _mlx(request: Request) -> MlxChatModels:
+    return request.app.state.mlx_models
+
+
 Secrets = Annotated[SecretStore, Depends(_secrets)]
 RuntimeDep = Annotated[MlxLocalRuntime, Depends(_runtime)]
+MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 RunnerDep = Annotated[Runner, Depends(_runner)]
 
 
@@ -110,13 +115,26 @@ def _check_url(url: str | None) -> None:
         raise services.InvalidError("base_url must be an http(s) URL", "bad_url")
 
 
+def _picture_model(
+    provider: ModelProvider, store: MlxChatModels, mlx: MlxLocalRuntime
+) -> str | None:
+    """The model of `provider` a routed turn with pictures runs on: its default when it
+    reads them, else (the in-app connection) the first downloaded chat model that does."""
+    names = [provider.model_id]
+    if provider.kind == "mlx_local":
+        names += [
+            m.repo for m in store.catalog.values() if m.role == "chat" and store.downloaded(m.key)
+        ]
+    return next((n for n in names if images_for(provider.kind, n, mlx)), None)
+
+
 async def _provider_out(
-    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime
+    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime, store: MlxChatModels
 ) -> ProviderOut:
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
     out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
-    out.images = images_for(provider.kind, provider.model_id, mlx)
+    out.images = _picture_model(provider, store, mlx) is not None
     return out
 
 
@@ -124,14 +142,21 @@ async def _provider_out(
 
 
 @router.get("/providers")
-async def list_providers(session: Session, secrets: Secrets, mlx: RuntimeDep) -> list[ProviderOut]:
+async def list_providers(
+    session: Session, secrets: Secrets, mlx: RuntimeDep, store: MlxDep
+) -> list[ProviderOut]:
     rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
-    return [await _provider_out(p, secrets, mlx) for p in rows]
+    return [await _provider_out(p, secrets, mlx, store) for p in rows]
 
 
 @router.post("/providers", status_code=201)
 async def create_provider(
-    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets, mlx: RuntimeDep
+    body: ProviderIn,
+    session: Session,
+    hub: HubDep,
+    secrets: Secrets,
+    mlx: RuntimeDep,
+    store: MlxDep,
 ) -> ProviderOut:
     _check_url(body.base_url)
     data = body.model_dump(exclude={"api_key"})
@@ -139,7 +164,7 @@ async def create_provider(
     provider = await services.create(session, hub, ModelProvider, data, USER)
     if body.api_key:
         await secrets.set(provider_key(provider.id), body.api_key)
-    return await _provider_out(provider, secrets, mlx)
+    return await _provider_out(provider, secrets, mlx, store)
 
 
 @router.patch("/providers/{provider_id}")
@@ -150,6 +175,7 @@ async def update_provider(
     hub: HubDep,
     secrets: Secrets,
     mlx: RuntimeDep,
+    store: MlxDep,
 ) -> ProviderOut:
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
     if "base_url" in changes:
@@ -164,7 +190,7 @@ async def update_provider(
             await secrets.set(provider_key(provider_id), body.api_key)
         else:
             await secrets.delete(provider_key(provider_id))
-    return await _provider_out(provider, secrets, mlx)
+    return await _provider_out(provider, secrets, mlx, store)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
@@ -296,12 +322,7 @@ async def put_router(body: RouterConfig, session: Session, hub: HubDep) -> Route
 # In-app MLX chat and router models ------------------------------------------------------------
 
 
-def _mlx(request: Request) -> MlxChatModels:
-    return request.app.state.mlx_models
-
-
 MLX_NAME = "이 Mac"
-MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 
 
 def _in_use(
@@ -701,19 +722,15 @@ async def _picture_reader(
     if chosen is not None and images_for(chosen.kind, decision.model_id, state.mlx):
         return
     if not pinned:
-        store: MlxChatModels = state.mlx_models
-        downloaded = [
-            m.repo for m in store.catalog.values() if m.role == "chat" and store.downloaded(m.key)
-        ]
         for provider in await _mlx_providers(session):
-            for name in [provider.model_id, *downloaded] if provider.enabled else []:
-                if images_for(provider.kind, name, state.mlx):
-                    decision.provider_id = provider.id
-                    decision.provider_name = provider.name
-                    decision.model_id = name
-                    decision.locality = provider.locality
-                    decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
-                    return
+            name = _picture_model(provider, state.mlx_models, state.mlx)
+            if provider.enabled and name is not None:
+                decision.provider_id = provider.id
+                decision.provider_name = provider.name
+                decision.model_id = name
+                decision.locality = provider.locality
+                decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
+                return
     raise services.ConflictError("no in-app model that reads pictures", "images_unsupported")
 
 

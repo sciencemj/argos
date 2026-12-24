@@ -172,3 +172,21 @@ def test_the_one_in_app_connection_sends_pictures_to_a_downloaded_model_that_rea
     assert sent.status_code == 201, sent.text
     run = wait_run(client, sent.json()["run"]["id"])
     assert run["provider_id"] == mlx["id"] and run["model_id"] == qwen
+
+
+def test_the_in_app_connection_says_it_reads_pictures_through_any_downloaded_model(
+    app_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    for key in ("phi-4-mini", "qwen3.5-2b"):
+        write_model(store.model_dir(key), CHAT_CATALOG[key])
+    seeing = str(store.model_dir("qwen3.5-2b"))
+
+    def reads(path: str) -> bool:
+        return path == seeing
+
+    monkeypatch.setattr(runtime, "takes_images", reads)
+    mlx = provider(client, "mlx_local", CHAT_CATALOG["phi-4-mini"].repo)  # its default: no
+    assert mlx["images"]
+    assert [p["images"] for p in client.get(f"{API}/providers").json()] == [True]

@@ -44,6 +44,7 @@ from argos.mlx_models import (
     MlxDownloads,
     ModelsLocation,
     is_complete,
+    linked,
     make_scratch,
     owned_files,
     remove_owned,
@@ -136,6 +137,11 @@ def plan(stores: list[MlxDownloads[Any]], target: Path) -> list[Item]:
                 f"{target / store.folder} leads to the current models folder",
                 "models_path_same",
             )
+        if linked(target / store.folder):
+            raise services.ConflictError(
+                f"{target / store.folder} is a link: pick another folder or only switch",
+                "models_target_exists",
+            )
         for key, entry in store.catalog.items():
             if not store.downloaded(key):
                 continue
@@ -169,7 +175,11 @@ def _bytes(items: list[Item]) -> int:
 
 
 def downloaded_bytes(folder: Path) -> int:
-    return sum((folder / n).stat().st_size for n in _names(folder))
+    """The size of a download's own files; 0 for a folder that is not one (any more)."""
+    try:
+        return sum((folder / n).stat().st_size for n in _names(folder))
+    except (OSError, LLMError):
+        return 0
 
 
 def _copy(src: Path, dst: Path, stop: threading.Event, tick: Callable[[int], None]) -> None:

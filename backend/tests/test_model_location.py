@@ -506,3 +506,76 @@ def test_an_empty_location_never_fetches_a_catalog_model_from_the_hub(
     assert app.state.mlx_models.resolve(repo) == str(empty / "mlx" / QWEN)  # not the repo
     with pytest.raises(LLMError, match="download it"):
         _mlx_load_or_skip(app.state.mlx_models.resolve(repo))
+
+
+def test_a_delete_never_acts_through_a_link_in_the_models_folder(
+    app_client: tuple[Any, TestClient], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    # A model folder that links to an original kept elsewhere.
+    eight = QWEN + "-8bit"
+    write_model(elsewhere / eight, CHAT_CATALOG[eight])
+    store.root().mkdir(parents=True)
+    store.model_dir(eight).symlink_to(elsewhere / eight)
+    # A model folder of the user's whose manifest links to one listing its config.
+    mine = store.model_dir("phi-4-mini")
+    write_model(elsewhere / "phi", CHAT_CATALOG["phi-4-mini"])
+    mine.mkdir()
+    for name in ("config.json", "model.safetensors"):
+        (mine / name).write_bytes((elsewhere / "phi" / name).read_bytes())
+    (mine / MANIFEST).symlink_to(elsewhere / "phi" / MANIFEST)
+    body = {"models": [{"store": "mlx", "key": k} for k in (eight, "phi-4-mini")]}
+    client.post(f"{API}/mlx/downloaded/delete", json=body)
+    client.delete(f"{API}/mlx/models/{eight}")
+    assert (elsewhere / eight / "model.safetensors").read_bytes() == WEIGHTS
+    assert (elsewhere / eight / MANIFEST).exists()
+    assert (mine / "config.json").exists() and (elsewhere / "phi" / MANIFEST).exists()
+
+
+def test_a_linked_working_folder_mark_never_gets_a_folder_removed(
+    app_client: tuple[Any, TestClient], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    store.transport = httpx2.MockTransport(lambda _r: httpx2.Response(404))
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    (elsewhere / "any-file").write_text("x")
+    partial = store.root() / ".partial-tev1-0.8b"
+    partial.mkdir(parents=True)
+    (partial / "keep.txt").write_text("mine")
+    (partial / ".argos-scratch").symlink_to(elsewhere / "any-file")
+    client.post(f"{API}/mlx/models/tev1-0.8b/download")
+    for _ in range(500):
+        if store.job("tev1-0.8b") is None:
+            break
+        time.sleep(0.01)
+    assert (partial / "keep.txt").read_text() == "mine"
+
+
+def test_v03_adoption_never_moves_into_a_linked_folder(tmp_path: Path) -> None:
+    models, elsewhere = tmp_path / "models", tmp_path / "personal"
+    write_model(models / QWEN, CHAT_CATALOG[QWEN])
+    elsewhere.mkdir()
+    (models / "mlx").symlink_to(elsewhere)
+    assert adopt_v03(models) == []
+    assert list(elsewhere.iterdir()) == [] and (models / QWEN / MANIFEST).exists()
+
+
+def test_a_model_folder_with_a_linked_file_is_not_a_download_and_breaks_no_list(
+    app_client: tuple[Any, TestClient], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    write_model(store.model_dir(QWEN), CHAT_CATALOG[QWEN])
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    config = store.model_dir(QWEN) / "config.json"
+    (elsewhere / "config.json").write_bytes(config.read_bytes())
+    config.unlink()
+    config.symlink_to(elsewhere / "config.json")  # same size, reached through a link
+    assert client.get(f"{API}/mlx/location").status_code == 200
+    assert client.get(f"{API}/mlx/downloaded").json() == []
+    assert not store.downloaded(QWEN)
+    client.delete(f"{API}/mlx/models/{QWEN}")
+    assert (elsewhere / "config.json").exists()

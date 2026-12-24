@@ -63,6 +63,9 @@ test("progress of a listed job is patched in place without refetching", () => {
     job: { ...running, status: "done" },
   });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["mlx", "models"] });
+  // So do the composer's model picker (each connection's models) and the bots.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["providers"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["bots"] });
 });
 
 test("the first connection cancels in-flight loads, then refetches", async () => {

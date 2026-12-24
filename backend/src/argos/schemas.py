@@ -243,7 +243,9 @@ class ProviderOut(Out):
     config_json: dict[str, Any]
     has_key: bool = False
     efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
-    images: bool = False  # an in-app model that reads the pictures attached to a message
+    # It runs an in-app model that reads attached pictures (its default, or for the in-app
+    # connection another downloaded one): a routed turn with pictures goes there.
+    images: bool = False
     created_at: datetime
     updated_at: datetime
 

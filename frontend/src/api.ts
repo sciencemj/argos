@@ -1591,8 +1591,11 @@ export function useDeleteModels() {
   });
 }
 
-// Every list that shows whether an in-app model is downloaded, and where they live.
+// Every list that shows whether an in-app model is downloaded or what it takes, and where
+// they live.
 export const modelQueries = [
+  keys.providers, // and each connection's model list (the composer's picker)
+  keys.bots, // what a bot's model takes (thinking, pictures)
   keys.modelsLocation,
   keys.downloadedModels,
   keys.mlxModels,

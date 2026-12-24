@@ -369,7 +369,10 @@ def chat_unavailable() -> Unavailable | None:
 
 def is_complete(folder: Path, model: Entry) -> bool:
     """A complete, verified download of the pinned revision: its manifest lists config
-    and checksummed weights, and every file it lists is there at its verified size."""
+    and checksummed weights, and every file it lists is there at its verified size. Only
+    a folder Argos owns (`owned_files`: nothing reached through a link) counts."""
+    if not owned_files(folder):
+        return False
     try:
         manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
         files: list[dict[str, Any]] = manifest["files"]
@@ -403,14 +406,32 @@ def wanted(name: str) -> bool:
 
 
 # Ownership: Argos removes only what it can prove it made. A model folder's own files are
-# the ones its manifest lists (inside the folder, not through a link out of it); a working
-# folder is Argos's when it carries SCRATCH_MARK. Anything else is the user's and stays.
+# the ones its manifest lists; a working folder is Argos's when it carries SCRATCH_MARK.
+# Inside a models folder nothing is judged, read as Argos's, removed or moved through a
+# symbolic link: a link (a catalog folder, a model or working folder, a manifest, a
+# listed file or a folder on its way) makes the place the user's, left as it is.
+
+
+def linked(*paths: Path) -> bool:
+    return any(p.is_symlink() for p in paths)
+
+
+def _plain(folder: Path, name: str) -> bool:
+    """No part of `name` below `folder` is a link."""
+    path = folder
+    for part in Path(name).parts:
+        path = path / part
+        if path.is_symlink():
+            return False
+    return True
 
 
 def owned_files(folder: Path, repo: str | None = None) -> list[str]:
     """The files of `folder` its Argos manifest lists (for `repo`, when given), then the
-    manifest itself; empty when there is no readable manifest. A listed name that leads
-    out of the folder (through a linked subfolder) is not counted."""
+    manifest itself; empty when there is no readable manifest, or the folder, its catalog
+    folder, the manifest or any listed file is reached through a link."""
+    if linked(folder.parent, folder, folder / MANIFEST):
+        return []
     try:
         manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
         names = [str(f["name"]) for f in manifest["files"]]
@@ -418,14 +439,9 @@ def owned_files(folder: Path, repo: str | None = None) -> list[str]:
             return []
     except (OSError, ValueError, KeyError, TypeError):
         return []
-    root = os.path.realpath(folder)
-
-    def within(name: str) -> bool:
-        parent = os.path.dirname(os.path.realpath(folder / name))
-        return parent == root or parent.startswith(root + os.sep)
-
-    inside = [n for n in names if wanted(n) and within(n)]
-    return [*inside, MANIFEST] if len(inside) == len(names) else []
+    if not all(wanted(n) and _plain(folder, n) for n in names):
+        return []
+    return [*names, MANIFEST]
 
 
 def remove_owned(folder: Path, repo: str | None = None) -> None:
@@ -436,7 +452,7 @@ def remove_owned(folder: Path, repo: str | None = None) -> None:
     for name in names[::-1]:  # the manifest last: it marks the folder complete
         (folder / name).unlink(missing_ok=True)
     held = {p for n in names for p in (folder / n).parents if folder in p.parents}
-    if names and not folder.is_symlink():
+    if names:
         held.add(folder)
     for path in sorted(held, key=lambda p: len(p.parts), reverse=True):  # deepest first
         with contextlib.suppress(OSError):
@@ -446,11 +462,14 @@ def remove_owned(folder: Path, repo: str | None = None) -> None:
 def remove_scratch(path: Path) -> None:
     """Removes a working folder of a download or move, only when it is marked as Argos's.
     A folder of that name the user made stays, and stops the download or move."""
+    mark = path / SCRATCH_MARK
+    if linked(path.parent):
+        raise LLMError(f"{path.parent} is a link: left as it is")
     if not path.exists() and not path.is_symlink():
         return
-    if path.is_symlink() or not (path / SCRATCH_MARK).is_file():
+    if linked(path, mark) or not mark.is_file():
         raise LLMError(f"{path} was not made by Argos: left as it is")
-    shutil.rmtree(path)
+    shutil.rmtree(path)  # its own links are removed, never followed
 
 
 def make_scratch(path: Path) -> None:
@@ -462,9 +481,11 @@ def make_scratch(path: Path) -> None:
 def free_for(folder: Path, model: Entry) -> bool:
     """Nothing of the user's is in the way of installing `model` at `folder`: it is
     absent, or an Argos copy of the same model (an older revision is replaced)."""
+    if linked(folder.parent):
+        return False
     if not folder.exists() and not folder.is_symlink():
         return True
-    return not folder.is_symlink() and bool(owned_files(folder, model.repo))
+    return bool(owned_files(folder, model.repo))
 
 
 def _make_parent(path: Path) -> None:
@@ -555,7 +576,7 @@ def adopt_v03(models: Path) -> list[str]:
     moved: list[str] = []
     for model in CHAT_CATALOG.values():
         old, new = models / model.key, models / "mlx" / model.key
-        if old.is_symlink() or new.exists() or new.is_symlink() or not is_complete(old, model):
+        if linked(new.parent, new) or new.exists() or not is_complete(old, model):
             continue
         try:
             new.parent.mkdir(parents=True, exist_ok=True)
