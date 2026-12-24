@@ -23,6 +23,7 @@ import {
   LocalityBadge,
   label,
   type Option,
+  SectionTitle,
   SelectMenu,
   Skeleton,
 } from "../../ui";
@@ -463,19 +464,20 @@ export function ProvidersSection() {
       aria-labelledby="providers"
       className={`${card} flex flex-col gap-3 p-5`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="providers" className="m-0 text-[15px] font-medium text-ink">
-          모델 연결
-        </h2>
-        <button
-          type="button"
-          className={btn.cta}
-          onClick={() => setAdding(true)}
-        >
-          <PlusIcon size={14} />
-          추가하기
-        </button>
-      </div>
+      <SectionTitle
+        id="providers"
+        title="모델 연결"
+        action={
+          <button
+            type="button"
+            className={btn.cta}
+            onClick={() => setAdding(true)}
+          >
+            <PlusIcon size={14} />
+            추가하기
+          </button>
+        }
+      />
       {isPending ? (
         <Skeleton compact />
       ) : providers.length === 0 ? (

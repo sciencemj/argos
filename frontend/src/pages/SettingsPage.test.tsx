@@ -228,6 +228,24 @@ test("settings come in four tabs; the tab lives in the address", async () => {
   expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
 });
 
+test("every settings card has a title of the same style, and none is a fieldset", async () => {
+  stubApi(base);
+  renderApp("/settings");
+  for (const tab of await screen.findAllByRole("tab")) {
+    fireEvent.click(tab);
+    const cards = [
+      ...document.querySelectorAll("main .rounded-3xl:not(dialog)"),
+    ];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card.tagName).toBe("SECTION"); // WebKit draws a legend on the border
+      const title = card.querySelector("h2");
+      expect(title).toHaveClass("text-[15px]", "font-medium", "text-ink");
+      expect(card).toHaveAttribute("aria-labelledby", title?.id);
+    }
+  }
+});
+
 test("in-app MLX models download, go to use in one click and delete after a confirm", async () => {
   const model = (over: Partial<MlxModel>): MlxModel => ({
     key: "qwen3.5-2b",

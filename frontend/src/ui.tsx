@@ -37,6 +37,39 @@ export const field =
 
 export const label = "text-[12px] font-medium text-meta";
 
+/** The top of a settings card: its title, what stands beside it and what the card is for.
+ * A button beside it is taller than the title, but takes no more room than it. */
+export function SectionTitle({
+  id,
+  as: Heading = "h2",
+  title,
+  note,
+  action,
+  hint,
+}: {
+  id: string;
+  as?: "h2" | "h3";
+  title: string;
+  note?: ReactNode;
+  action?: ReactNode;
+  hint?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Heading id={id} className="m-0 text-[15px] font-medium text-ink">
+          {title}
+        </Heading>
+        {note}
+        {action && (
+          <div className="-my-2 ml-auto flex items-center gap-2">{action}</div>
+        )}
+      </div>
+      {hint && <p className="m-0 text-[12px] text-meta">{hint}</p>}
+    </div>
+  );
+}
+
 export function Chip({ children }: { children: ReactNode }) {
   return (
     <span className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2">

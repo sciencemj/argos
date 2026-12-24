@@ -31,7 +31,7 @@ import {
   ReloadIcon,
 } from "./icons";
 import { confirmLink, openable } from "./links";
-import { btn, card, ErrorText, field, label } from "./ui";
+import { btn, card, ErrorText, field, SectionTitle } from "./ui";
 
 /** The page's own width; its height (`state.height`) follows the panel, within these.
  * Clicks are sent in these pixels. */
@@ -653,12 +653,15 @@ export function BrowserSection() {
   const install = useInstallBrowser();
   if (!state) return null;
   return (
-    <section className={`${card} flex flex-col items-start gap-2 p-5`}>
-      <span className={label}>에이전트 브라우저</span>
-      <p className="m-0 break-keep text-[13.5px] text-text-2">
-        에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인
-        정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요.
-      </p>
+    <section
+      className={`${card} flex flex-col items-start gap-3 p-5`}
+      aria-labelledby="browser"
+    >
+      <SectionTitle
+        id="browser"
+        title="에이전트 브라우저"
+        hint="에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인 정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요."
+      />
       {state.installed ? (
         <button
           type="button"

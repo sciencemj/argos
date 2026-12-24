@@ -17,6 +17,7 @@ import {
   field,
   formatTime,
   label,
+  SectionTitle,
   SelectMenu,
 } from "../../ui";
 
@@ -299,30 +300,32 @@ function ConnectorCard({ connector }: { connector: Connector }) {
 
   return (
     <li className="flex flex-col gap-3 border-b border-line-soft py-4 first:pt-0 last:border-b-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id={id} className="m-0 text-[15px] font-medium text-ink">
-          {connector.label}
-        </h3>
-        {status.account && <Chip>{status.account}</Chip>}
-        <span className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            className={btn.outline}
-            disabled={!connector.enabled || connector.running}
-            onClick={() => sync.mutate(key)}
-          >
-            {connector.running ? "동기화 중…" : "지금 동기화"}
-          </button>
-          <Check
-            checked={connector.enabled}
-            disabled={busy}
-            onChange={(enabled) => patch({ enabled })}
-          >
-            켜기
-          </Check>
-        </span>
-      </div>
-      <p className="m-0 text-[12px] text-meta">{DESCRIPTION[key]}</p>
+      <SectionTitle
+        id={id}
+        as="h3"
+        title={connector.label}
+        note={status.account && <Chip>{status.account}</Chip>}
+        action={
+          <>
+            <button
+              type="button"
+              className={btn.outline}
+              disabled={!connector.enabled || connector.running}
+              onClick={() => sync.mutate(key)}
+            >
+              {connector.running ? "동기화 중…" : "지금 동기화"}
+            </button>
+            <Check
+              checked={connector.enabled}
+              disabled={busy}
+              onChange={(enabled) => patch({ enabled })}
+            >
+              켜기
+            </Check>
+          </>
+        }
+        hint={DESCRIPTION[key]}
+      />
       <p
         className={`m-0 text-[12px] ${state === "error" ? "text-danger" : "text-text-2"}`}
         aria-live="polite"
@@ -477,9 +480,7 @@ export function ConnectorsSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="connectors"
     >
-      <h2 id="connectors" className="m-0 text-[15px] font-medium text-ink">
-        외부 연결
-      </h2>
+      <SectionTitle id="connectors" title="외부 연결" />
       <ul className="m-0 flex list-none flex-col p-0">
         {connectors.map((c) => (
           <ConnectorCard key={c.key} connector={c} />

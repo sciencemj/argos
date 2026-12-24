@@ -14,6 +14,7 @@ import {
   label,
   localityLabel,
   type Option,
+  SectionTitle,
   SelectMenu,
 } from "../../ui";
 
@@ -62,15 +63,16 @@ export function RouterSection() {
       aria-labelledby="router"
       className={`${card} flex flex-col gap-4 p-5`}
     >
-      <div className="flex flex-col gap-1">
-        <h2 id="router" className="m-0 text-[15px] font-medium text-ink">
-          라우터
-        </h2>
-        <p className="m-0 text-[12px] text-meta">
-          메시지마다 어느 모델이 답할지 고릅니다. 비공개 스페이스와 민감한
-          내용은 항상 로컬 모델로 갑니다.
-        </p>
-      </div>
+      <SectionTitle
+        id="router"
+        title="라우터"
+        hint={
+          <>
+            메시지마다 어느 모델이 답할지 고릅니다. 비공개 스페이스와 민감한
+            내용은 항상 로컬 모델로 갑니다.
+          </>
+        }
+      />
       <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
         <legend className="sr-only">라우터 방식</legend>
         {ADAPTERS.map(([value, name, hint]) => (
