@@ -1,11 +1,26 @@
-import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCancelRun, useCloseBrowser, useInstallBrowser } from "./api";
-import { sendBrowser, showBrowser, useBrowser } from "./browserStore";
+import {
+  type BrowserState,
+  sendBrowser,
+  showBrowser,
+  useBrowser,
+} from "./browserStore";
 import { btn, card, ErrorText, field, label } from "./ui";
 
-/** The browser's own size: clicks are sent in these pixels. */
+/** The page's own width; its height (`state.height`) follows the panel, within these.
+ * Clicks are sent in these pixels. */
 const WIDTH = 1000;
-const HEIGHT = 700;
+const HEIGHT = [700, 1600] as const;
+/** A resize has settled when nothing moved for this long. */
+const SETTLED = 300;
 const KEYS = new Set([
   "Enter",
   "Backspace",
@@ -18,14 +33,44 @@ const KEYS = new Set([
   "ArrowRight",
 ]);
 
+/** Asks for a page as tall as `area` has room for. With several windows open, the one in
+ * use decides: only a focused window asks, also when it gets the focus back. */
+function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
+  const [wanted, setWanted] = useState(0);
+  useEffect(() => {
+    const el = area.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const free = Math.round((WIDTH * el.clientHeight) / el.clientWidth);
+        if (free) setWanted(Math.min(Math.max(free, HEIGHT[0]), HEIGHT[1]));
+      }, SETTLED);
+    });
+    observer.observe(el);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [area]);
+  useEffect(() => {
+    if (!wanted || wanted === height) return;
+    const ask = () => sendBrowser({ type: "size", height: wanted });
+    if (document.hasFocus()) ask();
+    window.addEventListener("focus", ask);
+    return () => window.removeEventListener("focus", ask);
+  }, [wanted, height]);
+}
+
 /** The agent's mouse: it glides from its last place to where the agent pressed, and a
  * ring marks the press once it is there. */
 function AgentPointer({ small = false }: { small?: boolean }) {
-  const { pointer } = useBrowser();
-  if (!pointer) return null;
+  const { pointer, state } = useBrowser();
+  if (!pointer || !state) return null;
   const at = {
     left: `${(pointer.x / WIDTH) * 100}%`,
-    top: `${(pointer.y / HEIGHT) * 100}%`,
+    top: `${(pointer.y / state.height) * 100}%`,
   };
   return (
     <>
@@ -50,7 +95,8 @@ function AgentPointer({ small = false }: { small?: boolean }) {
 }
 
 function Screen({ controlled }: { controlled: boolean }) {
-  const { frame } = useBrowser();
+  const { frame, state } = useBrowser();
+  const height = state?.height ?? HEIGHT[0];
   const typing = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   // Whatever the field holds (typed, pasted or a finished Hangul syllable) goes over.
@@ -66,7 +112,7 @@ function Screen({ controlled }: { controlled: boolean }) {
     sendBrowser({
       type: "click",
       x: ((event.clientX - box.left) / box.width) * WIDTH,
-      y: ((event.clientY - box.top) / box.height) * HEIGHT,
+      y: ((event.clientY - box.top) / box.height) * height,
     });
     typing.current?.focus();
   };
@@ -80,7 +126,7 @@ function Screen({ controlled }: { controlled: boolean }) {
   return (
     <div
       className={`relative w-full shrink-0 overflow-hidden rounded-xl border bg-card ${controlled ? "border-cta" : "border-line"}`}
-      style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
+      style={{ aspectRatio: `${WIDTH} / ${height}` }}
       onWheel={(event) => {
         if (controlled) sendBrowser({ type: "scroll", dy: event.deltaY });
       }}
@@ -95,7 +141,7 @@ function Screen({ controlled }: { controlled: boolean }) {
           <img
             alt=""
             draggable={false}
-            className="size-full"
+            className="block w-full" // its own height: a frame from before a resize is not stretched
             src={`data:image/jpeg;base64,${frame}`}
           />
         )}
@@ -125,10 +171,16 @@ function Screen({ controlled }: { controlled: boolean }) {
 /** The agent's browser beside the page: watch it, take over, hand it back, stop it. */
 export function BrowserPanel() {
   const { state, shown } = useBrowser();
+  if (!state || !shown) return null;
+  return <Panel state={state} />;
+}
+
+function Panel({ state }: { state: BrowserState }) {
   const cancel = useCancelRun();
   const close = useCloseBrowser();
   const [address, setAddress] = useState("");
-  if (!state || !shown) return null;
+  const area = useRef<HTMLDivElement>(null);
+  usePageHeight(area, state.height);
   const { controlled } = state;
   return (
     <aside
@@ -175,7 +227,9 @@ export function BrowserPanel() {
             {state.url || "열린 페이지가 없어요"}
           </p>
         )}
-        <Screen controlled={controlled} />
+        <div ref={area} className="min-h-0 flex-1 overflow-y-auto">
+          <Screen controlled={controlled} />
+        </div>
         <p role="status" className="m-0 min-h-5 text-[13px] text-text-2">
           {controlled
             ? "직접 조작 중이에요. 에이전트는 기다려요."
@@ -216,8 +270,13 @@ export function useBrowserMini(spaceId: string) {
 }
 
 export function BrowserMini({ spaceId }: { spaceId: string }) {
-  const { state, frame } = useBrowser();
+  const { state, frame, pointer } = useBrowser();
   if (!useBrowserMini(spaceId) || !state) return null;
+  // The lid keeps a laptop's shape: of a taller page, the part around the last press.
+  const above = Math.min(
+    Math.max((pointer?.y ?? 0) - HEIGHT[0] / 2, 0),
+    state.height - HEIGHT[0],
+  );
   return (
     <button
       type="button"
@@ -227,17 +286,25 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
     >
       <span
         className="laptop-lid relative block w-[88%] overflow-hidden rounded-t-xl border-[5px] border-b-[7px] border-ink bg-card transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none"
-        style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
+        style={{ aspectRatio: `${WIDTH} / ${HEIGHT[0]}` }}
       >
-        {frame && (
-          <img
-            alt=""
-            draggable={false}
-            className="laptop-screen size-full"
-            src={`data:image/jpeg;base64,${frame}`}
-          />
-        )}
-        {!state.controlled && <AgentPointer small />}
+        <span
+          className="absolute inset-x-0 top-0 block transition-[translate] duration-300 motion-reduce:transition-none"
+          style={{
+            aspectRatio: `${WIDTH} / ${state.height}`,
+            translate: `0 ${(-above / state.height) * 100}%`,
+          }}
+        >
+          {frame && (
+            <img
+              alt=""
+              draggable={false}
+              className="laptop-screen block w-full"
+              src={`data:image/jpeg;base64,${frame}`}
+            />
+          )}
+          {!state.controlled && <AgentPointer small />}
+        </span>
       </span>
       <span
         aria-hidden="true"

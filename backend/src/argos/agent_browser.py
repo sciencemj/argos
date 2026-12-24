@@ -5,6 +5,7 @@ over, and while they do the agent waits."""
 import asyncio
 import base64
 import contextlib
+import io
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -17,7 +18,11 @@ from argos.models import UNKNOWN
 from argos.privacy import MARKS
 from argos.supervisor import Job, JobSupervisor
 
-VIEWPORT = (1000, 700)
+WIDTH = 1000  # always: pages keep their desktop layout
+HEIGHT = (700, 1600)  # follows the panel in the app
+# A taller screenshot is made smaller, so a picture stays within what context_window counts
+# for one (PICTURE, 1,500 tokens at Anthropic's 750 pixels each).
+MAX_SHOT = 1120
 NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
 IDLE_CLOSE = 15 * 60  # seconds without use
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
@@ -55,7 +60,8 @@ class Element:
 
 
 class Driver(Protocol):
-    async def start(self, on_frame: Callable[[str], None]) -> None: ...
+    async def start(self, on_frame: Callable[[str], None], height: int) -> None: ...
+    async def resize(self, height: int) -> None: ...
     async def goto(self, url: str) -> None: ...
     async def back(self) -> None: ...
     async def snapshot(self) -> str: ...
@@ -111,6 +117,19 @@ _DESCRIBE = """node => {
 }"""
 
 
+def shrink(shot: bytes) -> bytes:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(shot)) as picture:
+        if picture.height <= MAX_SHOT:
+            return shot
+        scale = (WIDTH * MAX_SHOT / (picture.width * picture.height)) ** 0.5
+        small = picture.resize((int(picture.width * scale), int(picture.height * scale)))
+        out = io.BytesIO()
+        small.save(out, "JPEG", quality=80)
+        return out.getvalue()
+
+
 class PlaywrightDriver:
     def __init__(self, browsers: Path) -> None:
         self.browsers = browsers
@@ -118,17 +137,18 @@ class PlaywrightDriver:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closers: list[Callable[[], Awaitable[Any]]] = []
         self._page: Any = None
+        self._height = HEIGHT[0]
         self._cdp: Any = None
         self._opening = ""  # the tab Chromium opened that is not the page yet
         self._arrived = asyncio.Event()  # cleared while there is one
         self._arrived.set()
         self._on_frame: Callable[[str], None] = lambda _data: None
 
-    async def start(self, on_frame: Callable[[str], None]) -> None:
+    async def start(self, on_frame: Callable[[str], None], height: int) -> None:
         from playwright.async_api import async_playwright
 
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(self.browsers)
-        self._on_frame = on_frame
+        self._on_frame, self._height = on_frame, height
         server = await self._proxy.start()
         self._closers.append(self._proxy.close)
         playwright = await async_playwright().start()
@@ -140,7 +160,7 @@ class PlaywrightDriver:
         )
         self._closers.append(browser.close)
         context = await browser.new_context(
-            viewport={"width": VIEWPORT[0], "height": VIEWPORT[1]},
+            viewport={"width": WIDTH, "height": height},
             accept_downloads=False,
             service_workers="block",
         )
@@ -187,8 +207,17 @@ class PlaywrightDriver:
         self._cdp = cdp
         await cdp.send(
             "Page.startScreencast",
-            {"format": "jpeg", "quality": 60, "maxWidth": VIEWPORT[0], "maxHeight": VIEWPORT[1]},
+            {"format": "jpeg", "quality": 60, "maxWidth": WIDTH, "maxHeight": HEIGHT[1]},
         )
+        await self._fit(page)
+
+    async def _fit(self, page: Any) -> None:
+        if page.viewport_size != (size := {"width": WIDTH, "height": self._height}):
+            await page.set_viewport_size(size)
+
+    async def resize(self, height: int) -> None:
+        self._height = height
+        await self._fit(self._page)  # another tab follows when it is the page (`_watch`)
 
     def _closed(self, page: Any) -> None:
         """The tab in use closed itself: back to the one before it."""
@@ -220,7 +249,7 @@ class PlaywrightDriver:
 
     async def screenshot(self) -> str:
         shot = await self._page.screenshot(type="jpeg", quality=70, scale="css", timeout=10_000)
-        return base64.b64encode(shot).decode()
+        return base64.b64encode(await asyncio.to_thread(shrink, shot)).decode()
 
     def _ref(self, ref: str) -> Any:
         if not re.fullmatch(r"[a-z0-9]+", ref):
@@ -330,6 +359,9 @@ class AgentBrowser:
         self._frame: str | None = None
         self._install: Job | None = None
         self._used = 0.0
+        self.height = HEIGHT[0]
+        self._wanted = HEIGHT[0]
+        self._fitting: asyncio.Task[None] | None = None
         self.url = ""
         self.title = ""
         self.action = ""
@@ -357,6 +389,7 @@ class AgentBrowser:
             "controlled": not self._free.is_set(),
             "run_id": self.run_id,
             "space_id": self.space_id,
+            "height": self.height,
         }
 
     def watch(self) -> asyncio.Queue[dict[str, Any]]:
@@ -398,7 +431,7 @@ class AgentBrowser:
                 )
             driver = self.make_driver(self.browsers)
             try:
-                await driver.start(self._on_frame)
+                await driver.start(self._on_frame, self.height)
             except Exception:
                 await driver.close()
                 raise
@@ -472,6 +505,22 @@ class AgentBrowser:
         else:
             self._free.set()
         self._changed()
+
+    def resize(self, height: float) -> None:
+        """The panel's shape changed: the page follows, after the step under way."""
+        self._wanted = round(min(max(height, HEIGHT[0]), HEIGHT[1]))
+        if self._fitting is None or self._fitting.done():
+            self._fitting = asyncio.create_task(self._fit())
+
+    async def _fit(self) -> None:
+        async with self._lock:
+            while self.height != self._wanted:
+                height = self._wanted
+                if self._driver is not None:
+                    with contextlib.suppress(Exception):  # a page going away has no size
+                        await self._driver.resize(height)
+                self.height = height
+                self._changed()
 
     async def input(self, message: dict[str, Any]) -> None:
         """A click, a key, text or a scroll from the panel. Only while the user has it.

@@ -2178,6 +2178,8 @@ export interface components {
             run_id: string | null;
             /** Space Id */
             space_id: string | null;
+            /** Height */
+            height: number;
         };
         /** BudgetOut */
         BudgetOut: {

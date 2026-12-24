@@ -52,7 +52,11 @@ export function handleBrowser(
     // The big panel never opens by itself: the chat shows it small until asked.
     set({
       state,
-      ...(state.open ? {} : { frame: null, pointer: null }),
+      ...(state.open ? {} : { frame: null }),
+      // A page of another height is laid out anew: nothing is where it was pressed.
+      ...(state.open && state.height === view.state?.height
+        ? {}
+        : { pointer: null }),
     });
   }
 }

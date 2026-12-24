@@ -1276,3 +1276,4 @@ class BrowserOut(BaseModel):
     controlled: bool
     run_id: str | None
     space_id: str | None
+    height: int  # of the page's view, 1000 wide

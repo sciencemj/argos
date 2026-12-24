@@ -19,6 +19,7 @@ const state = {
   controlled: false,
   run_id: "r1",
   space_id: "s-algo",
+  height: 700,
 };
 
 test("shows the agent's browser when it opens, and stops it", async () => {
@@ -71,6 +72,22 @@ test("the agent's pointer moves to each press and hides while the user drives", 
   expect(screen.getByTestId("agent-pointer")).toBe(pointer);
   expect(pointer).toHaveStyle({ left: "50%", top: "50%" });
   act(() => handleBrowser({ ...state, controlled: true, action: "" }));
+  expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+});
+
+test("a press on a taller page lands where it was made", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser({ ...state, height: 1400 });
+    handleBrowser({ type: "pointer", x: 100, y: 1400 });
+  });
+  const pointer = await screen.findByTestId("agent-pointer");
+  expect(pointer).toHaveStyle({ left: "10%", top: "100%" });
+  // The small laptop shows the part of the page around it: here its lower half.
+  expect(pointer.parentElement).toHaveStyle({ translate: "0 -50%" });
+  act(() => handleBrowser({ ...state, height: 900 }));
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
 });
 
