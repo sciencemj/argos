@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # Seconds between idle checks of the in-app MLX model.
     idle_check_interval: float = 15.0
     # Tool rounds per agent turn.
-    max_tool_steps: int = 8
+    max_tool_steps: int = 50
     # Hours between background Dreaming runs (local models only); 0 = off. The app's
     # setting (Today) overrides it.
     dream_interval_hours: float = 0.0
