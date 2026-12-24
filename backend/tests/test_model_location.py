@@ -606,3 +606,34 @@ def test_v03_adoption_leaves_a_folder_holding_other_files(tmp_path: Path) -> Non
     assert adopt_v03(models) == []
     assert (models / QWEN / "notes.txt").read_text() == "mine"
     assert not (models / "mlx" / QWEN).exists()
+
+
+def test_macos_metadata_never_blocks_a_delete_move_or_adoption(
+    app_client: tuple[Any, TestClient],
+    settings: Settings,
+    tmp_path_factory: pytest.TempPathFactory,
+    tmp_path: Path,
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    metadata = (".DS_Store", "._Icon")
+    # A delete removes the whole folder, Finder's files with it.
+    eight = QWEN + "-8bit"
+    write_model(store.model_dir(eight), CHAT_CATALOG[eight])
+    for name in metadata:
+        (store.model_dir(eight) / name).write_text("x")
+    client.delete(f"{API}/mlx/models/{eight}")
+    assert not store.model_dir(eight).exists()
+    # A move leaves no folder behind for them.
+    write_model(store.model_dir(QWEN), CHAT_CATALOG[QWEN])
+    for name in metadata:
+        (store.model_dir(QWEN) / name).write_text("x")
+    job = _move_to(app, client, tmp_path_factory.mktemp("drive"))
+    assert job.status == "done" and job.log[-1] == "완료: 새 위치로 옮김"
+    assert not (settings.data_dir / "models" / "mlx" / QWEN).exists()
+    # A v0.3 folder opened in Finder is still adopted.
+    models = tmp_path / "models"
+    write_model(models / QWEN, CHAT_CATALOG[QWEN])
+    for name in metadata:
+        (models / QWEN / name).write_text("x")
+    assert adopt_v03(models) == [QWEN]

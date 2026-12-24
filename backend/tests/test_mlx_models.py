@@ -419,3 +419,54 @@ def test_a_link_that_appears_during_a_download_never_gets_its_target_written(
     client.post(f"{API}/mlx/models/{QWEN}/download")
     assert wait_download(client, QWEN)["state"] == "absent"
     assert victim.read_text() == "mine"
+
+
+@pytest.mark.parametrize("extra", [".DS_Store", "._Icon", "notes.txt"])
+def test_replacing_an_older_copy_checks_first_and_keeps_it_until_the_new_one_is_in(
+    mlx_app: tuple[Any, TestClient], extra: str
+) -> None:
+    """macOS metadata in the folder is harmless; a file of the user's stops the
+    replacement before anything of the older copy is removed. (macOS's own rmdir drops
+    orphaned `._*` files, so only .DS_Store broke the old replacement.)"""
+    app, client = mlx_app
+    store = app.state.mlx_models
+    folder = store.model_dir(QWEN)
+    install(app, QWEN)
+    manifest = json.loads((folder / MANIFEST).read_text())
+    manifest["revision"] = "0" * 40  # an older revision
+    (folder / MANIFEST).write_text(json.dumps(manifest))
+    (folder / extra).write_text("x")
+    store.transport, _ = fake_hub(FILES)
+    answer = client.post(f"{API}/mlx/models/{QWEN}/download")
+    if extra == "notes.txt":
+        assert answer.json()["code"] == "models_folder_taken"
+        assert (folder / "model.safetensors").read_bytes() == b"weights"
+        assert (folder / MANIFEST).exists() and (folder / extra).exists()
+    else:
+        assert wait_download(client, QWEN)["state"] == "ready"
+        assert (folder / "model.safetensors").read_bytes() == FILES["model.safetensors"]
+        assert not [p for p in store.root().iterdir() if p.name.startswith(".")]
+
+
+def test_a_user_file_that_appears_mid_download_keeps_the_older_copy_whole(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    store = app.state.mlx_models
+    folder = store.model_dir(QWEN)
+    install(app, QWEN)
+    manifest = json.loads((folder / MANIFEST).read_text())
+    manifest["revision"] = "0" * 40
+    (folder / MANIFEST).write_text(json.dumps(manifest))
+    hub, _ = fake_hub(FILES)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/config.json"):
+            (folder / "notes.txt").write_text("mine")
+        return hub.handler(request)
+
+    store.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{QWEN}/download")
+    wait_download(client, QWEN)
+    assert (folder / "model.safetensors").read_bytes() == b"weights"
+    assert json.loads((folder / MANIFEST).read_text())["revision"] == "0" * 40

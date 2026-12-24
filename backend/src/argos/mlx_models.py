@@ -27,6 +27,7 @@ import os
 import platform
 import shutil
 import sys
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -445,17 +446,44 @@ def owned_files(folder: Path, repo: str | None = None) -> list[str]:
     return [*names, MANIFEST]
 
 
-def only_owned(folder: Path) -> bool:
-    """Nothing is in `folder` but its manifest's files and the folders they are in."""
-    names = owned_files(folder)
+def os_metadata(path: Path) -> bool:
+    """A file macOS leaves behind on its own (Finder's .DS_Store, AppleDouble `._*` on
+    drives without extended attributes): never the user's data that blocks anything, never
+    proof that Argos owns a folder, removed along with a folder Argos removes."""
+    return (path.name == ".DS_Store" or path.name.startswith("._")) and not path.is_symlink()
+
+
+def extra_files(folder: Path, names: list[str]) -> list[Path]:
+    """What `folder` holds besides `names`, the folders they are in and OS metadata."""
     keep = {Path(n) for n in names} | {p for n in names for p in Path(n).parents}
-    return bool(names) and all(p.relative_to(folder) in keep for p in folder.rglob("*"))
+    return [
+        p
+        for p in folder.rglob("*")  # links are listed, never followed
+        if p.relative_to(folder) not in keep and not (os_metadata(p) and p.is_file())
+    ]
+
+
+def only_owned(folder: Path, repo: str | None = None) -> bool:
+    """`folder` is an Argos model folder (for `repo`, when given) holding nothing of the
+    user's: only its manifest's files (and OS metadata)."""
+    names = owned_files(folder, repo)
+    return bool(names) and not extra_files(folder, names)
+
+
+def _remove_if_empty(folder: Path) -> None:
+    """Removes `folder` when nothing but OS metadata is left in it."""
+    with contextlib.suppress(OSError):
+        left = list(folder.iterdir())
+        if all(os_metadata(p) and p.is_file() for p in left):
+            for p in left:
+                p.unlink()
+            folder.rmdir()
 
 
 def remove_owned(folder: Path, repo: str | None = None) -> None:
     """A model folder's own files (`owned_files`), the manifest last, then the folders
-    they were in when that left them empty; a folder Argos cannot prove is a model folder
-    is not touched, nor any other folder in it."""
+    they were in when only OS metadata is left in them; a folder Argos cannot prove is a
+    model folder is not touched, nor any other file or folder in it."""
     names = owned_files(folder, repo)
     for name in names[::-1]:  # the manifest last: it marks the folder complete
         (folder / name).unlink(missing_ok=True)
@@ -463,8 +491,7 @@ def remove_owned(folder: Path, repo: str | None = None) -> None:
     if names:
         held.add(folder)
     for path in sorted(held, key=lambda p: len(p.parts), reverse=True):  # deepest first
-        with contextlib.suppress(OSError):
-            path.rmdir()
+        _remove_if_empty(path)
 
 
 def remove_scratch(path: Path) -> None:
@@ -488,12 +515,13 @@ def make_scratch(path: Path) -> None:
 
 def free_for(folder: Path, model: Entry) -> bool:
     """Nothing of the user's is in the way of installing `model` at `folder`: it is
-    absent, or an Argos copy of the same model (an older revision is replaced)."""
+    absent, or an Argos copy of the same model holding nothing else (an older revision is
+    replaced)."""
     if linked(folder.parent):
         return False
     if not folder.exists() and not folder.is_symlink():
         return True
-    return bool(owned_files(folder, model.repo))
+    return only_owned(folder, model.repo)
 
 
 def _make_parent(path: Path) -> None:
@@ -520,14 +548,21 @@ def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile])
         for f in files
     ]
     manifest = {"repo": model.repo, "revision": model.revision, "files": entries}
-    if not free_for(target, model):
-        raise LLMError(f"{target} holds files Argos did not put there: left as it is")
-    remove_owned(target, model.repo)  # an older copy; files of the user's would stay ...
-    if target.exists():  # ... and stop the install
+    if not free_for(target, model):  # checked before anything is removed
         raise LLMError(f"{target} holds files Argos did not put there: left as it is")
     write_new(partial / MANIFEST, json.dumps(manifest, indent=1).encode())
     (partial / SCRATCH_MARK).unlink()
-    partial.rename(target)
+    old = target.with_name(f".replaced-{target.name}-{uuid.uuid4().hex[:8]}")
+    if target.exists():
+        target.rename(old)  # the older copy stays whole until the new one is in place
+    try:
+        partial.rename(target)
+    except OSError:
+        if old.exists():
+            old.rename(target)
+        raise
+    if old.exists():
+        remove_owned(old, model.repo)
 
 
 class ModelsLocation:
