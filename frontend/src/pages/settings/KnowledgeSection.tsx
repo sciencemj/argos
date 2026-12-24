@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  type Job,
   type KnowledgeSettings,
   type MlxEmbeddingModel,
   useDeleteMlxModel,
@@ -22,6 +23,7 @@ import {
   localityLabel,
   SelectMenu,
 } from "../../ui";
+import { JobProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
@@ -80,7 +82,7 @@ function MlxRow({
   model: MlxEmbeddingModel;
   chosen: boolean;
   blocked: boolean;
-  progress?: string;
+  progress?: Job;
 }) {
   const save = useSaveKnowledgeConfig();
   const download = useDownloadMlxModel();
@@ -129,9 +131,7 @@ function MlxRow({
             </button>
           )}
           {model.state === "downloading" && (
-            <span className="text-[12px] text-text-2">
-              받는 중{progress ? ` · ${progress}` : "…"}
-            </span>
+            <JobProgress job={progress} label="받는 중" />
           )}
         </span>
       </div>
@@ -224,7 +224,7 @@ function Embedding({ settings }: { settings: KnowledgeSettings }) {
                 model={m}
                 chosen={config.source === "mlx" && config.mlx_model === m.key}
                 blocked={mlx.unavailable != null}
-                progress={jobs.find((j) => j.id === m.job_id)?.log?.at(-1)}
+                progress={jobs.find((j) => j.id === m.job_id)}
               />
             ))}
           </ul>

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,6 +36,10 @@ class Job:
     error: str | None = None
     ref: str | None = None  # what it works on, e.g. an agent run id
     log: list[str] = field(default_factory=list[str])
+    # Bytes (or other units) of work done out of `total`, for a progress bar.
+    done: int | None = None
+    total: int | None = None
+    shown_at: float = field(default=0.0, repr=False)  # when progress was last sent
 
     def note(self, line: str, keep: int = 20) -> None:
         """A log line the Process Manager shows (the latest `keep` are kept)."""
@@ -87,6 +92,15 @@ class JobSupervisor:
     def note(self, job: Job, line: str) -> None:
         job.note(line)
         self._notify(job)
+
+    def progress(self, job: Job, done: int, total: int, every: float = 0.5) -> None:
+        """Records progress, sent at most every `every` seconds (and when it completes):
+        jobs live in memory, so only the websocket sees these."""
+        job.done, job.total = done, total
+        now = time.monotonic()
+        if done >= total or now - job.shown_at >= every:
+            job.shown_at = now
+            self._notify(job)
 
     def cancel(self, job_id: str) -> bool:
         """False when the job is unknown, finished or already cancelled."""

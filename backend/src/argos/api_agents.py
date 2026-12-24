@@ -285,7 +285,12 @@ def _location_out(request: Request) -> ModelsLocationOut:
         default_path=str(location.default),
         is_default=location.custom is None,
         missing=location.missing(),
-        size=sum(e.size for s in stores for k, e in s.catalog.items() if s.downloaded(k)),
+        size=sum(
+            model_move.downloaded_bytes(s.root() / k)
+            for s in stores
+            for k in s.catalog
+            if s.downloaded(k)
+        ),
         job_id=location.moving.id if location.busy() and location.moving else None,
     )
 

@@ -1,13 +1,13 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { appendToken, clearStream } from "./agentStream";
-import { basePath, invalidateFor, keys, modelQueries } from "./api";
+import { basePath, invalidateFor, type Job, keys, modelQueries } from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
 type Message =
   | { type: `object.${string}`; object_type: string }
-  | { type: "job.updated"; job?: { kind?: string } }
+  | { type: "job.updated"; job?: Partial<Job> & { kind?: string } }
   | { type: "agent.token"; run_id: string; text: string }
   | {
       type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
@@ -58,17 +58,32 @@ function invalidateSoon(queryClient: QueryClient, objectType: string) {
 
 export function handleMessage(queryClient: QueryClient, message: Message) {
   switch (message.type) {
-    case "job.updated":
+    case "job.updated": {
+      const job = message.job;
+      const jobs = queryClient.getQueryData<Job[]>(keys.jobs);
+      // Progress of a job already listed: patched in place, no refetch (a download
+      // sends it up to twice a second).
+      if (
+        job?.id &&
+        job.status === "running" &&
+        jobs?.some((j) => j.id === job.id)
+      ) {
+        queryClient.setQueryData<Job[]>(keys.jobs, (list) =>
+          list?.map((j) => (j.id === job.id ? { ...j, ...job } : j)),
+        );
+        return;
+      }
       queryClient.invalidateQueries({ queryKey: keys.jobs });
-      // A model download or a move of the models folder: what Settings shows.
-      if (message.job?.kind === "download" || message.job?.kind === "move")
+      // A model download or a move of the models folder started or ended: Settings.
+      if (job?.kind === "download" || job?.kind === "move")
         for (const queryKey of modelQueries)
           queryClient.invalidateQueries({ queryKey });
-      if (message.job?.kind === "sync")
+      if (job?.kind === "sync")
         queryClient.invalidateQueries({ queryKey: keys.connectors });
-      if (message.job?.kind === "backup")
+      if (job?.kind === "backup")
         queryClient.invalidateQueries({ queryKey: keys.backups });
       return;
+    }
     case "connector.updated":
       queryClient.invalidateQueries({ queryKey: keys.connectors });
       return;

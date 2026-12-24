@@ -198,6 +198,8 @@ class JobOut(Out):
     # What it works on (an agent run id), and its latest log lines, oldest first.
     ref: str | None = None
     log: list[str] = []
+    done: int | None = None  # progress: done out of total (bytes for downloads)
+    total: int | None = None
 
 
 # Runtime: providers, router, budgets ---------------------------------------------------

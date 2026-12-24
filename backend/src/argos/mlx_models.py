@@ -380,7 +380,11 @@ class MlxDownloads[E: Entry]:
         holder: list[Job] = []
         job = self.supervisor.start(
             f"모델 받기: {model.label}",
-            self._download(model, lambda line: self.supervisor.note(holder[0], line)),
+            self._download(
+                model,
+                lambda line: self.supervisor.note(holder[0], line),
+                lambda done, total: self.supervisor.progress(holder[0], done, total),
+            ),
             kind="download",
             ref=key,
         )
@@ -414,7 +418,9 @@ class MlxDownloads[E: Entry]:
         if self.runtime.memo.model_id == self.runtime_id(target):
             self.runtime.memo.clear()
 
-    async def _download(self, model: E, note: Callable[[str], None]) -> None:
+    async def _download(
+        self, model: E, note: Callable[[str], None], progress: Callable[[int, int], None]
+    ) -> None:
         partial = self.root() / f".partial-{model.key}"
         endpoint = self.settings.hf_endpoint.rstrip("/")
         try:
@@ -430,7 +436,8 @@ class MlxDownloads[E: Entry]:
                 total = sum(f.size for f in files) or model.size
                 note(f"파일 {len(files)}개 · {total / 1e6:.0f} MB")
                 limit = int(model.size * 1.25)
-                done, shown = 0, -1
+                done = 0
+                progress(0, total)
                 for file in files:
                     url = f"{endpoint}/{model.repo}/resolve/{model.revision}/{file.name}"
                     path = partial / file.name
@@ -450,10 +457,7 @@ class MlxDownloads[E: Entry]:
                                     raise LLMError(f"{file.name} is larger than listed")
                                 if done + size > limit:
                                     raise LLMError("the download is larger than the model")
-                                percent = (done + size) * 100 // total
-                                if percent // 10 > shown:
-                                    shown = percent // 10
-                                    note(f"받는 중 {percent}%")
+                                progress(min(done + size, total - 1), total)
                         finally:
                             await _in_thread(handle.close)
                     if file.size and size != file.size:

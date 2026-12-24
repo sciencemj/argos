@@ -175,7 +175,11 @@ def test_a_catalog_model_downloads_verified_at_its_pinned_revision(
     assert all(CATALOG[E5].revision in url for url in seen)
     job = next(j for j in client.get(f"{API}/jobs", params={"kind": "download"}).json())
     assert job["status"] == "done" and job["name"] == "모델 받기: multilingual-e5-small"
-    assert any("받는 중" in line for line in job["log"])
+    assert job["total"] == sum(
+        len(b)
+        for n, b in HUB_FILES.items()
+        if n in ("config.json", "tokenizer.json", "model.safetensors")
+    )
     unknown = client.post(f"{API}/knowledge/mlx-models/../etc/download")
     assert unknown.status_code == 404
     assert client.post(f"{API}/knowledge/mlx-models/nope/download").json()["code"] == "mlx_model"

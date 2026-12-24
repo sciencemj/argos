@@ -6,7 +6,7 @@ switch, or move the downloaded models there first.
 - Refused while a model downloads, a model runs or another move is going; the loaded
   model is unloaded first. No database write lock is held: the pick is a file
   (`ModelsLocation`).
-- Moving is a "모델 옮기기" job (kind `move`, progress in its log). Only the complete
+- Moving is a "모델 옮기기" job (kind `move`, progress as `done`/`total`). Only the complete
   catalog downloads move, and of each only the files its manifest lists: nothing else in
   either folder is touched. Each model is staged in a hidden `.moving-<key>` folder of
   the new place (hard links on the same volume, else copied, sizes and weight checksums
@@ -24,6 +24,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,7 +113,12 @@ def _names(folder: Path) -> list[str]:
 
 
 def _bytes(items: list[Item]) -> int:
-    return sum((i.src / n).stat().st_size for i in items if i.copy for n in _names(i.src))
+    """What the move copies: the models' own files, not the catalog's estimate."""
+    return sum(downloaded_bytes(i.src) for i in items if i.copy)
+
+
+def downloaded_bytes(folder: Path) -> int:
+    return sum((folder / n).stat().st_size for n in _names(folder))
 
 
 def _copy(src: Path, dst: Path, stop: threading.Event, tick: Callable[[int], None]) -> None:
@@ -201,20 +207,21 @@ async def _move(
     items: list[Item],
     target: Path,
     note: Callable[[str], None],
+    progress: Callable[[int, int], None],
 ) -> None:
     loop = asyncio.get_running_loop()
     stop = threading.Event()
     link = _same_volume(location.path, target)
     total = max(1, 2 * await _thread(stop, _bytes, items))  # copied, then read back
-    done, shown = 0, -1
+    done, sent = 0, 0.0
+    progress(0, total)
 
-    def tick(n: int) -> None:  # from the worker thread
-        nonlocal done, shown
+    def tick(n: int) -> None:  # from the worker thread, at most 4 hops a second
+        nonlocal done, sent
         done += n
-        percent = min(99, done * 100 // total)
-        if percent // 5 > shown:
-            shown = percent // 5
-            loop.call_soon_threadsafe(note, f"옮기는 중 {percent}%")
+        if (now := time.monotonic()) - sent >= 0.25:
+            sent = now
+            loop.call_soon_threadsafe(progress, min(done, total - 1), total)
 
     async with runtime.lock:  # nothing runs from the old place while it is read
         runtime.unload()
@@ -224,6 +231,7 @@ async def _move(
             if item.copy:
                 await _thread(stop, _stage, item, link, stop, tick)
                 made.append(item.dst)
+        progress(total, total)
         async with runtime.lock:  # a call during the copy may have loaded an old file
             runtime.unload()
             location.set(target)
@@ -275,13 +283,20 @@ def change(
         location.set(target)
         return None
     if not _same_volume(location.path, target):
-        need = sum(i.entry.size for i in items if i.copy)
+        need = _bytes(items)
         if shutil.disk_usage(target).free < need * 1.05:
             raise services.ConflictError("not enough disk space there", "disk_full")
     holder: list[Job] = []
     job = supervisor.start(
         "모델 옮기기",
-        _move(location, runtime, items, target, lambda line: supervisor.note(holder[0], line)),
+        _move(
+            location,
+            runtime,
+            items,
+            target,
+            lambda line: supervisor.note(holder[0], line),
+            lambda done, total: supervisor.progress(holder[0], done, total),
+        ),
         kind="move",
     )
     holder.append(job)

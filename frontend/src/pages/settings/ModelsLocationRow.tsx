@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { useJobs, useModelsLocation, useSetModelsLocation } from "../../api";
 import { btn, Chip, Dialog, ErrorText, field, label } from "../../ui";
-
-const size = (bytes: number) =>
-  bytes >= 1e9
-    ? `${(bytes / 1e9).toFixed(1)} GB`
-    : `${Math.round(bytes / 1e6)} MB`;
+import { JobProgress, bytes as size } from "./JobProgress";
 
 /** Where every in-app model (chat, router, search, speech) lives: change it, go back to
  * the default, and move the downloaded models along or only switch. */
@@ -77,10 +73,13 @@ export function ModelsLocationRow() {
         </p>
       )}
       {moving && (
-        <p className="m-0 text-[12px] text-text-2">
-          모델을 옮기는 중 · {moving.log?.at(-1) ?? "준비 중"} (활동 →
-          프로세스에서 취소할 수 있어요)
-        </p>
+        <div className="flex flex-col gap-1">
+          <JobProgress job={moving} label="모델 옮기는 중" sizes={false} />
+          <span className="text-[12px] text-meta">
+            활동 → 프로세스에서 취소할 수 있어요. 취소하면 원래 위치를 그대로
+            써요.
+          </span>
+        </div>
       )}
       {!moving && last?.status === "failed" && (
         <p className="m-0 text-[12px] text-warn">

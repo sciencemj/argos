@@ -41,6 +41,28 @@ test("job events invalidate the job list", () => {
   });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["mlx", "models"] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["voice"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["mlx", "location"] });
+});
+
+test("progress of a listed job is patched in place without refetching", () => {
+  const queryClient = new QueryClient();
+  const running = { id: "j1", kind: "download", status: "running" as const };
+  queryClient.setQueryData(["jobs"], [{ ...running, done: 1, total: 10 }]);
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  handleMessage(queryClient, {
+    type: "job.updated",
+    job: { ...running, done: 5, total: 10 },
+  });
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(queryClient.getQueryData(["jobs"])).toEqual([
+    { ...running, done: 5, total: 10 },
+  ]);
+  // Done: the lists that show the model refresh.
+  handleMessage(queryClient, {
+    type: "job.updated",
+    job: { ...running, status: "done" },
+  });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["mlx", "models"] });
 });
 
 test("the first connection cancels in-flight loads, then refetches", async () => {

@@ -1,7 +1,8 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ModelsLocation } from "./api";
 import { spaces } from "./fixtures";
+import { JobProgress } from "./pages/settings/JobProgress";
 import { renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -62,5 +63,28 @@ test("a missing place says so and going back to the default only switches", asyn
   fireEvent.click(screen.getByRole("button", { name: "기본 위치로" }));
   await vi.waitFor(async () =>
     expect(await puts(requests)).toEqual([{ path: null, move: false }]),
+  );
+});
+
+test("download progress shows a bar, one decimal and the sizes", () => {
+  render(
+    <JobProgress
+      label="받는 중"
+      job={{
+        id: "j",
+        name: "모델 받기",
+        kind: "download",
+        status: "running",
+        started_at: "2026-12-24T00:00:00Z",
+        finished_at: null,
+        error: null,
+        done: 1_234_000_000,
+        total: 3_000_000_000,
+      }}
+    />,
+  );
+  expect(screen.getByText("받는 중 41.1% · 1.2 GB / 3.0 GB")).toBeTruthy();
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "41",
   );
 });

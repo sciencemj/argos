@@ -2813,6 +2813,10 @@ export interface components {
              * @default []
              */
             log?: string[];
+            /** Done */
+            done?: number | null;
+            /** Total */
+            total?: number | null;
         };
         /**
          * KnowledgeConfig

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  type Job,
   type MlxModel,
   useDeleteMlxChatModel,
   useDownloadMlxChatModel,
@@ -8,6 +9,7 @@ import {
   useUseMlxModel,
 } from "../../api";
 import { btn, Chip, ConfirmDialog, card, ErrorText } from "../../ui";
+import { JobProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
 
 const UNAVAILABLE: Record<string, string> = {
@@ -34,7 +36,7 @@ function Row({
 }: {
   model: MlxModel;
   blocked: boolean;
-  progress?: string;
+  progress?: Job;
 }) {
   const download = useDownloadMlxChatModel();
   const remove = useDeleteMlxChatModel();
@@ -71,9 +73,7 @@ function Row({
             </button>
           )}
           {model.state === "downloading" && (
-            <span className="text-[12px] text-text-2">
-              받는 중{progress ? ` · ${progress}` : "…"}
-            </span>
+            <JobProgress job={progress} label="받는 중" />
           )}
           {model.state === "ready" && model.in_use && <Chip>사용 중</Chip>}
           {model.state === "ready" && !model.in_use && (
@@ -148,7 +148,7 @@ export function MlxModelsSection() {
             key={m.key}
             model={m}
             blocked={data.unavailable != null}
-            progress={jobs.find((j) => j.id === m.job_id)?.log?.at(-1)}
+            progress={jobs.find((j) => j.id === m.job_id)}
           />
         ))}
       </ul>
