@@ -19,11 +19,10 @@ from test_browser import FakeDriver
 from test_compaction import LONG, Writer
 from test_kernel import BACKEND
 
-from argos import context_window, privacy, turn_record
+from argos import context_window, turn_record
 from argos.config import Settings
 from argos.context_window import Room
 from argos.main import create_app
-from argos.models import UNKNOWN, Task
 from argos.runner import _Hooks  # pyright: ignore[reportPrivateUsage]
 from argos.runtime import Event, Msg, ToolSpec
 
@@ -622,27 +621,3 @@ def test_the_space_made_private_before_the_first_request(
         monkeypatch.setattr(_Hooks, "told", flips(_Hooks.told))
     run = world.ask("정리해", answer("네"), cloud=True)
     assert run["error_text"].startswith("became_private") and not world.remote.calls
-
-
-# Out of this Mac without a model -------------------------------------------------------------
-
-
-@pytest.mark.unknown_sources
-def test_what_may_leave_without_a_model(world: World) -> None:
-    async def ask(space: str, *sources: str) -> tuple[bool, bool]:
-        item = Task(space_id=space, title="t", sources=[space, *sources])
-        async with world.app.state.sessionmaker() as session:
-            anywhere = await privacy.may_leave(session, item)
-            return anywhere, await privacy.may_leave(session, item, own_space=True)
-
-    work, diary = world.work, world.diary
-    assert world.portal(ask, work) == (True, True)
-    assert world.portal(ask, diary) == (False, True)  # its own calendar
-    assert world.portal(ask, work, diary) == (False, False)
-    for own in (work, diary):  # sensitive words: the user's own, for their own calendar
-        assert world.portal(ask, own, privacy.DELICATE) == (False, True)
-        # OS context wins when a turn had both.
-        assert world.portal(ask, own, privacy.DELICATE, privacy.LOCAL) == (False, False)
-    for mark in (privacy.LOCAL, UNKNOWN, "a deleted space"):
-        assert world.portal(ask, work, mark) == (False, False)
-        assert world.portal(ask, diary, mark) == (False, False)

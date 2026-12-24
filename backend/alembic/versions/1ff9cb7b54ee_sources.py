@@ -36,7 +36,7 @@ TABLES = (
     "task",
 )
 # As privacy.py had them when this was written.
-LOCAL, DELICATE, UNKNOWN = "local", "sensitive", "unknown"
+LOCAL, UNKNOWN = "local", "unknown"
 SENSITIVE = re.compile(
     r"비밀번호|패스워드|password|passwd|주민(등록)?번호|계좌|카드\s?번호|여권|진단|병원|처방|"
     r"api[\s_-]?key|secret|token|ssn|social security",
@@ -170,7 +170,7 @@ def _messages(past: Past) -> None:
         if message.role == "user":
             found.update(quotes.find(message))
             if SENSITIVE.search(message.body or ""):
-                found.add(DELICATE)
+                found.add(LOCAL)
         for run in asked.pop(message.id, []):
             told = past.runs[run.id]
             _run(past, run, talk[:-1][-HISTORY:], steps.pop(run.id, []), told | found)
@@ -187,16 +187,16 @@ def _run(past: Past, run: Any, before: list[str], steps: list[Any], start: set[s
     if run.decision and not decision:
         told.add(UNKNOWN)
     private = bool(decision.get("private"))
-    if (decision.get("local_only") and not private) or _dict(decision.get("classification")).get(
-        "privacy"
-    ) == "sensitive":
-        told.add(DELICATE)
-    if decision.get("os_context"):
+    if (
+        (decision.get("local_only") and not private)
+        or _dict(decision.get("classification")).get("privacy") == "sensitive"
+        or decision.get("os_context")
+    ):
         told.add(LOCAL)
     for message_id in before:
         earlier = past.messages[message_id]
         # A cloud model was never sent the turns that were kept local.
-        if not (decision.get("locality") == "cloud" and earlier & {LOCAL, DELICATE}):
+        if not (decision.get("locality") == "cloud" and LOCAL in earlier):
             told.update(earlier)
     opened = False  # a page of its own, not one from before
     for step in steps:

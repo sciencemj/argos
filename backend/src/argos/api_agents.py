@@ -886,7 +886,7 @@ async def begin_turn(
         sources=came,
     )
     if decision.classification is not None and decision.classification.privacy == "sensitive":
-        came.add(privacy.DELICATE)
+        came.add(privacy.LOCAL)
     if body.images:
         await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
