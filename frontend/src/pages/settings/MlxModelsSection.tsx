@@ -2,12 +2,16 @@ import { type FormEvent, useState } from "react";
 import {
   type Job,
   type MlxModel,
+  useBudgets,
   useDeleteMlxChatModel,
   useDownloadMlxChatModel,
   useJobs,
+  useMlxMemory,
   useMlxModels,
   useMlxSettings,
+  usePatchBudget,
   usePutMlxSettings,
+  useUnloadMlx,
   useUseMlxModel,
 } from "../../api";
 import {
@@ -225,6 +229,75 @@ function AnswerLimit({ saved }: { saved: number }) {
   );
 }
 
+// Minutes, as the server keeps them (-1: never).
+const IDLE: Option<string>[] = [
+  { value: "1", label: "1분" },
+  { value: "5", label: "5분" },
+  { value: "10", label: "10분" },
+  { value: "30", label: "30분" },
+  { value: "60", label: "1시간" },
+  { value: "-1", label: "끄지 않음" },
+];
+
+/** When an unused model leaves memory, and what is in memory now. */
+function Unload() {
+  const { data: budgets } = useBudgets();
+  const { data: memory } = useMlxMemory();
+  const patch = usePatchBudget();
+  const unload = useUnloadMlx();
+  const policy = budgets?.find((b) => b.scope === "global");
+  if (!policy) return null;
+  const saved = String(policy.idle_unload_minutes ?? 5);
+  // A time set before there was a list stays as it is.
+  const options = IDLE.some((o) => o.value === saved)
+    ? IDLE
+    : [{ value: saved, label: `${saved}분` }, ...IDLE];
+  return (
+    <div className="flex flex-col gap-2 border-t border-line-soft pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={label}>안 쓰는 모델 내리기</span>
+        <SelectMenu
+          label="안 쓰는 모델 내리기"
+          value={saved}
+          options={options}
+          onChange={(value) =>
+            patch.mutate({
+              scope: "global",
+              idle_unload_minutes: Number(value),
+            })
+          }
+          pill
+        />
+      </div>
+      <p className="m-0 text-[12px] text-meta">
+        이 시간 동안 쓰지 않으면 메모리에서 내려요. 내린 뒤 첫 답은 모델을 다시
+        불러오느라 몇 초 더 걸려요.
+      </p>
+      {memory && (
+        <div className="flex min-h-9 flex-wrap items-center gap-3 text-[12px] text-text-2">
+          <span>
+            {memory.model
+              ? `지금 메모리에 있는 모델: ${memory.model} · ${size(memory.bytes)}`
+              : "지금 메모리에 있는 모델이 없어요."}
+          </span>
+          {memory.model && (
+            <button
+              type="button"
+              className={btn.outline}
+              disabled={memory.busy || unload.isPending}
+              title={memory.busy ? "지금 쓰고 있어요" : undefined}
+              onClick={() => unload.mutate(undefined)}
+            >
+              지금 내리기
+            </button>
+          )}
+        </div>
+      )}
+      <ErrorText error={patch.error ?? unload.error} />
+    </div>
+  );
+}
+
 /** The catalog's variants grouped per model, in catalog order. */
 function families(models: MlxModel[]): MlxModel[][] {
   const groups = new Map<string, MlxModel[]>();
@@ -271,6 +344,7 @@ export function MlxModelsSection() {
         ))}
       </ul>
       {settings && <AnswerLimit saved={settings.answer_tokens ?? 8192} />}
+      <Unload />
     </section>
   );
 }

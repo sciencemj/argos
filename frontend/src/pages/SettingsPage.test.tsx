@@ -201,7 +201,6 @@ test("shows budget usage and saves limits", async () => {
         scope: "global",
         daily_token_limit: 1000,
         monthly_cost_usd_limit: 20,
-        idle_unload_minutes: null,
       }),
     ]),
   );
@@ -505,6 +504,44 @@ test("speech models download, are put to use, and cleanup is a toggle", async ()
       { model: null, polish_enabled: false },
     ]),
   );
+});
+
+test("an unused in-app model is unloaded after a chosen time, or now", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+    "GET /api/v1/mlx/settings": { answer_tokens: 8192 },
+    "GET /api/v1/mlx/memory": {
+      model: "Qwen3.5-2B",
+      bytes: 1_300_000_000,
+      busy: false,
+    },
+    "POST /api/v1/mlx/unload": { model: null, bytes: 0, busy: false },
+    "PATCH /api/v1/budgets": budget,
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  expect(
+    await within(section).findByText(/Qwen3.5-2B · 1.3 GB/),
+  ).toBeInTheDocument();
+  // Never set: five minutes.
+  expect(
+    await within(section).findByRole("button", {
+      name: "안 쓰는 모델 내리기",
+    }),
+  ).toHaveTextContent("5분");
+  await pickOption("안 쓰는 모델 내리기", "끄지 않음");
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PATCH /api/v1/budgets")).toEqual([
+      { scope: "global", idle_unload_minutes: -1 },
+    ]),
+  );
+  fireEvent.click(within(section).getByRole("button", { name: "지금 내리기" }));
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.url.endsWith("/mlx/unload"))).toBe(true),
+  );
+  // Once only: no longer among the budgets.
+  expect(screen.queryByLabelText(/앱 안 모델 내리기/)).toBeNull();
 });
 
 test("the in-app answer limit is saved for in-app models only", async () => {

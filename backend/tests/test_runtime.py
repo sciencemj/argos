@@ -376,6 +376,23 @@ async def test_mlx_keeps_one_model_and_unloads_when_idle() -> None:
     assert loads == ["a", "b", "b"]  # loaded again on use
 
 
+async def test_idle_time_starts_after_the_work_around_the_calls() -> None:
+    """A turn waiting for an approval, or indexing between two batches, still needs it."""
+    clock = Clock()
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]), clock)
+    busy = True
+    runtime.busy = lambda: busy
+    await runtime.run("a", lambda m: m)
+    clock.now = 1000
+    assert not runtime.unload_if_idle(60)
+    busy = False
+    clock.now = 1059
+    assert not runtime.unload_if_idle(60)  # counted from the end of that work
+    clock.now = 1060
+    assert not runtime.unload_if_idle(float("inf"))  # "never"
+    assert runtime.unload_if_idle(60) and runtime.model_id is None
+
+
 async def test_mlx_idle_timer_unloads_through_the_loop() -> None:
     clock = Clock()
     runtime = MlxLocalRuntime(lambda _m: FakeMlx([]), clock)

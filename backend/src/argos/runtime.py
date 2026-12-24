@@ -905,6 +905,8 @@ class MlxLocalRuntime:
         # (set to MlxChatModels.sampling_for at startup).
         self.sampling: Callable[[str, bool, bool], Sampling] = lambda _m, _t, _p: GREEDY
         self.last_used = 0.0
+        # Whether something between two calls still counts as use (set at startup).
+        self.busy: Callable[[], bool] = lambda: False
         self.lock = asyncio.Lock()  # held for each load + generation
         # What the chat model already read; outlives a swap to the router or embeddings.
         self.memo = PromptMemo()
@@ -973,7 +975,14 @@ class MlxLocalRuntime:
         if (mx := sys.modules.get("mlx.core")) is not None:
             mx.clear_cache()
 
+    def memory(self) -> int:
+        """Bytes MLX holds: weights, kept prompts and its buffer cache."""
+        mx = sys.modules.get("mlx.core")
+        return mx.get_active_memory() + mx.get_cache_memory() if mx else 0
+
     def unload_if_idle(self, idle_seconds: float) -> bool:
+        if self.busy():
+            self.last_used = self.clock()
         if (
             (self._model is None and not self.memo.kept)
             or self.lock.locked()

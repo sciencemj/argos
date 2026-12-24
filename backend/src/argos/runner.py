@@ -318,6 +318,9 @@ class Runner:
         if queued:
             await self._finish_error(run_id, "error", exc)
 
+    def uses_mlx(self) -> bool:
+        return any(hooks.provider.kind == "mlx_local" for hooks in self.writing.values())
+
     def cancel(self, run_id: str) -> bool:
         job_id = self.jobs.get(run_id)
         return job_id is not None and self.supervisor.cancel(job_id)

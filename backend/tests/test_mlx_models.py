@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -352,6 +353,31 @@ def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -
     runtime.model_id, runtime._model = str(app.state.mlx_models.model_dir(QWEN)), object()  # pyright: ignore[reportPrivateUsage]
     assert client.delete(f"{API}/mlx/models/{QWEN}").status_code == 200
     assert runtime.model_id is None
+
+
+def test_what_is_in_memory_is_shown_and_unloaded_unless_it_is_used(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    runtime = app.state.mlx
+    empty = {"model": None, "bytes": 0, "busy": False}
+    runtime.memory = lambda: 1_300 if runtime.model_id else 0
+    assert client.get(f"{API}/mlx/memory").json() == empty
+    folder = app.state.mlx_models.model_dir(QWEN)
+    for held in (str(folder), f"{folder}#vision"):
+        runtime.model_id, runtime._model = held, object()  # pyright: ignore[reportPrivateUsage]
+        shown = client.get(f"{API}/mlx/memory").json()
+        assert shown == {"model": "Qwen3.5-2B", "bytes": 1_300, "busy": False}
+
+    # A turn on an in-app model that waits for the user: not now.
+    hooks = SimpleNamespace(provider=SimpleNamespace(kind="mlx_local"))
+    app.state.runner.writing["r"] = hooks
+    assert client.get(f"{API}/mlx/memory").json()["busy"]
+    refused = client.post(f"{API}/mlx/unload")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_busy"
+    hooks.provider.kind = "openai"  # another connection's turn does not hold it
+    assert client.post(f"{API}/mlx/unload").json() == empty
+    assert client.patch(f"{API}/budgets", json={"idle_unload_minutes": -1}).status_code == 200
 
 
 def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
