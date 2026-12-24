@@ -237,6 +237,11 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     role: "chat",
     size: 1_749_079_691,
     fit: "ok",
+    family: "",
+    variant: "",
+    quality: "",
+    verified: true,
+    recommended: false,
     license: "Apache-2.0",
     note: "한국어 대화",
     state: "ready",
@@ -305,9 +310,79 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     name: "Qwen3.5-2B을(를) 지울까요?",
   });
   expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+  const asked = (path: string) =>
+    requests.filter((r) => r.method === "GET" && r.url.endsWith(path)).length;
+  const before = asked("/mlx/location");
   fireEvent.click(within(confirm).getByRole("button", { name: "지우기" }));
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+  // The location's size is read again (so is the cleanup list, when open).
+  await vi.waitFor(() =>
+    expect(asked("/mlx/location")).toBeGreaterThan(before),
+  );
+});
+
+test("a model's quantizations share a row: the picker shows the recommended one first", async () => {
+  const variant = (key: string, over: Partial<MlxModel>): MlxModel => ({
+    key,
+    label: key,
+    repo: `r/${key}`,
+    role: "chat",
+    size: 7e9,
+    fit: "ok",
+    family: "Gemma 4 12B",
+    variant: "4비트",
+    quality: "가장 작은 판",
+    verified: true,
+    recommended: false,
+    license: "Apache-2.0",
+    note: "가장 똑똑하지만 커요",
+    state: "absent",
+    in_use: false,
+    provider_id: null,
+    job_id: null,
+    ...over,
+  });
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": {
+      unavailable: null,
+      models: [
+        variant("g4", {}),
+        variant("g-qat", {
+          variant: "QAT 4비트",
+          size: 9e9,
+          recommended: true,
+        }),
+        variant("g8", {
+          variant: "8비트",
+          size: 12.7e9,
+          fit: "tight",
+          quality: "원본에 가까운 품질",
+          verified: false,
+        }),
+      ],
+    },
+    "POST /api/v1/mlx/models/g8/download": { unavailable: null, models: [] },
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  const rows = await within(section).findAllByText("Gemma 4 12B");
+  expect(rows).toHaveLength(1);
+  const row = rows[0].closest("li") as HTMLElement;
+  expect(within(row).getByText("추천")).toBeInTheDocument();
+  expect(within(row).getByText(/QAT 4비트: 가장 작은 판/)).toBeInTheDocument();
+  await pickOption("Gemma 4 12B 양자화", "8비트");
+  expect(
+    within(row).getByText(/아직 직접 돌려 보지 않았어요/),
+  ).toBeInTheDocument();
+  expect(within(row).getByText("이 Mac에는 빠듯해요")).toBeInTheDocument();
+  fireEvent.click(within(row).getByRole("button", { name: "받기" }));
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => r.url.endsWith("/mlx/models/g8/download")),
+    ).toBe(true),
   );
 });
 
@@ -430,4 +505,32 @@ test("speech models download, are put to use, and cleanup is a toggle", async ()
       { model: null, polish_enabled: false },
     ]),
   );
+});
+
+test("the in-app answer limit is saved for in-app models only", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+    "GET /api/v1/mlx/settings": { answer_tokens: 8192 },
+    "PUT /api/v1/mlx/settings": { answer_tokens: 4096 },
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  const input = await within(section).findByRole("spinbutton", {
+    name: "답 길이 한도 (토큰)",
+  });
+  expect(input).toHaveValue(8192);
+  expect(input).toHaveAttribute("min", "1024");
+  expect(input).toHaveAttribute("max", "32768");
+  expect(
+    within(section).getByText(/앱 안 MLX 모델에만 적용돼요/),
+  ).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "4096" } });
+  fireEvent.click(within(section).getByRole("button", { name: "저장" }));
+  expect(
+    await within(section).findByText("저장했어요. 다음 답부터 써요."),
+  ).toBeInTheDocument();
+  expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+    { answer_tokens: 4096 },
+  ]);
 });

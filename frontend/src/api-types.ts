@@ -320,6 +320,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Models Location */
+        get: operations["get_models_location_api_v1_mlx_location_get"];
+        /**
+         * Set Models Location
+         * @description Switches where the in-app models live, or starts moving them there (a job). The
+         *     user's own setting: no agent tool or MCP call reaches it.
+         */
+        put: operations["set_models_location_api_v1_mlx_location_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/downloaded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Downloaded Models
+         * @description Every downloaded in-app model (chat, router, search, speech) with its size.
+         */
+        get: operations["list_downloaded_models_api_v1_mlx_downloaded_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/downloaded/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Downloaded Models
+         * @description Deletes the chosen models in one go, under the per-model rules: none may be in use,
+         *     downloading or being moved, else nothing is deleted.
+         */
+        post: operations["delete_downloaded_models_api_v1_mlx_downloaded_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mlx Settings
+         * @description In-app models' answer length limit (tokens; thinking comes on top).
+         */
+        get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
+        /**
+         * Put Mlx Settings
+         * @description Applies from the next turn on (read when each run starts).
+         */
+        put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mlx/models": {
         parameters: {
             query?: never;
@@ -467,6 +554,44 @@ export interface paths {
          * @description The space's conversations, the one written in last first.
          */
         get: operations["list_threads_api_v1_spaces__space_id__threads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Image
+         * @description A picture to attach to a message (the body is the file). Checked, re-encoded as
+         *     JPEG without its metadata and kept under data_dir/images (images.py).
+         */
+        post: operations["upload_image_api_v1_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image */
+        get: operations["get_image_api_v1_images__image_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1996,6 +2121,8 @@ export interface components {
             updated_at: string;
             /** Efforts */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
+            /** Images */
+            images?: boolean | null;
         };
         /** BotPatch */
         BotPatch: {
@@ -2299,6 +2426,35 @@ export interface components {
             due_at: string | null;
             /** Calendar */
             calendar: string;
+        };
+        /** DeleteModelsIn */
+        DeleteModelsIn: {
+            /** Models */
+            models: components["schemas"]["ModelRef"][];
+        };
+        /**
+         * DownloadedModelOut
+         * @description A model downloaded into the models folder, of any in-app catalog.
+         */
+        DownloadedModelOut: {
+            /**
+             * Store
+             * @enum {string}
+             */
+            store: "mlx" | "mlx-embeddings" | "mlx-voice";
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chat" | "router" | "embeddings" | "voice";
+            /** Size */
+            size: number;
+            /** Used By */
+            used_by: ("connection" | "router" | "bot" | "embeddings" | "voice") | null;
         };
         /** DraftCommentIn */
         DraftCommentIn: {
@@ -2709,6 +2865,11 @@ export interface components {
              */
             legacy_db?: boolean;
         };
+        /** ImageOut */
+        ImageOut: {
+            /** Id */
+            id: string;
+        };
         /** ImportIn */
         ImportIn: {
             /**
@@ -2807,6 +2968,10 @@ export interface components {
              * @default []
              */
             log?: string[];
+            /** Done */
+            done?: number | null;
+            /** Total */
+            total?: number | null;
         };
         /**
          * KnowledgeConfig
@@ -3036,6 +3201,8 @@ export interface components {
             new_thread?: boolean;
             /** Effort */
             effort?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
+            /** Images */
+            images?: string[];
         };
         /** MessageOut */
         MessageOut: {
@@ -3052,6 +3219,8 @@ export interface components {
             role: "user" | "assistant" | "system";
             /** Body */
             body: string;
+            /** Images */
+            images?: string[];
             /** Run Id */
             run_id: string | null;
             /**
@@ -3059,6 +3228,18 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * MlxChatConfig
+         * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
+         *     thinking budget comes on top). Other connection kinds keep their own limits.
+         */
+        MlxChatConfig: {
+            /**
+             * Answer Tokens
+             * @default 8192
+             */
+            answer_tokens?: number;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {
@@ -3114,6 +3295,16 @@ export interface components {
              * @enum {string}
              */
             fit: "ok" | "tight" | "too_big";
+            /** Family */
+            family: string;
+            /** Variant */
+            variant: string;
+            /** Quality */
+            quality: string;
+            /** Verified */
+            verified: boolean;
+            /** Recommended */
+            recommended: boolean;
             /** License */
             license: string;
             /** Note */
@@ -3136,6 +3327,44 @@ export interface components {
             unavailable: ("mlx_platform" | "mlx_missing") | null;
             /** Models */
             models: components["schemas"]["MlxModelOut"][];
+        };
+        /** ModelRef */
+        ModelRef: {
+            /**
+             * Store
+             * @enum {string}
+             */
+            store: "mlx" | "mlx-embeddings" | "mlx-voice";
+            /** Key */
+            key: string;
+        };
+        /** ModelsLocationIn */
+        ModelsLocationIn: {
+            /** Path */
+            path?: string | null;
+            /**
+             * Move
+             * @default false
+             */
+            move?: boolean;
+        };
+        /**
+         * ModelsLocationOut
+         * @description Where every in-app model (chat, router, embeddings, speech) lives.
+         */
+        ModelsLocationOut: {
+            /** Path */
+            path: string;
+            /** Default Path */
+            default_path: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Missing */
+            missing: boolean;
+            /** Size */
+            size: number;
+            /** Job Id */
+            job_id: string | null;
         };
         /** NamedRef */
         NamedRef: {
@@ -3308,6 +3537,11 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /**
+             * Images
+             * @default false
+             */
+            images?: boolean;
         };
         /** ProviderModels */
         ProviderModels: {
@@ -3357,6 +3591,11 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /**
+             * Images
+             * @default false
+             */
+            images?: boolean;
             /**
              * Created At
              * Format: date-time
@@ -4722,6 +4961,165 @@ export interface operations {
             };
         };
     };
+    get_models_location_api_v1_mlx_location_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsLocationOut"];
+                };
+            };
+        };
+    };
+    set_models_location_api_v1_mlx_location_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelsLocationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsLocationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_downloaded_models_api_v1_mlx_downloaded_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadedModelOut"][];
+                };
+            };
+        };
+    };
+    delete_downloaded_models_api_v1_mlx_downloaded_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteModelsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadedModelOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mlx_settings_api_v1_mlx_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxChatConfig"];
+                };
+            };
+        };
+    };
+    put_mlx_settings_api_v1_mlx_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MlxChatConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxChatConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mlx_models_api_v1_mlx_models_get: {
         parameters: {
             query?: never;
@@ -5008,6 +5406,59 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ThreadOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_image_api_v1_images_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/*": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageOut"];
+                };
+            };
+        };
+    };
+    get_image_api_v1_images__image_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

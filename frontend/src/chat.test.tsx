@@ -272,10 +272,10 @@ test("replies render as Markdown without raw HTML; code blocks copy", async () =
   // An unsafe URL is dropped and the text stays plain.
   expect(screen.queryByRole("link", { name: "나쁜 링크" })).toBeNull();
   expect(screen.getByText("나쁜 링크")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "좋은 링크" })).toHaveAttribute(
-    "rel",
-    expect.stringContaining("noopener"),
-  );
+  // No real href: nothing (context menu included) can navigate from it.
+  const good = screen.getByRole("link", { name: "좋은 링크" });
+  expect(good).not.toHaveAttribute("href");
+  expect(good).toHaveAttribute("title", expect.stringMatching(/^https:/));
   fireEvent.click(screen.getByRole("button", { name: "코드 복사" }));
   expect(writeText).toHaveBeenCalledWith("print(1)");
   expect(
@@ -482,6 +482,68 @@ test("a bot with its own model offers only what that model takes", async () => {
   expect(screen.queryByText("받는 모델에만 적용")).toBeNull();
 });
 
+test("pictures go with the message only to a model that reads them, never silently dropped", async () => {
+  const picture = new File(["png"], "a.png", { type: "image/png" });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:a" }));
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/providers": [localProvider],
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+  });
+  renderApp("/s/s-algo");
+  const box = await screen.findByRole("textbox", { name: "메시지" });
+  expect(screen.queryByRole("button", { name: "사진 붙이기" })).toBeNull();
+  fireEvent.paste(box, { clipboardData: { files: [picture] } });
+  expect(
+    await screen.findByText(/지금 고른 모델은 사진을 볼 수 없어요/),
+  ).toBeInTheDocument();
+  expect(requests.some((r) => r.url.endsWith("/images"))).toBe(false);
+});
+
+test("a picture is uploaded, shown and sent with the message", async () => {
+  const picture = new File(["png"], "a.png", { type: "image/png" });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:a" }));
+  const reader = {
+    ...localProvider,
+    id: "p-mlx",
+    kind: "mlx_local" as const,
+    images: true,
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/providers": [reader],
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+    "POST /api/v1/images": Response.json({ id: "img1" }, { status: 201 }),
+    "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByRole("button", { name: "사진 붙이기" }),
+  ).toBeInTheDocument();
+  fireEvent.change(screen.getByTestId("composer-pictures"), {
+    target: { files: [picture] },
+  });
+  expect(
+    await screen.findByRole("img", { name: "붙인 사진 1" }),
+  ).toBeInTheDocument();
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "이거 뭐야?" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await vi.waitFor(async () => {
+    const sent = requests.find(
+      (r) => r.url.endsWith("/messages") && r.method === "POST",
+    );
+    expect(await sent?.clone().json()).toEqual({
+      body: "이거 뭐야?",
+      bot_id: null,
+      images: ["img1"],
+    });
+  });
+  expect(screen.queryByRole("img", { name: "붙인 사진 1" })).toBeNull();
+});
+
 const listOf = (...models: [string, "device" | "cloud"][]) => ({
   models: models.map(([id, locality]) => ({
     id,
@@ -628,4 +690,56 @@ test("a long list leaves room for the other connections until it is searched", a
     target: { value: "m-2" },
   });
   expect(screen.getByRole("option", { name: "m-20" })).toBeInTheDocument();
+});
+
+test.each([
+  ["gemma4", true],
+  ["qwen3", false],
+])(
+  "a model picked in the composer takes pictures only if it reads them (%s)",
+  async (id, reads) => {
+    localStorage.setItem(
+      "argos.model.s-algo",
+      JSON.stringify({ provider_id: "p-local", model_id: id }),
+    );
+    const listed = listOf(["qwen3", "device"], ["gemma4", "device"]);
+    stubApi({
+      ...withModels,
+      "GET /api/v1/providers/p-local/models": {
+        ...listed,
+        models: listed.models.map((m) => ({ ...m, images: m.id === "gemma4" })),
+      },
+    });
+    renderApp("/s/s-algo");
+    await vi.waitFor(async () =>
+      expect(await modelButton()).toHaveTextContent(id),
+    );
+    if (reads)
+      expect(
+        await screen.findByRole("button", { name: "사진 붙이기" }),
+      ).toBeInTheDocument();
+    else
+      expect(screen.queryByRole("button", { name: "사진 붙이기" })).toBeNull();
+    localStorage.clear();
+  },
+);
+
+test("a turn whose tool call stayed cut off says so, not a connection problem", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [chat[0]],
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        status: "error",
+        steps: [],
+        error_text: "tool_call_cut: the model did not finish a tool call",
+      },
+    ],
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByText(/도구 호출을 끝까지 쓰지 못해 아무것도 실행하지/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
 });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  type Job,
   useDeleteVoiceModel,
   useDownloadVoiceModel,
   useJobs,
@@ -8,6 +9,7 @@ import {
   type VoiceModel,
 } from "../../api";
 import { btn, Chip, ConfirmDialog, card, ErrorText } from "../../ui";
+import { JobProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
@@ -30,7 +32,7 @@ function Row({
   model: VoiceModel;
   blocked: boolean;
   polish: boolean;
-  progress?: string;
+  progress?: Job;
 }) {
   const download = useDownloadVoiceModel();
   const remove = useDeleteVoiceModel();
@@ -59,9 +61,7 @@ function Row({
             </>
           )}
           {model.state === "downloading" && (
-            <span className="text-[12px] text-text-2">
-              받는 중{progress ? ` · ${progress}` : "…"}
-            </span>
+            <JobProgress job={progress} label="받는 중" />
           )}
           {model.state === "in_use" && (
             <>
@@ -174,7 +174,7 @@ export function VoiceSection() {
             model={m}
             blocked={data.unavailable != null}
             polish={polish}
-            progress={jobs.find((j) => j.id === m.job_id)?.log?.at(-1)}
+            progress={jobs.find((j) => j.id === m.job_id)}
           />
         ))}
       </ul>

@@ -6,12 +6,13 @@ from pydantic import (
     AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     model_validator,
 )
 
-from argos.runtime import Effort
+from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, Effort
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -198,6 +199,8 @@ class JobOut(Out):
     # What it works on (an agent run id), and its latest log lines, oldest first.
     ref: str | None = None
     log: list[str] = []
+    done: int | None = None  # progress: done out of total (bytes for downloads)
+    total: int | None = None
 
 
 # Runtime: providers, router, budgets ---------------------------------------------------
@@ -240,6 +243,9 @@ class ProviderOut(Out):
     config_json: dict[str, Any]
     has_key: bool = False
     efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
+    # It runs an in-app model that reads attached pictures (its default, or for the in-app
+    # connection another downloaded one): a routed turn with pictures goes there.
+    images: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -260,6 +266,7 @@ class ProviderModel(BaseModel):
     label: str
     locality: Locality
     efforts: list[Effort] = []
+    images: bool = False  # an in-app model that reads the pictures attached to a message
 
 
 class ProviderModels(BaseModel):
@@ -320,6 +327,12 @@ class MessageIn(BaseModel):
     new_thread: bool = False
     # The composer's thinking choice; applied only where the chosen model takes it.
     effort: Effort | None = None
+    # Pictures uploaded with POST /images; only an in-app model that reads them answers.
+    images: list[str] = Field(default_factory=list[str], max_length=4)
+
+
+class ImageOut(BaseModel):
+    id: str
 
 
 class ThreadOut(BaseModel):
@@ -334,6 +347,9 @@ class MessageOut(Out):
     thread_id: str | None
     role: Literal["user", "assistant", "system"]
     body: str
+    images: Annotated[list[str], BeforeValidator(lambda v: v or [])] = Field(
+        default_factory=list[str], validation_alias="images_json"
+    )
     run_id: str | None
     created_at: datetime
 
@@ -434,6 +450,7 @@ class BotOut(Out):
     updated_at: datetime
     # What the composer may ask of its own connection and model; None: routed.
     efforts: list[Effort] | None = None
+    images: bool | None = None  # its model reads attached pictures; None: routed
 
 
 class MemoryIn(BaseModel):
@@ -796,6 +813,12 @@ class MlxModelOut(BaseModel):
     role: Literal["chat", "router"]
     size: int  # bytes
     fit: Literal["ok", "tight", "too_big"]  # against this Mac's memory; only a warning
+    # Quantizations of one model share `family` (shown as one row with a variant picker).
+    family: str
+    variant: str  # "" for a model with one variant
+    quality: str
+    verified: bool  # loaded and run here (the others: same architecture, not run)
+    recommended: bool  # the best variant of its family that fits this Mac comfortably
     license: str
     note: str
     state: Literal["absent", "downloading", "ready"]
@@ -811,7 +834,57 @@ class MlxModelsOut(BaseModel):
     models: list[MlxModelOut]
 
 
+class ModelsLocationOut(BaseModel):
+    """Where every in-app model (chat, router, embeddings, speech) lives."""
+
+    path: str
+    default_path: str
+    is_default: bool
+    missing: bool  # a picked folder that is not there (a drive unplugged)
+    size: int  # bytes of the complete downloads there
+    job_id: str | None  # a running "모델 옮기기" (progress in its log)
+
+
+class ModelsLocationIn(BaseModel):
+    path: str | None = Field(default=None, max_length=1024)  # None: the default
+    move: bool = False  # move the downloaded models there first, else only switch
+
+
+ModelStore = Literal["mlx", "mlx-embeddings", "mlx-voice"]
+
+
+class DownloadedModelOut(BaseModel):
+    """A model downloaded into the models folder, of any in-app catalog."""
+
+    store: ModelStore
+    key: str
+    label: str
+    kind: Literal["chat", "router", "embeddings", "voice"]
+    size: int  # bytes on disk
+    # What keeps it from being deleted: an enabled connection runs it, the router or a
+    # tier points at it, or it is the chosen search or speech model.
+    used_by: Literal["connection", "router", "bot", "embeddings", "voice"] | None
+
+
+class ModelRef(BaseModel):
+    store: ModelStore
+    key: str = Field(max_length=200)
+
+
+class DeleteModelsIn(BaseModel):
+    models: list[ModelRef] = Field(min_length=1, max_length=64)
+
+
 # Voice: in-app speech recognition and dictation cleanup ----------------------------------
+
+
+class MlxChatConfig(BaseModel):
+    """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
+    thinking budget comes on top). Other connection kinds keep their own limits."""
+
+    answer_tokens: int = Field(
+        default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
+    )
 
 
 class VoiceConfig(BaseModel):

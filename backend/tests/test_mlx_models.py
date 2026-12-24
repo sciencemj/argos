@@ -82,10 +82,46 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
     for model in CHAT_CATALOG.values():
         assert re.fullmatch(r"[0-9a-f]{40}", model.revision), model.key
         assert model.size > 0 and model.note and model.license
-    chat = {m.key for m in CHAT_CATALOG.values() if m.role == "chat"}
-    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini", "gemma-4-12b"}
+    chat = {m.family for m in CHAT_CATALOG.values() if m.role == "chat"}
+    assert chat == {
+        "Qwen3.5-2B",
+        "Qwen3.5-4B",
+        "Phi-4-mini-instruct",
+        "Gemma 4 12B",
+        "Ornith 1.5 9B",
+        "LFM3-1.7B",
+        "LFM3-VL-2B",
+    }
+    # Keys, repos and revisions downloads and saved connections already point at.
+    assert {k: (m.repo, m.revision) for k, m in CHAT_CATALOG.items()}.items() >= {
+        QWEN: ("mlx-community/Qwen3.5-2B-4bit", "674aaa7240b91e8012fcad5d791b7dfe5ba90207"),
+        "gemma-4-12b": (
+            "mlx-community/gemma-4-12B-it-qat-OptiQ-4bit",
+            "5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
+        ),
+    }.items()
+    assert len({m.repo for m in CHAT_CATALOG.values()}) == len(CHAT_CATALOG)
+    assert len({m.label for m in CHAT_CATALOG.values()}) == len(CHAT_CATALOG)
     assert {m.key for m in CHAT_CATALOG.values() if m.role == "router"} == {TEV, "tev1-4b"}
     assert all("tev" in m.repo.lower() for m in CHAT_CATALOG.values() if m.role == "router")
+
+
+def test_ornith_is_selectable_with_the_expected_memory_warning(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    key = "ornith-1.5-9b"
+    install(app, key)
+    model = CHAT_CATALOG[key]
+    assert model.repo == "ornith-ai/Ornith-1.5-9B-MLX-4bit"
+    assert [mlx_models.fit(model.size, n * 1024**3) for n in (8, 16)] == ["tight", "ok"]
+    # Its 8-bit copy is the pick once it fits comfortably.
+    picks = {n: mlx_models.recommended(CHAT_CATALOG, n * 1024**3) for n in (16, 32)}
+    assert key in picks[16] and f"{key}-8bit" in picks[32]
+    assert client.post(f"{API}/mlx/models/{key}/use").status_code == 200
+    (provider,) = client.get(f"{API}/providers").json()
+    assert provider["model_id"] == model.repo
+    assert app.state.mlx.resolve(model.repo) == str(app.state.mlx_models.model_dir(key))
 
 
 def test_availability_needs_apple_silicon_and_mlx_lm(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -249,7 +285,8 @@ def test_all_in_app_models_share_one_connection(mlx_app: tuple[Any, TestClient])
 def test_a_downloaded_repo_runs_from_its_folder(mlx_app: tuple[Any, TestClient]) -> None:
     app, _ = mlx_app
     repo = CHAT_CATALOG[QWEN].repo
-    assert app.state.mlx.resolve(repo) == repo  # not downloaded: mlx-lm gets the repo
+    # Not downloaded: still its folder (a clear load error), never a Hub download.
+    assert app.state.mlx.resolve(repo) == str(app.state.mlx_models.model_dir(QWEN))
     install(app, QWEN)
     folder = str(app.state.mlx_models.model_dir(QWEN))
     assert app.state.mlx.resolve(repo) == folder
@@ -314,6 +351,35 @@ def test_the_fit_warning_follows_the_macs_memory() -> None:
     assert mlx_models.fit(small, 8 * gib) == "ok"
 
 
+def test_the_recommended_variant_is_the_best_one_that_fits_comfortably() -> None:
+    gib = 1024**3
+    gemma = {
+        n: next(k for k in mlx_models.recommended(CHAT_CATALOG, n * gib) if k.startswith("gemma"))
+        for n in (8, 16, 24, 32)
+    }
+    # 8 GB: nothing fits, the smallest; then the QAT copy, then 8-bit with room to spare.
+    assert gemma == {
+        8: "gemma-4-12b-4bit",
+        16: "gemma-4-12b-4bit",
+        24: "gemma-4-12b",
+        32: "gemma-4-12b-8bit",
+    }
+    picks = mlx_models.recommended(CHAT_CATALOG, 64 * gib)
+    assert {QWEN + "-8bit", TEV, "tev1-4b"} <= picks and QWEN not in picks
+
+
+def test_variants_download_and_delete_on_their_own(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    install(app, QWEN)
+    install(app, QWEN + "-8bit")
+    models = {m["key"]: m for m in client.get(f"{API}/mlx/models").json()["models"]}
+    assert models[QWEN]["family"] == models[QWEN + "-8bit"]["family"] == "Qwen3.5-2B"
+    assert models[QWEN + "-8bit"]["variant"] == "8비트" and not models[QWEN + "-8bit"]["verified"]
+    assert client.delete(f"{API}/mlx/models/{QWEN}-8bit").status_code == 200
+    assert model_state(client, QWEN)["state"] == "ready"
+    assert model_state(client, QWEN + "-8bit")["state"] == "absent"
+
+
 def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
     mlx_app: tuple[Any, TestClient],
 ) -> None:
@@ -322,8 +388,10 @@ def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
     app, client = mlx_app
     store, runtime = app.state.mlx_models, app.state.mlx
     folder = store.model_dir(QWEN)
-    folder.mkdir(parents=True)
-    (folder / "model.safetensors").write_bytes(b"old")  # no manifest: not downloaded
+    install(app, QWEN)
+    manifest = json.loads((folder / MANIFEST).read_text())
+    manifest["revision"] = "0" * 40  # an older revision: not downloaded any more
+    (folder / MANIFEST).write_text(json.dumps(manifest))
     runtime.model_id = runtime.memo.model_id = store.runtime_id(folder)
     runtime._model = object()
     runtime.memo.kept = [([1, 2], object())]
@@ -331,3 +399,85 @@ def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
     assert client.post(f"{API}/mlx/models/{QWEN}/download").status_code == 200
     assert wait_download(client, QWEN)["state"] == "ready"
     assert runtime.model_id is None and runtime.memo.kept == []
+
+
+def test_a_link_that_appears_during_a_download_never_gets_its_target_written(
+    mlx_app: tuple[Any, TestClient], tmp_path: Any
+) -> None:
+    app, client = mlx_app
+    store = app.state.mlx_models
+    victim = tmp_path / "victim.json"
+    victim.write_text("mine")
+    hub, _ = fake_hub(FILES)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/config.json"):  # while the response is awaited
+            (store.root() / f".partial-{QWEN}" / "config.json").symlink_to(victim)
+        return hub.handler(request)
+
+    store.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{QWEN}/download")
+    assert wait_download(client, QWEN)["state"] == "absent"
+    assert victim.read_text() == "mine"
+
+
+APPLE_DOUBLE = b"\x00\x05\x16\x07\x00\x02\x00\x00"  # an AppleDouble header
+
+
+@pytest.mark.parametrize(
+    ("extra", "content"),
+    [
+        (".DS_Store", b"x"),
+        ("._Icon", APPLE_DOUBLE),
+        ("notes.txt", b"x"),
+        ("._notes.txt", b"my notes"),  # named like metadata, but the user's text
+    ],
+)
+def test_replacing_an_older_copy_checks_first_and_keeps_it_until_the_new_one_is_in(
+    mlx_app: tuple[Any, TestClient], extra: str, content: bytes
+) -> None:
+    """macOS metadata in the folder is harmless; a file of the user's stops the
+    replacement before anything of the older copy is removed. (macOS's own rmdir drops
+    orphaned `._*` files, so only .DS_Store broke the old replacement.)"""
+    app, client = mlx_app
+    store = app.state.mlx_models
+    folder = store.model_dir(QWEN)
+    install(app, QWEN)
+    manifest = json.loads((folder / MANIFEST).read_text())
+    manifest["revision"] = "0" * 40  # an older revision
+    (folder / MANIFEST).write_text(json.dumps(manifest))
+    (folder / extra).write_bytes(content)
+    store.transport, _ = fake_hub(FILES)
+    answer = client.post(f"{API}/mlx/models/{QWEN}/download")
+    if extra.endswith("notes.txt"):
+        assert answer.json()["code"] == "models_folder_taken"
+        assert (folder / "model.safetensors").read_bytes() == b"weights"
+        assert (folder / MANIFEST).exists() and (folder / extra).read_bytes() == content
+    else:
+        assert wait_download(client, QWEN)["state"] == "ready"
+        assert (folder / "model.safetensors").read_bytes() == FILES["model.safetensors"]
+        assert not [p for p in store.root().iterdir() if p.name.startswith(".")]
+
+
+def test_a_user_file_that_appears_mid_download_keeps_the_older_copy_whole(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    store = app.state.mlx_models
+    folder = store.model_dir(QWEN)
+    install(app, QWEN)
+    manifest = json.loads((folder / MANIFEST).read_text())
+    manifest["revision"] = "0" * 40
+    (folder / MANIFEST).write_text(json.dumps(manifest))
+    hub, _ = fake_hub(FILES)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/config.json"):
+            (folder / "notes.txt").write_text("mine")
+        return hub.handler(request)
+
+    store.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{QWEN}/download")
+    wait_download(client, QWEN)
+    assert (folder / "model.safetensors").read_bytes() == b"weights"
+    assert json.loads((folder / MANIFEST).read_text())["revision"] == "0" * 40

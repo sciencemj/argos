@@ -170,3 +170,17 @@ async def test_stop_does_not_recancel_a_manually_cancelled_job() -> None:
     await supervisor.stop(grace=0.05)
     assert cleaned == ["done"]
     assert job.status == "cancelled"
+
+
+async def test_progress_is_sent_at_most_twice_a_second_and_when_complete() -> None:
+    sent: list[tuple[int | None, int | None]] = []
+    supervisor = JobSupervisor(on_change=lambda j: sent.append((j.done, j.total)))
+    job = supervisor.start("download", asyncio.sleep(60))
+    sent.clear()
+    for done in range(0, 1000, 10):  # a burst of chunks
+        supervisor.progress(job, done, 1000)
+    assert sent == [(0, 1000)] and (job.done, job.total) == (990, 1000)
+    supervisor.progress(job, 1000, 1000)
+    assert sent[-1] == (1000, 1000)
+    supervisor.cancel(job.id)
+    await asyncio.wait([job.task])

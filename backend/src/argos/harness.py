@@ -123,7 +123,7 @@ async def run_loop(
     ctx: ToolContext,
     mode: PermissionMode,
     hooks: Hooks,
-    max_steps: int = 8,
+    max_steps: int = 50,
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))

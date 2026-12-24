@@ -167,6 +167,26 @@ const ERROR_TEXT: Record<string, string> = {
   voice_failed:
     "음성 인식에 실패했어요. 다시 해 보거나 다른 모델을 골라 주세요.",
   disk_full: "디스크 공간이 부족해요.",
+  images_unsupported:
+    "사진을 읽는 앱 안 모델이 없어요. 설정 → 모델 · 라우터에서 Qwen3.5, Gemma 4, LFM3-VL 같은 모델을 받아 연결에 추가해 주세요.",
+  image_type: "사진 파일만 붙일 수 있어요 (PNG, JPEG, WebP, GIF).",
+  image_too_large: "사진이 너무 커요 (20MB까지).",
+  no_image: "붙인 사진을 찾을 수 없어요. 다시 붙여 주세요.",
+  models_moving: "모델을 옮기는 중이에요. 끝난 뒤 다시 해 주세요.",
+  models_busy: "모델을 지우거나 연결하는 중이에요. 끝난 뒤 다시 해 주세요.",
+  models_folder_taken:
+    "모델 폴더 자리에 Argos가 받지 않은 파일이 있어요. 그 폴더를 옮긴 뒤 다시 받아 주세요.",
+  models_location_missing:
+    "모델 저장 위치를 찾을 수 없어요. 외장 드라이브가 연결됐는지 확인하거나 다른 위치를 골라 주세요.",
+  models_path_relative: "/로 시작하는 전체 경로를 적어 주세요.",
+  models_path_missing: "그 경로에 폴더가 없어요.",
+  models_path_unwritable: "그 폴더에 쓸 수 없어요. 권한을 확인해 주세요.",
+  models_path_same: "이미 그 위치를 쓰고 있어요.",
+  models_path_nested:
+    "지금 모델 폴더의 안쪽이나 바깥쪽 폴더는 고를 수 없어요. 다른 폴더를 골라 주세요.",
+  models_target_exists:
+    "새 위치에 같은 이름의 모델 폴더가 이미 있어요. 다른 폴더를 고르거나 위치만 바꿔 주세요.",
+  mlx_busy: "모델이 실행 중이에요. 답이 끝난 뒤 다시 해 주세요.",
   file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
   not_upload:
     "연결한 폴더의 파일은 여기서 지울 수 없어요. 폴더 연결을 해제해 주세요.",
@@ -256,6 +276,9 @@ export const keys = {
   knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
+  mlxSettings: ["mlx", "settings"] as const,
+  modelsLocation: ["mlx", "location"] as const,
+  downloadedModels: ["mlx", "downloaded"] as const,
   voice: ["voice"] as const,
   knowledgeSearch: (q: string, spaceId?: string) =>
     ["knowledge", "search", q, spaceId ?? ""] as const,
@@ -676,7 +699,7 @@ export function useSendMessage(spaceId: string) {
   const [thread, setThread] = useThread();
   const key = threadKey(spaceId, thread);
   return useMutation({
-    onMutate: async ({ body }) => {
+    onMutate: async ({ body, images }) => {
       await queryClient.cancelQueries({ queryKey: key });
       unsent += 1;
       const message: ChatMessage = {
@@ -685,6 +708,7 @@ export function useSendMessage(spaceId: string) {
         thread_id: thread === "new" ? null : thread,
         role: "user",
         body,
+        images: images ?? [],
         run_id: null,
         created_at: new Date().toISOString(),
       };
@@ -703,10 +727,13 @@ export function useSendMessage(spaceId: string) {
       botId,
       pin,
       effort,
+      images,
     }: {
       body: string;
       botId?: string;
       effort?: Effort;
+      // Pictures uploaded with useUploadImage, for an in-app model that reads them.
+      images?: string[];
       // A model to answer with, bypassing the router (the escalation button).
       pin?: { provider_id: string; model_id?: string | null };
     }) =>
@@ -717,6 +744,7 @@ export function useSendMessage(spaceId: string) {
             body,
             bot_id: botId ?? null,
             ...(effort ? { effort } : {}),
+            ...(images?.length ? { images } : {}),
             ...pin,
             ...(thread === "new"
               ? { new_thread: true }
@@ -1337,6 +1365,21 @@ export const useSpaceKnowledge = (spaceId: string) =>
   });
 
 /** Uploads files one by one (the raw file is the body, its name a query). */
+/** A picture for the next message (kept as a plain JPEG by the server). */
+export const useUploadImage = () =>
+  useMutation({
+    mutationFn: (file: File) =>
+      data(
+        api.POST("/api/v1/images", {
+          body: file as unknown as string,
+          bodySerializer: (body: unknown) => body as BodyInit,
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+        }),
+      ),
+  });
+
+export const imageUrl = (id: string) => `${basePath}/api/v1/images/${id}`;
+
 export const useUploadFiles = (spaceId: string) =>
   useWrite(
     async (files: File[]) => {
@@ -1447,7 +1490,7 @@ export const useDownloadMlxModel = () =>
   );
 
 export const useDeleteMlxModel = () =>
-  useWrite(
+  useModelDelete(
     (key: string) =>
       data(
         api.DELETE("/api/v1/knowledge/mlx-models/{key}", {
@@ -1476,20 +1519,10 @@ export const useDownloadMlxChatModel = () =>
     keys.mlxModels,
   );
 
-export function useDeleteMlxChatModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (key: string) =>
-      data(
-        api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } }),
-      ),
-    // The in-app connection can no longer run it either.
-    onSuccess: () =>
-      [keys.mlxModels, keys.providers].forEach((queryKey) => {
-        qc.invalidateQueries({ queryKey });
-      }),
-  });
-}
+export const useDeleteMlxChatModel = () =>
+  useModelDelete((key: string) =>
+    data(api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } })),
+  );
 
 /** One click: the in-app connection's default model, or the router for Tev1. */
 export function useUseMlxModel() {
@@ -1505,6 +1538,91 @@ export function useUseMlxModel() {
       }),
   });
 }
+
+export type ModelsLocation = components["schemas"]["ModelsLocationOut"];
+
+export const useModelsLocation = () =>
+  useQuery({
+    queryKey: keys.modelsLocation,
+    queryFn: () => data(api.GET("/api/v1/mlx/location")),
+  });
+
+/** Switches where every in-app model lives, or starts moving them there (a job). */
+export function useSetModelsLocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { path: string | null; move: boolean }) =>
+      data(api.PUT("/api/v1/mlx/location", { body })),
+    onSuccess: () =>
+      modelQueries.forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
+export type DownloadedModel = components["schemas"]["DownloadedModelOut"];
+
+export const useDownloadedModels = (enabled = true) =>
+  useQuery({
+    queryKey: keys.downloadedModels,
+    queryFn: () => data(api.GET("/api/v1/mlx/downloaded")),
+    enabled,
+  });
+
+/** Deletes several downloaded models at once (none if one of them is in use). */
+export function useDeleteModels() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (models: Pick<DownloadedModel, "store" | "key">[]) =>
+      data(api.POST("/api/v1/mlx/downloaded/delete", { body: { models } })),
+    onSuccess: () =>
+      modelQueries.forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
+/** A downloaded model deleted: every list that shows models, their sizes or what the
+ * in-app connection can run (the location size, the cleanup list, the picker, …). */
+function useModelDelete(
+  fn: (key: string) => Promise<unknown>,
+  also?: readonly string[],
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () =>
+      [...modelQueries, ...(also ? [also] : [])].forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
+// Every list that shows whether an in-app model is downloaded or what it takes, and where
+// they live.
+export const modelQueries = [
+  keys.providers, // and each connection's model list (the composer's picker)
+  keys.bots, // what a bot's model takes (thinking, pictures)
+  keys.modelsLocation,
+  keys.downloadedModels,
+  keys.mlxModels,
+  keys.knowledgeSettings,
+  keys.voice,
+] as const;
+
+/** In-app models' answer length limit (tokens); read when each turn starts. */
+export const useMlxSettings = () =>
+  useQuery({
+    queryKey: keys.mlxSettings,
+    queryFn: () => data(api.GET("/api/v1/mlx/settings")),
+  });
+
+export const usePutMlxSettings = () =>
+  useWrite(
+    (body: { answer_tokens: number }) =>
+      data(api.PUT("/api/v1/mlx/settings", { body })),
+    keys.mlxSettings,
+  );
 
 export const useVoiceSettings = () =>
   useQuery({
@@ -1531,12 +1649,10 @@ export const useDownloadVoiceModel = () =>
   );
 
 export const useDeleteVoiceModel = () =>
-  useWrite(
-    (key: string) =>
-      data(
-        api.DELETE("/api/v1/voice/models/{key}", { params: { path: { key } } }),
-      ),
-    keys.voice,
+  useModelDelete((key: string) =>
+    data(
+      api.DELETE("/api/v1/voice/models/{key}", { params: { path: { key } } }),
+    ),
   );
 
 /** 16 kHz mono WAV → text on the in-app model, cleaned when cleanup is on. */

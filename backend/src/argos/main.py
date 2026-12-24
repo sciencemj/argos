@@ -39,7 +39,7 @@ from argos.knowledge import Knowledge, make_embedder_factory
 from argos.lms_canvas import CanvasConnector
 from argos.mcp_server import build_mcp
 from argos.mlx_embed import MlxEmbeddings
-from argos.mlx_models import MlxChatModels
+from argos.mlx_models import MlxChatModels, ModelsLocation, adopt_v03
 from argos.mlx_voice import MlxVoiceModels
 from argos.models import AutomationRule
 from argos.perception import MacReader
@@ -92,13 +92,18 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.locality = locality
         # Tests swap app.state.embedder_factory (fake embeddings) and knowledge.parser.
         app.state.embedder_factory = make_embedder_factory(secrets)
+        # Where every in-app model lives (Settings can move it); v0.3 chat models first
+        # move into this version's folder.
+        adopt_v03(config.data_dir / "models")
+        location = ModelsLocation(config.data_dir)
+        app.state.models_location = location
         # In-app MLX embedding models; tests swap its check/make and give it a transport.
-        app.state.mlx_embeddings = MlxEmbeddings(config, supervisor, mlx)
+        app.state.mlx_embeddings = MlxEmbeddings(config, supervisor, mlx, location=location)
         # In-app MLX chat and router models; a downloaded catalog repo runs from its folder.
-        app.state.mlx_models = MlxChatModels(config, supervisor, mlx)
+        app.state.mlx_models = MlxChatModels(config, supervisor, mlx, location=location)
         mlx.resolve = app.state.mlx_models.resolve
         # In-app MLX speech models; tests swap its check/loader and give it a transport.
-        app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx)
+        app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx, location=location)
         knowledge = Knowledge(
             sessionmaker,
             hub,

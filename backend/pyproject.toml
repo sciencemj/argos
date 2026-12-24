@@ -12,6 +12,7 @@ dependencies = [
     "keyring>=25.7.0",
     "mcp>=2.2.0",
     "openai>=3.65.0",
+    "pillow>=13.0.0",  # pictures attached to chat (images.py)
     "pydantic>=2",
     "pydantic-settings",
     "pypdf>=7.2.0",
@@ -22,7 +23,10 @@ dependencies = [
     "mlx-embeddings>=0.1.0 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
     "mlx-lm>=0.32.2 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
     "mlx-audio>=0.6.10 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+    # Chat models mlx-lm cannot read yet (LFM3, LFM3-VL) and pictures for vision models.
+    "mlx-vlm>=0.8.3 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
     "playwright>=1.66.1",
+    "markdown-it-py>=4.3.0",
 ]
 
 [build-system]

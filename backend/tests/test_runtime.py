@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
@@ -36,6 +37,7 @@ from argos.runtime import (
     complete,
     efforts_for,
     prefill,
+    read_tool_calls,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -818,3 +820,590 @@ def test_effort_is_offered_only_where_the_connection_takes_it(tmp_path: Path) ->
     assert strata.reasoning_effort == "none"
     assert codex.argv()[-3:] == ["--effort", "low", "-"]
     assert claude.argv("")[-2:] == ["--effort", "max"]
+
+
+def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """LFM3: mlx-lm refuses the architecture, so mlx-vlm loads the weights and mlx-lm the
+    tokenizer; mlx-lm's generation then calls the language part as one of its own."""
+    (tmp_path / "config.json").write_text(json.dumps({"text_config": {"eos_token_id": [7]}}))
+    fed: list[Any] = []
+
+    class Language:
+        layers = ["layer"]
+
+        def __call__(self, inputs: Any, cache: Any = None) -> Any:
+            fed.append(list(inputs))
+            return SimpleNamespace(logits="logits")
+
+        def make_cache(self) -> list[Any]:
+            return [KVCache()]
+
+    tokenizer_args: list[Any] = []
+
+    def load_tokenizer(folder: Path, eos_token_ids: Any = None) -> Any:
+        tokenizer_args.append((folder, eos_token_ids))
+
+        def render(chat: list[dict[str, str]], **_: Any) -> str:
+            return chat[-1]["content"]
+
+        def encode(text: str, **_: Any) -> list[int]:
+            return [ord(c) for c in text]
+
+        return SimpleNamespace(
+            has_thinking=False,
+            has_tool_calling=False,
+            bos_token=None,
+            apply_chat_template=render,
+            encode=encode,
+        )
+
+    def refuse(_path: str) -> Any:
+        raise ValueError("Model type lfm3 not supported.")
+
+    def stream_generate(model: Any, _tokenizer: Any, tokens: list[int], **_: Any) -> Any:
+        assert model(tokens) == "logits" and model.layers == ["layer"]
+        yield SimpleNamespace(text="ok")
+
+    def make_prompt_cache(model: Any) -> list[Any]:
+        return model.make_cache()
+
+    def vlm_load(_folder: str) -> tuple[Any, None]:
+        return SimpleNamespace(language_model=Language()), None
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    fakes = {
+        "mlx_lm": SimpleNamespace(load=refuse, stream_generate=stream_generate),
+        "mlx_lm.models.cache": SimpleNamespace(
+            KVCache=KVCache, make_prompt_cache=make_prompt_cache
+        ),
+        "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
+        "mlx_vlm": SimpleNamespace(load=vlm_load),
+        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+    }
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    loaded = runtime_module._mlx_load(str(tmp_path))  # pyright: ignore[reportPrivateUsage]
+    out = "".join(loaded.generate([{"role": "user", "content": "hello world, hello"}], []))
+    assert out == "ok" and tokenizer_args == [(tmp_path, [7])]
+    assert fed and fed[-1] == [ord(c) for c in "hello world, hello"][-runtime_module.TAIL :]
+    with pytest.raises(ValueError, match="not supported"):  # a repo name: nothing to fall back on
+        runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
+
+
+class Replies:
+    """An in-app model that writes one reply per call (the last one again after that)."""
+
+    answer_tokens = 0  # set by MlxChatLLM before each generation
+
+    def __init__(self, *replies: list[str], syntax: Any = None) -> None:
+        self.replies = list(replies)
+        self.seen: list[list[dict[str, Any]]] = []
+        self.limits: list[int] = []
+        if syntax is not None:
+            self.tool_syntax = syntax
+
+    def generate(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
+    ) -> Iterator[str]:
+        self.seen.append(messages)
+        self.limits.append(self.answer_tokens)
+        yield from self.replies[min(len(self.seen), len(self.replies)) - 1]
+
+
+def _xml_parser(body: str, _tools: Any) -> dict[str, Any]:
+    """Qwen3.5's own format: <function=name><parameter=key>value</parameter></function>."""
+    shape = r"<function=(\w+)>\s*<parameter=(\w+)>(.*?)</parameter>\s*</function>"
+    found = re.fullmatch(shape, body, re.S)
+    if found is None:
+        raise ValueError("unreadable")
+    return {"name": found[1], "arguments": {found[2]: found[3].strip()}}
+
+
+XML_TOOLS = ("<tool_call>", "</tool_call>", _xml_parser)
+GOOD_XML = (
+    "<tool_call><function=list_tasks><parameter=status>todo</parameter></function></tool_call>"
+)
+
+
+@pytest.mark.parametrize(
+    ("syntax", "broken", "good", "said"),
+    [
+        # The case seen on 0.4.2: the turn ended inside the call, no closing tags.
+        (
+            XML_TOOLS,
+            "볼게요.<tool_call><function=browser_type><parameter=text>QZX",
+            GOOD_XML,
+            "Your last reply ended in the middle of a call to browser_type: it is missing "
+            "</parameter>, </function>, </tool_call>, and there is no tool named browser_type.",
+        ),
+        # Closed but unreadable: not cut off, so it does not say so.
+        (
+            XML_TOOLS,
+            "볼게요.<tool_call><function=list_tasks>QZX</tool_call>",
+            GOOD_XML,
+            "Your last tool call (a call to list_tasks) could not be read: it is missing "
+            "</function> before </tool_call>.",
+        ),
+        # The Hermes JSON way, cut off mid-arguments.
+        (
+            None,
+            '볼게요.<tool_call>{"name": "list_tasks", "arguments": {"status": "to',
+            '<tool_call>{"name": "list_tasks", "arguments": {"status": "todo"}}</tool_call>',
+            'Your last reply ended in the middle of a call to list_tasks: it is missing ", }, }, '
+            "</tool_call>.",
+        ),
+    ],
+)
+async def test_a_broken_tool_call_is_asked_for_again_never_shown_run_or_saved(
+    syntax: Any, broken: str, good: str, said: str
+) -> None:
+    model = Replies(list(broken), [good], syntax=syntax)
+    text, final = await collect(
+        MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m").stream([Msg("user", "할 일?")], [TOOL])
+    )
+    assert "<" not in text and "QZX" not in text and "to" not in text.replace("할", "")
+    assert final.text == "볼게요."
+    assert final.tool_calls == [ToolCall("call_0", "list_tasks", {"status": "todo"})]
+    asked = model.seen[1]
+    assert asked[-2] == {"role": "assistant", "content": "볼게요."}
+    redo = asked[-1]
+    assert redo["role"] == "user" and redo["content"].startswith(f"{said} Nothing ran.")
+    # One right example (the offered tool), never the model's own broken text.
+    assert redo["content"].endswith(
+        '<tool_call>\n{"name": "list_tasks", "arguments": {}}\n</tool_call>'
+    )
+    assert "QZX" not in redo["content"] and '"to' not in redo["content"]
+
+
+async def test_a_tool_call_cut_off_every_time_ends_the_turn_with_its_code() -> None:
+    model = Replies(['<tool_call>{"name": "list_tasks"'])
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    shown: list[str] = []
+    with pytest.raises(LLMError, match=r"^tool_call_cut:"):
+        async for event in llm.stream([Msg("user", "할 일?")], [TOOL]):
+            assert not isinstance(event, Completion)  # nothing to run or save
+            shown.append(event.text)
+    assert len(model.seen) == 1 + runtime_module.TOOL_RETRIES
+    assert "<" not in "".join(shown)
+
+
+async def test_the_answer_limit_reaches_the_in_app_model() -> None:
+    model = Replies(["ok"])
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    assert llm.answer_tokens == runtime_module.ANSWER_TOKENS == 8192
+    llm.answer_tokens = 2048
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert model.limits == [2048]
+
+
+async def test_with_thinking_on_a_cut_off_call_after_the_reasoning_is_asked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = iter(
+        [
+            ("생각</think>\n\n볼게요 <tool_call>", '{"name": "list_tasks"'),
+            ("다시</think>\n\n", '<tool_call>{"name": "list_tasks"}</tool_call>'),
+        ]
+    )
+    limits: list[int] = []
+
+    def stream_generate(_m: Any, _t: Any, _tokens: list[int], **kw: Any) -> Iterator[Any]:
+        limits.append(kw["max_tokens"])
+        yield from (SimpleNamespace(text=t) for t in next(replies))
+
+    think = {"think_start": "<think>", "think_end": "</think>"}
+    ids = {"think_start_tokens": (1,), "think_end_tokens": (2,)}
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(monkeypatch, stream_generate, has_thinking=True, **think, **ids)
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: loaded), "m")
+    apply_effort(llm, "on")
+    llm.answer_tokens = 4000
+    text, final = await collect(llm.stream([Msg("user", "할 일?")], [TOOL]))
+    assert "생각" not in text and "<" not in text and final.text == "볼게요"
+    assert [c.name for c in final.tool_calls] == ["list_tasks"]
+    # The thinking budget comes on top of the answer's own limit.
+    assert limits == [4000 + runtime_module.THINK_TOKENS + 2] * 2
+
+
+TYPE_SPEC: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "browser_type",
+        "description": "Type into the page",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "mode": {"type": "string", "enum": ["append", "replace"]},
+                "submit": {"type": "boolean"},
+            },
+            "required": ["text", "mode"],
+        },
+    },
+}
+LIST_SPEC: dict[str, Any] = {
+    "type": "function",
+    "function": {"name": "list_tasks", "parameters": {}},
+}
+PLACEHOLDERS = {"text": "...", "mode": "append"}
+
+
+def mlx_syntax(kind: str) -> runtime_module.ToolSyntax:
+    """A real mlx-lm tool format (mlx-lm is installed on Apple Silicon only)."""
+    module = pytest.importorskip(f"mlx_lm.tool_parsers.{kind}")
+    return (module.tool_call_start, module.tool_call_end, module.parse_tool_call)
+
+
+@pytest.mark.parametrize("kind", ["json_tools", "qwen3_coder", "gemma4", "pythonic"])
+def test_the_example_is_a_right_call_in_the_models_own_format(kind: str) -> None:
+    syntax = mlx_syntax(kind)
+    example = runtime_module.tool_example(syntax, [LIST_SPEC, TYPE_SPEC], "browser_type")
+    answer, calls, problem = read_tool_calls(example, syntax, [LIST_SPEC, TYPE_SPEC])
+    assert problem is None and answer == ""
+    assert [(c.name, c.arguments) for c in calls] == [("browser_type", PLACEHOLDERS)]
+    # A tool it made up: the example is an offered one.
+    other = runtime_module.tool_example(syntax, [LIST_SPEC, TYPE_SPEC], "made_up")
+    assert [c.name for c in read_tool_calls(other, syntax, [LIST_SPEC])[1]] == ["list_tasks"]
+
+
+def test_without_a_known_format_the_example_is_json_in_the_models_own_tags() -> None:
+    tags = ("<|tool_call>", "<tool_call|>", None)
+    assert runtime_module.tool_example(tags, [TYPE_SPEC], None) == (
+        '<|tool_call>\n{"name": "browser_type", "arguments": {"text": "...", "mode": "append"}}'
+        "\n<tool_call|>"
+    )
+    assert runtime_module.tool_example(tags, [], None) == ""
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "said"),
+    [
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=browser_type>\n<parameter=text>\nQZX",
+            "Your last reply ended in the middle of a call to browser_type: it is missing "
+            "</parameter>, </function>, </tool_call>.",
+        ),
+        (
+            "qwen3_coder",
+            "<tool_call>\n<parameter=text>\nQZX\n</parameter>\n</tool_call>",
+            "Your last tool call (a tool call) could not be read: it has no tool name.",
+        ),
+        (
+            "gemma4",
+            '<|tool_call>call:browser_type{text:<|"|>QZX',
+            "Your last reply ended in the middle of a call to browser_type: it is missing "
+            '<|"|>, }, <tool_call|>.',
+        ),
+        (
+            "gemma4",
+            "<|tool_call>call:browser_type{text:QZX there}<tool_call|>",
+            "Your last tool call (a call to browser_type) could not be read: a value is not "
+            "valid (Expecting value).",
+        ),
+        (
+            "pythonic",
+            '<|tool_call_start|>[browser_type(text="QZX"',
+            "Your last reply ended in the middle of a call to browser_type: it is missing ), ], "
+            "<|tool_call_end|>.",
+        ),
+        (
+            "json_tools",
+            '<tool_call>{"name": "open_app", "arguments": {}}<tool_call>',
+            "Your last reply ended in the middle of a call to open_app: it is missing "
+            "</tool_call>, and there is no tool named open_app.",
+        ),
+    ],
+)
+def test_the_retry_says_what_was_wrong_in_each_format(kind: str, text: str, said: str) -> None:
+    syntax = mlx_syntax(kind)
+    answer, calls, problem = read_tool_calls(f"볼게요. {text}", syntax, [TYPE_SPEC])
+    assert (answer, calls) == ("볼게요.", [])
+    assert problem is not None and problem[0] == said
+    prompt = runtime_module.redo_prompt(problem, syntax, [TYPE_SPEC])
+    assert prompt.startswith(f"{said} Nothing ran.") and "QZX" not in prompt
+    assert prompt.endswith(runtime_module.tool_example(syntax, [TYPE_SPEC], problem[1]))
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (
+            '<tool_call>{"name": "browser_type", "arguments": {"text": hi}}</tool_call>',
+            "Your last tool call (a call to browser_type) could not be read: invalid JSON "
+            "arguments: Expecting value: line 1 column 48 (char 47).",
+        ),
+        (
+            '<tool_call>{"arguments": {"text": "hi"}}</tool_call>',
+            "Your last tool call (a tool call) could not be read: it has no tool name.",
+        ),
+    ],
+)
+def test_the_retry_names_an_unreadable_value_or_a_missing_name(text: str, said: str) -> None:
+    """The Hermes JSON way (no mlx-lm format): runs everywhere."""
+    problem = read_tool_calls(text, runtime_module.HERMES_TOOLS, [TYPE_SPEC])[2]
+    assert problem is not None and problem[0] == said
+
+
+def test_with_no_tools_offered_the_retry_asks_for_an_answer_without_one() -> None:
+    problem = ("Your last reply ended in the middle of a tool call: it is missing }.", None)
+    assert runtime_module.redo_prompt(problem, runtime_module.HERMES_TOOLS, []) == (
+        f"{problem[0]} Nothing ran. No tools are offered here: answer without a tool."
+    )
+
+
+TASK_SPEC: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "create_task",
+        "parameters": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "due_at": {"type": "string"}},
+            "required": ["title"],
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "text"),
+    [
+        # The parser keeps the closed title and drops the open due_at.
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=create_task>\n<parameter=title>\nA\n</parameter>\n"
+            "<parameter=due_at>\n2026-12\n</function>\n</tool_call>",
+        ),
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=create_task>\n<parameter=title>\nA\n</parameter>\n"
+            "</function>\n</parameter>\n</tool_call>",
+        ),
+        # The parser reads the first call and skips the cut-off second one.
+        (
+            "gemma4",
+            '<|tool_call>call:create_task{title:<|"|>A<|"|>}call:create_task{title:<|"|>B'
+            "<tool_call|>",
+        ),
+        ("gemma4", '<|tool_call>call:create_task{title:<|"|>A<|"|>}call:create_task<tool_call|>'),
+        (
+            "pythonic",
+            '<|tool_call_start|>[create_task(title="A"), create_task(title=]<|tool_call_end|>',
+        ),
+        # A whole call, then a cut-off one: the whole one does not run either.
+        (
+            "json_tools",
+            '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call>'
+            '<tool_call>{"name": "create_task", "arguments": {"title": "B',
+        ),
+    ],
+)
+def test_any_unbalanced_call_markup_means_nothing_runs(kind: str, text: str) -> None:
+    answer, calls, problem = read_tool_calls(f"볼게요. {text}", mlx_syntax(kind), [TASK_SPEC])
+    assert (answer, calls) == ("볼게요.", []) and problem is not None
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "title"),
+    [
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=create_task>\n<parameter=title>\nuse <b>bold</b> (a\n"
+            "</parameter>\n</function>\n</tool_call>",
+            "use <b>bold</b> (a",
+        ),
+        (
+            "gemma4",
+            '<|tool_call>call:create_task{title:<|"|>say "hi" (call:x<|"|>}<tool_call|>',
+            'say "hi" (call:x',
+        ),
+        (
+            "json_tools",
+            '<tool_call>{"name": "create_task", "arguments": {"title": "a (b] {\\""}}</tool_call>',
+            'a (b] {"',
+        ),
+        ("pythonic", '<|tool_call_start|>[create_task(title="a (b]")]<|tool_call_end|>', "a (b]"),
+    ],
+)
+def test_brackets_and_tags_inside_values_are_not_markup(kind: str, text: str, title: str) -> None:
+    calls = read_tool_calls(text, mlx_syntax(kind), [TASK_SPEC])[1]
+    assert [(c.name, c.arguments) for c in calls] == [("create_task", {"title": title})]
+
+
+async def test_thinking_it_did_not_use_does_not_lengthen_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stream_generate(_m: Any, _t: Any, _tokens: list[int], **kw: Any) -> Iterator[Any]:
+        # A short reasoning, then an answer that would run on to the whole budget.
+        pieces = ["짧게", "</think>", *("가" * kw["max_tokens"])]
+        yield from (SimpleNamespace(text=t) for t in pieces[: kw["max_tokens"]])
+
+    think = {"think_start": "<think>", "think_end": "</think>"}
+    ids = {"think_start_tokens": (1,), "think_end_tokens": (2,)}
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(monkeypatch, stream_generate, has_thinking=True, **think, **ids)
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: loaded), "m")
+    apply_effort(llm, "on")
+    llm.answer_tokens = 10
+    text, final = await collect(llm.stream([Msg("user", "길게 써줘")], []))
+    assert "짧게" not in text and final.text.count("가") <= 10
+
+
+OWN_CALLS = {
+    "json_tools": '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call>',
+    "qwen3_coder": "<tool_call>\n<function=create_task>\n<parameter=title>\nA\n</parameter>\n"
+    "</function>\n</tool_call>",
+    "gemma4": '<|tool_call>call:create_task{title:<|"|>A<|"|>}<tool_call|>',
+    "pythonic": '<|tool_call_start|>[create_task(title="A")]<|tool_call_end|>',
+}
+CREATE_TASK = ToolSpec("create_task", "Add", TASK_SPEC["function"]["parameters"])
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "```xml\n{}\n```",
+        "~~~xml\n{}\n~~~~",  # closed by a longer fence
+        "```\n{}",  # never closed: code to the end
+        "    {}",  # indented, after a blank line
+        "- 목록\n\n  ```\n  {}\n  ```",
+        "이렇게: `{}`",
+        "이렇게: ``{}`` 써요.",
+    ],
+)
+async def test_a_call_shown_as_code_is_text(kind: str, shape: str) -> None:
+    call = OWN_CALLS[kind]
+    if shape.startswith("    "):
+        call = call.replace("\n", "\n    ")
+    syntax = mlx_syntax(kind)
+    shown = "예시예요.\n\n" + shape.format(call)
+    assert read_tool_calls(shown, syntax, [TASK_SPEC]) == (shown.strip(), [], None)
+    # Streamed whole, and a real call before the example still runs.
+    model = Replies(list(f"\n{shown}"), syntax=syntax)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    text, final = await collect(llm.stream([Msg("user", "예시")], [CREATE_TASK]))
+    assert text.strip() == final.text == shown and len(model.seen) == 1
+    both = read_tool_calls(f"{OWN_CALLS[kind]}\n\n{shown}", syntax, [TASK_SPEC])
+    assert len(both[1]) == 1 and both[2] is None
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+async def test_prose_that_names_the_models_own_tags_is_not_cut(kind: str) -> None:
+    start, end, _ = syntax = mlx_syntax(kind)
+    prose = f"저는 {start} 태그로 열고 {end} 태그로 닫아요. 끝."
+    model = Replies(list(prose), syntax=syntax)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    text, final = await collect(llm.stream([Msg("user", "형식은?")], [CREATE_TASK]))
+    assert text == final.text == prose and final.tool_calls == [] and len(model.seen) == 1
+    # A tag alone on the last line is a call that was cut off there.
+    assert read_tool_calls(f"네.\n{start}", syntax, [TASK_SPEC])[2] is not None
+
+
+@pytest.mark.parametrize(
+    ("args", "title"),
+    [
+        ("title='Meeting (draft'", "Meeting (draft"),
+        ("title='say \"hi'", 'say "hi'),
+        ('title="it\'s (ok"', "it's (ok"),
+        ("title='it\\'s [ok'", "it's [ok"),
+        ("title='끝 (draft]'", "끝 (draft]"),
+        ('title="한 줄\\n(두 줄"', "한 줄\n(두 줄"),
+    ],
+)
+def test_strings_the_pythonic_parser_reads_run(args: str, title: str) -> None:
+    text = f"<|tool_call_start|>[create_task({args})]<|tool_call_end|>"
+    _, calls, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
+    assert problem is None and [c.arguments for c in calls] == [{"title": title}]
+
+
+def test_json_names_and_nested_values_in_a_pythonic_call_run() -> None:
+    text = "<|tool_call_start|>[a(x=true, y=[1, {'k': null}], z=-1), b()]<|tool_call_end|>"
+    _, calls, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
+    assert problem is None
+    assert [c.arguments for c in calls] == [{"x": True, "y": [1, {"k": None}], "z": -1}, {}]
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        'create_task(title="A", due_at=)',
+        'create_task(title="A"), create_task(title=)',
+        'create_task(title="A", due_at)',  # the parser drops due_at
+        'create_task(due_at, title="A")',
+        'create_task(title="A)',  # the parser keeps the open quote in the value
+        "create_task(title='A)",
+        'create_task(title="A", due_at="2026)',
+        "create_task(title=A)",
+        'create_task(title="A"), create_ta',
+    ],
+)
+def test_a_pythonic_block_that_is_not_whole_python_calls_does_not_run(calls: str) -> None:
+    text = f"<|tool_call_start|>[{calls}]<|tool_call_end|>"
+    _, read, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
+    assert read == [] and problem is not None
+
+
+def test_a_fence_in_a_calls_value_does_not_hide_the_next_call() -> None:
+    call = OWN_CALLS["qwen3_coder"].replace("\nA\n", "\n```\nA\n")
+    calls = read_tool_calls(f"{call}\n{call}", mlx_syntax("qwen3_coder"), [TASK_SPEC])[1]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "old", "new"),
+    [
+        # A cut-off argument or call the parser would drop, or an open string.
+        ("qwen3_coder", "\n</function>", "\n<param\n</function>"),
+        ("qwen3_coder", "\n</function>", "\n<parameter=due_at\n</function>"),
+        ("qwen3_coder", "\n</function>", "\ndue_at\n</function>"),
+        ("qwen3_coder", "\n</parameter>", ""),
+        ("gemma4", "}<tool_call|>", "}ca<tool_call|>"),
+        ("gemma4", "}<tool_call|>", ",due_at}<tool_call|>"),
+        ("gemma4", 'A<|"|>', "A"),
+        ("json_tools", '"A"}', '"A", "due_at"}'),
+        ("json_tools", '"A"}', '"A}'),
+    ],
+)
+def test_a_cut_off_argument_in_a_closed_block_does_not_run(kind: str, old: str, new: str) -> None:
+    text = OWN_CALLS[kind].replace(old, new)
+    assert text != OWN_CALLS[kind]
+    _, calls, problem = read_tool_calls(text, mlx_syntax(kind), [TASK_SPEC])
+    assert calls == [] and problem is not None
+
+
+BEGUN = {
+    "json_tools": ["{"],
+    "qwen3_coder": ["<", "<function", "<function="],
+    "gemma4": ["c", "ca", "call:"],
+    "pythonic": ["["],
+}
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+async def test_a_call_cut_off_at_its_start_stops_the_whole_one_before_it(kind: str) -> None:
+    start, end, _ = syntax = mlx_syntax(kind)
+    ends = [start[:1], start[:-1], start, f"{start}\n", *(start + b for b in BEGUN[kind])]
+    ends += [start + b + end for b in BEGUN[kind]]
+    for cut in ends:
+        for gap in ("", "\n", "\n그리고 "):
+            text = f"볼게요.\n{OWN_CALLS[kind]}{gap}{cut}"
+            answer, calls, problem = read_tool_calls(text, syntax, [TASK_SPEC])
+            assert (answer, calls) == ("볼게요.", []) and problem is not None, text
+    # Through the stream: no part of either is shown, and the call written again runs once.
+    model = Replies(list(f"볼게요.\n{OWN_CALLS[kind]}{start}"), [OWN_CALLS[kind]], syntax=syntax)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    text, final = await collect(llm.stream([Msg("user", "추가")], [CREATE_TASK]))
+    assert text.strip() == final.text == "볼게요."
+    assert [c.arguments for c in final.tool_calls] == [{"title": "A"}] and len(model.seen) == 2

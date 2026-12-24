@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { dragRegion } from "./desktop";
 import { CheckIcon, ChevronDownIcon } from "./icons";
 import { formatWhen } from "./when";
 
@@ -54,7 +55,10 @@ export function PageHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-9 items-start gap-4 max-md:gap-3">
+    <div
+      data-tauri-drag-region={dragRegion()}
+      className="flex min-h-9 items-start gap-4 max-md:gap-3"
+    >
       <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-light tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
         {title}
       </h1>
@@ -515,7 +519,9 @@ export function ConfirmDialog({
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={title}>
-      <p className="m-0 text-[13.5px] text-text-2">{message}</p>
+      <p className="m-0 whitespace-pre-line text-[13.5px] text-text-2">
+        {message}
+      </p>
       <div className="mt-6 flex justify-end gap-2">
         <button type="button" className={btn.ghost} onClick={onClose}>
           취소

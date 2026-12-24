@@ -11,6 +11,7 @@ import {
   type Approval,
   type ChatMessage,
   type Effort,
+  imageUrl,
   isUnsent,
   type PermissionMode,
   type Pin,
@@ -31,13 +32,16 @@ import {
   useThreads,
   useUpdateSpace,
   useUploadFiles,
+  useUploadImage,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { BrowserMini, useBrowserMini } from "./browserPanel";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
+import { inDesktopApp, openExternal } from "./desktop";
 import {
   ArrowUpIcon,
   CloseIcon,
+  ImageIcon,
   MicIcon,
   PaperclipIcon,
   StopIcon,
@@ -638,7 +642,9 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
       >
         {run.status === "cancelled"
           ? "중지했어요."
-          : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
+          : run.error_text?.startsWith("tool_call_cut:")
+            ? "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요."
+            : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
       </p>
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <EscalateButton escalate={escalate} />
@@ -647,6 +653,7 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
 }
 
 const AUTO = "auto";
+const MAX_PICTURES = 4;
 const quiet =
   "inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[12px] whitespace-nowrap text-text-2";
 
@@ -669,6 +676,7 @@ function Composer({
     body: string;
     botId?: string;
     effort?: Effort;
+    images?: string[];
     pin?: Pin;
   }) => Promise<unknown>;
   answering: Answering | null;
@@ -706,6 +714,44 @@ function Composer({
     taken.has(e),
   );
   const chosen = effort && efforts.includes(effort) ? effort : undefined;
+  // Pictures: only for an in-app model that reads them (the one picked here, the bot's
+  // own, or, routed, any enabled one: the server sends a turn with pictures there).
+  const seesPictures = model.pin
+    ? Boolean(model.model?.images)
+    : picked?.provider_id
+      ? Boolean(picked.images)
+      : providers.some((p) => p.enabled && p.images);
+  const uploadImage = useUploadImage();
+  const [pictures, setPictures] = useState<{ id: string; preview: string }[]>(
+    [],
+  );
+  const [pictureNote, setPictureNote] = useState<string>();
+  const pictureInput = useRef<HTMLInputElement>(null);
+  const addPictures = async (files: File[]) => {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (!images.length) return;
+    if (!seesPictures) {
+      setPictureNote(
+        "지금 고른 모델은 사진을 볼 수 없어요. 사진을 읽는 앱 안 모델(Qwen3.5, Gemma 4, LFM3-VL)을 연결하거나 그 모델을 쓰는 봇을 고르세요.",
+      );
+      return;
+    }
+    setPictureNote(undefined);
+    const room = MAX_PICTURES - pictures.length;
+    if (images.length > room)
+      setPictureNote(`사진은 한 번에 ${MAX_PICTURES}장까지 붙일 수 있어요.`);
+    for (const file of images.slice(0, Math.max(room, 0))) {
+      try {
+        const { id } = await uploadImage.mutateAsync(file);
+        setPictures((now) => [
+          ...now,
+          { id, preview: URL.createObjectURL(file) },
+        ]);
+      } catch {
+        return; // shown by uploadImage.error
+      }
+    }
+  };
   const [body, setBody] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [spoken, setSpoken] = useState<{
@@ -760,7 +806,12 @@ function Composer({
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const attach = (files: File[]) => {
-    if (files.length && !upload.isPending) upload.mutate(files);
+    // Pictures go with the message when the model reads them; other files to 자료.
+    const rest = seesPictures
+      ? files.filter((f) => !f.type.startsWith("image/"))
+      : files;
+    if (seesPictures) void addPictures(files);
+    if (rest.length && !upload.isPending) upload.mutate(rest);
   };
   const currentMode: PermissionMode =
     (space.permission_mode as PermissionMode | null) ?? "auto_edit";
@@ -771,10 +822,12 @@ function Composer({
   };
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    const text = body.trim();
-    if (!text) return;
+    const attached = answering ? [] : pictures;
+    const text = body.trim() || (attached.length ? "(사진)" : "");
+    if (!text || uploadImage.isPending) return;
     setBody("");
     setSpoken(undefined);
+    setPictures((now) => (answering ? now : []));
     onAnswering(null);
     const sent = answering
       ? answering.send(text)
@@ -782,11 +835,13 @@ function Composer({
           body: text,
           botId: botId === AUTO ? undefined : botId,
           effort: chosen,
+          images: attached.map((p) => p.id),
           pin: model.pin,
         });
-    // Not sent: the words come back, unless something new was typed meanwhile.
+    // Not sent: the words (and pictures) come back, unless something new was typed.
     sent.catch(() => {
-      setBody((now) => now || text);
+      setBody((now) => now || body.trim());
+      setPictures((now) => (now.length ? now : attached));
       if (answering) onAnswering(answering);
     });
   };
@@ -800,7 +855,7 @@ function Composer({
       submit();
     } else if (event.key === "Escape" && answering) onAnswering(null);
   };
-  const stopping = active && !body.trim();
+  const stopping = active && !body.trim() && !pictures.length;
   const round =
     "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-[background-color,color,scale] duration-150 active:scale-95 disabled:cursor-default disabled:bg-inset disabled:text-meta disabled:active:scale-100";
   return (
@@ -824,7 +879,9 @@ function Composer({
     >
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[18px] bg-card/90 text-[13.5px] font-medium text-ink">
-          여기에 놓으면 #{space.name} 자료로 올려요
+          {seesPictures
+            ? `사진은 메시지에 붙이고, 다른 파일은 #${space.name} 자료로 올려요`
+            : `여기에 놓으면 #${space.name} 자료로 올려요`}
         </div>
       )}
       {answering && (
@@ -853,6 +910,14 @@ function Composer({
           setSpoken(undefined);
         }}
         onKeyDown={onKey}
+        onPaste={(event) => {
+          const files = [...event.clipboardData.files].filter((f) =>
+            f.type.startsWith("image/"),
+          );
+          if (!files.length || answering) return;
+          event.preventDefault();
+          void addPictures(files);
+        }}
         placeholder={answering ? "답을 적어 보내세요" : placeholder}
         className="field-sizing-content block max-h-[220px] min-h-8 w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
@@ -899,7 +964,44 @@ function Composer({
           {voice.error ?? voiceNote}
         </p>
       )}
-      <ErrorText error={cancel.error ?? updateSpace.error ?? upload.error} />
+      {(pictures.length > 0 || uploadImage.isPending) && (
+        <ul className="m-0 flex list-none flex-wrap gap-2 px-1 py-0">
+          {pictures.map((p, i) => (
+            <li key={p.id} className="relative">
+              <img
+                src={p.preview}
+                alt={`붙인 사진 ${i + 1}`}
+                className="size-16 rounded-xl border border-line-soft object-cover"
+              />
+              <button
+                type="button"
+                aria-label={`사진 ${i + 1} 빼기`}
+                className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-ink text-on-dark"
+                onClick={() =>
+                  setPictures((now) => now.filter((x) => x.id !== p.id))
+                }
+              >
+                <CloseIcon size={10} />
+              </button>
+            </li>
+          ))}
+          {uploadImage.isPending && (
+            <li className="flex size-16 items-center justify-center rounded-xl bg-inset text-[11px] text-meta">
+              올리는 중…
+            </li>
+          )}
+        </ul>
+      )}
+      {pictureNote && (
+        <p role="status" className="m-0 px-1 text-[12px] text-meta">
+          {pictureNote}
+        </p>
+      )}
+      <ErrorText
+        error={
+          cancel.error ?? updateSpace.error ?? upload.error ?? uploadImage.error
+        }
+      />
       {(upload.isPending || upload.data) && (
         <p className="m-0 px-1 text-[12px] text-meta" aria-live="polite">
           {upload.isPending
@@ -919,6 +1021,32 @@ function Composer({
           >
             <PaperclipIcon />
           </button>
+          {seesPictures && !answering && (
+            <button
+              type="button"
+              aria-label="사진 붙이기"
+              title="사진 붙이기 (붙여 넣거나 끌어다 놓아도 돼요)"
+              disabled={
+                uploadImage.isPending || pictures.length >= MAX_PICTURES
+              }
+              onClick={() => pictureInput.current?.click()}
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-inset hover:text-ink disabled:opacity-50"
+            >
+              <ImageIcon />
+            </button>
+          )}
+          <input
+            ref={pictureInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            hidden
+            data-testid="composer-pictures"
+            onChange={(event) => {
+              void addPictures([...(event.target.files ?? [])]);
+              event.target.value = "";
+            }}
+          />
           <input
             ref={fileInput}
             type="file"
@@ -1055,7 +1183,9 @@ function Composer({
             aria-label="보내기"
             title="보내기 (Enter, 줄바꿈은 Shift+Enter)"
             className={`${round} bg-cta text-on-cta`}
-            disabled={!body.trim()}
+            disabled={
+              (!body.trim() && !pictures.length) || uploadImage.isPending
+            }
           >
             <span key="send" className="icon-in">
               <ArrowUpIcon size={17} />
@@ -1246,6 +1376,33 @@ export function SpaceChat({
               const run = byMessage.get(message.id);
               return (
                 <li key={message.id} className="flex flex-col gap-6">
+                  {(message.images ?? []).length > 0 && (
+                    <ul className="m-0 -mb-4 flex max-w-[80%] list-none flex-wrap justify-end gap-2 self-end p-0">
+                      {(message.images ?? []).map((id, i) => (
+                        <li key={id}>
+                          <a
+                            href={imageUrl(id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => {
+                              if (!inDesktopApp()) return; // the app's webview opens no new windows
+                              e.preventDefault();
+                              void openExternal(
+                                new URL(imageUrl(id), window.location.href)
+                                  .href,
+                              );
+                            }}
+                          >
+                            <img
+                              src={imageUrl(id)}
+                              alt={`보낸 사진 ${i + 1}`}
+                              className="max-h-48 max-w-60 rounded-2xl border border-line-soft object-cover"
+                            />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   <p
                     className={`${isUnsent(message) ? "sent-in" : ""} m-0 max-w-[80%] self-end rounded-2xl rounded-br-md bg-inset px-4 py-2.5 text-[15px] break-keep wrap-anywhere whitespace-pre-wrap text-text select-text`}
                   >

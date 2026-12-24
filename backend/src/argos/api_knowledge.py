@@ -265,7 +265,7 @@ async def _save_knowledge_config(
     if body.source == "mlx":
         if not body.mlx_model or body.mlx_model not in mlx_embed.CATALOG:
             raise services.InvalidError("choose an in-app embedding model", "embed_model")
-        if not mlx_embed.is_downloaded(request.app.state.settings, body.mlx_model):
+        if not request.app.state.mlx_embeddings.downloaded(body.mlx_model):
             raise services.ConflictError("download the model first", "mlx_not_downloaded")
         body = KnowledgeConfig(source="mlx", mlx_model=body.mlx_model)
     elif body.source == "provider":

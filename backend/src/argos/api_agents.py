@@ -1,21 +1,31 @@
 """Runtime API: model connections, the router, budgets, chat turns, runs and approvals."""
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, services, today
+from argos import budgets, images, knowledge, mlx_voice, model_move, services, today
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
-from argos.mlx_models import MlxChatModels, fit, ram_bytes
+from argos.mlx_models import (
+    ChatModel,
+    MlxChatModels,
+    MlxDownloads,
+    ModelsLocation,
+    fit,
+    ram_bytes,
+    recommended,
+)
 from argos.model_list import PARTIAL_KINDS, list_models
 from argos.models import (
     AgentRun,
@@ -31,9 +41,16 @@ from argos.models import (
     new_id,
 )
 from argos.providers import locality
-from argos.router import RouterConfig, TierTarget, load_config, route, save_config
+from argos.router import (
+    RouteDecision,
+    RouterConfig,
+    TierTarget,
+    load_config,
+    route,
+    save_config,
+)
 from argos.runner import Runner
-from argos.runtime import MlxLocalRuntime, efforts_for
+from argos.runtime import MLX_CHAT_SETTING, MlxLocalRuntime, efforts_for, images_for
 from argos.schemas import (
     AntStatus,
     ApprovalOut,
@@ -43,10 +60,17 @@ from argos.schemas import (
     BudgetOut,
     BudgetPatch,
     BudgetUsage,
+    DeleteModelsIn,
+    DownloadedModelOut,
+    ImageOut,
     MessageIn,
     MessageOut,
+    MlxChatConfig,
     MlxModelOut,
     MlxModelsOut,
+    ModelsLocationIn,
+    ModelsLocationOut,
+    ModelStore,
     PostedOut,
     ProviderIn,
     ProviderModel,
@@ -57,6 +81,7 @@ from argos.schemas import (
     RunOut,
     StepOut,
     ThreadOut,
+    VoiceConfig,
 )
 from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
 from argos.ws import Hub
@@ -76,8 +101,13 @@ def _runtime(request: Request) -> MlxLocalRuntime:
     return request.app.state.mlx
 
 
+def _mlx(request: Request) -> MlxChatModels:
+    return request.app.state.mlx_models
+
+
 Secrets = Annotated[SecretStore, Depends(_secrets)]
 RuntimeDep = Annotated[MlxLocalRuntime, Depends(_runtime)]
+MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 RunnerDep = Annotated[Runner, Depends(_runner)]
 
 
@@ -86,12 +116,26 @@ def _check_url(url: str | None) -> None:
         raise services.InvalidError("base_url must be an http(s) URL", "bad_url")
 
 
+def _picture_model(
+    provider: ModelProvider, store: MlxChatModels, mlx: MlxLocalRuntime
+) -> str | None:
+    """The model of `provider` a routed turn with pictures runs on: its default when it
+    reads them, else (the in-app connection) the first downloaded chat model that does."""
+    names = [provider.model_id]
+    if provider.kind == "mlx_local":
+        names += [
+            m.repo for m in store.catalog.values() if m.role == "chat" and store.downloaded(m.key)
+        ]
+    return next((n for n in names if images_for(provider.kind, n, mlx)), None)
+
+
 async def _provider_out(
-    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime
+    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime, store: MlxChatModels
 ) -> ProviderOut:
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
     out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
+    out.images = _picture_model(provider, store, mlx) is not None
     return out
 
 
@@ -99,14 +143,21 @@ async def _provider_out(
 
 
 @router.get("/providers")
-async def list_providers(session: Session, secrets: Secrets, mlx: RuntimeDep) -> list[ProviderOut]:
+async def list_providers(
+    session: Session, secrets: Secrets, mlx: RuntimeDep, store: MlxDep
+) -> list[ProviderOut]:
     rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
-    return [await _provider_out(p, secrets, mlx) for p in rows]
+    return [await _provider_out(p, secrets, mlx, store) for p in rows]
 
 
 @router.post("/providers", status_code=201)
 async def create_provider(
-    body: ProviderIn, session: Session, hub: HubDep, secrets: Secrets, mlx: RuntimeDep
+    body: ProviderIn,
+    session: Session,
+    hub: HubDep,
+    secrets: Secrets,
+    mlx: RuntimeDep,
+    store: MlxDep,
 ) -> ProviderOut:
     _check_url(body.base_url)
     data = body.model_dump(exclude={"api_key"})
@@ -114,7 +165,7 @@ async def create_provider(
     provider = await services.create(session, hub, ModelProvider, data, USER)
     if body.api_key:
         await secrets.set(provider_key(provider.id), body.api_key)
-    return await _provider_out(provider, secrets, mlx)
+    return await _provider_out(provider, secrets, mlx, store)
 
 
 @router.patch("/providers/{provider_id}")
@@ -125,6 +176,7 @@ async def update_provider(
     hub: HubDep,
     secrets: Secrets,
     mlx: RuntimeDep,
+    store: MlxDep,
 ) -> ProviderOut:
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
     if "base_url" in changes:
@@ -139,7 +191,7 @@ async def update_provider(
             await secrets.set(provider_key(provider_id), body.api_key)
         else:
             await secrets.delete(provider_key(provider_id))
-    return await _provider_out(provider, secrets, mlx)
+    return await _provider_out(provider, secrets, mlx, store)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
@@ -183,6 +235,7 @@ async def _models_out(
                 label=label,
                 locality=state.locality(provider, name),
                 efforts=efforts_for(provider.kind, name, state.mlx),
+                images=images_for(provider.kind, name, state.mlx),
             )
             for name, label in listed
         ],
@@ -270,12 +323,7 @@ async def put_router(body: RouterConfig, session: Session, hub: HubDep) -> Route
 # In-app MLX chat and router models ------------------------------------------------------------
 
 
-def _mlx(request: Request) -> MlxChatModels:
-    return request.app.state.mlx_models
-
-
 MLX_NAME = "이 Mac"
-MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 
 
 def _in_use(
@@ -312,6 +360,8 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
     config = await load_config(session)
     bot_models = await _bot_models(session)
     models: list[MlxModelOut] = []
+    ram = ram_bytes()
+    picks = recommended(store.catalog, ram)
     for m in store.catalog.values():
         mine = [p for p in providers if p.model_id == m.repo]
         job = store.job(m.key)
@@ -322,7 +372,12 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 repo=m.repo,
                 role=m.role,
                 size=m.size,
-                fit=fit(m.size, ram_bytes()),
+                fit=fit(m.size, ram),
+                family=m.family or m.label,
+                variant=m.variant,
+                quality=m.quality,
+                verified=m.verified,
+                recommended=m.key in picks,
                 license=m.license,
                 note=m.note,
                 state=store.state(m.key),
@@ -332,6 +387,133 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
             )
         )
     return MlxModelsOut(unavailable=store.check(), models=models)
+
+
+def _location_out(request: Request) -> ModelsLocationOut:
+    location: ModelsLocation = request.app.state.models_location
+    stores = _stores(request)
+    return ModelsLocationOut(
+        path=str(location.path),
+        default_path=str(location.default),
+        is_default=location.custom is None,
+        missing=location.missing(),
+        size=sum(
+            model_move.downloaded_bytes(s.root() / k)
+            for s in stores
+            for k in s.catalog
+            if s.downloaded(k)
+        ),
+        job_id=location.moving.id if location.busy() and location.moving else None,
+    )
+
+
+def _stores(request: Request) -> list[MlxDownloads[Any]]:
+    state = request.app.state
+    return [state.mlx_models, state.mlx_embeddings, state.mlx_voice]
+
+
+@router.get("/mlx/location")
+async def get_models_location(request: Request) -> ModelsLocationOut:
+    return _location_out(request)
+
+
+@router.put("/mlx/location")
+async def set_models_location(body: ModelsLocationIn, request: Request) -> ModelsLocationOut:
+    """Switches where the in-app models live, or starts moving them there (a job). The
+    user's own setting: no agent tool or MCP call reaches it."""
+    state = request.app.state
+    model_move.change(
+        state.models_location, _stores(request), state.mlx, state.supervisor, body.path, body.move
+    )
+    return _location_out(request)
+
+
+async def _downloaded(
+    session: AsyncSession, stores: list[MlxDownloads[Any]]
+) -> list[DownloadedModelOut]:
+    providers = await _mlx_providers(session)
+    config = await load_config(session)
+    bot_models = await _bot_models(session)
+    search = await knowledge.config(session)
+    voice = VoiceConfig.model_validate(await services.get_setting(session, mlx_voice.SETTING) or {})
+    out: list[DownloadedModelOut] = []
+    for store in stores:
+        for key, model in store.catalog.items():
+            if not store.downloaded(key):
+                continue
+            used_by: Any = None
+            if isinstance(model, ChatModel):
+                kind: Any = model.role
+                mine = [p for p in providers if p.model_id == model.repo]
+                if any(p.enabled for p in mine):
+                    used_by = "connection"
+                elif model.repo in bot_models:
+                    used_by = "bot"
+                elif _in_use(model.repo, mine, config, bot_models):
+                    used_by = "router"
+            elif store.folder == "mlx-embeddings":
+                kind = "embeddings"
+                used_by = (
+                    "embeddings" if search.source == "mlx" and search.mlx_model == key else None
+                )
+            else:
+                kind = "voice"
+                used_by = "voice" if voice.model == key else None
+            out.append(
+                DownloadedModelOut(
+                    store=cast(ModelStore, store.folder),
+                    key=key,
+                    label=model.label,
+                    kind=kind,
+                    size=model_move.downloaded_bytes(store.root() / key),
+                    used_by=used_by,
+                )
+            )
+    return out
+
+
+@router.get("/mlx/downloaded")
+async def list_downloaded_models(request: Request, session: Session) -> list[DownloadedModelOut]:
+    """Every downloaded in-app model (chat, router, search, speech) with its size."""
+    return await _downloaded(session, _stores(request))
+
+
+@router.post("/mlx/downloaded/delete")
+async def delete_downloaded_models(
+    body: DeleteModelsIn, request: Request, session: Session
+) -> list[DownloadedModelOut]:
+    """Deletes the chosen models in one go, under the per-model rules: none may be in use,
+    downloading or being moved, else nothing is deleted."""
+    stores = {s.folder: s for s in _stores(request)}
+    async with contextlib.AsyncExitStack() as held:
+        for store in stores.values():  # every store's lock, always in the same order
+            await held.enter_async_context(store.lock)
+        for ref in body.models:
+            store = stores[ref.store]
+            store.entry(ref.key)
+            store.refuse_while_moving()
+            if store.job(ref.key) is not None:
+                raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        listed = {(m.store, m.key): m for m in await _downloaded(session, list(stores.values()))}
+        used = [m.label for r in body.models if (m := listed.get((r.store, r.key))) and m.used_by]
+        if used:
+            raise services.ConflictError(f"in use: {', '.join(used)}", "mlx_in_use")
+        for ref in body.models:
+            await stores[ref.store].delete(ref.key)
+    return await _downloaded(session, list(stores.values()))
+
+
+@router.get("/mlx/settings")
+async def get_mlx_settings(session: Session) -> MlxChatConfig:
+    """In-app models' answer length limit (tokens; thinking comes on top)."""
+    return MlxChatConfig.model_validate(await services.get_setting(session, MLX_CHAT_SETTING) or {})
+
+
+@router.put("/mlx/settings")
+async def put_mlx_settings(body: MlxChatConfig, session: Session, hub: HubDep) -> MlxChatConfig:
+    """Applies from the next turn on (read when each run starts)."""
+    await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
+    return body
 
 
 @router.get("/mlx/models")
@@ -515,6 +697,57 @@ async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
     return [ThreadOut(id=i, title=" ".join(body.split())[:60], last_at=at) for i, body, at in rows]
 
 
+_IMAGE_BODY: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+@router.post("/images", status_code=201, openapi_extra=_IMAGE_BODY)
+async def upload_image(request: Request) -> ImageOut:
+    """A picture to attach to a message (the body is the file). Checked, re-encoded as
+    JPEG without its metadata and kept under data_dir/images (images.py)."""
+    body = bytearray()
+    async for piece in request.stream():
+        body += piece
+        if len(body) > images.MAX_UPLOAD:
+            raise services.InvalidError("the picture is too large", "image_too_large")
+    data_dir = request.app.state.settings.data_dir
+    return ImageOut(id=await asyncio.to_thread(images.save, data_dir, bytes(body)))
+
+
+@router.get("/images/{image_id}", response_class=FileResponse)
+async def get_image(image_id: str, request: Request) -> FileResponse:
+    path = images.path(request.app.state.settings.data_dir, image_id)
+    if not path.is_file():
+        raise services.NotFoundError("no such image", "no_image")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private"})
+
+
+async def _picture_reader(
+    session: AsyncSession, state: Any, decision: RouteDecision, pinned: bool
+) -> None:
+    """A turn with pictures goes to an in-app model that reads them: the routed one, else
+    (not pinned) an enabled in-app connection's default model or, failing that, another
+    downloaded chat model it runs that does. Never a cloud model."""
+    chosen = await session.get(ModelProvider, decision.provider_id)
+    if chosen is not None and images_for(chosen.kind, decision.model_id, state.mlx):
+        return
+    if not pinned:
+        for provider in await _mlx_providers(session):
+            name = _picture_model(provider, state.mlx_models, state.mlx)
+            if provider.enabled and name is not None:
+                decision.provider_id = provider.id
+                decision.provider_name = provider.name
+                decision.model_id = name
+                decision.locality = provider.locality
+                decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
+                return
+    raise services.ConflictError("no in-app model that reads pictures", "images_unsupported")
+
+
 @router.post("/spaces/{space_id}/messages", status_code=201)
 async def post_message(
     space_id: str,
@@ -583,6 +816,9 @@ async def begin_turn(
         if root is None or root.space_id != space_id or root.thread_id != root.id:
             raise services.NotFoundError("conversation not found", "no_thread")
     settings = state.settings
+    missing = [i for i in body.images if not images.exists(settings.data_dir, i)]
+    if missing:
+        raise services.NotFoundError("a picture was not uploaded", "no_image")
     decision = await route(
         session,
         hub,
@@ -596,11 +832,15 @@ async def begin_turn(
         where=state.locality,
         sessionmaker=state.sessionmaker,
     )
+    if body.images:
+        await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
         chosen = await session.get(ModelProvider, decision.provider_id)
         if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
             decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
+    if body.images:
+        data["images_json"] = body.images
     data["thread_id"] = body.thread_id
     if body.new_thread:  # a conversation's first message points at itself
         data["id"] = data["thread_id"] = message_id or new_id()

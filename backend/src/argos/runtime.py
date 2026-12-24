@@ -3,9 +3,11 @@ optional tool specs) into `TextDelta`s followed by one `Completion` (final text,
 token usage). Network clients, the MLX library and the agent CLIs are all injected, so
 tests run with fakes and never touch the network, MLX or a real CLI."""
 
+import ast
 import asyncio
 import gc
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -17,6 +19,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
+
+from markdown_it import MarkdownIt
 
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
 
@@ -58,6 +62,9 @@ class Msg:
     raw: Any = None
     # Base64 JPEGs a tool result shows the model; kept in memory for this turn only.
     images: list[str] = field(default_factory=list[str])
+    # Files of the pictures the user attached (images.py); only an in-app model that
+    # takes images (`MlxChatLLM.takes_images`) is ever given them.
+    pictures: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -327,10 +334,18 @@ HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
 
 
 KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
-ANSWER_TOKENS = 4096
+# An in-app answer's length limit: the default of the setting (app_setting "mlx_chat",
+# `answer_tokens`, within ANSWER_TOKENS_RANGE), the tool calls in it included.
+ANSWER_TOKENS = 8192
+ANSWER_TOKENS_RANGE = (1024, 32768)
+MLX_CHAT_SETTING = "mlx_chat"
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
-# ANSWER_TOKENS; the line before the end marker is the one Qwen's docs use for a budget.
+# own limit; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
+# A reply that ends inside a tool call, or with one that cannot be read, is asked for again
+# this many times (never run, shown or saved), then the turn fails with TOOL_CALL_CUT.
+TOOL_RETRIES = 2
+TOOL_CALL_CUT = "tool_call_cut"
 WRAP_UP = (
     "\n\nConsidering the limited time by the user, I have to give the solution based on "
     "the thinking directly now.\n"
@@ -347,6 +362,21 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
     # the levels to the model; only the common three, not the newer xhigh/max/ultra.
     "codex": ("low", "medium", "high"),
 }
+
+
+# A chat model loaded with its vision part (through mlx-vlm), for prompts with pictures:
+# its runtime id is the folder plus this, so the text-only load is never mistaken for it.
+VISION = "#vision"
+
+
+def takes_images(folder: str) -> bool:
+    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm."""
+    config = Path(folder) / "config.json"
+    try:
+        has_vision = "vision_config" in json.loads(config.read_text())
+    except (OSError, ValueError):
+        return False
+    return has_vision and importlib.util.find_spec("mlx_vlm") is not None
 
 
 def thinking_switch(folder: str) -> bool:
@@ -399,20 +429,24 @@ def close_reasoning(
     wrap: list[int],
     tail: list[int],
     inside: bool,
-    offset: int,
+    offset: int | None,
     budget: int,
 ) -> Callable[[Any, Any], Any]:
     """An mlx-lm logits processor: reasoning, counted over every block of the generation,
     that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
     `tail` (counted inside the budget); after that, reasoning cannot open again.
-    `offset`: prompt tokens at the head of what it is shown."""
+    `offset`: prompt tokens at the head of what it is shown (None: all it is shown the
+    first time, which comes before any generated token)."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
     closing: list[int] = []
     state = {"depth": int(inside), "used": 0, "forced": False}
+    head = [offset]
 
     def process(tokens: Any, logits: Any) -> Any:
-        new: list[int] = tokens[offset + len(seen) :].tolist()
+        if head[0] is None:
+            head[0] = len(tokens)
+        new: list[int] = tokens[head[0] + len(seen) :].tolist()
         for token in new:
             seen.append(token)
             opened = seen[-len(start) :] == start
@@ -445,16 +479,78 @@ class MlxModel(Protocol):
     ) -> Iterator[str]: ...
 
 
+class _TextModel:
+    """An mlx-vlm model's language part, called the way mlx-lm calls its own models: the
+    same generation, prompt cache, reasoning close and tool parsing then apply."""
+
+    def __init__(self, language_model: Any) -> None:
+        self.lm = language_model
+        self.layers = language_model.layers
+
+    def __call__(self, inputs: Any, cache: Any = None, **_: Any) -> Any:
+        out = self.lm(inputs, cache=cache)
+        return getattr(out, "logits", out)
+
+    def make_cache(self) -> Any:
+        return self.lm.make_cache()
+
+    def parameters(self) -> Any:
+        return self.lm.parameters()
+
+
+def _vlm_load(folder: Path) -> tuple[Any, Any, Any, Any]:
+    """Weights through mlx-vlm (a model mlx-lm cannot read, or one wanted with its vision
+    part), the tokenizer (chat template, reasoning markers, tool format) through mlx-lm
+    as for any model. Returns the language part, the tokenizer, the whole model and its
+    image processor."""
+    try:
+        vlm: Any = importlib.import_module("mlx_vlm")
+        utils: Any = importlib.import_module("mlx_lm.utils")
+    except ImportError as exc:
+        raise LLMError("mlx-vlm is not installed (this model needs it)") from exc
+    model, processor = vlm.load(str(folder))
+    config: dict[str, Any] = json.loads((folder / "config.json").read_text())
+    eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
+    tokenizer = utils.load_tokenizer(folder, eos_token_ids=eos)
+    return _TextModel(model.language_model), tokenizer, model, processor
+
+
+def _pictures(messages: list[dict[str, Any]]) -> list[str]:
+    """The files of the picture parts in template messages, in prompt order."""
+    return [
+        str(part["path"])
+        for m in messages
+        if isinstance(m.get("content"), list)
+        for part in cast(list[dict[str, Any]], m["content"])
+        if part.get("type") == "image"
+    ]
+
+
 def _mlx_load(model_id: str) -> MlxModel:
-    """mlx-lm is optional: imported only when a model actually loads."""
+    """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
+    in VISION loads the folder with its vision part, for prompts with pictures."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
         mx: Any = importlib.import_module("mlx.core")
     except ImportError as exc:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
-    loaded: tuple[Any, Any] = mlx_lm.load(model_id)
-    model, tokenizer = loaded
+    source = model_id.removesuffix(VISION)
+    if Path(source).is_absolute() and not Path(source).is_dir():  # else a Hub download
+        raise LLMError(
+            f"the model is not at {source}: download it in Settings (or connect its drive)"
+        )
+    vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
+    if model_id.endswith(VISION):
+        model, tokenizer, *rest = _vlm_load(Path(source))
+        vlm = (rest[0], rest[1])
+    else:
+        try:
+            model, tokenizer = mlx_lm.load(source)
+        except ValueError as exc:  # an architecture only mlx-vlm has (LFM3, LFM3-VL)
+            if "not supported" not in str(exc) or not Path(source).is_dir():
+                raise
+            model, tokenizer, *_ = _vlm_load(Path(source))
     # Reasoning markers as mlx-lm reads them from the vocabulary (Gemma: channel tags).
     think: tuple[str, str] | None = (
         (tokenizer.think_start, tokenizer.think_end) if tokenizer.has_thinking else None
@@ -482,6 +578,7 @@ def _mlx_load(model_id: str) -> MlxModel:
     class _Loaded:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
+        answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -510,6 +607,9 @@ def _mlx_load(model_id: str) -> MlxModel:
                 return tokenizer.encode(text, add_special_tokens=add)
 
             prompt = render(messages)
+            if pictures := _pictures(messages):
+                yield from self.read_pictures(prompt, pictures, thinking)
+                return
             tokens = encode(messages)
             cache: list[Any] = caches.make_prompt_cache(model)
             done = 0
@@ -532,7 +632,7 @@ def _mlx_load(model_id: str) -> MlxModel:
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra: dict[str, Any] = {}
-            limit = ANSWER_TOKENS
+            limit = self.answer_tokens
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -549,20 +649,76 @@ def _mlx_load(model_id: str) -> MlxModel:
                 # All reasoning with its forced close, and slack for a block opened just as
                 # the close begins (its opening and one more end marker).
                 limit += len(start) + THINK_TOKENS + len(end)
-            for response in mlx_lm.stream_generate(
-                model,
-                tokenizer,
-                tokens[done:],
-                max_tokens=limit,
-                prompt_cache=cache,
-                **extra,
-            ):
-                text = str(response.text)
-                yield hidden.feed(text) if hidden else text
-            if hidden:
-                yield hidden.flush()
+            yield from _answer(
+                mlx_lm.stream_generate(
+                    model, tokenizer, tokens[done:], max_tokens=limit, prompt_cache=cache, **extra
+                ),
+                hidden,
+                self.answer_tokens,
+            )
+
+        def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
+            """A prompt with pictures, through mlx-vlm's own generation (it expands each
+            picture into its image tokens and positions). Greedy like the text path."""
+            # shortcut: no kept prompt here: a picture's tokens are the same ids whatever
+            # the picture, so the token-keyed memo could hand back another picture's K/V.
+            # Every call reads its whole prompt; key the memo on picture hashes and feed
+            # embeddings by position if picture conversations need to be faster.
+            if vlm is None:
+                raise LLMError("this model was loaded without its vision part")
+            generate: Any = importlib.import_module("mlx_vlm").stream_generate
+            hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
+            extra: dict[str, Any] = {}
+            limit = self.answer_tokens
+            if hidden and thinking:
+                start = list(tokenizer.think_start_tokens)
+                end = list(tokenizer.think_end_tokens)
+                closer = close_reasoning(
+                    start,
+                    end,
+                    tokenizer.encode(WRAP_UP, add_special_tokens=False),
+                    tokenizer.encode("\n\n", add_special_tokens=False),
+                    bool(hidden.depth),
+                    None,  # the expanded prompt's length: known at the first call
+                    THINK_TOKENS,
+                )
+                extra = {"logits_processors": [closer]}
+                limit += len(start) + THINK_TOKENS + len(end)
+
+            vision_model, processor = vlm
+
+            def responses() -> Iterator[Any]:
+                for response in generate(
+                    vision_model,
+                    processor,
+                    prompt,
+                    image=pictures,
+                    max_tokens=limit,
+                    temperature=0.0,
+                    **extra,
+                ):
+                    if self.stop is not None and self.stop.is_set():
+                        raise _Skipped
+                    yield response
+
+            yield from _answer(responses(), hidden, self.answer_tokens)
 
     return _Loaded()
+
+
+def _answer(responses: Iterator[Any], hidden: Reasoning | None, limit: int) -> Iterator[str]:
+    """The streamed text without reasoning, ended once the answer itself (one token per
+    response, outside reasoning) reaches `limit`: thinking it did not use is not added to
+    the answer's own limit."""
+    answered = 0
+    for response in responses:
+        text = str(response.text)
+        yield hidden.feed(text) if hidden else text
+        answered += not (hidden and hidden.depth)
+        if answered >= limit:
+            break
+    if hidden:
+        yield hidden.flush()
 
 
 class _Skipped(Exception):
@@ -686,8 +842,10 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
     else:
         try:
             parsed, error = parser(body, specs), None
+        except json.JSONDecodeError as exc:  # its values, never the text itself
+            parsed, error = {}, f"a value is not valid ({exc.msg})"
         except Exception:  # each mlx-lm parser fails in its own way
-            parsed, error = {}, "the tool call could not be read"
+            parsed, error = {}, "it is not in this model's tool call format"
     items = cast(list[Any], parsed) if isinstance(parsed, list) else [parsed]
     return [
         ToolCall("", str(c.get("name", "")), _obj(c.get("arguments", {})), error)
@@ -696,11 +854,16 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
 
 
 def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
-    """OpenAI-shaped messages for a chat template, which wants arguments as an object."""
-    out = openai_messages(messages)
-    for message in out:
+    """OpenAI-shaped messages for a chat template, which wants arguments as an object. A
+    user message with pictures becomes picture parts (each with its file) and its text."""
+    # Without tool screenshots (not offered here), one template message per message.
+    out = openai_messages([replace(m, images=[]) for m in messages])
+    for message, m in zip(out, messages, strict=True):
         for call in message.get("tool_calls", []):
             call["function"]["arguments"] = _parse_args(call["function"]["arguments"])[0]
+        if m.pictures:
+            parts = [{"type": "image", "path": f} for f in m.pictures]
+            message["content"] = [*parts, {"type": "text", "text": message["content"]}]
     return out
 
 
@@ -709,15 +872,18 @@ class MlxChatLLM:
     own format (`tool_syntax`), else the Qwen/Hermes way:
     <tool_call>{"name": …, "arguments": …}</tool_call>."""
 
-    vision = False  # text only: screenshot tools are not offered
+    vision = False  # screenshot tools are not offered (their pictures go in tool results)
 
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
+        # Pictures the user attached can be shown to it (`Msg.pictures`).
+        self.takes_images = takes_images(model)
         # Off unless the composer turns it on; its reasoning is never shown or saved.
         self.thinking = False
         # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
         self.keep_prompt = True
+        self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -731,24 +897,66 @@ class MlxChatLLM:
             }
             for t in tools
         ]
+        if any(m.pictures for m in messages) and not self.takes_images:
+            raise LLMError("this model cannot read pictures")
+        before = ""  # what earlier tries showed: their text before a cut-off call
+        asked = messages
+        for _ in range(TOOL_RETRIES + 1):
+            got: list[str] = []
+            syntax: list[ToolSyntax] = []
+            if before:
+                yield TextDelta("\n\n")
+            shown = 0
+            async for delta in self._generate(asked, specs, got, syntax):
+                shown += len(delta)
+                yield TextDelta(delta)
+            answer, calls, problem = read_tool_calls("".join(got), syntax[0], specs)
+            raw = "".join(got)
+            shown -= len(raw) - len(raw.lstrip())  # `answer` starts without them
+            if 0 <= shown < len(answer):
+                yield TextDelta(answer[shown:])
+            answer = "\n\n".join(t for t in (before, answer) if t)
+            if problem is None:
+                yield Completion(answer, [replace(c, id=f"call_{i}") for i, c in enumerate(calls)])
+                return
+            # Nothing of the broken call ran or was shown: the model writes it again, told
+            # what was wrong (never its own broken text) and shown the right form.
+            log.info("in-app model %s wrote a broken tool call: %s", self.model, problem[0])
+            before = answer
+            redo = [Msg("assistant", before)] if before else []
+            asked = [*messages, *redo, Msg("user", redo_prompt(problem, syntax[0], specs))]
+        raise LLMError(f"{TOOL_CALL_CUT}: the model did not finish a tool call")
+
+    async def _generate(
+        self,
+        messages: list[Msg],
+        specs: list[dict[str, Any]],
+        got: list[str],
+        syntax: list[ToolSyntax],
+    ) -> AsyncIterator[str]:
+        """One generation: its pieces collected in `got`, the model's tool syntax in
+        `syntax`; yields the text before any tool call as it comes, holding back what may
+        be the start of one."""
         queue: asyncio.Queue[str | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
-
-        syntax = HERMES_TOOLS
+        syntax.append(HERMES_TOOLS)
 
         def produce(loaded: MlxModel) -> None:
-            nonlocal syntax  # set before the first piece is queued
-            syntax = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS
+            syntax[0] = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS  # before any piece
             if hasattr(loaded, "memo"):
                 setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
                 setattr(loaded, "stop", stop)  # noqa: B010
+            if hasattr(loaded, "answer_tokens"):
+                setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
 
-        worker = asyncio.ensure_future(self.runtime.run(self.model, produce, stop))
+        # With pictures: the same folder loaded with its vision part (one model in memory).
+        model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
+        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop))
 
         def finished(task: asyncio.Future[None]) -> None:
             queue.put_nowait(None)  # ends the loop below, also when loading failed
@@ -756,38 +964,339 @@ class MlxChatLLM:
                 task.exception()  # retrieved even if this stream was abandoned
 
         worker.add_done_callback(finished)
-        parts: list[str] = []
         shown = 0
         try:
             while (piece := await queue.get()) is not None:
-                parts.append(piece)
-                text = "".join(parts)
+                got.append(piece)
+                text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
-                start = syntax[0]
-                cut = text.find(start)
-                safe = len(text) if cut < 0 else cut
-                if cut < 0:
-                    tail = next(
-                        (k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])),
-                        0,
-                    )
-                    safe -= tail
+                safe = _shown_length(text, syntax[0])
                 if safe > shown:
-                    yield TextDelta(text[shown:safe])
-                    shown = safe
+                    new, shown = text[shown:safe], safe
+                    yield new
             await worker
         finally:
             stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
             worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
-        text = "".join(parts)
-        start, end, parser = syntax
-        tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
-        calls = [c for m in tagged.finditer(text) for c in _mlx_calls(m.group(1), parser, specs)]
-        calls = [replace(c, id=f"call_{i}") for i, c in enumerate(calls)]
-        answer = tagged.sub("", text).strip()
-        if shown < len(answer):
-            yield TextDelta(answer[shown:])
-        yield Completion(answer, calls)
+
+
+# What a broken call was about: (what was wrong, the tool it tried if it said).
+Problem = tuple[str, str | None]
+_OPEN_TAG = re.compile(r"<([A-Za-z_]\w*)=[^>]*>")
+_ANY_TAG = re.compile(r"<(/?)([A-Za-z_]\w*)(=[^>]*)?>")
+_GEMMA_STRING = re.compile(r'<\|"\|>.*?<\|"\|>', re.S)
+# One whole Qwen argument; its value may hold any text but the start of another one.
+_QWEN_VALUE = re.compile(
+    r"<parameter=[^\s<>]+>(?:(?!<(?:parameter|function)=).)*?</parameter>", re.S
+)
+_LITERAL_NODES = (
+    *(ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set),
+    *(ast.UnaryOp, ast.USub, ast.UAdd, ast.Load),
+)
+_TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
+
+
+# What a call starts with, in the formats of the models offered here. The tag with anything
+# else after it is prose that names the tag.
+_BEGINS = ("{", "[", "call:", "<function=", "<parameter=")
+_KNOWN = ("", "json_tools", "qwen3_coder", "gemma4", "pythonic")
+_MARKDOWN = MarkdownIt("commonmark")
+_TICKS = re.compile(r"\\`|`+")
+
+
+def _kind(parser: Any) -> str:
+    return getattr(parser, "__module__", "").rsplit(".", 1)[-1] if parser else ""
+
+
+def _code(text: str) -> list[tuple[int, int]]:
+    """Where `text` is code as CommonMark reads it: fenced and indented blocks, `spans`."""
+    lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", text)), len(text)]
+    found: list[tuple[int, int]] = []
+    for token in _MARKDOWN.parse(text):
+        if token.map is None or token.type not in ("fence", "code_block", "inline"):
+            continue
+        start, end = lines[token.map[0]], lines[min(token.map[1], len(lines) - 1)]
+        if token.type != "inline":
+            found.append((start, end))
+            continue
+        ticks = [m for m in _TICKS.finditer(text, start, end)]
+        while ticks:  # a run of backticks closes with the next run of the same length
+            m = ticks.pop(0)
+            close = next(
+                (i for i, t in enumerate(ticks) if t.group().lstrip("\\") == m.group()), None
+            )
+            if m.group()[0] == "`" and close is not None:
+                found.append((m.start(), ticks[close].end()))
+                del ticks[: close + 1]
+    return found
+
+
+def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) -> int:
+    """Where the next tool call in `text` starts, or -1: the model's own start tag, not in
+    code, with a call after it, whole or cut off. `writing`: more is coming, so a tag that
+    may still get its call counts. `at`: the end of the last call (its values must not open
+    a code block)."""
+    start, end, parser = syntax
+    code: list[tuple[int, int]] | None = None
+
+    def in_code(i: int) -> bool:
+        nonlocal code
+        if code is None:
+            code = [(a + at, b + at) for a, b in _code(text[at:])]
+        return any(a <= i < b for a, b in code)
+
+    def cut_here(i: int) -> bool:
+        # A reply that ends with a tag was cut off there: after another call, or when the
+        # tag is alone on its line. Elsewhere it is prose that names the tag.
+        return at > 0 or not text[text.rfind("\n", 0, i) + 1 : i].strip()
+
+    i = at
+    while (i := text.find(start, i)) >= 0:
+        after = text[i + len(start) :].lstrip()
+        begun = after.partition(end)[0].strip()  # may be only the first letters of a call
+        if (
+            _kind(parser) not in _KNOWN
+            or after.startswith(_BEGINS)
+            or (begun and any(b.startswith(begun) for b in _BEGINS))
+            or (not after and (writing or cut_here(i)))
+        ) and not in_code(i):
+            return i
+        i += len(start)
+    if not writing and (part := _tag_begun(text[at:], start)):  # cut off inside the tag
+        i = len(text) - part
+        if cut_here(i) and not in_code(i):
+            return i
+    return -1
+
+
+def _tag_begun(text: str, start: str) -> int:
+    """How many characters at the end of `text` may be the beginning of a start tag."""
+    return next((k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])), 0)
+
+
+def _shown_length(text: str, syntax: ToolSyntax) -> int:
+    """How much of a reply still being written can be shown: up to a call or the possible
+    start of one."""
+    if (call := _next_call(text, 0, syntax, writing=True)) >= 0:
+        return call
+    return len(text) - _tag_begun(text, syntax[0])
+
+
+def read_tool_calls(
+    text: str, syntax: ToolSyntax, specs: list[dict[str, Any]]
+) -> tuple[str, list[ToolCall], Problem | None]:
+    """The answer text and the tool calls in `text`, or, when one was left open or cannot
+    be read whole, what was wrong: then none of the calls may run, and the answer is only
+    the text before the first call. A call shown in code, or a tag only named, is text."""
+    start, end, parser = syntax
+    calls: list[ToolCall] = []
+    rest, at = "", 0
+    first = _next_call(text, 0, syntax)
+    while (i := _next_call(text, at, syntax)) >= 0:
+        problem: Problem | None = None
+        close = text.find(end, i + len(start))
+        if close < 0:  # opened and never closed
+            body = text[i + len(start) :]
+            tool = _tool_named(body)
+            missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
+            why = f"it is missing {missing}" + _unknown(tool, specs)
+            problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
+        else:
+            body = text[i + len(start) : close].strip()
+            found = _mlx_calls(body, parser, specs)
+            problem = _broken(body.replace(start, ""), found, parser, end, specs)
+            calls += found
+        if problem is not None:
+            return text[:first].strip(), [], problem
+        rest += text[at:i]
+        at = close + len(end)
+    return (rest + text[at:]).strip(), calls, None
+
+
+def _whole(body: str, kind: str) -> bool:
+    """Whether all of a block its parser accepted is calls: mlx-lm's Qwen, Gemma 4 and
+    Python-like parsers take what they can read and drop or guess at the rest."""
+    if kind == "qwen3_coder":
+        return (
+            re.fullmatch(r"<function=[^\s<>]+>\s*</function>", _QWEN_VALUE.sub("", body))
+            is not None
+        )
+    if kind == "gemma4":
+        rest, nested = _GEMMA_STRING.sub("", body), 1
+        while nested:  # innermost braces first
+            rest, nested = re.subn(r"\{[^{}]*\}", "\0", rest)
+        return re.fullmatch(r"(call:[\w-]+\0\s*)+", rest) is not None
+    if kind == "pythonic":
+        try:
+            block = ast.parse(body, mode="eval").body
+        except (SyntaxError, ValueError):
+            return False
+        return isinstance(block, ast.List) and all(
+            isinstance(call, ast.Call)
+            and not call.args
+            and all(k.arg and _is_literal(k.value) for k in call.keywords)
+            for call in block.elts
+        )
+    return True
+
+
+def _is_literal(value: ast.expr) -> bool:
+    """A written-out Python value; the JSON names are ones the parser reads too."""
+    return all(
+        n.id in ("true", "false", "null")
+        if isinstance(n, ast.Name)
+        else isinstance(n, _LITERAL_NODES)
+        for n in ast.walk(value)
+    )
+
+
+def _broken(
+    body: str, found: list[ToolCall], parser: Any, end: str, specs: list[dict[str, Any]]
+) -> Problem | None:
+    """What is wrong with one closed call block, or None when it was read whole."""
+    bad = next((c for c in found if c.error or not c.name), None)
+    if bad is None and _whole(body, _kind(parser)):
+        return None
+    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
+    missing, stray = _unbalanced(body)
+    if missing:
+        why = f"it is missing {', '.join(missing)} before {end}"
+    elif stray:
+        why = f"it has {', '.join(stray)} that nothing opened"
+    elif bad is None:
+        why = "part of it could not be read"
+        if _kind(parser) == "pythonic":
+            why += " (every argument needs name=value, text in quotes, a line break as \\n)"
+    elif not tool:
+        why = "it has no tool name"
+    else:
+        why = bad.error or "it is not in this model's tool call format"
+    return (
+        f"Your last tool call ({_call(tool)}) could not be read: {why}{_unknown(tool, specs)}.",
+        tool,
+    )
+
+
+def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
+    if tool is None or tool in {s["function"]["name"] for s in specs}:
+        return ""
+    return f", and there is no tool named {tool}"
+
+
+def _call(tool: str | None) -> str:
+    return f"a call to {tool}" if tool else "a tool call"
+
+
+def _tool_named(body: str) -> str | None:
+    m = _TOOL_NAME.search(body)
+    return next((g for g in m.groups() if g), None) if m else None
+
+
+def _unbalanced(body: str) -> tuple[list[str], list[str]]:
+    """What a call body leaves open (in closing order) and what it closes that was never
+    opened: its XML-like tags (Qwen's <function=…>, whose values are plain text), else its
+    strings and brackets (JSON, Gemma 4, Python-like calls)."""
+    names = {*_OPEN_TAG.findall(body), "function", "parameter"}
+    tags = [(slash, name, attr) for slash, name, attr in _ANY_TAG.findall(body) if name in names]
+    if tags:
+        skipped, still_open, stray = _close(
+            [(name if attr else None) if not slash else "/" + name for slash, name, attr in tags]
+        )
+        return [f"</{n}>" for n in skipped + still_open], [f"</{n}>" for n in stray]
+    plain = _GEMMA_STRING.sub('""', body)
+    gemma_open = '<|"|>' in plain
+    events: list[str | None] = []
+    quoted = escaped = False
+    for ch in plain.replace('<|"|>', ""):
+        if quoted:
+            escaped, quoted = (False, True) if escaped else (ch == "\\", ch != '"')
+        elif ch == '"':
+            quoted = True
+        elif ch in "{[(":
+            events.append({"{": "}", "[": "]", "(": ")"}[ch])
+        elif ch in "}])":
+            events.append("/" + ch)
+    skipped, still_open, stray = _close(events)
+    # A string open when the reply ended closes before the brackets around it.
+    string = (['<|"|>'] if gemma_open else []) + (['"'] if quoted else [])
+    return skipped + string + still_open, stray
+
+
+def _close(events: list[str | None]) -> tuple[list[str], list[str], list[str]]:
+    """Openings (by their closer) and "/closer" closings in order: the openings a later
+    closing skipped, those never closed (innermost first), and closings with no opening."""
+    opened: list[str] = []
+    skipped: list[str] = []
+    stray: list[str] = []
+    for e in events:
+        if e is None:
+            continue
+        if not e.startswith("/"):
+            opened.append(e)
+        elif e[1:] in opened:
+            i = len(opened) - 1 - opened[::-1].index(e[1:])
+            skipped += reversed(opened[i + 1 :])
+            del opened[i:]
+        else:
+            stray.append(e[1:])
+    return skipped, opened[::-1], stray
+
+
+def tool_example(syntax: ToolSyntax, specs: list[dict[str, Any]], tool: str | None) -> str:
+    """One correct call in the model's own syntax: to `tool` if it is offered, else to the
+    first tool, with placeholder values from its schema. Empty without tools."""
+    spec = next((s for s in specs if s["function"]["name"] == tool), specs[0] if specs else None)
+    if spec is None:
+        return ""
+    name = str(spec["function"]["name"])
+    schema = _obj(spec["function"].get("parameters"))
+    props = _obj(schema.get("properties"))
+    wanted = cast(list[str], schema.get("required") or list(props)[:1])
+    args = {k: _placeholder(_obj(props[k])) for k in wanted if k in props}
+    start, end, parser = syntax
+    kind = _kind(parser)
+    if kind == "qwen3_coder":
+        params = "".join(f"<parameter={k}>\n{_plain(v)}\n</parameter>\n" for k, v in args.items())
+        return f"{start}\n<function={name}>\n{params}</function>\n{end}"
+    if kind == "gemma4":
+        q = '<|"|>'
+        body = ",".join(
+            f"{k}:{q}{v}{q}" if isinstance(v, str) else f"{k}:{json.dumps(v)}"
+            for k, v in args.items()
+        )
+        return f"{start}call:{name}{{{body}}}{end}"
+    if kind == "pythonic":
+        return f"{start}[{name}({', '.join(f'{k}={v!r}' for k, v in args.items())})]{end}"
+    # shortcut: other mlx-lm formats get JSON between their own tags; add one when a
+    # catalog model uses it.
+    call = json.dumps({"name": name, "arguments": args}, ensure_ascii=False)
+    return f"{start}\n{call}\n{end}"
+
+
+def _placeholder(prop: dict[str, Any]) -> Any:
+    if prop.get("enum"):
+        return prop["enum"][0]
+    if "default" in prop and prop["default"] is not None:
+        return prop["default"]
+    kind = prop.get("type")
+    blanks: dict[str, Any] = {"integer": 1, "number": 1, "boolean": True, "array": [], "object": {}}
+    return blanks.get(kind if isinstance(kind, str) else "", "...")
+
+
+def _plain(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def redo_prompt(problem: Problem, syntax: ToolSyntax, specs: list[dict[str, Any]]) -> str:
+    """Asks for a broken tool call again: what was wrong, and the right form."""
+    example = tool_example(syntax, specs, problem[1])
+    if not example:
+        return f"{problem[0]} Nothing ran. No tools are offered here: answer without a tool."
+    return (
+        f"{problem[0]} Nothing ran. Write the whole tool call again in exactly this form, "
+        f"with your own values in place of the placeholders, or answer without a tool:\n"
+        f"{example}"
+    )
 
 
 def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
@@ -795,6 +1304,12 @@ def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
     if kind == "mlx_local" and not thinking_switch(mlx.resolve(model_id)):
         return []
     return list(EFFORTS.get(kind, ()))
+
+
+def images_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> bool:
+    """Whether a connection's model reads the pictures attached to a message: in-app
+    models with a vision part only (pictures never go to a cloud or network model)."""
+    return kind == "mlx_local" and takes_images(mlx.resolve(model_id))
 
 
 def apply_effort(llm: object, effort: str | None) -> None:

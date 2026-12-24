@@ -17,9 +17,9 @@ from typing import Any
 
 import httpx2
 
-from argos import mlx_models, services
+from argos import mlx_models
 from argos.config import Settings
-from argos.mlx_models import Entry, MlxDownloads, Unavailable
+from argos.mlx_models import Entry, MlxDownloads, ModelsLocation, Unavailable
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.supervisor import JobSupervisor
 
@@ -35,7 +35,7 @@ class EmbeddingModel(Entry):
     doc_prefix: str = ""
 
 
-# Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API, 2026-12-06).
+# Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API, 2026-12-06).
 # Both multilingual (Korean included) and small; their pooling in mlx-embeddings matches
 # the model card (Qwen3: last token, e5/BERT: mean). bge-m3 is left out: mlx-embeddings
 # pools XLM-RoBERTa by mean, bge-m3's dense vectors are its CLS token.
@@ -77,22 +77,6 @@ def unavailable() -> Unavailable | None:
     return mlx_models.unavailable("mlx_embeddings")
 
 
-def models_dir(settings: Settings) -> Path:
-    return settings.data_dir / "models" / FOLDER
-
-
-def model_dir(settings: Settings, key: str) -> Path:
-    model = CATALOG.get(key)
-    if model is None:
-        raise services.NotFoundError(f"no embedding model {key}", "mlx_model")
-    return models_dir(settings) / model.key
-
-
-def is_downloaded(settings: Settings, key: str) -> bool:
-    model = CATALOG.get(key)
-    return model is not None and mlx_models.is_complete(models_dir(settings) / model.key, model)
-
-
 class MlxEmbeddings(MlxDownloads[EmbeddingModel]):
     """The embedding catalog's downloads and embedders. Tests swap `check` (MLX
     availability) and `make` (the embedder) and give `transport`."""
@@ -103,8 +87,11 @@ class MlxEmbeddings(MlxDownloads[EmbeddingModel]):
         supervisor: JobSupervisor,
         runtime: MlxLocalRuntime,
         transport: httpx2.AsyncBaseTransport | None = None,
+        location: ModelsLocation | None = None,
     ) -> None:
-        super().__init__(settings, supervisor, runtime, CATALOG, FOLDER, unavailable, transport)
+        super().__init__(
+            settings, supervisor, runtime, CATALOG, FOLDER, unavailable, transport, location
+        )
         self.make: Callable[[EmbeddingModel, Path], Any] = lambda model, path: MlxEmbedder(
             runtime, model, path
         )

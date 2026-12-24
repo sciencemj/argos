@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { BotDialog } from "../botDialog";
 import { setCommandBar } from "../commandBar";
+import { dragRegion } from "../desktop";
 import {
   CalendarCheckIcon,
   ChartIcon,
@@ -113,7 +114,10 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto border-r border-line-soft bg-sidebar px-2.5 py-3.5"
     >
       <div className="flex flex-col gap-2.5">
-        <div className="flex h-8 items-center gap-2 pl-2 text-[15px] font-medium text-ink">
+        <div
+          data-tauri-drag-region={dragRegion()}
+          className="flex h-8 items-center gap-2 pl-2 text-[15px] font-medium text-ink"
+        >
           <DogIcon size={22} />
           <span className="flex-1">Argos</span>
           {onCollapse && (

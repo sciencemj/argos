@@ -10,6 +10,9 @@ router models here) and the curated chat/router catalog.
 - Running: chat and router models load through `MlxLocalRuntime` (one model in memory,
   one call at a time). A downloaded catalog repo resolves to its folder (`resolve`), so a
   `mlx_local` connection naming the repo runs the verified local copy.
+- Location: every catalog (chat/router `mlx`, `mlx-embeddings`, `mlx-voice`) lives in one
+  folder, `data_dir/models` unless the user picked another one in Settings
+  (`ModelsLocation`; moving the models there: model_move.py).
 
 `mlx_lm` is installed only on Apple Silicon Macs (a platform marker) and imported only
 when a model loads: elsewhere `chat_unavailable()` says why."""
@@ -19,10 +22,13 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import platform
 import shutil
+import stat
 import sys
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,8 +38,11 @@ import httpx2
 
 from argos import services
 from argos.config import Settings
-from argos.runtime import LLMError, MlxLocalRuntime
+from argos.files import replace_with, write_new
+from argos.runtime import VISION, LLMError, MlxLocalRuntime
 from argos.supervisor import Job, JobSupervisor
+
+log = logging.getLogger(__name__)
 
 Unavailable = Literal["mlx_platform", "mlx_missing"]
 State = Literal["absent", "downloading", "ready"]
@@ -44,6 +53,9 @@ Role = Literal["chat", "router"]
 WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken", ".mvn")
 WEIGHTS_SUFFIX = ".safetensors"
 MANIFEST = "argos-manifest.json"
+# Marks a hidden working folder (`.partial-<key>`, `.moving-<key>`) as made by Argos.
+SCRATCH_MARK = ".argos-scratch"
+LOCATION_FILE = "models-location.json"
 
 
 @dataclass(frozen=True)
@@ -61,12 +73,22 @@ class Entry:
 class ChatModel(Entry):
     # chat: a connection that answers; router: Tev1, picks one labelled option per question.
     role: Role
+    # One model in several quantizations: the entries sharing `family` (its display name;
+    # empty: the label) are its variants, listed from lowest to highest quality.
+    family: str = ""
+    variant: str = ""  # "4비트", ...
+    quality: str = ""  # a short note on what the variant gives up or gains
+    # Loaded and answered in a real run here; the others share a verified variant's
+    # architecture and plain affine quantization but were not run (memory limits).
+    verified: bool = True
 
 
-# Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API,
+# Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
 # 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
-# Gemma 4 12B 2026-12-24).
-# LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
+# Gemma 4 12B and Ornith 1.5 9B 2026-12-24).
+# LFM3 (pinned at the revision v0.3 downloaded, so those copies count) and LFM3-VL:
+# no mlx-lm release reads them, so their weights load through mlx-vlm (runtime.py).
+# LFM3-VL-2B 2026-12-24; the other quantizations (`variant`) 2026-12-24.
 CHAT_CATALOG: dict[str, ChatModel] = {
     m.key: m
     for m in (
@@ -77,8 +99,25 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="674aaa7240b91e8012fcad5d791b7dfe5ba90207",
             size=1_749_079_691,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 메모리가 적은 Mac에서 가볍게",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
             role="chat",
+            family="Qwen3.5-2B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="qwen3.5-2b-8bit",
+            label="Qwen3.5-2B 8비트",
+            repo="mlx-community/Qwen3.5-2B-8bit",
+            revision="562fb8ea19bbe7565a3ddf5b7d49899ea2c88d2b",
+            size=2_689_718_309,
+            license="Apache-2.0",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+            role="chat",
+            family="Qwen3.5-2B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         ChatModel(
             key="qwen3.5-4b",
@@ -87,8 +126,69 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="32f3e8ecf65426fc3306969496342d504bfa13f3",
             size=3_061_129_077,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
             role="chat",
+            family="Qwen3.5-4B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="qwen3.5-4b-8bit",
+            label="Qwen3.5-4B 8비트",
+            repo="mlx-community/Qwen3.5-4B-8bit",
+            revision="1704583a86670ba531b7f2c92530a2f725cfd45b",
+            size=5_163_524_489,
+            license="Apache-2.0",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+            role="chat",
+            family="Qwen3.5-4B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
+        ),
+        # Ornith's own MLX copies (Qwen3.5 architecture, plain affine quantization); its
+        # 6-bit copy is left out like the others'. 9B: not run here (memory limits).
+        ChatModel(
+            key="ornith-1.5-9b",
+            label="Ornith 1.5 9B",
+            repo="ornith-ai/Ornith-1.5-9B-MLX-4bit",
+            revision="a48173b246ac705be75c05bedf1a0666db522d53",
+            size=5_058_243_519,
+            license="원본 MIT · MLX판 별도 표기 없음",
+            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+            role="chat",
+            family="Ornith 1.5 9B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+            verified=False,
+        ),
+        ChatModel(
+            key="ornith-1.5-9b-8bit",
+            label="Ornith 1.5 9B 8비트",
+            repo="ornith-ai/Ornith-1.5-9B-MLX-8bit",
+            revision="b4b70543d60c81e7c418a001b74cd4352212bd44",
+            size=9_534_628_340,
+            license="원본 MIT · MLX판 별도 표기 없음",
+            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+            role="chat",
+            family="Ornith 1.5 9B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
+        ),
+        ChatModel(
+            key="gemma-4-12b-4bit",
+            label="Gemma 4 12B 4비트",
+            repo="mlx-community/gemma-4-12B-it-4bit",
+            revision="73bcf09092aa277861d5a191b989b666f7f32e8f",
+            size=6_773_371_194,
+            license="Apache-2.0",
+            note="가장 똑똑하지만 커요. 사진도 읽어요",
+            role="chat",
+            family="Gemma 4 12B",
+            variant="4비트",
+            quality="가장 작은 판, QAT 판보다 답이 조금 거칠어요",
+            verified=False,
         ),
         # Mixed 4/8-bit copy: the plain 4-bit one is 11 GB (the QAT source keeps more
         # layers wide), too much for a 16 GB Mac.
@@ -99,8 +199,25 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
             size=9_036_397_453,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요",
+            note="가장 똑똑하지만 커요. 사진도 읽어요",
             role="chat",
+            family="Gemma 4 12B",
+            variant="QAT 4비트 (혼합)",
+            quality="4비트에 맞춰 학습한 판, 대부분 층은 4비트·일부는 8비트",
+        ),
+        ChatModel(
+            key="gemma-4-12b-8bit",
+            label="Gemma 4 12B 8비트",
+            repo="mlx-community/gemma-4-12B-it-8bit",
+            revision="200bb6db075e137a4deb08838865ac4ddb86292e",
+            size=12_748_534_397,
+            license="Apache-2.0",
+            note="가장 똑똑하지만 커요. 사진도 읽어요",
+            role="chat",
+            family="Gemma 4 12B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         ChatModel(
             key="phi-4-mini",
@@ -111,6 +228,77 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="MIT",
             note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
             role="chat",
+            family="Phi-4-mini-instruct",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="phi-4-mini-8bit",
+            label="Phi-4-mini-instruct 8비트",
+            repo="mlx-community/Phi-4-mini-instruct-8bit",
+            revision="93b273a5497a4fcdcfb7ac00143565506b4f72e4",
+            size=4_097_904_475,
+            license="MIT",
+            note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+            role="chat",
+            family="Phi-4-mini-instruct",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
+        ),
+        ChatModel(
+            key="lfm3-1.7b",
+            label="LFM3-1.7B",
+            repo="LiquidAI/LFM3-1.7B-MLX-4bit",
+            revision="91f34088d6946482cbcae11b85d4657093618c34",
+            size=991_059_565,
+            license="LFM Open License v1.0",
+            note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+            role="chat",
+            family="LFM3-1.7B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="lfm3-1.7b-8bit",
+            label="LFM3-1.7B 8비트",
+            repo="LiquidAI/LFM3-1.7B-MLX-8bit",
+            revision="a796259df26f811fd81532417a069dff105a47bd",
+            size=1_855_267_319,
+            license="LFM Open License v1.0",
+            note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+            role="chat",
+            family="LFM3-1.7B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
+        ),
+        ChatModel(
+            key="lfm3-vl-2b",
+            label="LFM3-VL-2B",
+            repo="LiquidAI/LFM3-VL-2B-MLX-4bit",
+            revision="831b59a48ce5185dd1bb3b88bc9ed96df2ec5f7d",
+            size=1_608_948_866,
+            license="LFM Open License v1.0",
+            note="사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
+            role="chat",
+            family="LFM3-VL-2B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="lfm3-vl-2b-8bit",
+            label="LFM3-VL-2B 8비트",
+            repo="LiquidAI/LFM3-VL-2B-MLX-8bit",
+            revision="6f87926d335c4f28198685a25df40c88601f0e50",
+            size=2_234_057_652,
+            license="LFM Open License v1.0",
+            note="사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
+            role="chat",
+            family="LFM3-VL-2B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         # Together AI's Tev1 decision models (fine-tuned Qwen3.5) as plain 8-bit
         # `mlx_lm.convert` copies; Together has published no MLX weights.
@@ -153,6 +341,19 @@ def fit(size: int, ram: int) -> Fit:
     return "tight" if size > ram * 0.45 else "ok"
 
 
+def recommended(catalog: dict[str, ChatModel], ram: int) -> set[str]:
+    """Per family, the highest-quality variant that fits comfortably (the smallest one
+    when none does)."""
+    families: dict[str, list[ChatModel]] = {}
+    for model in catalog.values():
+        families.setdefault(model.family or model.label, []).append(model)
+    picks: set[str] = set()
+    for variants in families.values():
+        roomy = [m for m in variants if fit(m.size, ram) == "ok"]
+        picks.add((roomy[-1] if roomy else min(variants, key=lambda m: m.size)).key)
+    return picks
+
+
 def unavailable(module: str) -> Unavailable | None:
     """Why MLX models using `module` cannot run here, or None."""
     if sys.platform != "darwin" or platform.machine() != "arm64":
@@ -171,7 +372,10 @@ def chat_unavailable() -> Unavailable | None:
 
 def is_complete(folder: Path, model: Entry) -> bool:
     """A complete, verified download of the pinned revision: its manifest lists config
-    and checksummed weights, and every file it lists is there at its verified size."""
+    and checksummed weights, and every file it lists is there at its verified size. Only
+    a folder Argos owns (`owned_files`: nothing reached through a link) counts."""
+    if not owned_files(folder):
+        return False
     try:
         manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
         files: list[dict[str, Any]] = manifest["files"]
@@ -193,7 +397,7 @@ class RemoteFile:
     sha256: str | None  # Git LFS files (the weights) publish one
 
 
-def _wanted(name: str) -> bool:
+def wanted(name: str) -> bool:
     parts = Path(name).parts
     return (
         name.endswith(WANTED_SUFFIXES)
@@ -202,6 +406,138 @@ def _wanted(name: str) -> bool:
         and ".." not in parts
         and not any(p.startswith(".") for p in parts)
     )
+
+
+# Ownership: Argos removes only what it can prove it made. A model folder's own files are
+# the ones its manifest lists; a working folder is Argos's when it carries SCRATCH_MARK.
+# Inside a models folder nothing is judged, read as Argos's, removed or moved through a
+# symbolic link: a link (a catalog folder, a model or working folder, a manifest, a
+# listed file or a folder on its way) makes the place the user's, left as it is.
+
+
+def linked(*paths: Path) -> bool:
+    return any(p.is_symlink() for p in paths)
+
+
+def _plain(folder: Path, name: str) -> bool:
+    """No part of `name` below `folder` is a link."""
+    path = folder
+    for part in Path(name).parts:
+        path = path / part
+        if path.is_symlink():
+            return False
+    return True
+
+
+def owned_files(folder: Path, repo: str | None = None) -> list[str]:
+    """The files of `folder` its Argos manifest lists (for `repo`, when given), then the
+    manifest itself; empty when there is no readable manifest, or the folder, its catalog
+    folder, the manifest or any listed file is reached through a link."""
+    if linked(folder.parent, folder, folder / MANIFEST):
+        return []
+    try:
+        manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
+        names = [str(f["name"]) for f in manifest["files"]]
+        if repo is not None and manifest.get("repo") != repo:
+            return []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not all(wanted(n) and _plain(folder, n) for n in names):
+        return []
+    return [*names, MANIFEST]
+
+
+APPLE_DOUBLE = b"\x00\x05\x16\x07"  # the magic number every AppleDouble file starts with
+
+
+def os_metadata(path: Path) -> bool:
+    """A file macOS leaves behind on its own (Finder's .DS_Store by its exact name, an
+    AppleDouble `._*` on drives without extended attributes by its header): never the
+    user's data that blocks anything, never proof that Argos owns a folder, removed along
+    with a folder Argos removes. When unsure (a plain `._notes.txt`), it is the user's."""
+    if path.name != ".DS_Store" and not path.name.startswith("._"):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:  # a link, gone, unreadable
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        return path.name == ".DS_Store" or os.read(fd, len(APPLE_DOUBLE)) == APPLE_DOUBLE
+    finally:
+        os.close(fd)
+
+
+def extra_files(folder: Path, names: list[str]) -> list[Path]:
+    """What `folder` holds besides `names`, the folders they are in and OS metadata."""
+    keep = {Path(n) for n in names} | {p for n in names for p in Path(n).parents}
+    return [
+        p
+        for p in folder.rglob("*")  # links are listed, never followed
+        if p.relative_to(folder) not in keep and not (os_metadata(p) and p.is_file())
+    ]
+
+
+def only_owned(folder: Path, repo: str | None = None) -> bool:
+    """`folder` is an Argos model folder (for `repo`, when given) holding nothing of the
+    user's: only its manifest's files (and OS metadata)."""
+    names = owned_files(folder, repo)
+    return bool(names) and not extra_files(folder, names)
+
+
+def _remove_if_empty(folder: Path) -> None:
+    """Removes `folder` when nothing but OS metadata is left in it."""
+    with contextlib.suppress(OSError):
+        left = list(folder.iterdir())
+        if all(os_metadata(p) and p.is_file() for p in left):
+            for p in left:
+                p.unlink()
+            folder.rmdir()
+
+
+def remove_owned(folder: Path, repo: str | None = None) -> None:
+    """A model folder's own files (`owned_files`), the manifest last, then the folders
+    they were in when only OS metadata is left in them; a folder Argos cannot prove is a
+    model folder is not touched, nor any other file or folder in it."""
+    names = owned_files(folder, repo)
+    for name in names[::-1]:  # the manifest last: it marks the folder complete
+        (folder / name).unlink(missing_ok=True)
+    held = {p for n in names for p in (folder / n).parents if folder in p.parents}
+    if names:
+        held.add(folder)
+    for path in sorted(held, key=lambda p: len(p.parts), reverse=True):  # deepest first
+        _remove_if_empty(path)
+
+
+def remove_scratch(path: Path) -> None:
+    """Removes a working folder of a download or move, only when it is marked as Argos's.
+    A folder of that name the user made stays, and stops the download or move."""
+    mark = path / SCRATCH_MARK
+    if linked(path.parent):
+        raise LLMError(f"{path.parent} is a link: left as it is")
+    if not path.exists() and not path.is_symlink():
+        return
+    if linked(path, mark) or not mark.is_file():
+        raise LLMError(f"{path} was not made by Argos: left as it is")
+    shutil.rmtree(path)  # its own links are removed, never followed
+
+
+def make_scratch(path: Path) -> None:
+    remove_scratch(path)  # a quit download's or move's leftovers
+    path.mkdir(parents=True)
+    write_new(path / SCRATCH_MARK, b"")
+
+
+def free_for(folder: Path, model: Entry) -> bool:
+    """Nothing of the user's is in the way of installing `model` at `folder`: it is
+    absent, or an Argos copy of the same model holding nothing else (an older revision is
+    replaced)."""
+    if linked(folder.parent):
+        return False
+    if not folder.exists() and not folder.is_symlink():
+        return True
+    return only_owned(folder, model.repo)
 
 
 def _make_parent(path: Path) -> None:
@@ -228,9 +564,87 @@ def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile])
         for f in files
     ]
     manifest = {"repo": model.repo, "revision": model.revision, "files": entries}
-    (partial / MANIFEST).write_text(json.dumps(manifest, indent=1))
-    shutil.rmtree(target, ignore_errors=True)
-    partial.rename(target)
+    if not free_for(target, model):  # checked before anything is removed
+        raise LLMError(f"{target} holds files Argos did not put there: left as it is")
+    write_new(partial / MANIFEST, json.dumps(manifest, indent=1).encode())
+    (partial / SCRATCH_MARK).unlink()
+    old = target.with_name(f".replaced-{target.name}-{uuid.uuid4().hex[:8]}")
+    if target.exists():
+        target.rename(old)  # the older copy stays whole until the new one is in place
+    try:
+        partial.rename(target)
+    except OSError:
+        if old.exists():
+            old.rename(target)
+        raise
+    if old.exists():
+        remove_owned(old, model.repo)
+
+
+class ModelsLocation:
+    """Where the in-app models live: `data_dir/models`, or the folder picked in Settings.
+    The pick is a small file in data_dir, not an app_setting: no row to undo or to bring
+    back with a database backup, and only the settings API writes it (agents and MCP have
+    no tool for it). A picked folder that is gone (a drive unplugged) is `missing`: it is
+    never re-created or swapped for the default behind the user's back."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.default = data_dir / "models"
+        self.file = data_dir / LOCATION_FILE
+        self.custom = self._read()
+        self.moving: Job | None = None  # the "모델 옮기기" job (model_move.py)
+
+    def _read(self) -> Path | None:
+        try:
+            path = Path(str(json.loads(self.file.read_text())["path"]))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning("unreadable %s: models stay in %s", self.file, self.default)
+            return None
+        return path if path.is_absolute() else None
+
+    @property
+    def path(self) -> Path:
+        return self.custom or self.default
+
+    def missing(self) -> bool:
+        return self.custom is not None and not self.custom.is_dir()
+
+    def busy(self) -> bool:
+        return self.moving is not None and not self.moving.task.done()
+
+    def set(self, path: Path) -> None:
+        """Switches to `path` (the default clears the pick), written atomically."""
+        if path == self.default:
+            self.file.unlink(missing_ok=True)
+            self.custom = None
+            return
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        replace_with(self.file, json.dumps({"path": str(path)}).encode())
+        self.custom = path
+
+
+def adopt_v03(models: Path) -> list[str]:
+    """v0.3 kept chat and router models in `data_dir/models/<key>`, now they are in
+    `data_dir/models/mlx/<key>`. A complete download of a current catalog entry (same
+    revision) moves into place with one rename when that folder is free; anything else
+    (a model no longer in the catalog, a partial folder) is left alone."""
+    moved: list[str] = []
+    for model in CHAT_CATALOG.values():
+        old, new = models / model.key, models / "mlx" / model.key
+        if linked(new.parent, new) or new.exists() or not is_complete(old, model):
+            continue
+        if not only_owned(old):  # files of the user's in it: the folder stays
+            continue
+        try:
+            new.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(new)
+        except OSError as exc:
+            log.warning("could not move the v0.3 model %s into place: %s", model.key, exc)
+            continue
+        moved.append(model.key)
+    return moved
 
 
 class MlxDownloads[E: Entry]:
@@ -246,8 +660,10 @@ class MlxDownloads[E: Entry]:
         folder: str,
         check: Callable[[], Unavailable | None],
         transport: httpx2.AsyncBaseTransport | None = None,
+        location: ModelsLocation | None = None,
     ) -> None:
         self.settings = settings
+        self.location = location or ModelsLocation(settings.data_dir)
         self.supervisor = supervisor
         self.runtime = runtime
         self.catalog = catalog
@@ -266,7 +682,7 @@ class MlxDownloads[E: Entry]:
         return model
 
     def root(self) -> Path:
-        return self.settings.data_dir / "models" / self.folder
+        return self.location.path / self.folder
 
     def model_dir(self, key: str) -> Path:
         return self.root() / self.entry(key).key
@@ -297,6 +713,12 @@ class MlxDownloads[E: Entry]:
             return None
         if (why := self.check()) is not None:
             raise services.ConflictError("MLX cannot run on this computer", why)
+        self.refuse_while_moving()
+        if not free_for(self.model_dir(key), model):
+            raise services.ConflictError(
+                f"{self.model_dir(key)} already exists and is not an Argos download",
+                "models_folder_taken",
+            )
         root = self.root()
         root.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(root).free < model.size * 1.1:
@@ -304,7 +726,11 @@ class MlxDownloads[E: Entry]:
         holder: list[Job] = []
         job = self.supervisor.start(
             f"모델 받기: {model.label}",
-            self._download(model, lambda line: self.supervisor.note(holder[0], line)),
+            self._download(
+                model,
+                lambda line: self.supervisor.note(holder[0], line),
+                lambda done, total: self.supervisor.progress(holder[0], done, total),
+            ),
             kind="download",
             ref=key,
         )
@@ -316,25 +742,36 @@ class MlxDownloads[E: Entry]:
         model = self.entry(key)
         if self.job(key) is not None:
             raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        self.refuse_while_moving()
         target = self.model_dir(model.key)
         async with self.runtime.lock:  # never removed under a running call
             self._forget(target)
-            await _in_thread(shutil.rmtree, target, True)
+            await _in_thread(remove_owned, target, model.repo)
+
+    def refuse_while_moving(self) -> None:
+        if self.location.busy():
+            raise services.ConflictError("the models are being moved", "models_moving")
+        if self.location.missing():
+            raise services.ConflictError(
+                f"the models folder {self.location.path} is not there", "models_location_missing"
+            )
 
     def _forget(self, target: Path) -> None:
         """Drops the loaded weights and kept prompt cache of the model in `target`, whose
         files are about to go or be replaced (the runtime lock is held)."""
-        if self.runtime.model_id == self.runtime_id(target):
+        held = self.runtime.model_id or ""
+        if held.removesuffix(VISION) == self.runtime_id(target):  # also with its vision part
             self.runtime.unload()
         if self.runtime.memo.model_id == self.runtime_id(target):
             self.runtime.memo.clear()
 
-    async def _download(self, model: E, note: Callable[[str], None]) -> None:
+    async def _download(
+        self, model: E, note: Callable[[str], None], progress: Callable[[int, int], None]
+    ) -> None:
         partial = self.root() / f".partial-{model.key}"
         endpoint = self.settings.hf_endpoint.rstrip("/")
         try:
-            await _in_thread(shutil.rmtree, partial, True)
-            await _in_thread(lambda: partial.mkdir(parents=True))
+            await _in_thread(make_scratch, partial)
             async with httpx2.AsyncClient(
                 follow_redirects=True,  # files are served from Hugging Face's CDN
                 timeout=httpx2.Timeout(30, read=120),
@@ -345,7 +782,8 @@ class MlxDownloads[E: Entry]:
                 total = sum(f.size for f in files) or model.size
                 note(f"파일 {len(files)}개 · {total / 1e6:.0f} MB")
                 limit = int(model.size * 1.25)
-                done, shown = 0, -1
+                done = 0
+                progress(0, total)
                 for file in files:
                     url = f"{endpoint}/{model.repo}/resolve/{model.revision}/{file.name}"
                     path = partial / file.name
@@ -355,7 +793,8 @@ class MlxDownloads[E: Entry]:
                     async with http.stream("GET", url) as response:
                         if response.status_code >= 400:
                             raise LLMError(f"{file.name}: HTTP {response.status_code}")
-                        handle = await _in_thread(path.open, "wb")
+                        # Never through a file or link that appeared meanwhile.
+                        handle = await _in_thread(path.open, "xb")
                         try:
                             async for piece in response.aiter_bytes(1 << 20):
                                 await _in_thread(handle.write, piece)
@@ -365,10 +804,7 @@ class MlxDownloads[E: Entry]:
                                     raise LLMError(f"{file.name} is larger than listed")
                                 if done + size > limit:
                                     raise LLMError("the download is larger than the model")
-                                percent = (done + size) * 100 // total
-                                if percent // 10 > shown:
-                                    shown = percent // 10
-                                    note(f"받는 중 {percent}%")
+                                progress(min(done + size, total - 1), total)
                         finally:
                             await _in_thread(handle.close)
                     if file.size and size != file.size:
@@ -376,6 +812,7 @@ class MlxDownloads[E: Entry]:
                     if file.sha256 is not None and digest.hexdigest() != file.sha256:
                         raise LLMError(f"{file.name} does not match its published checksum")
                     done += size
+                progress(total, total)
             target = self.model_dir(model.key)
             async with self.runtime.lock:  # new weights at the same path: old K/V is stale
                 self._forget(target)
@@ -384,8 +821,9 @@ class MlxDownloads[E: Entry]:
                 raise LLMError("the downloaded files did not check out")
             note("완료: 검증한 파일만 설치")
         finally:
-            with contextlib.suppress(OSError):  # a failed or cancelled download leaves nothing
-                await _in_thread(shutil.rmtree, partial, True)
+            # A failed or cancelled download leaves nothing (a folder not its own stays).
+            with contextlib.suppress(OSError, LLMError):
+                await _in_thread(remove_scratch, partial)
 
     async def _list(self, http: httpx2.AsyncClient, endpoint: str, model: E) -> list[RemoteFile]:
         url = f"{endpoint}/api/models/{model.repo}/revision/{model.revision}"
@@ -396,7 +834,7 @@ class MlxDownloads[E: Entry]:
         files: list[RemoteFile] = []
         for sibling in siblings:
             name = str(sibling.get("rfilename", ""))
-            if not _wanted(name):
+            if not wanted(name):
                 continue
             lfs: dict[str, Any] = sibling.get("lfs") or {}
             sha = lfs.get("sha256")
@@ -412,7 +850,7 @@ class MlxDownloads[E: Entry]:
 
 
 class MlxChatModels(MlxDownloads[ChatModel]):
-    """The chat and router catalog (`data_dir/models/mlx`)."""
+    """The chat and router catalog (`<models>/mlx`)."""
 
     def __init__(
         self,
@@ -420,16 +858,27 @@ class MlxChatModels(MlxDownloads[ChatModel]):
         supervisor: JobSupervisor,
         runtime: MlxLocalRuntime,
         transport: httpx2.AsyncBaseTransport | None = None,
+        location: ModelsLocation | None = None,
     ) -> None:
         super().__init__(
-            settings, supervisor, runtime, CHAT_CATALOG, "mlx", chat_unavailable, transport
+            settings,
+            supervisor,
+            runtime,
+            CHAT_CATALOG,
+            "mlx",
+            chat_unavailable,
+            transport,
+            location,
         )
 
     def resolve(self, model_id: str) -> str:
-        """A catalog repo downloaded here runs from its verified folder; anything else
-        (another repo, a path) goes to mlx-lm unchanged."""
+        """A catalog repo always names its folder in the models folder: it runs from the
+        verified download there, and when there is none (not downloaded, or the folder's
+        drive is gone) it fails to load with a clear error instead of mlx-lm fetching the
+        model from the Hub behind the user's back. Anything else (another repo, a path)
+        goes to mlx-lm unchanged."""
         for model in self.catalog.values():
-            if model.repo == model_id and self.downloaded(model.key):
+            if model.repo == model_id:
                 return str(self.root() / model.key)
         return model_id
 

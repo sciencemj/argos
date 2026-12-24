@@ -148,6 +148,8 @@ class Message(Base):
     thread_id: Mapped[str | None] = mapped_column(ForeignKey("message.id"), index=True)
     role: Mapped[str] = mapped_column(String(20))  # user | assistant | system
     body: Mapped[str] = mapped_column(Text)
+    # Pictures attached to a user message (images.py ids), for in-app vision models.
+    images_json: Mapped[list[str] | None] = mapped_column(JSON)
     # The agent_run that wrote this assistant reply.
     run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

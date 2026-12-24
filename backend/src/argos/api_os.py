@@ -34,7 +34,7 @@ from argos.models import (
     Task,
     utcnow,
 )
-from argos.runtime import MlxLocalRuntime, efforts_for
+from argos.runtime import MlxLocalRuntime, efforts_for, images_for
 from argos.schemas import (
     AcceptedDream,
     BotIn,
@@ -91,6 +91,7 @@ async def _bot_out(session: Session, mlx: MlxLocalRuntime, bot: Bot) -> BotOut:
     provider = await session.get(ModelProvider, bot.provider_id or "")
     if provider is not None:  # its model override decides (an MLX template may differ)
         out.efforts = efforts_for(provider.kind, bot.model or provider.model_id, mlx)
+        out.images = images_for(provider.kind, bot.model or provider.model_id, mlx)
     return out
 
 

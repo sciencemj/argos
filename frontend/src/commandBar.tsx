@@ -13,7 +13,7 @@ import {
   useRunCommand,
   useSpaces,
 } from "./api";
-import { hideQuickWindow, openMainWindow } from "./desktop";
+import { hideQuickWindow, inDesktopApp, openMainWindow } from "./desktop";
 import { CloseIcon, MicIcon, StopIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
 import { btn, Chip, ErrorText, popover } from "./ui";
@@ -351,6 +351,16 @@ function Bar({ quick }: { quick?: Quick }) {
         className={`${popover} pop-in relative flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden`}
       >
         <div className="flex items-center border-b border-line-soft pr-3">
+          {quick && inDesktopApp() && (
+            <span
+              aria-hidden="true"
+              title="창 이동"
+              data-tauri-drag-region="deep"
+              className="flex h-14 w-9 shrink-0 cursor-grab select-none items-center justify-center pl-2 text-meta"
+            >
+              ⠿
+            </span>
+          )}
           <input
             ref={input}
             role="combobox"
