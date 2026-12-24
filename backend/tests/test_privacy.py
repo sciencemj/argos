@@ -98,10 +98,11 @@ class Pages(FakeDriver):
         super().__init__()
         self.history: list[str] = []
 
-    async def goto(self, url: str) -> None:
+    async def goto(self, url: str) -> int | None:
         if "down" in url:
             raise RuntimeError(f"Page.goto: net::ERR_FAILED at {url}\nCall log:\n")
         self.history.append(url)
+        return 200
 
     async def back(self) -> None:
         self.history.pop()

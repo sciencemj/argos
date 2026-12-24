@@ -140,3 +140,21 @@ def test_find_in_a_long_section_shows_the_lines_around_each_word() -> None:
     many = "\n".join(f'- heading "Part {i} news" [level=2]\n- text: {"y" * 900}' for i in range(40))
     found_many = page_text.find(many, "news")
     assert found_many.more > 0 and page_text.sent(found_many.text) <= page_text.MAX_FIND_CHARS
+
+
+def test_the_pages_own_search_comes_first() -> None:
+    main = "- main:\n  - text: " + "기사 " * 200 + '\n  - searchbox "이 표에서 검색" [ref=e9]'
+    skip = '- link "검색 바로가기" [ref=e1]\n'
+    link = '- banner:\n  - link "검색" [ref=e2] [cursor=pointer]:\n    - /url: javascript:;\n'
+    field = '- search:\n  - combobox "검색어" [ref=e3]\n'
+
+    def first(snapshot: str, whole: bool = False) -> str:
+        return page_text.read(snapshot, whole)[0].lines[0].text
+
+    assert first(skip + link + main) == 'This page\'s search: link "검색" [ref=e2]'
+    assert first(link + field + main) == 'This page\'s search: combobox "검색어" [ref=e3]'
+    assert first(main).endswith('searchbox "이 표에서 검색" [ref=e9]')
+    assert "search:" not in first(link + main, whole=True)
+    assert "search:" not in first(
+        '- link "올해 검색 시장을 뒤흔든 회사들과 그 뒤에 있는 사람들 이야기" [ref=e1]'
+    )

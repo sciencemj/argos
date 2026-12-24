@@ -5,7 +5,7 @@ one is refused."""
 
 import json
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -268,6 +268,8 @@ class BrowserRefArgs(BaseModel):
 class BrowserTypeArgs(BaseModel):
     ref: str = Field(max_length=20, description="The field's ref from the last page read")
     text: str = Field(max_length=4000, repr=False)  # may be private: never quoted in an error
+    submit: bool = Field(default=False, description="true: then press Enter, as to search")
+    target: str | None = Field(default=None, description="Leave empty: filled in by Argos")
 
 
 ARTIFACT_KINDS = ("html", "svg", "mermaid", "tsx")
@@ -587,15 +589,38 @@ def _hidden(ctx: ToolContext) -> Callable[[set[str]], Awaitable[set[str]]]:
     return hidden
 
 
+def web_address(url: str) -> str:
+    return url if "://" in url else f"https://{url}"
+
+
+def _answered(status: int | None, url: str) -> dict[str, Any]:
+    """What the site's own answer means, which its page may not say."""
+    if status in (400, 404, 410):
+        front = f"{url.split('://')[0]}://{urlsplit(url).netloc.rpartition('@')[2]}/"
+        return {
+            "status": status,
+            "error": f"HTTP {status}: this address does not exist. Do not try variations of it "
+            f"or make up another. Open the site's front page ({front}) and use its search box "
+            "or links. The page below is only what the site shows instead.",
+        }
+    if status and status >= 400:
+        return {
+            "status": status,
+            "warning": f"The site answered with HTTP {status}, an error: this may not be the "
+            "page you wanted.",
+        }
+    return {}
+
+
 async def browser_open(ctx: ToolContext, args: BrowserOpenArgs) -> Any:
-    url = args.url if "://" in args.url else f"https://{args.url}"
+    url = web_address(args.url)
     if not url.lower().startswith(("http://", "https://")):
         ctx.came()
         return {"error": "only http and https addresses"}
 
     async def work(driver: Driver) -> dict[str, Any]:
-        await driver.goto(url)
-        return await _page(driver)
+        status = await driver.goto(url)
+        return {**_answered(status, url), **await _page(driver)}
 
     return await _browse(ctx, f"{urlsplit(url).hostname or url[:80]} 여는 중", work, opens=True)
 
@@ -656,7 +681,22 @@ async def browser_back(ctx: ToolContext, args: NoArgs) -> Any:
 
 async def confirm_click(ctx: ToolContext, arguments: dict[str, Any]) -> str | None:
     await note_element(ctx, arguments)
-    return ctx.asked.name if ctx.asked and ctx.asked.risky else None
+    asked = ctx.asked
+    if asked is None:
+        return None
+    # A search sends what is in its field: after something private that is asked, like typing.
+    if asked.search and asked.submits and ctx.sources and await _hidden(ctx)(ctx.sources):
+        return asked.name
+    return asked.name if asked.risky else None
+
+
+async def confirm_type(ctx: ToolContext, arguments: dict[str, Any]) -> str | None:
+    """Enter sends a form, unless it is a search. A password is refused, not asked."""
+    await note_element(ctx, arguments)
+    asked = ctx.asked
+    if not arguments.get("submit") or asked is None or asked.password or asked.search:
+        return None
+    return asked.name
 
 
 async def note_element(ctx: ToolContext, arguments: dict[str, Any]) -> None:
@@ -690,6 +730,21 @@ async def _asked_for(ctx: ToolContext, driver: Driver, ref: str) -> Element:
     return element
 
 
+async def _still(ctx: ToolContext, driver: Driver, ref: str, asked: Element) -> None:
+    """Before Enter: typing runs the page's scripts, which may make the field another one.
+    Its name may follow what is in it."""
+    try:
+        now = replace(await driver.describe(ref), name=asked.name)
+        same = now == asked and await driver.same(ref, asked)
+    except Exception:
+        same = False
+    why = "" if same else "the page changed while typing. Read it again"
+    if _browser(ctx).controlled:
+        why = "the user took over the browser; end your turn and ask"
+    if why:
+        raise BrowserError(f"the text was typed, but Enter was not pressed: {why}")
+
+
 def _doing(ctx: ToolContext, what: str) -> str:
     """For the watching user, with the name the page gives the element."""
     name = ctx.asked.name[:40] if ctx.asked else ""
@@ -714,6 +769,9 @@ async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
                 "passwords are the user's to type: ask them to take over the browser"
             )
         await driver.fill(args.ref, args.text)
+        if args.submit:
+            await _still(ctx, driver, args.ref, element)
+            await driver.enter(args.ref)
         return await _page(driver)
 
     return await _browse(ctx, _doing(ctx, "에 입력하는 중"), work)
@@ -992,7 +1050,9 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "browser_open",
                 "Open a web page in your browser (the user watches it) and get its text "
-                "with a ref for each thing you can press or type into.",
+                "with a ref for each thing you can press or type into. Only an address the "
+                "user gave, one found on a page, or a site's front page: never make one up. "
+                "To search a site, open its front page and use its search box.",
                 "read",
                 BrowserOpenArgs,
                 browser_open,
@@ -1047,13 +1107,15 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "browser_type",
-                "Fill a text field by its ref. Never a password: the user types those.",
+                "Fill a text field by its ref. submit=true then presses Enter: use it to "
+                "search. Enter that sends anything else asks the user first. Never a "
+                "password: the user types those.",
                 "write",
                 BrowserTypeArgs,
                 browser_type,
                 repeat=True,
                 mcp=False,
-                confirm=note_element,
+                confirm=confirm_type,
             ),
             ToolDef(
                 "os_context",
