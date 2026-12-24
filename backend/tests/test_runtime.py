@@ -1588,3 +1588,13 @@ async def test_a_call_cut_off_at_its_start_stops_the_whole_one_before_it(kind: s
     text, final = await collect(llm.stream([Msg("user", "추가")], [CREATE_TASK]))
     assert text.strip() == final.text == "볼게요."
     assert [c.arguments for c in final.tool_calls] == [{"title": "A"}] and len(model.seen) == 2
+
+
+def test_errors_that_cause_each_other_do_not_hang_an_unload() -> None:
+    one, two = ValueError("one"), ValueError("two")
+    one.__cause__, two.__cause__ = two, one
+    try:
+        raise one
+    except ValueError:
+        runtime_module._drop_traceback(one)  # pyright: ignore[reportPrivateUsage]
+    assert one.__traceback__ is None
