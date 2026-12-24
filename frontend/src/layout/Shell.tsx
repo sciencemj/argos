@@ -157,7 +157,7 @@ export function Shell() {
             aria-label="사이드바 펼치기"
             title="사이드바 펼치기 (⌘\)"
             onClick={toggleCollapsed}
-            className="fixed top-3 left-3 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
+            className="fixed top-3 left-3 z-30 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
           >
             <PanelLeftIcon />
           </button>

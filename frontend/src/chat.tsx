@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
   type KeyboardEvent,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -54,6 +55,7 @@ import {
   ImageIcon,
   MicIcon,
   PaperclipIcon,
+  PlusIcon,
   StopIcon,
 } from "./icons";
 import { Markdown } from "./markdown";
@@ -683,6 +685,7 @@ function Composer({
   answering,
   onAnswering,
   onHolding,
+  textareaRef,
 }: {
   space: Space;
   active?: Run;
@@ -698,6 +701,7 @@ function Composer({
   onAnswering: (answering: Answering | null) => void;
   /** Whether it holds something unsent: text, a picture, a file or voice on its way. */
   onHolding: (holding: boolean) => void;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const cancel = useCancelRun();
   const updateSpace = useUpdateSpace();
@@ -770,7 +774,6 @@ function Composer({
     }
   };
   const [body, setBody] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [spoken, setSpoken] = useState<{
     before: string;
     raw: string;
@@ -790,7 +793,7 @@ function Composer({
   });
   useEffect(() => {
     if (answering) textareaRef.current?.focus();
-  }, [answering]);
+  }, [answering, textareaRef]);
   const holding =
     body.trim() !== "" ||
     pictures.length > 0 ||
@@ -1314,6 +1317,7 @@ export function SpaceChat({
   const send = useSendMessage(space.id);
   const [answering, setAnswering] = useState<Answering | null>(null);
   const holding = useRef(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   useFreshAfterIdle(
     space.id,
     () => linked || send.isPending || holding.current,
@@ -1418,33 +1422,47 @@ export function SpaceChat({
           </div>
         )}
         {threads.length > 0 && (
-          <div className="flex items-center justify-end gap-2">
-            <SelectMenu
-              pill
-              label="대화"
-              placeholder="새 대화"
-              value={thread}
-              options={[
-                ...(thread === "new"
-                  ? [{ value: "new", label: "새 대화" }]
-                  : []),
-                ...threads.map((t) => ({
-                  value: t.id,
-                  label: t.title,
-                  hint: formatTime(t.last_at),
-                })),
-              ]}
-              onChange={setThread}
-            />
-            {thread !== "new" && (
-              <button
-                type="button"
-                className={btn.ghost}
-                onClick={() => setThread("new")}
-              >
-                새 대화
-              </button>
-            )}
+          // Stays at the top of the page's scroller. On Today the slim bar is behind it,
+          // so only its right end is painted there, or all of it when there is no room for both.
+          <div
+            className={`pointer-events-none @container sticky top-0 z-20 -mx-2 flex h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`}
+          >
+            <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 @max-xl:w-full @max-xl:bg-page">
+              <div className="min-w-0">
+                <SelectMenu
+                  pill
+                  end
+                  label="대화"
+                  placeholder="새 대화"
+                  value={thread}
+                  options={[
+                    ...(thread === "new"
+                      ? [{ value: "new", label: "새 대화" }]
+                      : []),
+                    ...threads.map((t) => ({
+                      value: t.id,
+                      label: t.title,
+                      hint: formatTime(t.last_at),
+                    })),
+                  ]}
+                  onChange={setThread}
+                />
+              </div>
+              {thread !== "new" && (
+                <button
+                  type="button"
+                  className={btn.outline}
+                  onClick={() => {
+                    setThread("new");
+                    // What is typed stays, and now starts the new conversation.
+                    setAnswering(null);
+                    textarea.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  <PlusIcon size={14} />새 대화
+                </button>
+              )}
+            </div>
           </div>
         )}
         {isLoading || linked ? (
@@ -1592,6 +1610,7 @@ export function SpaceChat({
             onHolding={(now) => {
               holding.current = now;
             }}
+            textareaRef={textarea}
           />
         </div>
         {elsewhere > 0 && (
