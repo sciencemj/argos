@@ -1,6 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { appendToken, clearStream, setRunState } from "./agentStream";
+import {
+  appendToken,
+  clearRunStates,
+  clearStream,
+  setRunState,
+} from "./agentStream";
 import { basePath, invalidateFor, type Job, keys, modelQueries } from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
@@ -132,6 +137,7 @@ export function connectRealtime(queryClient: QueryClient): () => void {
     setStatus("connecting");
     socket = new WebSocket(url);
     socket.onopen = () => {
+      clearRunStates();
       // Refetch on every open, the first too: writes between the first HTTP loads and
       // this connection (or during a gap) sent events nobody heard. A load still in
       // flight from before the socket may predate those writes: cancel it, then refetch.

@@ -11,12 +11,13 @@ from zoneinfo import ZoneInfo
 import pytest
 from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from argos import services
 from argos.automation import Automations, next_run, parse_cron
 from argos.config import Settings
 from argos.main import create_app
-from argos.models import AutomationRule
+from argos.models import AutomationRule, AutomationRun
 
 API = "/api/v1"
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -257,6 +258,28 @@ def test_a_fired_rule_drafts_and_its_writes_wait_for_approval(settings: Settings
         [thread] = client.get(f"{API}/spaces/{made['space_id']}/threads").json()
         assert thread["id"] == result["message_id"]
         assert "초안을 만들었어요" in str(llm.calls[-1])
+
+        # A rule that runs less often than run records are kept still finds it.
+        async def age(days: int) -> int:
+            async with application.state.sessionmaker() as session:
+                for row in await session.scalars(select(AutomationRun)):
+                    row.created_at -= timedelta(days=days)
+                await session.commit()
+            await application.state.automations.prune()
+            async with application.state.sessionmaker() as session:
+                return len(list(await session.scalars(select(AutomationRun))))
+
+        portal: Any = client.portal
+        assert portal.call(age, 40) == 1  # the older of the two is gone
+        llm.turns.append(answer("한 달 만이에요"))
+        later = client.post(f"{API}/automations/{made['id']}/run").json()
+        assert wait_run(client, later["run_id"])["status"] == "done"
+        threads = client.get(f"{API}/spaces/{made['space_id']}/threads").json()
+        assert [t["id"] for t in threads] == [result["message_id"]]
+
+        # Nothing is kept for a rule that is gone.
+        assert client.delete(f"{API}/automations/{made['id']}").is_success
+        assert portal.call(age, 40) == 0
 
 
 def test_a_rule_whose_turn_cannot_start_records_why(app: tuple[Any, TestClient, Starts]) -> None:
