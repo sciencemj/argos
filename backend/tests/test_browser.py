@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,12 +40,14 @@ class FakeDriver:
         self.done: list[tuple[str, Any]] = []
         self.url = "about:blank"
         self.page = "- button [ref=e1]"
+        self.loads = 0
 
     async def start(self, on_frame: Callable[[str], None]) -> None:
         on_frame("Zm9v")
 
     async def goto(self, url: str) -> None:
         self.url = url
+        self.loads += 1
 
     async def back(self) -> None:
         self.done.append(("back", None))
@@ -56,7 +59,10 @@ class FakeDriver:
         return "anBn"
 
     async def describe(self, ref: str) -> Element:
-        return self.elements[ref]
+        return replace(self.elements[ref], url=self.url, node=(self.loads, ref))
+
+    async def same(self, ref: str, asked: Element) -> bool:
+        return asked.node == (self.loads, ref)
 
     async def click(self, ref: str) -> tuple[float, float] | None:
         self.done.append(("click", ref))
@@ -179,6 +185,53 @@ def test_sending_is_asked_first_and_passwords_are_never_typed(tmp_path: Path) ->
         assert driver.done == [("click", "e1")]
         assert "UNTRUSTED" in hooks.results[0]["page"]
         assert "password" in hooks.results[3]["error"]
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("name", ["browser_click", "browser_type"])
+@pytest.mark.parametrize(
+    ("since", "done"),
+    [
+        ("nothing", True),
+        ("another page", False),
+        ("the same address again", False),
+        ("the address alone", False),
+        ("the element's name", False),
+        ("the element is gone", False),
+    ],
+)
+def test_an_approval_is_for_one_element_of_one_page_load(
+    tmp_path: Path, name: str, since: str, done: bool
+) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        a, b = "https://a.example", "https://b.example"
+
+        class Later(Hooks):
+            """The user says yes, but not before something happened to the page."""
+
+            async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
+                if since == "another page":  # another turn in this space opens it
+                    await browser.use("r2", "open", lambda d: d.goto(b), space_id="s", opens=True)
+                elif since == "the same address again":
+                    await browser.use("r2", "open", lambda d: d.goto(a), space_id="s", opens=True)
+                elif since == "the address alone":  # a page that swaps its content by script
+                    driver.url = f"{a}/next"
+                elif since == "the element's name":
+                    driver.elements["e2"] = Element("계정 삭제", submits=True)
+                elif since == "the element is gone":
+                    del driver.elements["e2"]
+                return True
+
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        hooks = Later()
+        given = {"ref": "e2"} | ({"text": "안녕"} if name == "browser_type" else {})
+        calls = [ToolCall("1", "browser_open", {"url": a}), ToolCall("2", name, given)]
+        await run_loop(Script(*calls), [], core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+        assert bool(driver.done) is done
+        assert done or "changed after this action was asked for" in hooks.results[1]["error"]
 
     asyncio.run(go())
 

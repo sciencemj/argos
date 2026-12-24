@@ -15,7 +15,7 @@ from sqlalchemy import ColumnElement, and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import drafts, follow_ups, knowledge, page_text, perception, privacy, services
-from argos.agent_browser import AgentBrowser, BrowserError, Driver
+from argos.agent_browser import AgentBrowser, BrowserError, Driver, Element
 from argos.config import Settings
 from argos.models import AgentRun, Approval, Draft, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import ToolSpec
@@ -56,6 +56,8 @@ class ToolContext:
     # (privacy.py). Shared with the runner, which stores it with each result.
     spaces: set[str] = field(default_factory=set[str])
     timezone: str = Settings.model_fields["timezone"].default  # whose days a date means
+    # What the browser call being decided on points at, as it was when the user was asked.
+    asked: Element | None = None
 
 
 @dataclass
@@ -70,7 +72,7 @@ class ToolDef:
     # Only means something inside Argos's own chat (render_artifact): not served over MCP.
     mcp: bool = True
     # Why this particular call must be asked first whatever the mode (a label for the
-    # approval card, kept as the `target` argument), or None.
+    # approval card, kept as the `target` argument), or None. Runs before every call.
     confirm: Callable[[ToolContext, dict[str, Any]], Awaitable[str | None]] | None = None
     # Whether the same call may run twice in one turn (None: a read may, a write may not).
     repeat: bool | None = None
@@ -649,17 +651,38 @@ async def browser_back(ctx: ToolContext, args: NoArgs) -> Any:
 
 
 async def confirm_click(ctx: ToolContext, arguments: dict[str, Any]) -> str | None:
+    await note_element(ctx, arguments)
+    return ctx.asked.name if ctx.asked and ctx.asked.risky else None
+
+
+async def note_element(ctx: ToolContext, arguments: dict[str, Any]) -> None:
     ref = str(arguments.get("ref", ""))
-    element = await _browser(ctx).describe(ref, ctx.space_id, ctx.cloud)
-    return element.name if element and element.risky else None
+    ctx.asked = await _browser(ctx).describe(ref, ctx.space_id, ctx.cloud)
+
+
+async def _asked_for(ctx: ToolContext, driver: Driver, ref: str) -> Element:
+    """The element, if it is still the one the user was asked about: this element of this
+    load of the page. Another conversation turn or the user may have opened another page
+    since, where the same ref and name are something else."""
+    asked = ctx.asked
+    try:
+        element = await driver.describe(ref)
+    except Exception:
+        if asked is None:  # it never was on the page: say why
+            raise
+        element = None
+    if asked is None or element is None or element != asked or not await driver.same(ref, asked):
+        raise BrowserError(
+            "nothing was done: the page or this element changed after this action was asked "
+            "for, so an approval of it no longer counts. Read the page again and, if it is "
+            "still right, ask again"
+        )
+    return element
 
 
 async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
     async def work(driver: Driver) -> dict[str, Any]:
-        element = await driver.describe(args.ref)
-        # Approved by its name: a button that became something else is not pressed.
-        if element.risky and args.target != element.name:
-            raise BrowserError("the button changed; read the page again")
+        await _asked_for(ctx, driver, args.ref)
         if at := await driver.click(args.ref):
             _browser(ctx).point(*at)
         return await _page(driver)
@@ -669,7 +692,7 @@ async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
 
 async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
     async def work(driver: Driver) -> dict[str, Any]:
-        element = await driver.describe(args.ref)
+        element = await _asked_for(ctx, driver, args.ref)
         if element.password:
             raise BrowserError(
                 "passwords are the user's to type: ask them to take over the browser"
@@ -1021,6 +1044,7 @@ def core_tools() -> ToolRegistry:
                 browser_type,
                 repeat=True,
                 mcp=False,
+                confirm=note_element,
             ),
             ToolDef(
                 "os_context",
