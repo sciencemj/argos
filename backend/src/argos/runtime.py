@@ -966,43 +966,63 @@ class MlxChatLLM:
 
 # What a broken call was about: (what was wrong, the tool it tried if it said).
 Problem = tuple[str, str | None]
-_TAG = re.compile(r"<(/?)([A-Za-z_]\w*)(?:=[^>]*)?>")
+_OPEN_TAG = re.compile(r"<([A-Za-z_]\w*)=[^>]*>")
+_ANY_TAG = re.compile(r"<(/?)([A-Za-z_]\w*)(=[^>]*)?>")
+_GEMMA_STRING = re.compile(r'<\|"\|>.*?<\|"\|>', re.S)
 _TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
+# How a format starts each call: more starts than calls read means one was dropped.
+_CALL_MARKS = {"qwen3_coder": re.compile(r"<function="), "gemma4": re.compile(r"call:[\w-]+")}
 
 
 def read_tool_calls(
     text: str, syntax: ToolSyntax, specs: list[dict[str, Any]]
 ) -> tuple[str, list[ToolCall], Problem | None]:
-    """The answer text and the tool calls in `text`, or, when a call was left open or
-    cannot be read, what was wrong with it: then none of them may run, and the answer is
-    only the text before the first call."""
+    """The answer text and the tool calls in `text`, or, when any call markup in it is
+    left open, unbalanced or cannot be read, what was wrong: then none of the calls may
+    run, and the answer is only the text before the first call."""
     start, end, parser = syntax
     tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
     calls: list[ToolCall] = []
     problem: Problem | None = None
     for m in tagged.finditer(text):
         found = _mlx_calls(m.group(1), parser, specs)
-        bad = next((c for c in found if c.error or not c.name), None)
-        if bad is not None:
-            problem = _unreadable(m.group(1).replace(start, ""), bad, end, specs)
+        problem = _broken(m.group(1).replace(start, ""), found, parser, end, specs)
+        if problem is not None:
             break
         calls += found
     rest = tagged.sub("", text)
     if problem is None and start in rest:  # opened and never closed
         body = rest[rest.index(start) + len(start) :]
         tool = _tool_named(body)
-        missing = ", ".join([*_missing_closings(body.replace(start, "")), end])
+        missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
         why = f"it is missing {missing}" + _unknown(tool, specs)
         problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
+    elif problem is None and end in rest:
+        problem = f"Your last reply has a closing {end} without its opening {start}.", None
     if problem is not None:
-        return text[: text.find(start)].strip(), [], problem
+        first = min(i for i in (text.find(start), text.find(end)) if i >= 0)
+        return text[:first].strip(), [], problem
     return rest.strip(), calls, None
 
 
-def _unreadable(body: str, bad: ToolCall, end: str, specs: list[dict[str, Any]]) -> Problem:
-    tool = bad.name or _tool_named(body)
-    if missing := _missing_closings(body):
+def _broken(
+    body: str, found: list[ToolCall], parser: Any, end: str, specs: list[dict[str, Any]]
+) -> Problem | None:
+    """What is wrong with one closed call block, or None when every call in it was read
+    whole (a parser may skip what it cannot read: the markup is checked on its own)."""
+    bad = next((c for c in found if c.error or not c.name), None)
+    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
+    missing, stray = _unbalanced(body)
+    marks = _CALL_MARKS.get(getattr(parser, "__module__", "").rsplit(".", 1)[-1])
+    dropped = len(marks.findall(_GEMMA_STRING.sub("", body))) - len(found) if marks else 0
+    if missing:
         why = f"it is missing {', '.join(missing)} before {end}"
+    elif stray:
+        why = f"it has {', '.join(stray)} that nothing opened"
+    elif bad is None and dropped > 0:
+        why = f"{dropped} of the calls in it could not be read"
+    elif bad is None:
+        return None
     elif not tool:
         why = "it has no tool name"
     else:
@@ -1028,29 +1048,54 @@ def _tool_named(body: str) -> str | None:
     return next((g for g in m.groups() if g), None) if m else None
 
 
-def _missing_closings(body: str) -> list[str]:
-    """What a call body still needs closed: its XML-like tags (Qwen's <function=…>),
-    or, without tags, its quote and brackets (JSON, Gemma 4, Python-like calls)."""
-    tags: list[str] = []
-    for slash, name in _TAG.findall(body):
-        if not slash:
-            tags.append(name)
-        elif name in tags:
-            del tags[len(tags) - 1 - tags[::-1].index(name)]
-    if _TAG.search(body):  # values inside tags are plain text: their quotes mean nothing
-        return [f"</{t}>" for t in reversed(tags)]
-    opened: list[str] = []
+def _unbalanced(body: str) -> tuple[list[str], list[str]]:
+    """What a call body leaves open (in closing order) and what it closes that was never
+    opened: its XML-like tags (Qwen's <function=…>, whose values are plain text), else its
+    strings and brackets (JSON, Gemma 4, Python-like calls)."""
+    names = {*_OPEN_TAG.findall(body), "function", "parameter"}
+    tags = [(slash, name, attr) for slash, name, attr in _ANY_TAG.findall(body) if name in names]
+    if tags:
+        skipped, still_open, stray = _close(
+            [(name if attr else None) if not slash else "/" + name for slash, name, attr in tags]
+        )
+        return [f"</{n}>" for n in skipped + still_open], [f"</{n}>" for n in stray]
+    plain = _GEMMA_STRING.sub('""', body)
+    gemma_open = '<|"|>' in plain
+    events: list[str | None] = []
     quoted = escaped = False
-    for ch in body:
+    for ch in plain.replace('<|"|>', ""):
         if quoted:
             escaped, quoted = (False, True) if escaped else (ch == "\\", ch != '"')
         elif ch == '"':
             quoted = True
         elif ch in "{[(":
-            opened.append({"{": "}", "[": "]", "(": ")"}[ch])
-        elif ch in "}])" and opened:
-            opened.pop()
-    return (['"'] if quoted else []) + opened[::-1]
+            events.append({"{": "}", "[": "]", "(": ")"}[ch])
+        elif ch in "}])":
+            events.append("/" + ch)
+    skipped, still_open, stray = _close(events)
+    # A string open when the reply ended closes before the brackets around it.
+    string = (['<|"|>'] if gemma_open else []) + (['"'] if quoted else [])
+    return skipped + string + still_open, stray
+
+
+def _close(events: list[str | None]) -> tuple[list[str], list[str], list[str]]:
+    """Openings (by their closer) and "/closer" closings in order: the openings a later
+    closing skipped, those never closed (innermost first), and closings with no opening."""
+    opened: list[str] = []
+    skipped: list[str] = []
+    stray: list[str] = []
+    for e in events:
+        if e is None:
+            continue
+        if not e.startswith("/"):
+            opened.append(e)
+        elif e[1:] in opened:
+            i = len(opened) - 1 - opened[::-1].index(e[1:])
+            skipped += reversed(opened[i + 1 :])
+            del opened[i:]
+        else:
+            stray.append(e[1:])
+    return skipped, opened[::-1], stray
 
 
 def tool_example(syntax: ToolSyntax, specs: list[dict[str, Any]], tool: str | None) -> str:

@@ -1099,7 +1099,7 @@ def test_without_a_known_format_the_example_is_json_in_the_models_own_tags() -> 
         (
             "gemma4",
             '<|tool_call>call:browser_type{text:<|"|>QZX',
-            'Your last reply ended in the middle of a call to browser_type: it is missing ", }, '
+            'Your last reply ended in the middle of a call to browser_type: it is missing <|"|>, }, '
             "<tool_call|>.",
         ),
         (
@@ -1157,3 +1157,86 @@ def test_with_no_tools_offered_the_retry_asks_for_an_answer_without_one() -> Non
     assert runtime_module.redo_prompt(problem, runtime_module.HERMES_TOOLS, []) == (
         f"{problem[0]} Nothing ran. No tools are offered here: answer without a tool."
     )
+
+
+TASK_SPEC: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "create_task",
+        "parameters": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "due_at": {"type": "string"}},
+            "required": ["title"],
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "text"),
+    [
+        # The parser keeps the closed title and drops the open due_at.
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=create_task>\n<parameter=title>\nA\n</parameter>\n"
+            "<parameter=due_at>\n2026-12\n</function>\n</tool_call>",
+        ),
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=create_task>\n<parameter=title>\nA\n</parameter>\n"
+            "</function>\n</parameter>\n</tool_call>",
+        ),
+        # The parser reads the first call and skips the cut-off second one.
+        (
+            "gemma4",
+            '<|tool_call>call:create_task{title:<|"|>A<|"|>}call:create_task{title:<|"|>B'
+            "<tool_call|>",
+        ),
+        ("gemma4", '<|tool_call>call:create_task{title:<|"|>A<|"|>}call:create_task<tool_call|>'),
+        (
+            "pythonic",
+            '<|tool_call_start|>[create_task(title="A"), create_task(title=]<|tool_call_end|>',
+        ),
+        (
+            "json_tools",
+            '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call> '
+            "</tool_call>",
+        ),
+        # A whole call, then a cut-off one: the whole one does not run either.
+        (
+            "json_tools",
+            '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call>'
+            '<tool_call>{"name": "create_task", "arguments": {"title": "B',
+        ),
+    ],
+)
+def test_any_unbalanced_call_markup_means_nothing_runs(kind: str, text: str) -> None:
+    answer, calls, problem = read_tool_calls(f"볼게요. {text}", mlx_syntax(kind), [TASK_SPEC])
+    assert (answer, calls) == ("볼게요.", []) and problem is not None
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "title"),
+    [
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=create_task>\n<parameter=title>\nuse <b>bold</b> (a\n"
+            "</parameter>\n</function>\n</tool_call>",
+            "use <b>bold</b> (a",
+        ),
+        (
+            "gemma4",
+            '<|tool_call>call:create_task{title:<|"|>say "hi" (call:x<|"|>}<tool_call|>',
+            'say "hi" (call:x',
+        ),
+        (
+            "json_tools",
+            '<tool_call>{"name": "create_task", "arguments": {"title": "a (b] {\\""}}</tool_call>',
+            'a (b] {"',
+        ),
+        ("pythonic", '<|tool_call_start|>[create_task(title="a (b]")]<|tool_call_end|>', "a (b]"),
+    ],
+)
+def test_brackets_and_tags_inside_values_are_not_markup(kind: str, text: str, title: str) -> None:
+    calls = read_tool_calls(text, mlx_syntax(kind), [TASK_SPEC])[1]
+    assert [(c.name, c.arguments) for c in calls] == [("create_task", {"title": title})]
