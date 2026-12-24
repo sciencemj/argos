@@ -21,8 +21,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from markdown_it import MarkdownIt
-
+from argos import call_markup
+from argos.call_markup import code_spans, tool_named
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
 
 if TYPE_CHECKING:
@@ -1014,13 +1014,14 @@ class MlxChatLLM:
                 task.exception()  # retrieved even if this stream was abandoned
 
         worker.add_done_callback(finished)
+        names = [s["function"]["name"] for s in specs]
         shown = 0
         try:
             while (piece := await queue.get()) is not None:
                 got.append(piece)
                 text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
-                safe = _shown_length(text, syntax[0])
+                safe = _shown_length(text, syntax[0], names)
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
@@ -1043,42 +1044,16 @@ _LITERAL_NODES = (
     *(ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set),
     *(ast.UnaryOp, ast.USub, ast.UAdd, ast.Load),
 )
-_TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
 
 
 # What a call starts with, in the formats of the models offered here. The tag with anything
 # else after it is prose that names the tag.
 _BEGINS = ("{", "[", "call:", "<function=", "<parameter=")
 _KNOWN = ("", "json_tools", "qwen3_coder", "gemma4", "pythonic")
-_MARKDOWN = MarkdownIt("commonmark")
-_TICKS = re.compile(r"\\`|`+")
 
 
 def _kind(parser: Any) -> str:
     return getattr(parser, "__module__", "").rsplit(".", 1)[-1] if parser else ""
-
-
-def _code(text: str) -> list[tuple[int, int]]:
-    """Where `text` is code as CommonMark reads it: fenced and indented blocks, `spans`."""
-    lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", text)), len(text)]
-    found: list[tuple[int, int]] = []
-    for token in _MARKDOWN.parse(text):
-        if token.map is None or token.type not in ("fence", "code_block", "inline"):
-            continue
-        start, end = lines[token.map[0]], lines[min(token.map[1], len(lines) - 1)]
-        if token.type != "inline":
-            found.append((start, end))
-            continue
-        ticks = [m for m in _TICKS.finditer(text, start, end)]
-        while ticks:  # a run of backticks closes with the next run of the same length
-            m = ticks.pop(0)
-            close = next(
-                (i for i, t in enumerate(ticks) if t.group().lstrip("\\") == m.group()), None
-            )
-            if m.group()[0] == "`" and close is not None:
-                found.append((m.start(), ticks[close].end()))
-                del ticks[: close + 1]
-    return found
 
 
 def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) -> int:
@@ -1092,7 +1067,7 @@ def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) ->
     def in_code(i: int) -> bool:
         nonlocal code
         if code is None:
-            code = [(a + at, b + at) for a, b in _code(text[at:])]
+            code = [(a + at, b + at) for a, b in code_spans(text[at:])]
         return any(a <= i < b for a, b in code)
 
     def cut_here(i: int) -> bool:
@@ -1124,12 +1099,13 @@ def _tag_begun(text: str, start: str) -> int:
     return next((k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])), 0)
 
 
-def _shown_length(text: str, syntax: ToolSyntax) -> int:
+def _shown_length(text: str, syntax: ToolSyntax, tools: list[str]) -> int:
     """How much of a reply still being written can be shown: up to a call or the possible
-    start of one."""
+    start of one, in the model's own syntax or another's."""
+    other = call_markup.shown_length(text, tools, syntax[0])
     if (call := _next_call(text, 0, syntax, writing=True)) >= 0:
-        return call
-    return len(text) - _tag_begun(text, syntax[0])
+        return min(call, other)
+    return min(len(text) - _tag_begun(text, syntax[0]), other)
 
 
 def read_tool_calls(
@@ -1137,8 +1113,10 @@ def read_tool_calls(
 ) -> tuple[str, list[ToolCall], Problem | None]:
     """The answer text and the tool calls in `text`, or, when one was left open or cannot
     be read whole, what was wrong: then none of the calls may run, and the answer is only
-    the text before the first call. A call shown in code, or a tag only named, is text."""
+    the text before the first call. A call shown in code, or a tag only named, is text;
+    a call in the middle of a sentence, or in another model's syntax, is asked for again."""
     start, end, parser = syntax
+    own: list[tuple[int, int]] = []
     calls: list[ToolCall] = []
     rest, at = "", 0
     first = _next_call(text, 0, syntax)
@@ -1147,7 +1125,7 @@ def read_tool_calls(
         close = text.find(end, i + len(start))
         if close < 0:  # opened and never closed
             body = text[i + len(start) :]
-            tool = _tool_named(body)
+            tool = tool_named(body)
             missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
             why = f"it is missing {missing}" + _unknown(tool, specs)
             problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
@@ -1156,10 +1134,26 @@ def read_tool_calls(
             found = _mlx_calls(body, parser, specs)
             problem = _broken(body.replace(start, ""), found, parser, end, specs)
             calls += found
+            if problem is None and call_markup.in_sentence(text, i, close + len(end), at):
+                # An example or a real call? Only the model knows.
+                tool = found[0].name
+                problem = (
+                    f"Your last reply had {_call(tool)} in the middle of a sentence. If it was "
+                    "only an example, give your whole answer again with the example in a code "
+                    "block. If you meant it, put the call on its own line, last.",
+                    tool,
+                )
         if problem is not None:
             return text[:first].strip(), [], problem
         rest += text[at:i]
         at = close + len(end)
+        own.append((i, at))
+    names = [s["function"]["name"] for s in specs]
+    if other := call_markup.find(text, names, start, own):
+        tool = other[0].tool
+        cut = min(other[0].start, first if first >= 0 else len(text))
+        said = f"Your last tool call ({_call(tool)}) was not in this model's tool call format."
+        return text[:cut].strip(), [], (said, tool)
     return (rest + text[at:]).strip(), calls, None
 
 
@@ -1207,7 +1201,7 @@ def _broken(
     bad = next((c for c in found if c.error or not c.name), None)
     if bad is None and _whole(body, _kind(parser)):
         return None
-    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
+    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or tool_named(body)
     missing, stray = _unbalanced(body)
     if missing:
         why = f"it is missing {', '.join(missing)} before {end}"
@@ -1237,11 +1231,6 @@ def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
 
 def _call(tool: str | None) -> str:
     return f"a call to {tool}" if tool else "a tool call"
-
-
-def _tool_named(body: str) -> str | None:
-    m = _TOOL_NAME.search(body)
-    return next((g for g in m.groups() if g), None) if m else None
 
 
 def _unbalanced(body: str) -> tuple[list[str], list[str]]:

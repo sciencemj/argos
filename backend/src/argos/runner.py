@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, images, perception, services, turn_record
+from argos import budgets, call_markup, images, perception, services, turn_record
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
@@ -315,11 +315,11 @@ class Runner:
             }
         )
 
-    def _history_msg(self, message: Message, see: bool) -> Msg:
+    def _history_msg(self, message: Message, see: bool, plain: dict[str, str]) -> Msg:
         """A saved message for the model. Its pictures go only to a model that reads them
         (an in-app one); any other model is told they were there, never sent them."""
         if message.role != "user":
-            return Msg("assistant", message.body)
+            return Msg("assistant", plain.get(message.id, message.body))
         files = [images.path(self.settings.data_dir, i) for i in message.images_json or []]
         if not files:
             return Msg("user", message.body)
@@ -419,13 +419,18 @@ class Runner:
             # With the question that followed, so it never changes afterwards: what an in-app
             # model has already read of the system prompt and tools stays valid.
             done = await turn_record.records(session, history, cloud)
+            # Raw call markup in an old answer would be copied. A cloud model is not given
+            # the results: a local run may have read what a cloud one may not.
+            plain = await call_markup.plain_bodies(
+                session, history, self.registry.tools, results=not cloud
+            )
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
         llm = await self.llm_factory(provider, model_id)
         messages = [Msg("system", system_prompt(space, bot))]
         see = bool(getattr(llm, "takes_images", False)) and not cloud
         for m in history:
-            message = self._history_msg(m, see)
+            message = self._history_msg(m, see, plain)
             if m.id in done:
                 message.content = f"{done[m.id]}\n\n{message.content}"
             messages.append(message)
