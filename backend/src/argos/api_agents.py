@@ -16,7 +16,14 @@ from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
-from argos.mlx_models import MlxChatModels, MlxDownloads, ModelsLocation, fit, ram_bytes
+from argos.mlx_models import (
+    MlxChatModels,
+    MlxDownloads,
+    ModelsLocation,
+    fit,
+    ram_bytes,
+    recommended,
+)
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -255,6 +262,8 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
     providers = await _mlx_providers(session)
     config = await load_config(session)
     models: list[MlxModelOut] = []
+    ram = ram_bytes()
+    picks = recommended(store.catalog, ram)
     for m in store.catalog.values():
         mine = [p for p in providers if p.model_id == m.repo]
         job = store.job(m.key)
@@ -265,7 +274,12 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 repo=m.repo,
                 role=m.role,
                 size=m.size,
-                fit=fit(m.size, ram_bytes()),
+                fit=fit(m.size, ram),
+                family=m.family or m.label,
+                variant=m.variant,
+                quality=m.quality,
+                verified=m.verified,
+                recommended=m.key in picks,
                 license=m.license,
                 note=m.note,
                 state=store.state(m.key),

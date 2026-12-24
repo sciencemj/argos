@@ -8,7 +8,15 @@ import {
   useMlxModels,
   useUseMlxModel,
 } from "../../api";
-import { btn, Chip, ConfirmDialog, card, ErrorText } from "../../ui";
+import {
+  btn,
+  Chip,
+  ConfirmDialog,
+  card,
+  ErrorText,
+  type Option,
+  SelectMenu,
+} from "../../ui";
 import { JobProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
 
@@ -29,15 +37,46 @@ const size = (bytes: number) =>
     ? `${(bytes / 1e9).toFixed(1)} GB`
     : `${Math.round(bytes / 1e6)} MB`;
 
+const FIT: Record<MlxModel["fit"], string> = {
+  ok: "",
+  tight: "빠듯해요",
+  too_big: "메모리 부족",
+};
+
+/** The variant shown first: one in use, else one downloaded, else the recommended one. */
+const firstPick = (variants: MlxModel[]) =>
+  (
+    variants.find((v) => v.in_use) ??
+    variants.find((v) => v.state !== "absent") ??
+    variants.find((v) => v.recommended) ??
+    variants[0]
+  ).key;
+
+/** One model: its quantizations (`variants`, lowest quality first) behind a picker. */
 function Row({
-  model,
+  variants,
   blocked,
-  progress,
+  jobs,
 }: {
-  model: MlxModel;
+  variants: MlxModel[];
   blocked: boolean;
-  progress?: Job;
+  jobs: Job[];
 }) {
+  const [picked, setPicked] = useState(() => firstPick(variants));
+  const model = variants.find((v) => v.key === picked) ?? variants[0];
+  const progress = jobs.find((j) => j.id === model.job_id);
+  const options: Option<string>[] = variants.map((v) => ({
+    value: v.key,
+    label: `${v.variant} · ${size(v.size)}`,
+    hint: [
+      v.recommended && "추천",
+      v.state === "ready" && "받음",
+      v.state === "downloading" && "받는 중",
+      FIT[v.fit],
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  }));
   const download = useDownloadMlxChatModel();
   const remove = useDeleteMlxChatModel();
   const use = useUseMlxModel();
@@ -48,10 +87,21 @@ function Row({
     <li className="flex flex-col gap-1.5 border-b border-line-soft py-3 last:border-b-0">
       <div className="flex min-h-9 flex-wrap items-center gap-2">
         <span className="text-[13.5px] font-medium text-ink">
-          {model.label}
+          {model.family || model.label}
         </span>
         <Chip>{role}</Chip>
-        <Chip>{size(model.size)}</Chip>
+        {variants.length > 1 ? (
+          <SelectMenu
+            label={`${model.family} 양자화`}
+            value={model.key}
+            options={options}
+            onChange={setPicked}
+            pill
+          />
+        ) : (
+          <Chip>{size(model.size)}</Chip>
+        )}
+        {variants.length > 1 && model.recommended && <Chip>추천</Chip>}
         {model.fit !== "ok" && (
           <span className="text-[12px] text-warn">
             {model.fit === "tight"
@@ -100,6 +150,13 @@ function Row({
       </div>
       <span className="text-[12px] text-meta">
         {model.note} · {model.license}
+        {model.variant && model.quality && (
+          <>
+            <br />
+            {model.variant}: {model.quality}
+            {!model.verified && " · 이 판은 아직 직접 돌려 보지 않았어요"}
+          </>
+        )}
       </span>
       <ErrorText error={download.error ?? remove.error ?? use.error} />
       <ConfirmDialog
@@ -116,6 +173,16 @@ function Row({
       />
     </li>
   );
+}
+
+/** The catalog's variants grouped per model, in catalog order. */
+function families(models: MlxModel[]): MlxModel[][] {
+  const groups = new Map<string, MlxModel[]>();
+  for (const m of models) {
+    const name = m.family || m.label;
+    groups.set(name, [...(groups.get(name) ?? []), m]);
+  }
+  return [...groups.values()];
 }
 
 /** The curated in-app MLX chat and router models: download, put to use, delete. */
@@ -143,12 +210,12 @@ export function MlxModelsSection() {
         </p>
       )}
       <ul className="m-0 list-none p-0">
-        {data?.models.map((m) => (
+        {families(data?.models ?? []).map((variants) => (
           <Row
-            key={m.key}
-            model={m}
-            blocked={data.unavailable != null}
-            progress={jobs.find((j) => j.id === m.job_id)}
+            key={variants[0].key}
+            variants={variants}
+            blocked={data?.unavailable != null}
+            jobs={jobs}
           />
         ))}
       </ul>

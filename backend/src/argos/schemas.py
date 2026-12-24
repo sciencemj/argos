@@ -777,6 +777,12 @@ class MlxModelOut(BaseModel):
     role: Literal["chat", "router"]
     size: int  # bytes
     fit: Literal["ok", "tight", "too_big"]  # against this Mac's memory; only a warning
+    # Quantizations of one model share `family` (shown as one row with a variant picker).
+    family: str
+    variant: str  # "" for a model with one variant
+    quality: str
+    verified: bool  # loaded and run here (the others: same architecture, not run)
+    recommended: bool  # the best variant of its family that fits this Mac comfortably
     license: str
     note: str
     state: Literal["absent", "downloading", "ready"]

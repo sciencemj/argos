@@ -68,6 +68,14 @@ class Entry:
 class ChatModel(Entry):
     # chat: a connection that answers; router: Tev1, picks one labelled option per question.
     role: Role
+    # One model in several quantizations: the entries sharing `family` (its display name;
+    # empty: the label) are its variants, listed from lowest to highest quality.
+    family: str = ""
+    variant: str = ""  # "4비트", ...
+    quality: str = ""  # a short note on what the variant gives up or gains
+    # Loaded and answered in a real run here; the others share a verified variant's
+    # architecture and plain affine quantization but were not run (memory limits).
+    verified: bool = True
 
 
 # Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
@@ -75,7 +83,7 @@ class ChatModel(Entry):
 # Gemma 4 12B 2026-12-24).
 # LFM3 (pinned at the revision v0.3 downloaded, so those copies count) and LFM3-VL:
 # no mlx-lm release reads them, so their weights load through mlx-vlm (runtime.py).
-# LFM3-VL-2B 2026-12-24.
+# LFM3-VL-2B 2026-12-24; the other quantizations (`variant`) 2026-12-24.
 CHAT_CATALOG: dict[str, ChatModel] = {
     m.key: m
     for m in (
@@ -88,6 +96,23 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="Apache-2.0",
             note="한국어 대화와 도구 호출, 메모리가 적은 Mac에서 가볍게",
             role="chat",
+            family="Qwen3.5-2B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="qwen3.5-2b-8bit",
+            label="Qwen3.5-2B 8비트",
+            repo="mlx-community/Qwen3.5-2B-8bit",
+            revision="562fb8ea19bbe7565a3ddf5b7d49899ea2c88d2b",
+            size=2_689_718_309,
+            license="Apache-2.0",
+            note="한국어 대화와 도구 호출, 메모리가 적은 Mac에서 가볍게",
+            role="chat",
+            family="Qwen3.5-2B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         ChatModel(
             key="qwen3.5-4b",
@@ -98,6 +123,37 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="Apache-2.0",
             note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
             role="chat",
+            family="Qwen3.5-4B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="qwen3.5-4b-8bit",
+            label="Qwen3.5-4B 8비트",
+            repo="mlx-community/Qwen3.5-4B-8bit",
+            revision="1704583a86670ba531b7f2c92530a2f725cfd45b",
+            size=5_163_524_489,
+            license="Apache-2.0",
+            note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            role="chat",
+            family="Qwen3.5-4B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
+        ),
+        ChatModel(
+            key="gemma-4-12b-4bit",
+            label="Gemma 4 12B 4비트",
+            repo="mlx-community/gemma-4-12B-it-4bit",
+            revision="73bcf09092aa277861d5a191b989b666f7f32e8f",
+            size=6_773_371_194,
+            license="Apache-2.0",
+            note="가장 똑똑하지만 커요",
+            role="chat",
+            family="Gemma 4 12B",
+            variant="4비트",
+            quality="가장 작은 판, QAT 판보다 답이 조금 거칠어요",
+            verified=False,
         ),
         # Mixed 4/8-bit copy: the plain 4-bit one is 11 GB (the QAT source keeps more
         # layers wide), too much for a 16 GB Mac.
@@ -110,6 +166,23 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="Apache-2.0",
             note="가장 똑똑하지만 커요",
             role="chat",
+            family="Gemma 4 12B",
+            variant="QAT 4비트 (혼합)",
+            quality="4비트에 맞춰 학습한 판, 대부분 층은 4비트·일부는 8비트",
+        ),
+        ChatModel(
+            key="gemma-4-12b-8bit",
+            label="Gemma 4 12B 8비트",
+            repo="mlx-community/gemma-4-12B-it-8bit",
+            revision="200bb6db075e137a4deb08838865ac4ddb86292e",
+            size=12_748_534_397,
+            license="Apache-2.0",
+            note="가장 똑똑하지만 커요",
+            role="chat",
+            family="Gemma 4 12B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         ChatModel(
             key="phi-4-mini",
@@ -120,6 +193,23 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="MIT",
             note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
             role="chat",
+            family="Phi-4-mini-instruct",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="phi-4-mini-8bit",
+            label="Phi-4-mini-instruct 8비트",
+            repo="mlx-community/Phi-4-mini-instruct-8bit",
+            revision="93b273a5497a4fcdcfb7ac00143565506b4f72e4",
+            size=4_097_904_475,
+            license="MIT",
+            note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+            role="chat",
+            family="Phi-4-mini-instruct",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         ChatModel(
             key="lfm3-1.7b",
@@ -130,6 +220,23 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="LFM Open License v1.0",
             note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
             role="chat",
+            family="LFM3-1.7B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="lfm3-1.7b-8bit",
+            label="LFM3-1.7B 8비트",
+            repo="LiquidAI/LFM3-1.7B-MLX-8bit",
+            revision="a796259df26f811fd81532417a069dff105a47bd",
+            size=1_855_267_319,
+            license="LFM Open License v1.0",
+            note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+            role="chat",
+            family="LFM3-1.7B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         ChatModel(
             key="lfm3-vl-2b",
@@ -140,6 +247,23 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             license="LFM Open License v1.0",
             note="사진도 읽는 작은 모델이에요. 지금은 글 대화만 써요",
             role="chat",
+            family="LFM3-VL-2B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+        ),
+        ChatModel(
+            key="lfm3-vl-2b-8bit",
+            label="LFM3-VL-2B 8비트",
+            repo="LiquidAI/LFM3-VL-2B-MLX-8bit",
+            revision="6f87926d335c4f28198685a25df40c88601f0e50",
+            size=2_234_057_652,
+            license="LFM Open License v1.0",
+            note="사진도 읽는 작은 모델이에요. 지금은 글 대화만 써요",
+            role="chat",
+            family="LFM3-VL-2B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
         ),
         # Together AI's Tev1 decision models (fine-tuned Qwen3.5) as plain 8-bit
         # `mlx_lm.convert` copies; Together has published no MLX weights.
@@ -180,6 +304,19 @@ def fit(size: int, ram: int) -> Fit:
     if size > ram * 0.7:
         return "too_big"
     return "tight" if size > ram * 0.45 else "ok"
+
+
+def recommended(catalog: dict[str, ChatModel], ram: int) -> set[str]:
+    """Per family, the highest-quality variant that fits comfortably (the smallest one
+    when none does)."""
+    families: dict[str, list[ChatModel]] = {}
+    for model in catalog.values():
+        families.setdefault(model.family or model.label, []).append(model)
+    picks: set[str] = set()
+    for variants in families.values():
+        roomy = [m for m in variants if fit(m.size, ram) == "ok"]
+        picks.add((roomy[-1] if roomy else min(variants, key=lambda m: m.size)).key)
+    return picks
 
 
 def unavailable(module: str) -> Unavailable | None:

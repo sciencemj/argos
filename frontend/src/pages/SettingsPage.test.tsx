@@ -175,6 +175,11 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     role: "chat",
     size: 1_749_079_691,
     fit: "ok",
+    family: "",
+    variant: "",
+    quality: "",
+    verified: true,
+    recommended: false,
     license: "Apache-2.0",
     note: "한국어 대화",
     state: "ready",
@@ -246,6 +251,69 @@ test("in-app MLX models download, go to use in one click and delete after a conf
   fireEvent.click(within(confirm).getByRole("button", { name: "지우기" }));
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+});
+
+test("a model's quantizations share a row: the picker shows the recommended one first", async () => {
+  const variant = (key: string, over: Partial<MlxModel>): MlxModel => ({
+    key,
+    label: key,
+    repo: `r/${key}`,
+    role: "chat",
+    size: 7e9,
+    fit: "ok",
+    family: "Gemma 4 12B",
+    variant: "4비트",
+    quality: "가장 작은 판",
+    verified: true,
+    recommended: false,
+    license: "Apache-2.0",
+    note: "가장 똑똑하지만 커요",
+    state: "absent",
+    in_use: false,
+    provider_id: null,
+    job_id: null,
+    ...over,
+  });
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": {
+      unavailable: null,
+      models: [
+        variant("g4", {}),
+        variant("g-qat", {
+          variant: "QAT 4비트",
+          size: 9e9,
+          recommended: true,
+        }),
+        variant("g8", {
+          variant: "8비트",
+          size: 12.7e9,
+          fit: "tight",
+          quality: "원본에 가까운 품질",
+          verified: false,
+        }),
+      ],
+    },
+    "POST /api/v1/mlx/models/g8/download": { unavailable: null, models: [] },
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  const rows = await within(section).findAllByText("Gemma 4 12B");
+  expect(rows).toHaveLength(1);
+  const row = rows[0].closest("li") as HTMLElement;
+  expect(within(row).getByText("추천")).toBeInTheDocument();
+  expect(within(row).getByText(/QAT 4비트: 가장 작은 판/)).toBeInTheDocument();
+  await pickOption("Gemma 4 12B 양자화", "8비트");
+  expect(
+    within(row).getByText(/아직 직접 돌려 보지 않았어요/),
+  ).toBeInTheDocument();
+  expect(within(row).getByText("이 Mac에는 빠듯해요")).toBeInTheDocument();
+  fireEvent.click(within(row).getByRole("button", { name: "받기" }));
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => r.url.endsWith("/mlx/models/g8/download")),
+    ).toBe(true),
   );
 });
 

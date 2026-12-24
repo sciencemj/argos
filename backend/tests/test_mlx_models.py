@@ -82,8 +82,25 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
     for model in CHAT_CATALOG.values():
         assert re.fullmatch(r"[0-9a-f]{40}", model.revision), model.key
         assert model.size > 0 and model.note and model.license
-    chat = {m.key for m in CHAT_CATALOG.values() if m.role == "chat"}
-    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini", "gemma-4-12b", "lfm3-1.7b", "lfm3-vl-2b"}
+    chat = {m.family for m in CHAT_CATALOG.values() if m.role == "chat"}
+    assert chat == {
+        "Qwen3.5-2B",
+        "Qwen3.5-4B",
+        "Phi-4-mini-instruct",
+        "Gemma 4 12B",
+        "LFM3-1.7B",
+        "LFM3-VL-2B",
+    }
+    # Keys, repos and revisions downloads and saved connections already point at.
+    assert {k: (m.repo, m.revision) for k, m in CHAT_CATALOG.items()}.items() >= {
+        QWEN: ("mlx-community/Qwen3.5-2B-4bit", "674aaa7240b91e8012fcad5d791b7dfe5ba90207"),
+        "gemma-4-12b": (
+            "mlx-community/gemma-4-12B-it-qat-OptiQ-4bit",
+            "5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
+        ),
+    }.items()
+    assert len({m.repo for m in CHAT_CATALOG.values()}) == len(CHAT_CATALOG)
+    assert len({m.label for m in CHAT_CATALOG.values()}) == len(CHAT_CATALOG)
     assert {m.key for m in CHAT_CATALOG.values() if m.role == "router"} == {TEV, "tev1-4b"}
     assert all("tev" in m.repo.lower() for m in CHAT_CATALOG.values() if m.role == "router")
 
@@ -283,6 +300,35 @@ def test_the_fit_warning_follows_the_macs_memory() -> None:
     gemma, small = CHAT_CATALOG["gemma-4-12b"].size, CHAT_CATALOG[QWEN].size
     assert [mlx_models.fit(gemma, n * gib) for n in (8, 16, 32)] == ["too_big", "tight", "ok"]
     assert mlx_models.fit(small, 8 * gib) == "ok"
+
+
+def test_the_recommended_variant_is_the_best_one_that_fits_comfortably() -> None:
+    gib = 1024**3
+    gemma = {
+        n: next(k for k in mlx_models.recommended(CHAT_CATALOG, n * gib) if k.startswith("gemma"))
+        for n in (8, 16, 24, 32)
+    }
+    # 8 GB: nothing fits, the smallest; then the QAT copy, then 8-bit with room to spare.
+    assert gemma == {
+        8: "gemma-4-12b-4bit",
+        16: "gemma-4-12b-4bit",
+        24: "gemma-4-12b",
+        32: "gemma-4-12b-8bit",
+    }
+    picks = mlx_models.recommended(CHAT_CATALOG, 64 * gib)
+    assert {QWEN + "-8bit", TEV, "tev1-4b"} <= picks and QWEN not in picks
+
+
+def test_variants_download_and_delete_on_their_own(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    install(app, QWEN)
+    install(app, QWEN + "-8bit")
+    models = {m["key"]: m for m in client.get(f"{API}/mlx/models").json()["models"]}
+    assert models[QWEN]["family"] == models[QWEN + "-8bit"]["family"] == "Qwen3.5-2B"
+    assert models[QWEN + "-8bit"]["variant"] == "8비트" and not models[QWEN + "-8bit"]["verified"]
+    assert client.delete(f"{API}/mlx/models/{QWEN}-8bit").status_code == 200
+    assert model_state(client, QWEN)["state"] == "ready"
+    assert model_state(client, QWEN + "-8bit")["state"] == "absent"
 
 
 def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(

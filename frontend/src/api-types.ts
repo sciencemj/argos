@@ -3124,6 +3124,16 @@ export interface components {
              * @enum {string}
              */
             fit: "ok" | "tight" | "too_big";
+            /** Family */
+            family: string;
+            /** Variant */
+            variant: string;
+            /** Quality */
+            quality: string;
+            /** Verified */
+            verified: boolean;
+            /** Recommended */
+            recommended: boolean;
             /** License */
             license: string;
             /** Note */
