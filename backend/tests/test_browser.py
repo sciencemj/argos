@@ -11,7 +11,7 @@ import openai
 import pytest
 from fastapi.testclient import TestClient
 
-from argos.agent_browser import AgentBrowser, BrowserError, Element
+from argos.agent_browser import AgentBrowser, BrowserError, Element, explain
 from argos.browser_proxy import PublicProxy, public
 from argos.config import Settings
 from argos.harness import run_loop
@@ -273,3 +273,19 @@ def test_a_model_without_pictures_is_asked_again_without_them() -> None:
     asyncio.run(complete(llm, [Msg("tool", "shot", tool_call_id="1", images=["anBn"])]))
     assert len(sent[0]) == 2 and len(sent[1]) == 1
     assert "could not be shown" in sent[1][0]["content"]
+
+
+def test_a_failed_click_says_why_and_not_to_repeat_it() -> None:
+    log = (
+        "Locator.click: Timeout 10000ms exceeded.\nCall log:\n"
+        '\x1b[2m  - waiting for locator("aria-ref=e7")\x1b[22m\n'
+        "  - attempting click action\n    - scrolling into view if needed\n"
+        '    - <div class="modal">쿠키 동의</div> intercepts pointer events\n'
+        "  - retrying click action\n"
+        '    - <div class="modal">쿠키 동의</div> intercepts pointer events\n'
+    )
+    said = explain(Exception(log))
+    assert "Timeout 10000ms" in said and said.count("intercepts pointer events") == 1
+    assert "waiting for" not in said and "\x1b" not in said and "another way" in said
+    assert explain(Exception("net::ERR_NAME_NOT_RESOLVED")).endswith("net::ERR_NAME_NOT_RESOLVED")
+    assert explain(ValueError()).endswith("ValueError")
