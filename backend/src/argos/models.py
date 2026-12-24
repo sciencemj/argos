@@ -155,6 +155,21 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
+class ContextSummary(Base):
+    """What a model is told in place of the oldest messages of a conversation (compaction.py),
+    one for cloud and one for local models. Derived from the messages: not in event_log."""
+
+    __tablename__ = "context_summary"
+
+    id: Mapped[str] = mapped_column(String(50), primary_key=True)  # <thread or space>:<cloud|local>
+    space_id: Mapped[str] = mapped_column(ForeignKey("space.id", ondelete="CASCADE"), index=True)
+    from_at: Mapped[datetime] = mapped_column(UTCDateTime)  # the first message it covers
+    count: Mapped[int] = mapped_column(Integer)  # how many it covers from there
+    fingerprint: Mapped[str] = mapped_column(String(64))  # of those messages
+    body: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class FollowUp(Record):
     """A one-shot question Argos promised to ask later ("발표는 어땠어?"). status:
     scheduled | snoozed (due again later) | asked (posted, waiting for an answer) |

@@ -11,6 +11,7 @@ from typing import Any, Literal, Protocol, cast
 from pydantic import ValidationError
 
 from argos import services
+from argos.context_window import bound
 from argos.runtime import LLM, Completion, Msg, TextDelta, ToolCall
 from argos.tools import ToolContext, ToolDef, ToolKind, ToolRegistry
 
@@ -124,11 +125,14 @@ async def run_loop(
     mode: PermissionMode,
     hooks: Hooks,
     max_steps: int = 50,
+    prompt_tokens: int | None = None,
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
     for _ in range(max_steps):
         completion: Completion | None = None
+        if prompt_tokens is not None:
+            bound(messages, prompt_tokens)
         await hooks.before_call()
         async for event in llm.stream(messages, specs):
             if isinstance(event, TextDelta):

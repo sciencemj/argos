@@ -50,7 +50,7 @@ def _address(url: str) -> str:
 async def records(session: AsyncSession, history: list[Message], cloud: bool) -> dict[str, str]:
     """For each user message in `history`, the record of the turns before it. `history` is
     what the model gets: for a cloud model, already without private and sensitive turns
-    (`runner.shareable`), and a turn whose question is not in it is not told of."""
+    (`compaction.shareable`), and a turn whose question is not in it is not told of."""
     asked = [m.id for m in history if m.role == "user"]
     replies = [m.run_id for m in history if m.run_id]
     rows = await session.scalars(

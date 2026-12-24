@@ -1002,6 +1002,8 @@ def test_remote_systemone_is_skipped_under_a_cloud_budget(
         if request.url.path == "/api/tags":
             models = [{"name": "tev1:0.8b"}, {"name": "qwen3:latest"}]
             return httpx2.Response(200, json={"models": models})
+        if request.url.path in ("/api/ps", "/api/show"):  # the answering model's window
+            return httpx2.Response(404)
         asked.append(str(request.url))
         answers = {
             "tier": {"choice": "fast_local"},

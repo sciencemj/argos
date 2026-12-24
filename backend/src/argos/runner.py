@@ -11,10 +11,10 @@ from datetime import datetime
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, images, perception, services, turn_record
+from argos import budgets, compaction, context_window, images, perception, services, turn_record
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
@@ -32,8 +32,16 @@ from argos.models import (
     utcnow,
 )
 from argos.providers import LLMFactory, LocalityProbe, price
-from argos.router import SENSITIVE, RouteDecision, local_only
-from argos.runtime import MLX_CHAT_SETTING, Completion, MlxChatLLM, Msg, ToolCall, apply_effort
+from argos.router import RouteDecision, local_only
+from argos.runtime import (
+    MLX_CHAT_SETTING,
+    Completion,
+    MlxChatLLM,
+    Msg,
+    ToolCall,
+    apply_effort,
+    complete,
+)
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
@@ -41,7 +49,6 @@ from argos.ws import Hub
 
 log = logging.getLogger(__name__)
 
-HISTORY = 30  # earlier messages sent with a turn
 ACTIVE = ("queued", "running", "waiting_approval")
 
 
@@ -403,42 +410,65 @@ class Runner:
                 )
             asked = await session.get(Message, run.message_id or "")
             thread = asked.thread_id if asked else None
-            rows = await session.scalars(
-                select(Message)
-                .where(
-                    Message.space_id == space.id,
-                    Message.thread_id == thread,
-                    Message.role.in_(("user", "assistant")),
-                )
-                .order_by(Message.created_at.desc())
-                .limit(HISTORY)
-            )
-            history = list(rows)[::-1]
-            if cloud:
-                history = await shareable(session, history)
+            past = await compaction.load(session, space.id, thread, cloud)
             # With the question that followed, so it never changes afterwards: what an in-app
             # model has already read of the system prompt and tools stays valid.
-            done = await turn_record.records(session, history, cloud)
+            recent = past.messages[max(past.covered - 20, 0) :]
+            done = await turn_record.records(session, recent, cloud)
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
         llm = await self.llm_factory(provider, model_id)
-        messages = [Msg("system", system_prompt(space, bot))]
-        see = bool(getattr(llm, "takes_images", False)) and not cloud
-        for m in history:
-            message = self._history_msg(m, see)
-            if m.id in done:
-                message.content = f"{done[m.id]}\n\n{message.content}"
-            messages.append(message)
-        for message in reversed(messages):
-            if message.role == "user":
-                message.content += f"\n\n{now_note(self.settings.timezone)}"
-                break
         apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
             async with self.sessionmaker() as session:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
             llm.answer_tokens = MlxChatConfig.model_validate(saved or {}).answer_tokens
         guarded = self.guarded_sessions(run_id)
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
+        see = bool(getattr(llm, "takes_images", False)) and not cloud
+
+        def told(m: Message) -> Msg:
+            message = self._history_msg(m, see)
+            if m.id in done:
+                message.content = f"{done[m.id]}\n\n{message.content}"
+            return message
+
+        async def summarise(system: str, text: str) -> str:
+            """By the turn's own model, which may see all of it: no one else is asked."""
+            writer = await self.llm_factory(provider, model_id)
+            if isinstance(writer, MlxChatLLM):
+                writer.keep_prompt = False
+                writer.answer_tokens = compaction.SUMMARY_TOKENS
+            await hooks.before_call()
+            written = await complete(writer, [Msg("system", system), Msg("user", text)])
+            await hooks.usage(written)
+            return written.text
+
+        async def keep(covered: int, body: str) -> None:
+            part = past.messages[:covered]
+            await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body)
+
+        system = system_prompt(space, bot)
+        specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
+        fixed = context_window.tokens(system) + context_window.spec_tokens(specs)
+        room = await context_window.room(provider, model_id, llm, self.where, fixed)
+        view = await compaction.choose(
+            past,
+            lambda m: told(m).content,
+            lambda m: context_window.size(told(m)),
+            room,
+            summarise,
+            keep,
+        )
+        messages = [Msg("system", system), *map(told, view.messages)]
+        if view.note:  # with the first question kept, not in the system prompt (its cache)
+            if len(messages) < 2 or messages[1].role != "user":
+                messages.insert(1, Msg("user"))
+            messages[1].content = f"{view.note}\n\n{messages[1].content}".strip()
+        for message in reversed(messages):
+            if message.role == "user":
+                message.content += f"\n\n{now_note(self.settings.timezone)}"
+                break
         ctx = ToolContext(
             guarded,
             self.hub,
@@ -451,10 +481,16 @@ class Runner:
             bot_id=run.bot_id,
             browser=self.browser,
         )
-        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
         result = await run_loop(
-            llm, messages, self.registry, ctx, mode, hooks, self.settings.max_tool_steps
+            llm,
+            messages,
+            self.registry,
+            ctx,
+            mode,
+            hooks,
+            self.settings.max_tool_steps,
+            prompt_tokens=room.prompt - context_window.spec_tokens(specs),
         )
         async with self.sessionmaker() as session, services.write_lock(session):
             # Its OS context was cleared while it ran: the reply may quote it.
@@ -482,26 +518,6 @@ class Runner:
         self.hub.publish(
             {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
         )
-
-
-async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
-    """History a cloud model may see: no message of a local-only turn (the user's message
-    or the reply to it) and no user message the rules call sensitive."""
-    ids = [m.id for m in history]
-    run_ids = [m.run_id for m in history if m.run_id]
-    runs = await session.scalars(
-        select(AgentRun).where(or_(AgentRun.message_id.in_(ids), AgentRun.id.in_(run_ids)))
-    )
-    blocked_runs = [r for r in runs if local_only(r.router_decision_json)]
-    blocked = {r.message_id for r in blocked_runs}
-    blocked_run_ids = {r.id for r in blocked_runs}
-    return [
-        m
-        for m in history
-        if m.id not in blocked
-        and m.run_id not in blocked_run_ids
-        and not (m.role == "user" and SENSITIVE.search(m.body))
-    ]
 
 
 class _Hooks:
