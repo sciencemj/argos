@@ -89,6 +89,7 @@ export const TOOL_LABEL: Record<string, string> = {
   propose_draft_edit: "초안 수정 제안",
   browser_open: "웹 열기",
   browser_read: "웹 읽기",
+  browser_find: "웹에서 찾기",
   browser_back: "웹 뒤로 가기",
   browser_screenshot: "웹 화면 보기",
   browser_click: "웹에서 누르기",
