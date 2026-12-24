@@ -343,6 +343,7 @@ export function SelectMenu<T extends string>({
   disabled,
   pill = false,
   up = false,
+  end = false,
 }: {
   value: T | undefined;
   options: Option<T>[];
@@ -354,6 +355,8 @@ export function SelectMenu<T extends string>({
   pill?: boolean;
   /** Opens above the button (controls pinned to the bottom of the screen). */
   up?: boolean;
+  /** Lines its list up with the button's right edge (controls on the right of a row). */
+  end?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -455,7 +458,7 @@ export function SelectMenu<T extends string>({
           aria-activedescendant={`${listId}-${active}`}
           tabIndex={-1}
           onKeyDown={onKey}
-          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} left-0 z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} ${end ? "right-0" : "left-0"} z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
         >
           {options.map((option, index) => {
             const selected = option.value === value;

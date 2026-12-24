@@ -238,3 +238,26 @@ test("coming back from an artifact's frame is not coming back to the app", async
   frame.remove();
   expect(shown()).toBeInTheDocument();
 });
+
+test("새 대화 keeps the unsent text and puts the focus in the composer", async () => {
+  const requests = stubApi(algo);
+  renderApp("/s/s-algo?m=t1", { fresh: true });
+  await screen.findByText("시험 계획 세우자");
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "새 주제" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "새 대화" }));
+  expect(await screen.findByText(/아직 대화가 없어요/)).toBeInTheDocument();
+  expect(box).toHaveFocus();
+  expect(box).toHaveValue("새 주제");
+  // Already in a new conversation: only the menu is left.
+  expect(
+    screen.queryByRole("button", { name: "새 대화" }),
+  ).not.toBeInTheDocument();
+  fireEvent.keyDown(box, { key: "Enter" });
+  await vi.waitFor(async () =>
+    expect(await posts(requests)).toEqual([
+      expect.objectContaining({ body: "새 주제", new_thread: true }),
+    ]),
+  );
+});
