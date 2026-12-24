@@ -69,8 +69,15 @@ class ToolDef:
     # Why this particular call must be asked first whatever the mode (a label for the
     # approval card, kept as the `target` argument), or None.
     confirm: Callable[[ToolContext, dict[str, Any]], Awaitable[str | None]] | None = None
+    # Whether the same call may run twice in one turn (None: a read may, a write may not).
+    repeat: bool | None = None
     # Returns a picture (`_image`): only offered to a model adapter that sends pictures.
     needs_vision: bool = False
+
+    @property
+    def once(self) -> bool:
+        """The same call again would leave a second item or undo what came after it."""
+        return self.kind != "read" if self.repeat is None else not self.repeat
 
     def spec(self) -> ToolSpec:
         return ToolSpec(self.name, self.description, self.params.model_json_schema())
@@ -860,6 +867,7 @@ def core_tools() -> ToolRegistry:
                 "read",  # asking is never gated: it changes nothing until the user picks
                 AskDecisionArgs,
                 ask_decision,
+                repeat=False,  # each call files a card
                 mcp=False,  # the answer starts an Argos turn in the space it was asked in
             ),
             ToolDef(
@@ -888,6 +896,7 @@ def core_tools() -> ToolRegistry:
                 "write",
                 ScheduleFollowUpArgs,
                 schedule_follow_up,
+                repeat=True,  # the same promise is kept once
                 mcp=False,  # asked in the space of the conversation that promised it
             ),
             ToolDef(
@@ -979,6 +988,7 @@ def core_tools() -> ToolRegistry:
                 "write",
                 BrowserRefArgs,
                 browser_click,
+                repeat=True,  # "next", again
                 mcp=False,
                 confirm=confirm_click,
             ),
@@ -988,6 +998,7 @@ def core_tools() -> ToolRegistry:
                 "write",
                 BrowserTypeArgs,
                 browser_type,
+                repeat=True,
                 mcp=False,
             ),
             ToolDef(

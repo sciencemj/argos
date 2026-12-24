@@ -11,6 +11,7 @@ from typing import Any, cast
 
 import httpx2
 
+from argos import services
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
@@ -43,6 +44,20 @@ _seen: dict[tuple[str, str], int] = {}  # Ollama's windows, for while the model 
 class Room:
     prompt: int  # tokens of one whole request
     history: int  # of that, for the messages of earlier turns and the question
+    window: int | None = None  # what the model really has, answer included, when it is known
+
+
+class TooLongError(services.KernelError):
+    """The code comes first in the text: a stored run keeps only the text, and the screen
+    picks its wording by it."""
+
+    code = "context_too_small"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "context_too_small: 이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. "
+            "메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요."
+        )
 
 
 def tokens(text: str) -> int:
@@ -70,13 +85,30 @@ async def room(
 ) -> Room:
     """`fixed`: the tokens of the system prompt and the tools. Half of what they and the
     answer leave is for history, the other half for the tool results of this turn."""
+    known = None
     if isinstance(llm, MlxChatLLM):
         prompt = mlx_prompt(llm.model, llm.answer_tokens, ram_bytes())
     else:
-        window = min(await _window(provider, model_id, llm, probe), MAX_WINDOW)
+        known = await _window(provider, model_id, llm, probe)
+        window = min(known or UNKNOWN[probe(provider, model_id)], MAX_WINDOW)
+        known = known if known != MAX_WINDOW else None  # stands for "more than we plan with"
         asked = (provider.config_json or {}).get("max_tokens")
         prompt = window - min(int(asked or ANSWER), window // 4)
-    return Room(prompt, max((prompt - fixed) // 2, MIN_HISTORY))
+    return Room(prompt, max((prompt - fixed) // 2, MIN_HISTORY), known)
+
+
+def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, Sequence[ToolSpec]]:
+    """The tools to offer: all of them, or in a small window the first ones (tasks and
+    events) in half of the prompt, so that the conversation still has room."""
+    if system + spec_tokens(specs) + 2 * MIN_HISTORY <= room.prompt:
+        return room, specs
+    if system + MIN_HISTORY > room.prompt:
+        raise TooLongError()
+    kept = list(specs)
+    while kept and system + spec_tokens(kept) > room.prompt // 2:
+        kept.pop()
+    left = room.prompt - system - spec_tokens(kept)
+    return replace(room, history=max(left // 2, MIN_HISTORY)), kept
 
 
 def mlx_prompt(folder: str, answer: int, ram: int) -> int:
@@ -97,27 +129,29 @@ def mlx_prompt(folder: str, answer: int, ram: int) -> int:
     return min(max(low, min(fits, high)), max(window - answer, window // 2))
 
 
-async def _window(provider: ModelProvider, model_id: str, llm: LLM, probe: LocalityProbe) -> int:
-    """`config_json.context_tokens` if the connection has one, else what its server says."""
+async def _window(
+    provider: ModelProvider, model_id: str, llm: LLM, probe: LocalityProbe
+) -> int | None:
+    """`config_json.context_tokens` if the connection has one, else what its server says, if
+    it does."""
     if isinstance(own := (provider.config_json or {}).get("context_tokens"), int) and own > 0:
         return own
     if provider.kind in ("anthropic", "claude_code", "codex"):
         return MAX_WINDOW
     if provider.kind == "openai" and provider.base_url in (None, "", DEFAULT_URLS["openai"]):
         return MAX_WINDOW
-    unknown = UNKNOWN[probe(provider, model_id)]
     try:
         if provider.kind == "ollama":
             root = ollama_root(provider.base_url)
             key = (root, model_id)
             if found := await _ollama(root, model_id, probe.transport):
                 _seen[key] = found
-            return _seen.get(key, unknown)
+            return _seen.get(key)
         if isinstance(llm, OpenAIChatLLM):
-            return await _listed(llm, model_id) or unknown
+            return await _listed(llm, model_id)
     except Exception as exc:  # down or something else than expected: the turn goes on
         log.info("context window of %s unknown: %s", model_id, type(exc).__name__)
-    return unknown
+    return None
 
 
 async def _ollama(

@@ -487,8 +487,12 @@ class Runner:
 
         system = system_prompt(space, bot)
         specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
-        fixed = context_window.tokens(system) + context_window.spec_tokens(specs)
+        words = context_window.tokens(system)
+        fixed = words + context_window.spec_tokens(specs)
         room = await context_window.room(provider, model_id, llm, self.where, fixed)
+        room, specs = context_window.fitting(room, words, specs)
+        offered = {s.name for s in specs}
+        registry = ToolRegistry([t for t in self.registry.tools.values() if t.name in offered])
         view = await compaction.choose(
             past,
             lambda m: told(m).content,
@@ -523,12 +527,13 @@ class Runner:
         result = await run_loop(
             llm,
             messages,
-            self.registry,
+            registry,
             ctx,
             mode,
             hooks,
             self.settings.max_tool_steps,
             prompt_tokens=room.prompt - context_window.spec_tokens(specs),
+            window=room.window,
         )
         async with self.sessionmaker() as session, services.write_lock(session):
             # Its OS context was cleared while it ran: the reply may quote it.

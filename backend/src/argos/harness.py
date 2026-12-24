@@ -13,7 +13,7 @@ from typing import Any, Literal, Protocol, cast
 from pydantic import ValidationError
 
 from argos import services
-from argos.context_window import NOTE, bound
+from argos.context_window import NOTE, TooLongError, bound, size, spec_tokens
 from argos.router import SENSITIVE
 from argos.runtime import (
     LLM,
@@ -248,6 +248,52 @@ class Repeats:
         )
 
 
+class Finished:
+    """The writes a run completed. The same one is not run again in that run, whether or not
+    the model still sees its result: it would leave a second item. The user's next message
+    is a new run, so a second one asked for then is made."""
+
+    def __init__(self) -> None:
+        self.done: dict[str, tuple[str, Any]] = {}  # slot -> (arguments, result)
+
+    @staticmethod
+    def _key(call: ToolCall, tool: ToolDef) -> tuple[str, str]:
+        """The arguments as the tool reads them, however they were written. For an update
+        the slot is its item: setting it back after another change is no repeat."""
+        given = tool.params.model_validate(call.arguments)
+        update = tool.name.startswith("update_")
+        args = given.model_dump_json(exclude_unset=update, exclude_none=not update)
+        item = call.arguments.get("task_id") or call.arguments.get("event_id")
+        return f"{tool.name} {item if update else args}", args
+
+    def find(self, call: ToolCall, tool: ToolDef) -> dict[str, Any] | None:
+        if not tool.once:
+            return None
+        slot, args = self._key(call, tool)
+        before = self.done.get(slot)
+        if before is None or before[0] != args:
+            return None
+        return {
+            "already_done": "This exact call already ran in this turn, so it was not run "
+            "again. Go on with the result below. A second identical one is made only when "
+            "the user asks for it in a new message.",
+            "result": before[1],
+        }
+
+    def add(self, call: ToolCall, tool: ToolDef, output: Any) -> None:
+        if not tool.once or (isinstance(output, dict) and "error" in output):
+            return
+        if tool.kind == "destructive":  # what is gone may be made again
+            gone = call.arguments.get("id")
+            self.done = {
+                k: v
+                for k, v in self.done.items()
+                if not (isinstance(v[1], dict) and cast(dict[str, Any], v[1]).get("id") == gone)
+            }
+        slot, args = self._key(call, tool)
+        self.done[slot] = (args, output)
+
+
 def _outcome(call: ToolCall, output: Any) -> str:
     """What a call brought, without what differs each time although nothing did."""
     if isinstance(output, dict) and "error" in output:
@@ -270,15 +316,18 @@ async def run_loop(
     hooks: Hooks,
     max_steps: int = 50,
     prompt_tokens: int | None = None,
+    window: int | None = None,
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
-    repeats = Repeats()
+    repeats, finished = Repeats(), Finished()
     for _ in range(max_steps):
         completion: Completion | None = None
         if prompt_tokens is not None:
-            reads = {name for name, t in registry.tools.items() if t.kind == "read"}
+            reads = {name for name, t in registry.tools.items() if not t.once}
             repeats.forget(bound(messages, prompt_tokens, reads))
+        if window is not None and spec_tokens(specs) + sum(map(size, messages)) > window:
+            raise TooLongError()  # a server would drop the start of it without a word
         await hooks.before_call()
         await hooks.state("preparing")
         async for event in llm.stream(messages, specs):
@@ -310,6 +359,7 @@ async def run_loop(
                 return result
             tool = registry.get(call.name)
             label: str | None = None
+            wrote = False
             if tool is not None and tool.confirm is not None:
                 # Argos's word for what is being pressed, never the model's.
                 call.arguments.pop("target", None)
@@ -329,11 +379,15 @@ async def run_loop(
                 }
             elif (wrong := check_call(tool, call)) is not None:
                 output = wrong  # before asking the user to approve what cannot run
+            elif (before := finished.find(call, tool)) is not None:
+                output = before
             elif gate == "ask" and not await hooks.approve(call, tool):
                 output = {"error": "the user did not approve this action"}
             else:
                 await hooks.state("tool", tool.name)
                 output = await run_tool(tool, call, ctx)
+                finished.add(call, tool, output)
+                wrote = tool.kind != "read"
             # A picture goes to the model only: never into the stored step.
             image = (
                 cast(dict[str, Any], output).pop("_image", None)
@@ -342,7 +396,7 @@ async def run_loop(
             )
             await hooks.step("tool_result", call.name, result=output)
             content = json.dumps(output, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS]
-            content += repeats.note(call, output, tool is not None and tool.kind != "read")
+            content += repeats.note(call, output, wrote)
             images = [str(image)] if image else []
             messages.append(Msg("tool", content, tool_call_id=call.id, images=images))
     result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()

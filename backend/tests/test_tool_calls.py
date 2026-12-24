@@ -2,17 +2,23 @@
 
 import asyncio
 import json
+from collections.abc import Iterator
 from typing import Any
 
 import httpx2
 import pytest
 from anthropic import AsyncAnthropic
+from fakes import Factory, FakeLLM, answer, call
+from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
+from test_agents import API, post, provider, set_router, space, wait_run
 from test_browser import Hooks, Script
 from test_runtime import TOOL, collect, mlx_syntax, sse
 
 from argos import context_window, runtime
-from argos.harness import check_call, run_loop
+from argos.config import Settings
+from argos.harness import Finished, check_call, run_loop
+from argos.main import create_app
 from argos.runtime import Msg, ToolCall
 from argos.tools import NoArgs, ToolContext, ToolDef, ToolRegistry, core_tools
 
@@ -178,7 +184,7 @@ def play(
 
         full = {"open": "browser_open"}.get(name, name)
         kind = "write" if name in ("click", "create") else "read"
-        return ToolDef(full, "", kind, AnyArgs, fn)
+        return ToolDef(full, "", kind, AnyArgs, fn, repeat=True if name == "click" else None)
 
     registry = ToolRegistry([tool(n) for n in ("open", "read", "click", "create")])
     calls: list[ToolCall] = []
@@ -207,8 +213,8 @@ OPENED = {f"open:{x}": {"page": x} for x in "ABCDEF"}
         # Ten opens for four addresses: over and over the same round.
         ("open:A open:B open:C open:D " * 3, OPENED, 9),
         ("open:A open:B " * 5, OPENED, 7),
-        # Equal items made again: only their ids differ.
-        ("create:x " * 5, {"create:x": [{"id": str(i), "title": "x"} for i in range(5)]}, 3),
+        # An equal item is never made again.
+        ("create:x " * 5, {"create:x": [{"id": str(i), "title": "x"} for i in range(5)]}, 1),
     ],
 )
 def test_a_run_that_repeats_itself_is_told_and_stopped(
@@ -267,3 +273,69 @@ def test_a_write_left_out_for_room_is_not_invited_again() -> None:
     made = {f"create:{x}": {"title": x, "text": x * 6_000} for x in "ABCD"}
     _, _, told = play("create:A create:B create:C create:D", made, room=5_000)
     assert told[0] == context_window.STUB_DONE and "do not repeat it" in told[0]
+
+
+def test_a_completed_write_is_not_run_again_in_its_turn() -> None:
+    made = {f"create:{x}": {"id": x, "title": x, "text": x * 6_000} for x in "ABCD"}
+    # Its result was left out for room; the model asks for it again all the same.
+    count, _, told = play("create:A create:B create:C create:D create:A", made, room=5_000)
+    assert count == 4
+    again = (
+        json.loads(told[-1].partition(context_window.CUT)[0] + '"}}')
+        if (context_window.CUT in told[-1])
+        else json.loads(told[-1].partition(context_window.NOTE)[0])
+    )
+    assert "already ran in this turn" in again["already_done"]
+    assert play("create:A", made)[0] == 1  # the next turn is a new run
+    # One that failed may be tried again.
+    count, _, _ = play("create:A create:A", {"create:A": [{"error": "busy"}, {"id": "1"}]})
+    assert count == 2
+
+
+@pytest.fixture
+def desk(settings: Settings) -> Iterator[tuple[Any, TestClient]]:
+    app = create_app(settings)
+    with TestClient(app) as client:
+        yield app, client
+
+
+def test_the_same_task_twice_in_one_turn_is_one_row(desk: tuple[Any, TestClient]) -> None:
+    app, client = desk
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    work = space(client, "work")["id"]
+    first = call("create_task", {"title": "우유", "due_at": "2027-01-02T09:00:00+09:00"})
+    # Written another way, the same call.
+    same = call("create_task", {"title": "우유", "due_at": "2027-01-02 09:00+09:00", "notes": None})
+    card = call("ask_decision", {"question": "어디서?", "options": ["마트", "시장"]})
+    llm = FakeLLM(first, same, card, card, answer("했어요"), first, answer("또 했어요"))
+    app.state.llm_factory = Factory(llm)
+
+    def titles() -> list[str]:
+        return [t["title"] for t in client.get(f"{API}/tasks").json()]
+
+    for body, count in (("우유 추가", 1), ("하나 더", 2)):
+        run = wait_run(client, post(client, work, body).json()["run"]["id"])
+        assert run["status"] == "done", run["error_text"]
+        assert titles() == ["우유"] * count
+    assert len(client.get(f"{API}/approvals").json()) == 1
+
+
+def test_an_update_may_be_set_back_and_what_was_deleted_made_again() -> None:
+    finished = Finished()
+    tools = core_tools()
+
+    def do(name: str, output: Any, **args: Any) -> bool:
+        tool, made = tools.get(name), ToolCall("1", name, args)
+        assert tool is not None
+        if finished.find(made, tool) is not None:
+            return False
+        finished.add(made, tool, output)
+        return True
+
+    assert do("update_task", {}, task_id="t", status="done")
+    assert not do("update_task", {}, task_id="t", status="done")
+    assert do("update_task", {}, task_id="t", status="todo")
+    assert do("update_task", {}, task_id="t", status="done")
+    assert do("create_task", {"id": "x"}, title="A") and not do("create_task", {}, title="A")
+    assert do("delete_task", {"deleted": "x"}, id="x") and do("create_task", {}, title="A")

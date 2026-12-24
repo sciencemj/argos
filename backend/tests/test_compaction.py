@@ -382,3 +382,33 @@ def test_the_long_conversation_of_an_automation_is_summarised(
     [(key, _, _)] = rows(app)
     assert key == f"{thread['id']}:local" and llm.asked
     assert llm.chats[-1][1].content.startswith(compaction.HEAD)
+
+
+@pytest.mark.parametrize(("window", "tools"), [(90_000, "all"), (4_096, "some"), (1_100, None)])
+def test_a_request_that_cannot_fit_is_not_sent(
+    settings: Settings, window: int, tools: str | None
+) -> None:
+    app = create_app(settings)
+    with TestClient(app) as client:
+        made = provider(client, "ollama", "qwen3", config_json={"context_tokens": window})
+        assert made["config_json"]["context_tokens"] == window
+        set_router(client, adapter="rule")
+        target = space(client, "work")["id"]
+        llm = FakeLLM(answer("네"), answer("네"))
+        app.state.llm_factory = Factory(llm)
+        run = say(client, target, "안녕")
+        if tools is None:
+            assert run["error_text"].startswith("context_too_small: 이 모델이") and not llm.calls
+            return
+        assert run["status"] == "done", run["error_text"]
+        names = {t.name for t in llm.tools[0]}
+        assert "create_task" in names and ("browser_open" in names) == (tools == "all")
+
+        def sent(i: int) -> int:
+            return context_window.spec_tokens(llm.tools[i]) + sum(map(size, llm.calls[i]))
+
+        assert sent(0) <= window * 3 // 4
+        # A message that is longer than the window on its own.
+        run = say(client, target, "가" * window)
+        assert run["error_text"].startswith("context_too_small")
+        assert all(sum(map(size, sent)) <= window for sent in llm.calls)
