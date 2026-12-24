@@ -762,27 +762,75 @@ def test_enter_is_not_pressed_in_a_field_that_typing_changed(tmp_path: Path) -> 
     assert "Enter was not pressed" in hooks.results[-1]["error"]
 
 
-def test_an_address_that_does_not_exist_is_said_and_guessing_stops(tmp_path: Path) -> None:
+def opened(driver: FakeDriver, tmp_path: Path, *urls: str) -> tuple[Hooks, str]:
+    return run_calls(make(tmp_path, driver), *[("browser_open", {"url": u}) for u in urls])
+
+
+def test_guessing_addresses_is_refused_and_the_run_goes_on(tmp_path: Path) -> None:
     driver = FakeDriver()
-    guesses = [f"https://search.a.example/search?query={i}" for i in range(5)]
+    guesses = [f"https://a.example/search?query={i}" for i in range(5)]
     driver.gone = set(guesses)
-    opens = [("browser_open", {"url": url}) for url in guesses]
-    hooks, text = run_calls(make(tmp_path, driver), opens[0], OPEN, *opens[1:])
+    front = "https://a.example/"
+    hooks, text = opened(driver, tmp_path, *guesses, front, "https://a.example/1")
     first = hooks.results[0]
     assert first["status"] == 404 and "does not exist" in first["error"]
-    assert "https://search.a.example/)" in first["error"] and "page" in first
-    assert "error" not in hooks.results[1]
-    assert driver.loads == 4 and "browser_open" in text  # the front page is not a guess
+    assert f"({front})" in first["error"] and "page" in first
+    for refused in hooks.results[3:5]:
+        assert "not opened" in refused["error"] and front in refused["error"]
+        assert "status" not in refused
+    assert driver.loads == 5  # three guesses, the front page and, after it, another
+    assert not any("error" in r for r in hooks.results[5:]) and len(hooks.results) == 7
+    assert not text  # nothing said that the run was stopped
 
 
-def test_using_a_page_forgives_its_dead_links(tmp_path: Path) -> None:
-    driver = FakeDriver()
-    dead = [f"https://a.example/{i}" for i in range(4)]
-    driver.gone = set(dead)
-    opens = [("browser_open", {"url": url}) for url in dead]
-    press = ("browser_click", {"ref": "e1"})
-    _, text = run_calls(make(tmp_path, driver), *opens[:2], press, *opens[2:], OPEN)
-    assert driver.loads == 5 and not text
+@pytest.mark.parametrize(
+    ("leads", "refused"),
+    [("", [6, 7]), ("https://a.example:81/news", [])],  # where the press leads
+)
+def test_only_a_page_that_opens_starts_the_count_again(
+    tmp_path: Path, leads: str, refused: list[int]
+) -> None:
+    class Site(FakeDriver):
+        async def click(self, ref: str) -> tuple[float, float] | None:
+            self.url = leads or self.url
+            return await super().click(ref)
+
+    driver = Site()
+    urls = [f"https://a.example:81/{i}" for i in range(5)]
+    driver.gone = set(urls)
+    calls: list[tuple[str, dict[str, Any]]] = [("browser_open", {"url": u}) for u in urls]
+    calls.insert(1, ("browser_read", {}))
+    calls.insert(3, ("browser_click", {"ref": "e1"}))
+    calls.insert(5, ("browser_back", {}))
+    hooks, _ = run_calls(make(tmp_path, driver), *calls)
+    errors = [str(r.get("error", "")) for r in hooks.results]
+    assert all("https://a.example:81/)" in e for e in errors if e)
+    assert [i for i, e in enumerate(errors) if "not opened" in e] == refused
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        # Links the user wants checked, some of them dead.
+        [f"https://a.example/{x}" for x in ("1", "dead2", "3", "dead4", "5", "dead6", "7", "8")],
+        [f"https://a.example/{'dead' if i in (3, 9, 14) else 'p'}{i}" for i in range(20)],
+        # Blogs that share a domain.
+        [*(f"https://{x}.tistory.com/dead" for x in "abc"), "https://d.tistory.com/1"],
+        # Files, which are there.
+        [*(f"https://arxiv.org/pdf/{i}.pdf" for i in range(4)), "https://arxiv.org/abs/4"],
+    ],
+)
+def test_dead_links_and_files_in_honest_work_stop_nothing(tmp_path: Path, urls: list[str]) -> None:
+    class Site(FakeDriver):
+        async def goto(self, url: str) -> int | None:
+            await super().goto(url)
+            if url.endswith(".pdf"):
+                raise BrowserError("this address is a file")
+            return 404 if "dead" in url else 200
+
+    driver = Site()
+    hooks, text = opened(driver, tmp_path, *urls)
+    assert driver.loads == len(hooks.results) == len(urls) and not text
 
 
 CHROMIUM = Path.home() / "Library/Caches/ms-playwright"
@@ -953,5 +1001,35 @@ def test_what_counts_as_a_search_on_a_real_page() -> None:
             assert not wrong
         finally:
             await driver.close()
+
+    asyncio.run(go())
+
+
+@pytest.mark.skipif(
+    not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
+)
+def test_a_file_is_no_missing_address() -> None:
+    async def go() -> None:
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            body = b"%PDF-1.4\n%%EOF"
+            head = (
+                f"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {len(body)}"
+            )
+            writer.write(head.encode() + b"\r\nConnection: close\r\n\r\n" + body)
+            await writer.drain()
+            writer.close()
+
+        site = await asyncio.start_server(serve, "127.0.0.1", 0)
+        driver = PlaywrightDriver(CHROMIUM)
+        driver._proxy = PublicProxy(allowed=lambda _a: True)  # pyright: ignore[reportPrivateUsage]
+        await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
+        try:
+            port = site.sockets[0].getsockname()[1]
+            with pytest.raises(BrowserError, match=r"a file \(application/pdf\)"):
+                await driver.goto(f"http://127.0.0.1:{port}/a.pdf")
+        finally:
+            await driver.close()
+            site.close()
 
     asyncio.run(go())

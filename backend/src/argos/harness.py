@@ -29,7 +29,15 @@ from argos.runtime import (
     ToolCall,
     closest_tool,
 )
-from argos.tools import ToolContext, ToolDef, ToolKind, ToolRegistry, web_address
+from argos.tools import (
+    MISSING,
+    ToolContext,
+    ToolDef,
+    ToolKind,
+    ToolRegistry,
+    front_page,
+    web_address,
+)
 
 log = logging.getLogger(__name__)
 
@@ -211,20 +219,50 @@ REPEATED = (
 )
 
 
-def _guessed(call: ToolCall) -> str | None:
-    """The site of an address that may be made up: any but a front page."""
-    if call.name != "browser_open":
-        return None
+def _host(url: Any) -> str:
     try:
-        url = urlsplit(web_address(str(call.arguments.get("url", ""))))
-        labels = (url.hostname or "").split(".")
+        return urlsplit(web_address(str(url))).hostname or ""
     except ValueError:
-        return None
-    if url.path in ("", "/") and not url.query:
-        return None
-    # naver.com, but bbc.co.uk
-    second = len(labels) > 2 and len(labels[-1]) == 2 and len(labels[-2]) <= 3
-    return ".".join(labels[-3 if second else -2 :])
+        return ""
+
+
+class Guesses:
+    """Addresses that do not exist (400, 404 or 410), in a row and by host. After three the
+    next one is refused, and the run goes on. The front page may always be opened, and any
+    page of the host that opens starts the count again."""
+
+    def __init__(self) -> None:
+        self.missing: dict[str, int] = {}
+        self.url = ""  # of the page now open
+
+    def refuse(self, call: ToolCall) -> dict[str, Any] | None:
+        url = web_address(str(call.arguments.get("url", "")))
+        host = _host(url)
+        if call.name != "browser_open" or self.missing.get(host, 0) < 3:
+            return None
+        if urlsplit(url).path in ("", "/") and not urlsplit(url).query:
+            return None
+        return {
+            "error": f"not opened: the last {self.missing[host]} addresses of {host} did not "
+            f"exist. Open its front page ({front_page(url)}) and use its search box or links. "
+            "If the user gave you this address, tell them, or try it again after the front page."
+        }
+
+    def note(self, call: ToolCall, output: Any) -> None:
+        if not call.name.startswith("browser_") or not isinstance(output, dict):
+            return
+        result = cast(dict[str, Any], output)
+        before, self.url = self.url, str(result.get("url") or self.url)
+        host = _host(call.arguments.get("url", ""))
+        if call.name == "browser_open":
+            if result.get("status") in MISSING:
+                self.missing[host] = self.missing.get(host, 0) + 1
+            elif "error" not in result and "status" not in result:
+                self.missing.pop(host, None)
+                self.missing.pop(_host(self.url), None)  # it may have led to another host
+        # Reading the page of a missing address, or going back from it, opens nothing new.
+        elif call.name in ("browser_click", "browser_type") and self.url != before:
+            self.missing.pop(_host(self.url), None)
 
 
 class Repeats:
@@ -237,8 +275,6 @@ class Repeats:
         self.last: dict[str, str] = {}
         self.stalled = 0  # calls since one last brought anything new
         self.forgotten: dict[str, int] = {}
-        self.dead: dict[str, int] = {}  # addresses of a site that did not open, since the
-        # run last did something on a page
 
     def forget(self, calls: list[ToolCall]) -> None:
         """Results the model can no longer see (`context_window.bound`): getting one again is
@@ -262,11 +298,7 @@ class Repeats:
         key = self.key(call)
         times = self.count.get(key, 0)
         failed = self.last.get(key) == "error"
-        if times >= 3 and (failed or self.stalled >= 2) or times >= 1 and self.stalled >= 5:
-            return True
-        # Another made-up address of the same site; its front page is the way out.
-        where = _guessed(call)
-        return where is not None and self.dead.get(where, 0) >= 3
+        return times >= 3 and (failed or self.stalled >= 2) or times >= 1 and self.stalled >= 5
 
     def note(self, call: ToolCall, output: Any, write: bool) -> str:
         """After a call: what to tell the model when it was a repeat."""
@@ -280,17 +312,6 @@ class Repeats:
             self.last.clear()
         self.count[key] = self.count.get(key, 0) + 1 if self.last.get(key) == outcome else 1
         self.last[key] = outcome
-        if write and outcome != "error":
-            self.dead.clear()
-        where = _guessed(call)
-        if where is not None and outcome == "error":
-            self.dead[where] = self.dead.get(where, 0) + 1
-            if self.dead[where] >= 2:
-                return (
-                    f"{NOTE}{self.dead[where]} addresses of {where} have failed. Do not guess "
-                    "another: open the site's front page and use its search box or links, or "
-                    "tell the user. The run is stopped if you keep guessing.]"
-                )
         if (times := self.count[key]) < 2:
             return ""
         if outcome == "error":
@@ -411,7 +432,7 @@ async def run_loop(
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
-    repeats, finished = Repeats(), Finished()
+    repeats, finished, guesses = Repeats(), Finished(), Guesses()
     for _ in range(max_steps):
         completion: Completion | None = None
         if prompt_tokens is not None:
@@ -477,6 +498,8 @@ async def run_loop(
                 }
             elif (wrong := check_call(tool, call)) is not None:
                 output = wrong  # before asking the user to approve what cannot run
+            elif (refused := guesses.refuse(call)) is not None:
+                output = refused
             elif (before := await finished.find(call, tool, ctx)) is not None:
                 output = before
             elif gate == "ask" and not await hooks.approve(call, tool):
@@ -485,6 +508,7 @@ async def run_loop(
                 await hooks.state("tool", tool.name)
                 output = await run_tool(tool, call, ctx)
                 await finished.add(call, tool, ctx, output)
+                guesses.note(call, output)
                 wrote = tool.kind != "read"
             # A picture goes to the model only: never into the stored step.
             image = (

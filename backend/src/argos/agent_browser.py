@@ -318,7 +318,26 @@ class PlaywrightDriver:
             await self._page.wait_for_load_state("load", timeout=5_000)
 
     async def goto(self, url: str) -> int | None:
-        answer = await self._page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        page, kinds = self._page, list[str]()
+
+        def heard(response: Any) -> None:
+            if response.request.is_navigation_request() and response.frame == page.main_frame:
+                kinds.append(response.headers.get("content-type", "").split(";")[0])
+
+        page.on("response", heard)
+        try:
+            answer = await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        except Exception as exc:
+            if "Download is starting" not in str(exc):
+                raise
+            kind = f" ({kinds[-1][:80]})" if kinds and kinds[-1] else ""
+            raise BrowserError(
+                f"this address is a file{kind}, not a page, and this browser can't show files. "
+                "The address does exist: look for a page with the same content, or give the "
+                "user the address"
+            ) from None
+        finally:
+            page.remove_listener("response", heard)
         await self._settle()
         return answer.status if answer else None
 
