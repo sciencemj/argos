@@ -417,7 +417,7 @@ def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> Non
         sent: list[dict[str, Any]] = [
             {"type": "click", "x": 1, "y": 2, "size": before},
             {"type": "key", "key": "Enter"},
-            {"type": "back"},
+            {"type": "reload"},  # may send a form again
         ]
         users = [asyncio.create_task(browser.input(m)) for m in sent]
         await asyncio.sleep(0.01)
@@ -432,6 +432,18 @@ def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> Non
         await browser.input({"type": "click", "x": 3, "y": 4, "size": size()})
         await browser.input({"type": "text", "text": "y"})
         assert driver.done == [("mouse", (3.0, 4.0)), ("text", "y")]
+
+        # The toolbar's own way out takes one press.
+        browser.control(False)
+        waits.clear()
+        usable.clear()
+        late = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        browser.control(True)
+        await browser.input({"type": "back"})
+        with pytest.raises(BrowserError, match="took over"):
+            await late
+        assert driver.done[2:] == [("back", None)]
 
         # A stopped run is still a stopped run, whoever has the browser.
         browser.control(False)

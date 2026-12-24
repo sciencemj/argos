@@ -739,11 +739,12 @@ class AgentBrowser:
         written there; in no space, nobody knows whose it is. A click or a scroll on a
         picture of another size is dropped, and so is what is typed after such a click: it
         was meant for what they pressed. They see the new picture and press again. What had
-        to wait for a step of the agent is dropped too: that may have opened another page."""
+        to wait for a step of the agent is dropped too: that may have opened another page. An
+        address, back and forward mean the same on any page."""
         if not self.controlled:
             return
         kind = message.get("type")
-        waited = self._step is not None and kind != "goto"
+        waited = self._step is not None and kind not in ("goto", "back", "forward")
         async with self._lock:
             if waited or not self.controlled:  # or handed back while this waited
                 return

@@ -166,11 +166,15 @@ test("a click says which picture it was made on", async () => {
 test("the panel asks for its height when it changes, never because another did", async () => {
   stubApi({ "GET /api/v1/spaces": spaces });
   const sent: Record<string, unknown>[] = [];
+  let connected: (() => void) | undefined;
   vi.stubGlobal(
     "WebSocket",
     class {
       static OPEN = 1;
       readyState = 1;
+      set onopen(tell: () => void) {
+        connected = tell;
+      }
       send = (text: string) => sent.push(JSON.parse(text));
       close = () => {};
     },
@@ -215,6 +219,9 @@ test("the panel asks for its height when it changes, never because another did",
   tall = 1200;
   act(() => laidOut());
   await vi.waitFor(() => expect(heights()).toEqual([1200]));
+  // A server that started again does not know it.
+  act(() => connected?.());
+  expect(heights()).toEqual([1200]);
   act(() => showBrowser(false));
   stop();
   vi.restoreAllMocks();

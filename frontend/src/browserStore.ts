@@ -11,9 +11,17 @@ interface View {
   /** Where the agent last pressed, at which size; `n` restarts the ripple. */
   pointer: { x: number; y: number; size: number; n: number } | null;
   shown: boolean;
+  /** Connections made so far: a server that started again has forgotten the panel's size. */
+  connections: number;
 }
 
-let view: View = { state: null, frame: null, pointer: null, shown: false };
+let view: View = {
+  state: null,
+  frame: null,
+  pointer: null,
+  shown: false,
+  connections: 0,
+};
 const listeners = new Set<() => void>();
 let socket: WebSocket | undefined;
 
@@ -81,6 +89,7 @@ export function connectBrowser(): () => void {
     const url = new URL(`${basePath}/ws/browser`, location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(url);
+    socket.onopen = () => set({ connections: view.connections + 1 });
     socket.onmessage = (event) => handleBrowser(JSON.parse(event.data));
     socket.onclose = () => {
       if (!stopped) retry = setTimeout(open, 3000);
