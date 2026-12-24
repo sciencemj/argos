@@ -1197,11 +1197,6 @@ TASK_SPEC: dict[str, Any] = {
             "pythonic",
             '<|tool_call_start|>[create_task(title="A"), create_task(title=]<|tool_call_end|>',
         ),
-        (
-            "json_tools",
-            '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call> '
-            "</tool_call>",
-        ),
         # A whole call, then a cut-off one: the whole one does not run either.
         (
             "json_tools",
@@ -1263,3 +1258,86 @@ async def test_thinking_it_did_not_use_does_not_lengthen_the_answer(
     llm.answer_tokens = 10
     text, final = await collect(llm.stream([Msg("user", "길게 써줘")], []))
     assert "짧게" not in text and final.text.count("가") <= 10
+
+
+OWN_CALLS = {
+    "json_tools": '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call>',
+    "qwen3_coder": "<tool_call>\n<function=create_task>\n<parameter=title>\nA\n</parameter>\n"
+    "</function>\n</tool_call>",
+    "gemma4": '<|tool_call>call:create_task{title:<|"|>A<|"|>}<tool_call|>',
+    "pythonic": '<|tool_call_start|>[create_task(title="A")]<|tool_call_end|>',
+}
+CREATE_TASK = ToolSpec("create_task", "Add", TASK_SPEC["function"]["parameters"])
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "```xml\n{}\n```",
+        "~~~xml\n{}\n~~~~",  # closed by a longer fence
+        "```\n{}",  # never closed: code to the end
+        "    {}",  # indented, after a blank line
+        "- 목록\n\n  ```\n  {}\n  ```",
+        "이렇게: `{}`",
+        "이렇게: ``{}`` 써요.",
+    ],
+)
+async def test_a_call_shown_as_code_is_text(kind: str, shape: str) -> None:
+    call = OWN_CALLS[kind]
+    if shape.startswith("    "):
+        call = call.replace("\n", "\n    ")
+    syntax = mlx_syntax(kind)
+    shown = "예시예요.\n\n" + shape.format(call)
+    assert read_tool_calls(shown, syntax, [TASK_SPEC]) == (shown.strip(), [], None)
+    # Streamed whole, and a real call before the example still runs.
+    model = Replies(list(f"\n{shown}"), syntax=syntax)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    text, final = await collect(llm.stream([Msg("user", "예시")], [CREATE_TASK]))
+    assert text.strip() == final.text == shown and len(model.seen) == 1
+    both = read_tool_calls(f"{OWN_CALLS[kind]}\n\n{shown}", syntax, [TASK_SPEC])
+    assert len(both[1]) == 1 and both[2] is None
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+async def test_prose_that_names_the_models_own_tags_is_not_cut(kind: str) -> None:
+    start, end, _ = syntax = mlx_syntax(kind)
+    prose = f"저는 {start} 태그로 열고 {end} 태그로 닫아요. 끝."
+    model = Replies(list(prose), syntax=syntax)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    text, final = await collect(llm.stream([Msg("user", "형식은?")], [CREATE_TASK]))
+    assert text == final.text == prose and final.tool_calls == [] and len(model.seen) == 1
+    # A tag alone on the last line is a call that was cut off there.
+    assert read_tool_calls(f"네.\n{start}", syntax, [TASK_SPEC])[2] is not None
+
+
+@pytest.mark.parametrize(
+    ("args", "title"),
+    [
+        ("title='Meeting (draft'", "Meeting (draft"),
+        ("title='say \"hi'", 'say "hi'),
+        ('title="it\'s (ok"', "it's (ok"),
+        ("title='it\\'s [ok'", "it's [ok"),
+        ("title=내일 회의", "내일 회의"),
+        ('title="한 줄\n(두 줄"', "한 줄\n(두 줄"),
+    ],
+)
+def test_strings_the_pythonic_parser_reads_run(args: str, title: str) -> None:
+    text = f"<|tool_call_start|>[create_task({args})]<|tool_call_end|>"
+    _, calls, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
+    assert problem is None and [c.arguments for c in calls] == [{"title": title}]
+
+
+@pytest.mark.parametrize(
+    "calls", ['create_task(title="A", due_at=)', 'create_task(title="A"), create_task(title=)']
+)
+def test_a_pythonic_call_with_a_missing_value_does_not_run(calls: str) -> None:
+    text = f"<|tool_call_start|>[{calls}]<|tool_call_end|>"
+    _, read, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
+    assert read == [] and problem is not None
+
+
+def test_a_fence_in_a_calls_value_does_not_hide_the_next_call() -> None:
+    call = OWN_CALLS["qwen3_coder"].replace("\nA\n", "\n```\nA\n")
+    calls = read_tool_calls(f"{call}\n{call}", mlx_syntax("qwen3_coder"), [TASK_SPEC])[1]
+    assert len(calls) == 2

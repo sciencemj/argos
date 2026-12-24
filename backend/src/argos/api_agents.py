@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, call_markup, images, knowledge, mlx_voice, model_move, services, today
+from argos import budgets, images, knowledge, mlx_voice, model_move, services, today
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
@@ -676,12 +676,7 @@ async def list_messages(
         .order_by(Message.created_at.desc())
         .limit(limit)
     )
-    messages = list(rows)[::-1]
-    plain = await call_markup.plain_bodies(session, messages)
-    return [
-        out.model_copy(update={"body": plain[out.id]}) if out.id in plain else out
-        for out in map(MessageOut.model_validate, messages)
-    ]
+    return [MessageOut.model_validate(m) for m in list(rows)[::-1]]
 
 
 @router.get("/spaces/{space_id}/threads")
