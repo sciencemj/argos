@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
 
@@ -204,6 +204,10 @@ async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
         return {"error": "the tool failed"}
 
 
+PUT_AWAY = (
+    f"{NOTE}this picture is no longer shown. Go on with what you saw in it; look again only "
+    "if the page has changed.]"
+)
 REPEATED = (
     "\n\n(같은 도구 호출({name})을 결과 변화 없이 되풀이해 멈췄어요. 필요하면 다른 방법을 "
     "알려 주거나 다시 물어봐 주세요.)"
@@ -357,11 +361,20 @@ def _outcome(call: ToolCall, output: Any) -> str:
         return "error"
     if call.name == "browser_open":  # a live page never reads the same twice
         return "opened"
-    volatile = ("id", "position", "created_at", "updated_at")  # a second, equal item
+    # A second, equal item or picture.
+    volatile = ("id", "position", "created_at", "updated_at", "taken_at")
     if isinstance(output, dict):
         output = {k: v for k, v in cast(dict[str, Any], output).items() if k not in volatile}
     text = json.dumps(output, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def put_away(messages: list[Msg]) -> None:
+    """Takes the screenshots out of the prompt. A line says so after each result, whose text
+    stays as it is: a model that keeps what it read reads only what follows."""
+    for i, m in enumerate(messages):
+        if m.images:
+            messages[i] = replace(m, images=[], content=m.content + PUT_AWAY)
 
 
 async def run_loop(
@@ -377,6 +390,8 @@ async def run_loop(
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
+    ctx.sees = any(s.name == "browser_screenshot" for s in specs)
+    looks_once = bool(getattr(llm, "looks_once", False))
     repeats, finished = Repeats(), Finished()
     for _ in range(max_steps):
         completion: Completion | None = None
@@ -407,6 +422,8 @@ async def run_loop(
         result.text = completion.text
         if not completion.tool_calls:
             return result
+        if looks_once:
+            put_away(messages)
         told = frozenset(ctx.sources)  # it may quote anything it was sent
         messages.append(
             Msg(
@@ -462,6 +479,8 @@ async def run_loop(
             content = json.dumps(output, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS]
             content += repeats.note(call, output, wrote)
             images = [str(image)] if image else []
+            if images and looks_once:  # two in one step: only the newer one
+                put_away(messages)
             told = frozenset(ctx.sources)
             messages.append(Msg("tool", content, tool_call_id=call.id, images=images, sources=told))
     result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()

@@ -75,6 +75,7 @@ class Driver(Protocol):
     async def forward(self) -> None: ...
     async def reload(self) -> None: ...
     async def snapshot(self) -> str: ...
+    async def pictures(self) -> int: ...  # those in view that a screenshot would show
     async def screenshot(self) -> str: ...  # base64 JPEG of what is in view
     async def describe(self, ref: str) -> Element: ...
     async def same(self, ref: str, asked: Element) -> bool: ...  # still that very element
@@ -126,6 +127,15 @@ _DESCRIBE = """node => {
     submits: !!el.form && (type === 'submit' || type === 'image'),
   };
 }"""
+
+
+# Larger pictures and charts in view. The text of a page leaves them out: one without a
+# description is not even mentioned.
+_PICTURES = """() => [...document.querySelectorAll('img, canvas, svg, video')].filter(e => {
+  const b = e.getBoundingClientRect();
+  return b.width >= 120 && b.height >= 80 && b.bottom > 0 && b.top < innerHeight
+    && b.right > 0 && b.left < innerWidth && e.checkVisibility();
+}).length"""
 
 
 def shrink(shot: bytes) -> bytes:
@@ -290,6 +300,9 @@ class PlaywrightDriver:
 
     async def snapshot(self) -> str:
         return await self._page.aria_snapshot(mode="ai", timeout=10_000)
+
+    async def pictures(self) -> int:
+        return await self._page.evaluate(_PICTURES)
 
     async def screenshot(self) -> str:
         shot = await self._page.screenshot(type="jpeg", quality=70, scale="css", timeout=10_000)

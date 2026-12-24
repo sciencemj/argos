@@ -18,9 +18,9 @@ import {
   useProviderModels,
 } from "./api";
 import { CheckIcon, ChevronDownIcon } from "./icons";
-import { field, LocalityBadge, localityLabel, popover } from "./ui";
+import { field, LocalityBadge, localityLabel, popover, VisionChip } from "./ui";
 
-type Item = { value: string; label: string; hint?: string };
+type Item = { value: string; label: string; hint?: string; vision?: boolean };
 type Group = {
   id: string;
   title?: string;
@@ -249,6 +249,7 @@ function ModelMenu({
                           </span>
                         )}
                       </span>
+                      {item.vision && <VisionChip />}
                       {selected && (
                         <span className="text-ink">
                           <CheckIcon size={15} />
@@ -444,6 +445,7 @@ export function ChatModelMenu({
     const items = open.map((m) => ({
       value: join(provider.id, m.id),
       label: m.label,
+      vision: m.vision,
       hint:
         [
           m.id === provider.model_id && "기본 모델",

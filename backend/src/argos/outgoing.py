@@ -45,6 +45,7 @@ class Outgoing:
         self.sources = frozenset(sources)
         self.told = told
         self.vision = bool(getattr(inner, "vision", True))
+        self.looks_once = bool(getattr(inner, "looks_once", False))
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         sources = set(self.sources)

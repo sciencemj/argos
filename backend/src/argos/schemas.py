@@ -267,6 +267,7 @@ class ProviderModel(BaseModel):
     locality: Locality
     efforts: list[Effort] = []
     images: bool = False  # an in-app model that reads the pictures attached to a message
+    vision: bool = False  # it can see: an in-app model with eyes, or the provider says so
 
 
 class ProviderModels(BaseModel):
@@ -826,6 +827,7 @@ class MlxModelOut(BaseModel):
     recommended: bool  # the best variant of its family that fits this Mac comfortably
     license: str
     note: str
+    vision: bool  # it can see pictures: from its files, before the download as listed
     state: Literal["absent", "downloading", "ready"]
     # An enabled connection serves it, or the router or a tier points at it: not deletable.
     in_use: bool

@@ -692,6 +692,22 @@ test("a long list leaves room for the other connections until it is searched", a
   expect(screen.getByRole("option", { name: "m-20" })).toBeInTheDocument();
 });
 
+test("the model menu marks the models that see", async () => {
+  const listed = listOf(["qwen3", "device"], ["gemma4", "device"]);
+  stubApi({
+    ...withModels,
+    "GET /api/v1/providers/p-local/models": {
+      ...listed,
+      models: listed.models.map((m) => ({ ...m, vision: m.id === "gemma4" })),
+    },
+  });
+  renderApp("/s/s-algo");
+  fireEvent.click(await modelButton());
+  const sees = await screen.findByRole("option", { name: /gemma4/ });
+  expect(within(sees).getByText("비전")).toBeInTheDocument();
+  expect(screen.getAllByText("비전")).toHaveLength(1);
+});
+
 test.each([
   ["gemma4", true],
   ["qwen3", false],

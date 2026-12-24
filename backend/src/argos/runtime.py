@@ -447,13 +447,27 @@ VISION = "#vision"
 
 
 def takes_images(folder: str) -> bool:
-    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm."""
+    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm. Its
+    weights say so too: a text-only model may keep the config of the one it came from."""
     config = Path(folder) / "config.json"
     try:
-        has_vision = "vision_config" in json.loads(config.read_text())
+        has_vision = "vision_config" in json.loads(config.read_text()) and any(
+            re.search("vision|visual", name)
+            for file in Path(folder).glob("*.safetensors")
+            for name in _tensors(file)
+        )
     except (OSError, ValueError):
         return False
     return has_vision and importlib.util.find_spec("mlx_vlm") is not None
+
+
+def _tensors(file: Path) -> list[str]:
+    """The names in a safetensors file, from its header: eight bytes of length, then JSON."""
+    with file.open("rb") as f:
+        length = int.from_bytes(f.read(8), "little")
+        if length > 100_000_000:  # the format's own limit: this is something else
+            raise ValueError("not a safetensors file")
+        return list(json.loads(f.read(length)))
 
 
 def thinking_switch(folder: str) -> bool:
@@ -607,6 +621,13 @@ class _TextModel:
         self.lm = language_model
         self.layers = language_model.layers
 
+    def plain_positions(self) -> None:
+        """Before text is read: Qwen keeps the positions of the last picture on the model and
+        would go on from them, also in a cache that never held it."""
+        if hasattr(self.lm, "_rope_deltas"):
+            self.lm._position_ids = None
+            self.lm._rope_deltas = importlib.import_module("mlx.core").zeros((1, 1))
+
     def __call__(self, inputs: Any, cache: Any = None, **_: Any) -> Any:
         out = self.lm(inputs, cache=cache)
         return getattr(out, "logits", out)
@@ -636,7 +657,7 @@ def _vlm_load(folder: Path) -> tuple[Any, Any, Any, Any]:
 
 
 def _pictures(messages: list[dict[str, Any]]) -> list[str]:
-    """The files of the picture parts in template messages, in prompt order."""
+    """The picture parts in template messages, in prompt order: files, or data URIs."""
     return [
         str(part["path"])
         for m in messages
@@ -728,26 +749,35 @@ def _mlx_load(model_id: str) -> MlxModel:
                 add = bos is None or not text.startswith(bos)
                 return tokenizer.encode(text, add_special_tokens=add)
 
-            prompt = render(messages)
-            if pictures := _pictures(messages):
-                yield from self.read_pictures(prompt, pictures, thinking)
-                return
-            tokens = encode(messages)
-            cache: list[Any] = caches.make_prompt_cache(model)
-            done = 0
-            if self.memo is not None:
+            def kept(tokens: list[int]) -> tuple[list[Any], int]:
                 # Where the tools and system prompt end: the same for every conversation.
                 system = [m for m in messages if m["role"] == "system"]
                 root = common_prefix(
                     *(encode([*system, {"role": "user", "content": c}]) for c in ("a", "b"))
                 )
-                cache, done = self.memo.cache_for(
+                assert self.memo is not None
+                # Not shared with the same model loaded without (or with) its vision part:
+                # mlx-lm and mlx-vlm have their own cache classes.
+                return self.memo.cache_for(
                     model_id,
                     tokens,
                     root,
                     lambda: caches.make_prompt_cache(model),
                     lambda cache, part: feed(cache, part, self.stop),
                 )
+
+            if vlm is not None:
+                model.plain_positions()
+            prompt = render(messages)
+            if pictures := _pictures(messages):
+                reuse = kept if self.memo is not None else None
+                yield from self.read_pictures(prompt, pictures, thinking, reuse)
+                return
+            tokens = encode(messages)
+            cache: list[Any] = caches.make_prompt_cache(model)
+            done = 0
+            if self.memo is not None:
+                cache, done = kept(tokens)
             else:  # nothing kept, but quantized and stopped like the chat's own reads
                 done = max(len(tokens) - TAIL, 0)
                 feed(cache, tokens[:done], self.stop)
@@ -782,13 +812,17 @@ def _mlx_load(model_id: str) -> MlxModel:
                 self.say,
             )
 
-        def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
+        def read_pictures(
+            self,
+            prompt: str,
+            pictures: list[str],
+            thinking: bool,
+            kept: Callable[[list[int]], tuple[list[Any], int]] | None,
+        ) -> Iterator[str]:
             """A prompt with pictures, through mlx-vlm's own generation (it expands each
-            picture into its image tokens and positions)."""
-            # shortcut: no kept prompt here: a picture's tokens are the same ids whatever
-            # the picture, so the token-keyed memo could hand back another picture's K/V.
-            # Every call reads its whole prompt; key the memo on picture hashes and feed
-            # embeddings by position if picture conversations need to be faster.
+            picture into its image tokens and positions). The text before the first picture
+            comes from what was `kept`; the rest is read anew: a picture's tokens are the
+            same ids whatever the picture, so nothing after it can be found by its tokens."""
             if vlm is None:
                 raise LLMError("this model was loaded without its vision part")
             generate: Any = importlib.import_module("mlx_vlm").stream_generate
@@ -813,13 +847,18 @@ def _mlx_load(model_id: str) -> MlxModel:
                 extra["logits_processors"] = processors
 
             vision_model, processor = vlm
+            given: dict[str, Any] = {"image": pictures}
+            # shortcut: only for models that take their positions from outside (Qwen); the
+            # others read the whole prompt. Extend it when one of them can be tried.
+            if kept is not None and hasattr(vision_model.language_model, "get_rope_index"):
+                given = after_kept(vision_model, processor, prompt, pictures, kept)
 
             def responses() -> Iterator[Any]:
                 for response in generate(
                     vision_model,
                     processor,
                     prompt,
-                    image=pictures,
+                    **given,
                     max_tokens=limit,
                     temperature=0.0,  # without a sampler; not the checkpoint's own default
                     **extra,
@@ -831,6 +870,39 @@ def _mlx_load(model_id: str) -> MlxModel:
             yield from _answer(responses(), hidden, self.answer_tokens, self.say)
 
     return _Loaded()
+
+
+def after_kept(
+    model: Any,
+    processor: Any,
+    prompt: str,
+    pictures: list[str],
+    kept: Callable[[list[int]], tuple[list[Any], int]],
+) -> dict[str, Any]:
+    """What mlx-vlm needs to go on from the text read before the first picture: the rest of
+    the prompt, and the positions of all of it (they count a picture by rows and columns)."""
+    utils: Any = importlib.import_module("mlx_vlm.utils")
+    image = model.config.image_token_index
+    inputs = utils.prepare_inputs(
+        processor,
+        images=pictures,
+        prompts=prompt,
+        image_token_index=image,
+        add_special_tokens=False,  # as the chat template wrote it
+    )
+    ids = inputs["input_ids"]
+    tokens: list[int] = ids[0].tolist()
+    cache, done = kept(tokens[: tokens.index(image)])
+    grid = inputs["image_grid_thw"]
+    positions, deltas = model.language_model.get_rope_index(ids, grid)
+    return {
+        "input_ids": ids[:, done:],
+        "pixel_values": inputs["pixel_values"],
+        "image_grid_thw": grid,
+        "prompt_cache": cache,
+        "position_ids": positions,
+        "rope_deltas": deltas,
+    }
 
 
 def _answer(
@@ -1027,8 +1099,10 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
 
 def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     """OpenAI-shaped messages for a chat template, which wants arguments as an object. A
-    user message with pictures becomes picture parts (each with its file) and its text."""
-    # Without tool screenshots (not offered here), one template message per message.
+    user message with pictures becomes picture parts (each with its file) and its text; a
+    tool result with a screenshot its text and the picture, inside the result: the form all
+    templates here know."""
+    # Without the screenshots, which that form puts elsewhere: one template message each.
     out = openai_messages([replace(m, images=[]) for m in messages])
     for message, m in zip(out, messages, strict=True):
         for call in message.get("tool_calls", []):
@@ -1036,6 +1110,9 @@ def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
         if m.pictures:
             parts = [{"type": "image", "path": f} for f in m.pictures]
             message["content"] = [*parts, {"type": "text", "text": message["content"]}]
+        if m.images:
+            shots = [{"type": "image", "path": f"data:image/jpeg;base64,{i}"} for i in m.images]
+            message["content"] = [{"type": "text", "text": message["content"]}, *shots]
     return out
 
 
@@ -1044,13 +1121,15 @@ class MlxChatLLM:
     own format (`tool_syntax`), else the Qwen/Hermes way:
     <tool_call>{"name": …, "arguments": …}</tool_call>."""
 
-    vision = False  # screenshot tools are not offered (their pictures go in tool results)
+    # A screenshot is read anew at every step it is in the prompt: shown for one only.
+    looks_once = True
 
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
-        # Pictures the user attached can be shown to it (`Msg.pictures`).
-        self.takes_images = takes_images(model)
+        # Pictures the user attached can be shown to it (`Msg.pictures`), and `vision`: the
+        # screenshot tool is offered.
+        self.takes_images = self.vision = takes_images(model)
         # Off unless the composer turns it on; its reasoning is never shown or saved.
         self.thinking = False
         # Off for side calls (router, rewrites): they must not replace the chat's kept cache,
@@ -1070,7 +1149,7 @@ class MlxChatLLM:
             }
             for t in tools
         ]
-        if any(m.pictures for m in messages) and not self.takes_images:
+        if any(m.pictures or m.images for m in messages) and not self.takes_images:
             raise LLMError("this model cannot read pictures")
         before = ""  # what earlier tries showed: their text before a cut-off call
         asked = messages
@@ -1119,7 +1198,7 @@ class MlxChatLLM:
         loop = asyncio.get_running_loop()
         stop = threading.Event()
         syntax.append(HERMES_TOOLS)
-        pictures = any(m.pictures for m in messages)
+        pictures = any(m.pictures or m.images for m in messages)
 
         def say(state: RunState) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, State(state))
@@ -1147,7 +1226,9 @@ class MlxChatLLM:
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
-        model_id = self.model + VISION if pictures else self.model
+        # Once it is, text goes there too: the next step need not load the model again.
+        seeing = self.model + VISION
+        model_id = seeing if pictures or self.runtime.model_id == seeing else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
         def finished(task: asyncio.Future[None]) -> None:

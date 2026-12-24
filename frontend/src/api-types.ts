@@ -3409,6 +3409,8 @@ export interface components {
             license: string;
             /** Note */
             note: string;
+            /** Vision */
+            vision: boolean;
             /**
              * State
              * @enum {string}
@@ -3642,6 +3644,11 @@ export interface components {
              * @default false
              */
             images?: boolean;
+            /**
+             * Vision
+             * @default false
+             */
+            vision?: boolean;
         };
         /** ProviderModels */
         ProviderModels: {
