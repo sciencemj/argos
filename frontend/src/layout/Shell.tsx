@@ -112,12 +112,12 @@ export function Shell() {
         data-testid="sidebar-slot"
         aria-hidden={collapsed}
         inert={collapsed}
-        className={`min-h-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
+        className={`min-h-0 overflow-x-clip transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
           collapsed ? "w-0" : "w-[224px]"
         }`}
       >
         <div
-          className={`h-full w-[224px] transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
+          className={`to-window-top relative h-full w-[224px] before:border-r transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
             collapsed ? "-translate-x-6 opacity-0" : "translate-x-0 opacity-100"
           }`}
         >
@@ -126,7 +126,7 @@ export function Shell() {
       </div>
       <header
         data-tauri-drag-region={dragRegion()}
-        className="hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
+        className="to-window-top relative hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
       >
         <button
           type="button"
