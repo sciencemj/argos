@@ -114,18 +114,13 @@ def explain(exc: Exception) -> str:
     return message
 
 
-# What a form that only searches does not say anywhere.
-_NO_SEARCH = RISKY.pattern + (
-    r"|로그인|가입|예약|등록|게시|댓글|답글|구독|저장|작성|초대|log[-_ ]?in|sign[-_ ]?(in|up|on)|"
-    r"register|subscribe|\bbook(ing)?\b|reserv|\bpost\b|publish|comment|reply|invite|save|"
-    r"upload|create|\badd\b"
-)
-
-# `search`: whether Enter in a field, or a button, only searches. Scripts handle many forms,
-# so a GET form proves nothing: it takes two signs of a search and none of anything else.
-# When unsure it is no search, and the user is asked. The form's own properties are read past
-# the fields named like them (a field called "action" hides `form.action`).
-_DESCRIBE = r"""(node, noSearch) => {
+# `search`: whether Enter in a field, or a form's button, only searches. The answer is no
+# unless all of it says search where the user can see it: the field, and the button or, when
+# that says nothing, a search landmark around them. Never from what only the page's code says
+# (names, addresses): "query" and "research" are in many forms. No list of other actions
+# either: it would always miss some. The form's own properties are read past the fields named
+# like them (a field called "method" hides `form.method`).
+_DESCRIBE = r"""node => {
   const el = node.closest('button, a, input, select, textarea, [role=button]') || node;
   const type = (el.type || '').toLowerCase();
   const button = el.tagName === 'BUTTON' || type === 'submit' || type === 'button'
@@ -134,41 +129,42 @@ _DESCRIBE = r"""(node, noSearch) => {
     || (button ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt')
     || el.getAttribute('placeholder') || el.getAttribute('name') || el.tagName;
   const searches = () => {
-    const words = /검색|찾기|search|query|keyword/i;
-    const other = new RegExp(noSearch, 'i');
+    // Whole words: 검색, 뉴스검색, 검색어를, Search. Not "research".
+    const word = /(?<![\p{L}\p{N}])(search|\p{L}*검색(하기|창|어\p{L}{0,2})?)(?![\p{L}\p{N}])/iu;
+    const says = text => word.test(text) || text.trim() === '찾기';
     const get = (form, key) =>
       Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, key).get.call(form);
     const is = (e, ...types) => types.includes((e.type || '').toLowerCase());
     const line = e => ['INPUT', 'TEXTAREA'].includes(e.tagName)
       && is(e, '', 'text', 'search', 'textarea');
     const shown = e => e.getClientRects().length > 0;
-    const said = e => [e.name, ...['aria-label', 'placeholder', 'title', 'alt']
-      .map(k => e.getAttribute(k)), ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
-    const path = to => {
-      try { return to && decodeURI(new URL(to, document.baseURI).pathname); }
-      catch { return to; }
-    };
+    const told = e => ['aria-label', 'title', 'alt'].map(k => e.getAttribute(k) || '').join(' ');
+    const pressed = e => `${e.innerText || ''} ${e.tagName === 'INPUT' ? e.value : ''} ${told(e)}`;
     const form = el.form;
-    const parts = form ? [...get(form, 'elements')] : [];
-    const field = form && is(el, 'submit', 'image') ? parts.find(e => line(e) && shown(e)) : el;
-    if (!field || !line(field) || other.test(said(field))) return false;
-    const to = form ? path(form.getAttribute('action')) || '' : '';
-    if (form) {
-      const buttons = parts.filter(e => is(e, 'submit', 'image'));
-      const none = parts.some(e => e !== field && (is(e, 'password', 'file')
-        || shown(e) && (line(e) || is(e, 'email', 'tel'))));
-      // A button may send the form its own way, and Enter presses the first of them.
-      if (none || get(form, 'method') !== 'get' || other.test(to) || buttons.some(b =>
-        !['', 'get'].includes((b.getAttribute('formmethod') || '').toLowerCase())
-        || other.test(path(b.getAttribute('formaction')) || '')
-        || other.test(`${said(b)} ${b.innerText} ${b.value}`))) return false;
-    }
-    return [
-      is(field, 'search') || field.getAttribute('role') === 'searchbox',
-      words.test(said(field)) || field.name === 'q',
-      !!field.closest('[role=search], search'),
-      words.test(to),
-    ].filter(Boolean).length >= 2;
+    const parts = form ? [...get(form, 'elements')].filter(e => e.tagName !== 'FIELDSET') : [];
+    const sends = is(el, 'submit', 'image');
+    const field = form && sends ? parts.find(e => line(e) && shown(e)) : el;
+    if (!field || !line(field)) return false;
+    // In a dialog only when the dialog is the search, not adding a member found by name.
+    const dialog = field.closest('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]');
+    const title = dialog && ((dialog.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => id && document.getElementById(id)?.innerText || '').join(' ').trim()
+      || dialog.getAttribute('aria-label') || '');
+    if (dialog && !/^(\p{L}+ )?(search|검색)$/iu.test(title)) return false;
+    const place = !!dialog || !!field.closest('[role=search], search');
+    const label = [field.placeholder, ...[...(field.labels || [])].map(l => l.innerText)];
+    if (place) label.push(field.getAttribute('aria-label') || '');
+    if (!is(field, 'search') && field.getAttribute('role') !== 'searchbox'
+      && !label.some(says)) return false;
+    if (!form) return place;
+    const button = sends ? el : parts.find(e => is(e, 'submit', 'image') && !e.disabled);
+    const others = parts.filter(e => e !== field && !is(e, 'submit', 'image', 'button', 'reset'));
+    if (get(form, 'method') !== 'get' || button?.hasAttribute('formaction')
+      || (button?.getAttribute('formmethod') || 'get').toLowerCase() !== 'get'
+      || others.some(e => shown(e) || e.required || is(e, 'password', 'email', 'tel', 'file')
+        || !place && e.value)) return false;
+    const text = button ? pressed(button).trim() : '';
+    return text ? says(text) : place;
   };
   return {
     name: String(name).replace(/\s+/g, ' ').trim().slice(0, 120),
@@ -360,7 +356,7 @@ class PlaywrightDriver:
 
     async def describe(self, ref: str) -> Element:
         node = await self._ref(ref).element_handle(timeout=5_000)
-        about = await node.evaluate(_DESCRIBE, _NO_SEARCH)
+        about = await node.evaluate(_DESCRIBE)
         return Element(**about, url=self._page.url, node=node)
 
     async def same(self, ref: str, asked: Element) -> bool:
