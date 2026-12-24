@@ -20,7 +20,7 @@ from test_os import portal
 from argos import api_agents, model_move
 from argos.config import Settings
 from argos.main import create_app
-from argos.mlx_models import CHAT_CATALOG, LOCATION_FILE, MANIFEST, adopt_v03
+from argos.mlx_models import CHAT_CATALOG, LOCATION_FILE, MANIFEST, ModelsLocation, adopt_v03
 from argos.runtime import LLMError, _mlx_load  # pyright: ignore[reportPrivateUsage]
 
 API = "/api/v1"
@@ -579,3 +579,30 @@ def test_a_model_folder_with_a_linked_file_is_not_a_download_and_breaks_no_list(
     assert not store.downloaded(QWEN)
     client.delete(f"{API}/mlx/models/{QWEN}")
     assert (elsewhere / "config.json").exists()
+
+
+def test_the_location_file_is_never_written_through_a_link(tmp_path: Path) -> None:
+    data, elsewhere = tmp_path / "data", tmp_path / "elsewhere"
+    data.mkdir()
+    elsewhere.mkdir()
+    for name in (f".{LOCATION_FILE}.part", LOCATION_FILE):
+        (elsewhere / name).write_text("mine")
+        (data / name).symlink_to(elsewhere / name)
+    location = ModelsLocation(data)
+    location.set(elsewhere)
+    assert [(elsewhere / n).read_text() for n in (f".{LOCATION_FILE}.part", LOCATION_FILE)] == [
+        "mine",
+        "mine",
+    ]
+    assert not (data / LOCATION_FILE).is_symlink()
+    assert ModelsLocation(data).path == elsewhere
+
+
+def test_v03_adoption_leaves_a_folder_holding_other_files(tmp_path: Path) -> None:
+    models = tmp_path / "models"
+    write_model(models / QWEN, CHAT_CATALOG[QWEN])
+    (models / QWEN / "notes.txt").write_text("mine")
+    (models / QWEN / "mine").mkdir()
+    assert adopt_v03(models) == []
+    assert (models / QWEN / "notes.txt").read_text() == "mine"
+    assert not (models / "mlx" / QWEN).exists()

@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from argos import services
+from argos.files import replace_with
 
 MAX_UPLOAD = 20 * 1024 * 1024  # bytes of one upload, before re-encoding
 MAX_PIXELS = 40_000_000  # decoded size: a tiny file can claim a huge canvas
@@ -60,7 +61,5 @@ def save(data_dir: Path, raw: bytes) -> str:
     image_id = uuid.uuid4().hex
     target = path(data_dir, image_id)
     target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_suffix(".part")
-    part.write_bytes(out.getvalue())
-    part.replace(target)
+    replace_with(target, out.getvalue())
     return image_id

@@ -36,6 +36,7 @@ import httpx2
 
 from argos import services
 from argos.config import Settings
+from argos.files import replace_with, write_new
 from argos.runtime import VISION, LLMError, MlxLocalRuntime
 from argos.supervisor import Job, JobSupervisor
 
@@ -444,6 +445,13 @@ def owned_files(folder: Path, repo: str | None = None) -> list[str]:
     return [*names, MANIFEST]
 
 
+def only_owned(folder: Path) -> bool:
+    """Nothing is in `folder` but its manifest's files and the folders they are in."""
+    names = owned_files(folder)
+    keep = {Path(n) for n in names} | {p for n in names for p in Path(n).parents}
+    return bool(names) and all(p.relative_to(folder) in keep for p in folder.rglob("*"))
+
+
 def remove_owned(folder: Path, repo: str | None = None) -> None:
     """A model folder's own files (`owned_files`), the manifest last, then the folders
     they were in when that left them empty; a folder Argos cannot prove is a model folder
@@ -475,7 +483,7 @@ def remove_scratch(path: Path) -> None:
 def make_scratch(path: Path) -> None:
     remove_scratch(path)  # a quit download's or move's leftovers
     path.mkdir(parents=True)
-    (path / SCRATCH_MARK).touch()
+    write_new(path / SCRATCH_MARK, b"")
 
 
 def free_for(folder: Path, model: Entry) -> bool:
@@ -517,7 +525,7 @@ def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile])
     remove_owned(target, model.repo)  # an older copy; files of the user's would stay ...
     if target.exists():  # ... and stop the install
         raise LLMError(f"{target} holds files Argos did not put there: left as it is")
-    (partial / MANIFEST).write_text(json.dumps(manifest, indent=1))
+    write_new(partial / MANIFEST, json.dumps(manifest, indent=1).encode())
     (partial / SCRATCH_MARK).unlink()
     partial.rename(target)
 
@@ -562,9 +570,7 @@ class ModelsLocation:
             self.custom = None
             return
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        part = self.file.with_name(f".{self.file.name}.part")
-        part.write_text(json.dumps({"path": str(path)}))
-        part.replace(self.file)
+        replace_with(self.file, json.dumps({"path": str(path)}).encode())
         self.custom = path
 
 
@@ -577,6 +583,8 @@ def adopt_v03(models: Path) -> list[str]:
     for model in CHAT_CATALOG.values():
         old, new = models / model.key, models / "mlx" / model.key
         if linked(new.parent, new) or new.exists() or not is_complete(old, model):
+            continue
+        if not only_owned(old):  # files of the user's in it: the folder stays
             continue
         try:
             new.parent.mkdir(parents=True, exist_ok=True)
@@ -734,7 +742,8 @@ class MlxDownloads[E: Entry]:
                     async with http.stream("GET", url) as response:
                         if response.status_code >= 400:
                             raise LLMError(f"{file.name}: HTTP {response.status_code}")
-                        handle = await _in_thread(path.open, "wb")
+                        # Never through a file or link that appeared meanwhile.
+                        handle = await _in_thread(path.open, "xb")
                         try:
                             async for piece in response.aiter_bytes(1 << 20):
                                 await _in_thread(handle.write, piece)

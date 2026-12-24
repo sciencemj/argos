@@ -1489,7 +1489,7 @@ export const useDownloadMlxModel = () =>
   );
 
 export const useDeleteMlxModel = () =>
-  useWrite(
+  useModelDelete(
     (key: string) =>
       data(
         api.DELETE("/api/v1/knowledge/mlx-models/{key}", {
@@ -1518,20 +1518,10 @@ export const useDownloadMlxChatModel = () =>
     keys.mlxModels,
   );
 
-export function useDeleteMlxChatModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (key: string) =>
-      data(
-        api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } }),
-      ),
-    // The in-app connection can no longer run it either.
-    onSuccess: () =>
-      [keys.mlxModels, keys.providers].forEach((queryKey) => {
-        qc.invalidateQueries({ queryKey });
-      }),
-  });
-}
+export const useDeleteMlxChatModel = () =>
+  useModelDelete((key: string) =>
+    data(api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } })),
+  );
 
 /** One click: the in-app connection's default model, or the router for Tev1. */
 export function useUseMlxModel() {
@@ -1591,6 +1581,22 @@ export function useDeleteModels() {
   });
 }
 
+/** A downloaded model deleted: every list that shows models, their sizes or what the
+ * in-app connection can run (the location size, the cleanup list, the picker, …). */
+function useModelDelete(
+  fn: (key: string) => Promise<unknown>,
+  also?: readonly string[],
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () =>
+      [...modelQueries, ...(also ? [also] : [])].forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
 // Every list that shows whether an in-app model is downloaded or what it takes, and where
 // they live.
 export const modelQueries = [
@@ -1628,12 +1634,10 @@ export const useDownloadVoiceModel = () =>
   );
 
 export const useDeleteVoiceModel = () =>
-  useWrite(
-    (key: string) =>
-      data(
-        api.DELETE("/api/v1/voice/models/{key}", { params: { path: { key } } }),
-      ),
-    keys.voice,
+  useModelDelete((key: string) =>
+    data(
+      api.DELETE("/api/v1/voice/models/{key}", { params: { path: { key } } }),
+    ),
   );
 
 /** 16 kHz mono WAV → text on the in-app model, cleaned when cleanup is on. */

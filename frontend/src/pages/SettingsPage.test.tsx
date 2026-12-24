@@ -310,9 +310,16 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     name: "Qwen3.5-2B을(를) 지울까요?",
   });
   expect(requests.some((r) => r.method === "DELETE")).toBe(false);
+  const asked = (path: string) =>
+    requests.filter((r) => r.method === "GET" && r.url.endsWith(path)).length;
+  const before = asked("/mlx/location");
   fireEvent.click(within(confirm).getByRole("button", { name: "지우기" }));
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+  // The location's size is read again (so is the cleanup list, when open).
+  await vi.waitFor(() =>
+    expect(asked("/mlx/location")).toBeGreaterThan(before),
   );
 });
 

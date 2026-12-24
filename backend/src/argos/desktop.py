@@ -147,11 +147,13 @@ def main() -> None:
     data = prepare_environment()
     logs = data / "logs"
     logs.mkdir(exist_ok=True)
-    logging.basicConfig(
-        filename=logs / "server.log",
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    log_format = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    try:  # appended to, never through a link
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+        stream = os.fdopen(os.open(logs / "server.log", flags, 0o600), "a", encoding="utf-8")
+    except OSError:
+        stream = sys.stderr
+    logging.basicConfig(stream=stream, level=logging.INFO, format=log_format)
     exit_with_parent()
     with startup_errors():
         import uvicorn

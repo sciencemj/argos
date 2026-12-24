@@ -399,3 +399,23 @@ def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
     assert client.post(f"{API}/mlx/models/{QWEN}/download").status_code == 200
     assert wait_download(client, QWEN)["state"] == "ready"
     assert runtime.model_id is None and runtime.memo.kept == []
+
+
+def test_a_link_that_appears_during_a_download_never_gets_its_target_written(
+    mlx_app: tuple[Any, TestClient], tmp_path: Any
+) -> None:
+    app, client = mlx_app
+    store = app.state.mlx_models
+    victim = tmp_path / "victim.json"
+    victim.write_text("mine")
+    hub, _ = fake_hub(FILES)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/config.json"):  # while the response is awaited
+            (store.root() / f".partial-{QWEN}" / "config.json").symlink_to(victim)
+        return hub.handler(request)
+
+    store.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{QWEN}/download")
+    assert wait_download(client, QWEN)["state"] == "absent"
+    assert victim.read_text() == "mine"
