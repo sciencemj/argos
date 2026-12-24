@@ -245,3 +245,5 @@ wandb/
 !desktop/argos-server.spec
 # brainstorming mockups and plan ledgers (superpowers skills)
 .superpowers/
+# what the Qwen4 measuring tools write
+/experiments/qwen4/out/
