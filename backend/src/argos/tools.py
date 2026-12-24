@@ -164,7 +164,7 @@ class AskDecisionArgs(BaseModel):
 
 class ScheduleFollowUpArgs(BaseModel):
     prompt: str = Field(
-        min_length=1, max_length=500, description="The question to ask then, in Korean"
+        min_length=1, max_length=500, description="The question to ask then, in the user's language"
     )
     due_at: AwareDatetime = Field(description="When to ask, with a timezone offset")
     target_ref: str | None = Field(
@@ -191,7 +191,9 @@ class ProposeDraftEditArgs(BaseModel):
     paragraph_index: int | None = Field(
         default=None, ge=0, description="0-based paragraph, when there is no comment"
     )
-    note: str | None = Field(default=None, max_length=1000, description="Why, in Korean")
+    note: str | None = Field(
+        default=None, max_length=1000, description="Why, in the user's language"
+    )
 
 
 class IdArgs(BaseModel):
@@ -1015,8 +1017,8 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "schedule_follow_up",
-                'Promise to ask the user one question later in this space ("발표는 '
-                '어땠어?" after a talk, a check on a delegated task). Asked once at due_at; '
+                'Promise to ask the user one question later in this space ("How did it go?" '
+                "after a talk, a check on a delegated task). Asked once at due_at; "
                 "the same promise made twice is kept once.",
                 "write",
                 ScheduleFollowUpArgs,

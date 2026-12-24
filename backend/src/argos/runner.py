@@ -42,6 +42,7 @@ from argos.models import (
     new_id,
     utcnow,
 )
+from argos.prompt import system_prompt
 from argos.providers import LLMFactory, LocalityProbe, price
 from argos.router import RouteDecision
 from argos.runtime import (
@@ -140,22 +141,6 @@ def now_note(timezone: str) -> str:
     the start of every prompt, and nothing a model already read could be reused."""
     now = datetime.now(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M (%a)")
     return f"(Now: {now}, timezone {timezone})"
-
-
-def system_prompt(space: Space, bot: Bot | None) -> str:
-    base = (
-        bot.system_prompt
-        if bot and bot.system_prompt
-        else (
-            "You are Argos, the user's personal assistant for study and projects. "
-            "Answer in the user's language (usually Korean), briefly."
-        )
-    )
-    return (
-        f"{base}\n\nCurrent space: {space.name} "
-        f"(id {space.id}). Use the tools to read or change tasks and events instead of "
-        "guessing; times you pass need a timezone offset."
-    )
 
 
 class Runner:
@@ -587,13 +572,14 @@ class Runner:
             part = past.messages[:covered]
             await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body, came)
 
-        system = system_prompt(space, bot)
         specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
+        system = system_prompt(space, bot, {s.name for s in specs})
         words = context_window.tokens(system)
         fixed = words + context_window.spec_tokens(specs)
         room = await context_window.room(provider, model_id, llm, self.where, fixed)
         room, specs = context_window.fitting(room, words, specs)
         offered = {s.name for s in specs}
+        system = system_prompt(space, bot, offered)  # no rules for tools it does not get
         registry = ToolRegistry([t for t in self.registry.tools.values() if t.name in offered])
         view = await compaction.choose(
             past,
