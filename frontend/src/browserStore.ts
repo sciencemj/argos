@@ -57,9 +57,14 @@ export function handleBrowser(
   }
 }
 
+/** The space the user is in: where their hand leads the browser belongs to it. Outside
+ * the spaces, the one whose conversation opened the panel. */
+const currentSpace = () =>
+  /\/s\/([^/]+)/.exec(location.pathname)?.[1] ?? view.state?.space_id ?? null;
+
 export const sendBrowser = (message: Record<string, unknown>) => {
   if (socket?.readyState === WebSocket.OPEN)
-    socket.send(JSON.stringify(message));
+    socket.send(JSON.stringify({ ...message, space_id: currentSpace() }));
 };
 
 export function connectBrowser(): () => void {

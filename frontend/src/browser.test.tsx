@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { handleBrowser } from "./browserStore";
+import { connectBrowser, handleBrowser, sendBrowser } from "./browserStore";
 import { spaces } from "./fixtures";
 import { renderApp, stubApi } from "./test-utils";
 
@@ -72,4 +72,28 @@ test("the agent's pointer moves to each press and hides while the user drives", 
   expect(pointer).toHaveStyle({ left: "50%", top: "50%" });
   act(() => handleBrowser({ ...state, controlled: true, action: "" }));
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+});
+
+test("what the user does in the browser says which space they are in", () => {
+  const sent: unknown[] = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    send = (text: string) => sent.push(JSON.parse(text));
+    close = () => {};
+  }
+  vi.stubGlobal("WebSocket", Socket);
+  const stop = connectBrowser();
+  const from = (path: string) => {
+    history.replaceState(null, "", path);
+    sendBrowser({ type: "goto", url: "example.com" });
+    return (sent.at(-1) as { space_id: unknown }).space_id;
+  };
+  handleBrowser({ ...state, space_id: "s-algo" });
+  expect(from("/argos/s/s-diary?tab=tasks")).toBe("s-diary");
+  expect(from("/argos/today")).toBe("s-algo"); // whose conversation opened it
+  handleBrowser({ ...state, space_id: null });
+  expect(from("/argos/today")).toBeNull();
+  history.replaceState(null, "", "/");
+  stop();
 });

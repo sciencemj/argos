@@ -790,8 +790,11 @@ export function useSendMessage(spaceId: string) {
       pin,
       effort,
       images,
+      sourceStepId,
     }: {
       body: string;
+      // The artifact that asked to send this.
+      sourceStepId?: string;
       botId?: string;
       effort?: Effort;
       // Pictures uploaded with useUploadImage, for an in-app model that reads them.
@@ -804,7 +807,10 @@ export function useSendMessage(spaceId: string) {
       const to = first ? await first : thread;
       const posted = data(
         api.POST("/api/v1/spaces/{space_id}/messages", {
-          params: { path: { space_id: spaceId } },
+          params: {
+            path: { space_id: spaceId },
+            query: { source_step_id: sourceStepId },
+          },
           body: {
             body,
             bot_id: botId ?? null,
@@ -946,7 +952,14 @@ export function usePickOption() {
 
 export const useCreateTask = () =>
   useWrite(
-    (body: TaskInput) => data(api.POST("/api/v1/tasks", { body })),
+    // `sourceStepId`: the artifact that asked for it.
+    ({ sourceStepId, ...body }: TaskInput & { sourceStepId?: string }) =>
+      data(
+        api.POST("/api/v1/tasks", {
+          params: { query: { source_step_id: sourceStepId } },
+          body,
+        }),
+      ),
     ["tasks"],
   );
 
