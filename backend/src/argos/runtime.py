@@ -16,7 +16,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -66,6 +66,8 @@ class Msg:
     # Files of the pictures the user attached (images.py); only an in-app model that
     # takes images (`MlxChatLLM.takes_images`) is ever given them.
     pictures: list[str] = field(default_factory=list[str])
+    # Where all of it came from (privacy.py). None: nobody said, so it counts as unknown.
+    sources: Set[str] | None = None
 
 
 @dataclass

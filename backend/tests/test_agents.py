@@ -508,9 +508,9 @@ def test_local_only_turns_stay_out_of_later_cloud_history(
     run = post(client, target["id"], "오늘 날씨 어때?", provider_id=cloud["id"]).json()["run"]
     assert wait_run(client, run["id"])["status"] == "done"
     sent = [m.content for m in remote.calls[0][1:]]  # after the system prompt
-    # no sensitive turn, no reply to it; the clock follows the newest message only
-    assert sent[:2] == ["고마워", "좋아요"] and len(sent) == 3
-    assert sent[2].startswith("오늘 날씨 어때?\n\n(Now: ")
+    # Not the sensitive turn, nor the next one of the local model, which was told of it.
+    assert len(sent) == 1
+    assert sent[0].startswith("오늘 날씨 어때?\n\n(Now: ")
 
 
 class PageDriver(FakeDriver):
@@ -588,7 +588,7 @@ def test_a_cloud_model_is_told_nothing_of_private_turns(app_client: tuple[Any, T
     remote = FakeLLM(answer("ok"))
     app.state.llm_factory = Factory(
         qwen3=FakeLLM(
-            call("create_task", {"title": "몰래 할 일"}),
+            call("create_task", {"title": "공개 할 일"}),
             call("browser_open", {"url": "https://news.example/today"}),
             call("browser_open", {"url": "https://news.example/reset-password"}),
             answer("했어요"),
@@ -606,9 +606,9 @@ def test_a_cloud_model_is_told_nothing_of_private_turns(app_client: tuple[Any, T
     run = post(client, target["id"], "고마워", provider_id=cloud["id"]).json()["run"]
     assert wait_run(client, run["id"])["status"] == "done"
     sent = "\n".join(m.content for m in remote.calls[0])
-    assert "bank.example" not in sent and "몰래 할 일" not in sent and "password" not in sent
+    assert "bank.example" not in sent and "password" not in sent
     assert "잔액" not in sent and "read the open web page" not in sent
-    assert "- used the tool “create task”: done" in sent
+    assert "- used the tool “create task” about “공개 할 일”: done" in sent
     assert "at “news.example/today”" in sent and "- opened a web page: done" in sent
 
 
@@ -821,6 +821,7 @@ async def test_gate_survives_cancel_while_taking_the_slot_back() -> None:
     assert gate.active == 0  # not -1: the cancelled run gave back only what it held
 
 
+@pytest.mark.unknown_sources
 def test_expiry_never_overwrites_a_user_decision(app_client: tuple[Any, TestClient]) -> None:
     app, client = app_client
 
@@ -949,23 +950,22 @@ def test_cloud_lists_filter_privacy_in_the_reading_query(
     client.post(f"{API}/events", json={**day, "end_date": "2026-12-08"})
 
     async def scenario() -> tuple[list[Any], list[Any]]:
-        from argos import services, tools
+        from argos import privacy, services, tools
         from argos.models import Space
 
-        original = tools._private_ids  # pyright: ignore[reportPrivateUsage]
-        snapshot: list[list[str]] = []
+        flipped: list[bool] = []
 
-        async def stale_then_flip(session: Any) -> list[str]:
-            # Every separate read of the private spaces is from before the flip.
-            if not snapshot:
-                snapshot.append(await original(session))
+        async def stale_then_flip(session: Any, sources: Any) -> set[str]:
+            # Every separate check is from before the flip.
+            if not flipped:
+                flipped.append(True)
                 async with app.state.sessionmaker() as other:
                     await services.update(
                         other, app.state.hub, Space, diary["id"], {"private": True}, "user"
                     )
-            return snapshot[0]
+            return set()
 
-        monkeypatch.setattr(tools, "_private_ids", stale_then_flip)
+        monkeypatch.setattr(privacy, "hidden", stale_then_flip)
         ctx = tools.ToolContext(
             app.state.sessionmaker, app.state.hub, "agent:t", diary["id"], cloud=True
         )

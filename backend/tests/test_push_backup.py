@@ -149,6 +149,7 @@ def test_unknown_push_endpoints_are_refused(
     assert response.status_code == 403 and response.json()["code"] == "push_endpoint"
 
 
+@pytest.mark.unknown_sources
 def test_new_approvals_and_the_briefing_are_announced_once(
     app: tuple[Any, TestClient, PushService, list[list[str]]],
 ) -> None:

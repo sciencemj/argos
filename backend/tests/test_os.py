@@ -596,7 +596,9 @@ def test_private_events_are_filtered_inside_the_reading_query(
 
     async def titles(public_only: bool) -> set[str]:
         async with app.state.sessionmaker() as session:
-            found = await events_on(session, start.date(), "Asia/Seoul", public_only=public_only)
+            found = await events_on(
+                session, start.date(), "Asia/Seoul", public=set() if public_only else None
+            )
             return {e.title for e in found}
 
     assert portal(client).call(titles, False) >= {"비밀 일정", "공개 일정"}
@@ -604,6 +606,7 @@ def test_private_events_are_filtered_inside_the_reading_query(
     assert "공개 일정" in shown and "비밀 일정" not in shown
 
 
+@pytest.mark.unknown_sources
 def test_a_refused_turn_leaves_the_suggestion_pending(app_client: tuple[Any, TestClient]) -> None:
     app, client = app_client
 
@@ -654,6 +657,7 @@ def test_a_crash_while_carrying_out_an_mcp_approval_marks_it_failed(
     assert [a["id"] for a in failed] == [asked["approval_id"]]
 
 
+@pytest.mark.unknown_sources
 def test_retrying_accept_after_a_failed_run_start_posts_one_message(
     app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -734,6 +738,7 @@ def test_a_run_no_job_picked_up_is_marked_error_not_left_queued(
     assert client.get(f"{API}/spaces/{target['id']}/messages").json() == []
 
 
+@pytest.mark.unknown_sources
 def test_a_cancelled_accept_reopens_the_suggestion_and_takes_the_message_back(
     app_client: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1231,6 +1236,7 @@ def _age(app: Any, client: TestClient, model: Any, row_id: str, **values: Any) -
     portal(client).call(run)
 
 
+@pytest.mark.unknown_sources
 def test_weekly_review_reads_the_last_seven_days(app_client: tuple[Any, TestClient]) -> None:
     from argos.models import Approval, Memory, Task
 

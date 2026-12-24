@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import privacy, services
 from argos.config import Settings
 from argos.models import FollowUp, Message, Space, new_id, utcnow
 from argos.ws import Hub
@@ -112,7 +112,7 @@ class FollowUps:
                         "space_id": follow_up.space_id,
                         "role": "assistant",
                         "body": f"후속 질문: {follow_up.prompt}",
-                        "local_only": follow_up.local_only,
+                        "sources": privacy.of(follow_up),
                     }
                     message = await services.create(session, self.hub, Message, data, ACTOR)
                     changes = {"status": "asked", "asked_message_id": message.id}

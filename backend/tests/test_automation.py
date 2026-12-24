@@ -28,13 +28,13 @@ class Starts:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
-        self.local: list[bool] = []
+        self.sources: list[set[str]] = []
 
     async def __call__(
-        self, session: Any, rule: AutomationRule, body: str, message_id: str, local: bool
+        self, session: Any, rule: AutomationRule, body: str, message_id: str, sources: set[str]
     ) -> tuple[str, str]:
         self.calls.append((rule.id, body))
-        self.local.append(local)
+        self.sources.append(sources)
         return message_id, "r"
 
 
@@ -137,6 +137,7 @@ def test_events_written_while_closed_are_seen_after_a_restart(
     assert [body for _, body in starts.calls] == ["[자동화 · 규칙]\n밤사이 정리해 줘"]
 
 
+@pytest.mark.unknown_sources
 def test_loop_guards_and_cooldown(app: tuple[Any, TestClient, Starts]) -> None:
     application, client, starts = app
     bot = client.post(f"{API}/bots", json={"name": "helper", "display_name": "도우미"}).json()
@@ -286,7 +287,7 @@ def test_a_rule_whose_turn_cannot_start_records_why(app: tuple[Any, TestClient, 
     application, client, _ = app
 
     async def refuse(
-        session: Any, rule_row: AutomationRule, body: str, message_id: str, local: bool
+        session: Any, rule_row: AutomationRule, body: str, message_id: str, sources: set[str]
     ) -> tuple[str, str]:
         raise services.InvalidError("no model", "no_provider")
 
@@ -299,6 +300,7 @@ def test_a_rule_whose_turn_cannot_start_records_why(app: tuple[Any, TestClient, 
 # Privacy, checked when matched and again when started ----------------------------------------
 
 
+@pytest.mark.unknown_sources
 def test_events_that_touch_a_private_space_never_reach_another_space(
     app: tuple[Any, TestClient, Starts],
 ) -> None:
@@ -429,6 +431,7 @@ def messages(client: TestClient, space_id: str) -> list[str]:
     return [m["body"] for m in client.get(f"{API}/spaces/{space_id}/messages").json()]
 
 
+@pytest.mark.unknown_sources
 def test_a_start_interrupted_after_its_run_began_is_not_repeated(
     app: tuple[Any, TestClient, Starts],
 ) -> None:
@@ -445,6 +448,7 @@ def test_a_start_interrupted_after_its_run_began_is_not_repeated(
     assert statuses == ["started", "started"]
 
 
+@pytest.mark.unknown_sources
 def test_a_message_posted_without_its_run_is_taken_back_and_started_again(
     app: tuple[Any, TestClient, Starts],
 ) -> None:
@@ -469,7 +473,7 @@ def test_a_pass_never_starts_a_live_manual_run_again(
     gate: dict[str, asyncio.Event] = {}
 
     async def slow(
-        session: Any, rule_row: AutomationRule, body: str, message_id: str, local: bool
+        session: Any, rule_row: AutomationRule, body: str, message_id: str, sources: set[str]
     ) -> tuple[str, str]:
         calls.append(message_id)
         if len(calls) == 1:  # the manual run: still routing its turn

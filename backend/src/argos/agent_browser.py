@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from argos.browser_proxy import PublicProxy
+from argos.models import UNKNOWN
+from argos.privacy import MARKS
 from argos.supervisor import Job, JobSupervisor
 
 VIEWPORT = (1000, 700)
@@ -25,6 +27,13 @@ RISKY = re.compile(
     r"submit|pay|buy|order|delete|remove|send|confirm|purchase|checkout|transfer|apply|agree",
     re.IGNORECASE,
 )
+
+
+Hidden = Callable[[set[str]], Awaitable[set[str]]]  # `privacy.hidden`, now
+
+
+async def nothing(_: set[str]) -> set[str]:
+    return set()
 
 
 class BrowserError(Exception):
@@ -315,9 +324,10 @@ class AgentBrowser:
         self.action = ""
         self.run_id: str | None = None
         self.space_id: str | None = None  # whose conversation shows it
-        # Whose pages and logins these are: a space, and whether only local models may see
-        # them. None: opened by the user alone.
-        self._owner: tuple[str | None, bool] | None = None
+        # Where what is open came from (privacy.py): the runs that used it (what they typed
+        # is in it) and the spaces the user was in when using it by hand. It only grows,
+        # until the browser is closed: the history and the logins stay that long too.
+        self.sources: set[str] = set()
 
     # State and watchers -------------------------------------------------------------------
 
@@ -388,16 +398,6 @@ class AgentBrowser:
         with contextlib.suppress(Exception):
             self.url, self.title = await driver.current()
 
-    def _may_see(self, space_id: str | None, cloud: bool) -> bool:
-        if self._driver is None or self._owner is None:
-            return False
-        owner, local = self._owner
-        return owner == space_id and not (cloud and local)
-
-    def local_page(self) -> bool:
-        """Whether what is open is for local models only."""
-        return self._owner is not None and self._owner[1]
-
     async def use[T](
         self,
         run_id: str | None,
@@ -406,27 +406,29 @@ class AgentBrowser:
         wait: float = CONTROL_WAIT,
         space_id: str | None = None,
         cloud: bool = False,
-        local: bool = False,  # the run stays off cloud models: so does what it opens
+        sources: set[str] | None = None,  # the run's, live: the page's are added to it
+        hidden: Hidden = nothing,
         opens: bool = False,
     ) -> T:
-        """One agent step, after the user (if they took over) hands the browser back. A run
-        sees only pages of its own space, and a cloud run none that a turn kept off cloud
-        models had open. Without that right it can only open a page, in a new browser: no
-        page, history or login of the old one is left."""
+        """One agent step, after the user (if they took over) hands the browser back. A cloud
+        run sees no page that came from something private. It can only open one, in a new
+        browser: no page, history or login of the old one is left. So does a local run,
+        rather than take on a private space it has nothing to do with."""
+        told: set[str] = sources if sources is not None else set()
         try:
             await asyncio.wait_for(self._free.wait(), wait)
         except TimeoutError:
             raise BrowserError("the user is using the browser; end your turn and ask") from None
         async with self._lock:
-            if not self._may_see(space_id, cloud):
-                if not opens:
-                    raise BrowserError(
-                        "no page of this conversation is open: open one with browser_open"
-                    )
-                if self._driver is not None:
+            private = await hidden(self.sources) if self.sources else set[str]()
+            if opens:
+                if private if cloud else private - told - MARKS:
                     await self.close()
+            elif self._driver is None or (cloud and private):
+                raise BrowserError("no page you may see is open: open one with browser_open")
             driver = await self._open()
-            self._owner = (space_id, local or self.local_page())
+            self.sources |= told
+            told |= self.sources
             self.run_id, self.space_id, self.action = run_id, space_id, action
             self._used = asyncio.get_running_loop().time()
             self._changed()
@@ -441,10 +443,10 @@ class AgentBrowser:
                 self.action = ""
                 self._changed()
 
-    async def describe(self, ref: str, space_id: str | None, cloud: bool) -> Element | None:
+    async def describe(self, ref: str, cloud: bool, hidden: Hidden) -> Element | None:
         """What a ref points at, to decide whether to ask first. None: not on a page that
         this run may see."""
-        if self._driver is None or not self._may_see(space_id, cloud):
+        if self._driver is None or (cloud and await hidden(self.sources)):
             return None
         try:
             return await self._driver.describe(ref)
@@ -461,11 +463,15 @@ class AgentBrowser:
         self._changed()
 
     async def input(self, message: dict[str, Any]) -> None:
-        """A click, a key, text or a scroll from the panel. Only while the user has it."""
+        """A click, a key, text or a scroll from the panel. Only while the user has it.
+        Where it leads belongs to the space the user was in (`space_id`), like a message
+        written there; in no space, nobody knows whose it is."""
         if self._free.is_set():
             return
         async with self._lock:
             kind = message.get("type")
+            if kind != "scroll" and (kind == "goto" or self._driver is not None):
+                self.sources.add(str(message.get("space_id") or UNKNOWN))
             if kind == "goto":
                 driver = await self._open()
                 url = str(message.get("url", ""))
@@ -489,7 +495,8 @@ class AgentBrowser:
     async def close(self) -> None:
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
-        self.run_id = self.space_id = self._owner = None
+        self.run_id = self.space_id = None
+        self.sources = set()
         self._free.set()
         if driver is not None:
             await driver.close()

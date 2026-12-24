@@ -308,7 +308,6 @@ def test_os_context_reaches_local_runs_only_and_leaves_no_copy(
     saved = {"state": {"memo": "오늘 회의 메모"}, "expected_updated_at": None}
     assert client.put(f"{API}/artifacts/{card['id']}/state", json=saved).status_code == 200
     assert "오늘 회의 메모" not in json.dumps([e for e in streamed if e["type"] == "agent.step"])
-    assert done["router_decision_json"]["local_only"] is True
 
     # A later cloud turn in the same space sees neither the question nor the reply.
     cloud = provider(client, "anthropic", "claude-opus-5-5", api_key="k")

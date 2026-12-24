@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from argos import (
     budgets,
     call_markup,
+    drafts,
     images,
     knowledge,
     mlx_voice,
@@ -798,8 +799,11 @@ async def post_message(
     session: Session,
     hub: HubDep,
     runner: RunnerDep,
+    source_step_id: str | None = None,
 ) -> PostedOut:
-    return await start_turn(request, session, hub, runner, space_id, body)
+    """`source_step_id`: the artifact that asked for it (its words, not the user's)."""
+    sources = await drafts.artifact_sources(session, source_step_id)
+    return await start_turn(request, session, hub, runner, space_id, body, sources)
 
 
 async def fresh_write(
@@ -821,10 +825,13 @@ async def start_turn(
     runner: Runner,
     space_id: str,
     body: MessageIn,
+    sources: Set[str] = frozenset(),
 ) -> PostedOut:
     """Routes the message (before saving it, so a refused turn leaves nothing behind),
     saves it and starts the agent run that answers it. Also the command bar's agent turn."""
-    return await begin_turn(request.app.state, session, hub, runner, space_id, body)
+    return await begin_turn(
+        request.app.state, session, hub, runner, space_id, body, sources=sources
+    )
 
 
 async def begin_turn(
@@ -838,12 +845,12 @@ async def begin_turn(
     actor: str = USER,
     force_mode: str | None = None,
     message_id: str | None = None,
-    local: bool = False,
+    sources: Set[str] = frozenset(),
 ) -> PostedOut:
     """start_turn without a request (`state` is app.state): automations post as
     `actor`, `force_mode` ("ask") makes every write of the run wait for approval,
     `message_id` names the message so a restart can tell whether it was posted, and
-    `local` keeps the turn off cloud models (its text quotes one that is)."""
+    `sources` is where the text came from (privacy.py) when it is not the user's own."""
     space = await session.get(Space, space_id)
     if space is None:
         raise services.NotFoundError(f"space {space_id} not found")
@@ -863,6 +870,7 @@ async def begin_turn(
     missing = [i for i in body.images if not images.exists(settings.data_dir, i)]
     if missing:
         raise services.NotFoundError("a picture was not uploaded", "no_image")
+    came = {space.id, *sources, *privacy.typed(body.body)}
     decision = await route(
         session,
         hub,
@@ -875,8 +883,10 @@ async def begin_turn(
         timezone=settings.timezone,
         where=state.locality,
         sessionmaker=state.sessionmaker,
-        keep_local=local,
+        sources=came,
     )
+    if decision.classification is not None and decision.classification.privacy == "sensitive":
+        came.add(privacy.LOCAL)
     if body.images:
         await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
@@ -884,7 +894,7 @@ async def begin_turn(
         if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
             decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
-    data["local_only"] = local
+    data["sources"] = came
     if body.images:
         data["images_json"] = body.images
     data["thread_id"] = body.thread_id
@@ -1055,7 +1065,7 @@ async def post_answer(
     bot_id: str | None = None,
     thread_id: str | None = None,
     new_thread_id: str | None = None,
-    local: bool = False,
+    sources: Set[str] = frozenset(),
 ) -> str | None:
     """The user's answer (to a decision card or a follow-up question) as their message in
     `space_id` (in `thread_id`, or as `new_thread_id`, the first of a new one), starting a
@@ -1077,12 +1087,12 @@ async def post_answer(
                 body=text, bot_id=bot_id, thread_id=thread_id, new_thread=new_thread_id is not None
             ),
             message_id=new_thread_id,
-            local=local,
+            sources=sources,
         )
         return posted.run.id
     except services.KernelError:
         data: dict[str, Any] = {"space_id": space_id, "role": "user", "body": text}
-        data |= {"thread_id": thread_id, "local_only": local}
+        data |= {"thread_id": thread_id, "sources": sources | privacy.typed(text)}
         if new_thread_id is not None:
             data["id"] = data["thread_id"] = new_thread_id
         await services.create(session, hub, Message, data, USER)
@@ -1122,7 +1132,7 @@ async def _follow_up(
             text,
             payload.get("bot_id"),
             thread,
-            local=await privacy.run_stays(session, approval.run_id),
+            sources=privacy.of(approval),
         )
     task_id: str | None = payload.get("task_id")
     if task_id is not None:

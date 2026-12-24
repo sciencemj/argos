@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from argos import privacy
 from argos.models import (
     AgentRun,
     Approval,
@@ -95,14 +96,14 @@ def _sort_key(event: EventOut) -> tuple[int, datetime]:
 
 
 async def events_on(
-    session: AsyncSession, day: date, timezone: str, *, public_only: bool = False
+    session: AsyncSession, day: date, timezone: str, *, public: set[str] | None = None
 ) -> list[EventOut]:
-    """All-day events first, then timed ones by start (series included). `public_only`
-    leaves private spaces out in the same query (no window for a flip to private)."""
+    """All-day events first, then timed ones by start (series included). With `public`, only
+    what a cloud model may see, and where that came from is added to it."""
     start, end = day_bounds(day, timezone)
     query = select(Event)
-    if public_only:
-        query = query.join(Space, Space.id == Event.space_id).where(Space.private.is_(False))
+    if public is not None:
+        query = query.where(privacy.visible(Event))
     rows = await session.scalars(
         query.where(
             or_(
@@ -131,6 +132,10 @@ async def events_on(
             found.append(event)
         elif (moved := occurrence(event, day, timezone)) is not None:
             found.append(moved)
+        else:
+            continue
+        if public is not None:
+            public |= privacy.of(row)
     return sorted(found, key=_sort_key)
 
 

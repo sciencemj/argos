@@ -151,7 +151,11 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.perception_reader = MacReader()
 
         async def start_automation(
-            session: AsyncSession, rule: AutomationRule, body: str, message_id: str, local: bool
+            session: AsyncSession,
+            rule: AutomationRule,
+            body: str,
+            message_id: str,
+            sources: set[str],
         ) -> tuple[str, str]:
             # Each rule has one conversation: its next turn goes where its last one went.
             last = await automations.last_message(session, rule.id, message_id)
@@ -168,7 +172,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
                 actor=actor_for(rule.id),
                 force_mode="ask" if rule.require_approval else None,
                 message_id=message_id,
-                local=local,
+                sources=sources,
             )
             return posted.message.id, posted.run.id
 

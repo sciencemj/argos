@@ -6,23 +6,22 @@ messages up to half of it are summarised and added to the summary so far, and th
 stays until the room is full again. The messages themselves are never changed.
 
 Cloud and local models have separate summaries. A cloud one is written from what a cloud
-model may see (`shareable`), by the model of the turn, so nothing private gets into it. A
-stored summary holds only while the messages it was made from are all still there, unchanged
-and allowed; otherwise it is deleted."""
+model may see (`privacy.visible`), by the model of the turn, and a summary keeps the sources
+of all that it was made from. A stored summary holds only while the messages it was made from
+are all still there, unchanged and allowed; otherwise it is deleted."""
 
 import hashlib
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import privacy, services
 from argos.context_window import Room, clip, tokens
 from argos.models import ContextSummary, Message, utcnow
-from argos.privacy import shareable
 from argos.runtime import LLMError
 
 log = logging.getLogger(__name__)
@@ -59,12 +58,14 @@ class Past:
     messages: list[Message]  # oldest first; the summary stands for the first `covered`
     covered: int = 0
     summary: str = ""
+    sources: frozenset[str] = frozenset()  # the summary's
 
 
 @dataclass
 class View:
     note: str  # said before the first message; empty: everything is there
     messages: list[Message]
+    sources: frozenset[str] = frozenset()  # the note's
 
 
 def _key(space_id: str, thread: str | None, cloud: bool) -> str:
@@ -90,18 +91,20 @@ async def load(session: AsyncSession, space_id: str, thread: str | None, cloud: 
         Message.thread_id == thread,
         Message.role.in_(("user", "assistant")),
     )
+    if cloud:
+        chat = chat.where(privacy.visible(Message))
     newest = chat.order_by(Message.created_at.desc(), Message.id.desc())
 
     async def read(limit: int, since: ContextSummary | None = None) -> list[Message]:
         query = newest.where(Message.created_at >= since.from_at) if since else newest
-        messages = list(await session.scalars(query.limit(limit)))[::-1]
-        return await shareable(session, messages) if cloud else messages
+        return list(await session.scalars(query.limit(limit)))[::-1]
 
     if row is None:
         return Past(await read(FIRST))
     messages = await read(MOST, row)
-    if len(messages) < MOST and _fingerprint(_pairs(messages[: row.count])) == row.fingerprint:
-        return Past(messages, row.count, row.body)
+    same = len(messages) < MOST and (_fingerprint(_pairs(messages[: row.count])) == row.fingerprint)
+    if same and not (cloud and await privacy.hidden(session, row.sources)):
+        return Past(messages, row.count, row.body, frozenset(row.sources))
     # Something in it was deleted, cleared or is no longer allowed: so is the summary.
     async with services.write_lock(session):
         await session.delete(row)
@@ -113,37 +116,40 @@ async def choose(
     said: Callable[[Message], str],
     size: Callable[[Message], int],
     room: Room,
-    summarise: Callable[[str, str], Awaitable[str]],
-    save: Callable[[int, str], Awaitable[None]],
+    came: Callable[[Message], Set[str]],
+    summarise: Callable[[str, str, Set[str]], Awaitable[str]],
+    save: Callable[[int, str, Set[str]], Awaitable[None]],
 ) -> View:
-    """`said` is a message as the model reads it and `size` its tokens; `summarise(system,
-    text)` asks the model, `save(covered, summary)` keeps the answer."""
+    """`said` is a message as the model reads it, `size` its tokens and `came` its sources;
+    `summarise(system, text, sources)` asks the model, `save(covered, summary, sources)`
+    keeps the answer."""
     rest = past.messages[past.covered :]
     sizes = [size(m) for m in rest]
     note = f"{HEAD}\n{past.summary}\n{END}" if past.summary else ""
     used = tokens(note) if note else 0
     if used + sum(sizes) <= room.history or len(rest) < 2:
-        return View(note, rest)
+        return View(note, rest, past.sources)
     cut = _cut(rest, sizes, room.history // 2)
+    sources = past.sources.union(*map(came, rest[:cut]))
     limit = min(SUMMARY_TOKENS, room.history // 4)
     try:
         system = SYSTEM.format(words=limit // 4)
         request = _request([(m, said(m)) for m in rest[:cut]], room.prompt // 2)
-        body = _clean(await summarise(system, request), limit // 2)
+        body = _clean(await summarise(system, request, sources), limit // 2)
         if past.summary:
             # Added below, not rewritten: a small model asked to merge the two lost facts.
             body = f"{past.summary}\n{body}"
             if tokens(body) > limit:  # then all of it, once in a few times
-                body = _clean(await summarise(system, _asking(body)), limit // 2)
+                body = _clean(await summarise(system, _asking(body), sources), limit // 2)
     except services.KernelError:  # over budget: the turn itself could not go on either
         raise
     except Exception as exc:
         log.warning("a conversation could not be summarised: %s", type(exc).__name__)
         cut = _cut(rest, sizes, room.history - used)
         head = f"{HEAD}\n{past.summary}\n" if past.summary else ""
-        return View(f"{head}{LEFT_OUT.format(n=cut)}\n{END}", rest[cut:])
-    await save(past.covered + cut, body)
-    return View(f"{HEAD}\n{body}\n{END}", rest[cut:])
+        return View(f"{head}{LEFT_OUT.format(n=cut)}\n{END}", rest[cut:], past.sources)
+    await save(past.covered + cut, body, sources)
+    return View(f"{HEAD}\n{body}\n{END}", rest[cut:], sources)
 
 
 def _cut(messages: list[Message], sizes: list[int], budget: int) -> int:
@@ -197,6 +203,7 @@ async def save(
     cloud: bool,
     covered: list[Message],
     body: str,
+    sources: Set[str],
 ) -> None:
     """Derived data, so not in event_log. Not kept if a message changed or went meanwhile."""
     ids = [m.id for m in covered]
@@ -209,5 +216,5 @@ async def save(
         row = await session.get(ContextSummary, key) or ContextSummary(id=key, space_id=space_id)
         row.from_at, row.count = covered[0].created_at, len(covered)
         row.fingerprint, row.body = _fingerprint(_pairs(covered)), body
-        row.updated_at = utcnow()
+        row.sources, row.updated_at = sorted(sources), utcnow()
         session.add(row)

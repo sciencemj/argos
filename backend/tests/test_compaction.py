@@ -171,16 +171,18 @@ def test_a_cloud_model_neither_summarises_nor_gets_what_is_private(
     local, remote = Writer("비밀 요약: 카드 번호 1234"), Writer("공개 요약")
     app.state.llm_factory = Factory(qwen3=local, claude_opus_5_5=remote)
     say(client, target, f"내 카드 번호는 1234-5678이야 {LONG}")
+    for i in range(6):  # by the local model, which is told of it; and without it by the other
+        say(client, target, f"비밀 질문 {i} {LONG}")
     for i in range(6):
-        say(client, target, f"질문 {i} {LONG}")
+        say(client, target, f"질문 {i} {LONG}", provider_id=cloud["id"])
     assert local.asked and "1234-5678" in local.asked[0]
     assert say(client, target, "이어서", provider_id=cloud["id"])["status"] == "done"
-    assert remote.asked and "공개 요약" in remote.chats[0][1].content
+    assert remote.asked and "공개 요약" in remote.chats[-1][1].content
     seen = "\n".join([*remote.asked, *(m.content for c in remote.chats for m in c)])
     assert "1234" not in seen and "비밀" not in seen
     assert [r[0] for r in rows(app)] == [f"{target}:cloud", f"{target}:local"]
-    run = client.get(f"{API}/runs").json()[0]  # the summary call is metered too
-    assert run["input_tokens"] == 20
+    runs = client.get(f"{API}/runs").json()  # the summary call is metered too
+    assert 20 in {r["input_tokens"] for r in runs if r["provider_id"] == cloud["id"]}
 
 
 def test_a_changed_message_voids_the_summary(small: tuple[Any, TestClient]) -> None:

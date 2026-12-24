@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import command, drafts, dreaming, follow_ups, review, services, today
+from argos import command, drafts, dreaming, follow_ups, privacy, review, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import (
     RunnerDep,
@@ -188,6 +188,7 @@ async def update_memory(
                 "expires_at": changes.get("expires_at", memory.expires_at),
                 "source_message_id": memory.source_message_id,
                 "source_space_id": memory.source_space_id,
+                "sources": memory.sources,
             }
             result = await services.create(session, hub, Memory, data, USER)
             await services.update(
@@ -218,7 +219,9 @@ async def summarize_week(
     """A short narrative, only from a model on this Mac or the user's network."""
     week = await review.weekly(session, utcnow(), space_id)
     state = request.app.state
-    return await review.summarize(session, week, state.locality, state.llm_factory)
+    return await review.summarize(
+        session, week, state.locality, state.llm_factory, state.sessionmaker
+    )
 
 
 @router.get("/follow-ups")
@@ -281,7 +284,7 @@ async def update_follow_up(
             text,
             thread_id=thread,
             new_thread_id=early,
-            local=row.local_only,
+            sources=privacy.of(row),
         )
     return FollowUpOut.model_validate(row)
 
@@ -363,7 +366,7 @@ async def comment_draft(
             draft.space_id,
             text,
             thread_id=thread,
-            local=draft.local_only,
+            sources=privacy.of(draft) | privacy.of(row),
         )
     return DraftCommentOut.model_validate(row)
 
@@ -410,7 +413,7 @@ async def handoff_draft(
     thread = await thread_of(session, draft.source_message_id, space.id)
     message = MessageIn(body=text, bot_id=bot.id, thread_id=thread)
     posted = await begin_turn(
-        state, session, hub, runner, space.id, message, local=draft.local_only
+        state, session, hub, runner, space.id, message, sources=privacy.of(draft)
     )
     if body.include_task and draft.task_id:
         await wait_on_run(session, hub, draft.task_id, posted.run.id)
@@ -472,6 +475,7 @@ async def accept_dream(
     if space_id is None:
         raise services.NotFoundError("the #today space is gone", "no_today")
     suggestion = await _resolve_dream(session, hub, dream_id, "accepted")
+    made = await session.get_one(DreamSuggestion, dream_id)
     try:
         posted = await start_turn(
             request,
@@ -480,6 +484,7 @@ async def accept_dream(
             runner,
             space_id,
             MessageIn(body=suggestion.prompt, new_thread=True),
+            sources=privacy.of(made),
         )
     except BaseException:  # refused or cancelled: the suggestion can be accepted again
 

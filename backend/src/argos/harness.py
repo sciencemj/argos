@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from argos import services
 from argos.context_window import NOTE, TooLongError, bound, size, spec_tokens
-from argos.router import SENSITIVE
+from argos.privacy import SENSITIVE
 from argos.runtime import (
     LLM,
     Completion,
@@ -193,7 +193,7 @@ def check_call(tool: ToolDef, call: ToolCall) -> dict[str, Any] | None:
 async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
     args = tool.params.model_validate(call.arguments)
     try:
-        return await tool.fn(ctx, args)
+        return await tool.call(ctx, args)
     except services.KernelError as exc:
         return {"error": str(exc), "code": exc.code}
     except Exception:
@@ -368,8 +368,15 @@ async def run_loop(
         result.text = completion.text
         if not completion.tool_calls:
             return result
+        told = frozenset(ctx.sources)  # it may quote anything it was sent
         messages.append(
-            Msg("assistant", completion.text, completion.tool_calls, raw=completion.raw)
+            Msg(
+                "assistant",
+                completion.text,
+                completion.tool_calls,
+                raw=completion.raw,
+                sources=told,
+            )
         )
         for call in completion.tool_calls:
             if repeats.stop(call):
@@ -416,6 +423,7 @@ async def run_loop(
             content = json.dumps(output, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS]
             content += repeats.note(call, output, wrote)
             images = [str(image)] if image else []
-            messages.append(Msg("tool", content, tool_call_id=call.id, images=images))
+            told = frozenset(ctx.sources)
+            messages.append(Msg("tool", content, tool_call_id=call.id, images=images, sources=told))
     result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()
     return result

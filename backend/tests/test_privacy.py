@@ -4,6 +4,7 @@ import asyncio
 import json
 import runpy
 import sqlite3
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,11 +19,11 @@ from test_browser import FakeDriver
 from test_compaction import LONG, Writer
 from test_kernel import BACKEND
 
-from argos import context_window
-from argos.agent_browser import BrowserError
+from argos import context_window, turn_record
 from argos.config import Settings
 from argos.context_window import Room
 from argos.main import create_app
+from argos.runner import _Hooks  # pyright: ignore[reportPrivateUsage]
 from argos.runtime import Event, Msg, ToolSpec
 
 SECRET = "비밀 정기검진"
@@ -45,6 +46,14 @@ class World:
     def task(self, space_id: str, title: str) -> str:
         made = self.client.post(f"{API}/tasks", json={"space_id": space_id, "title": title})
         return made.json()["id"]
+
+    def fresh(self) -> None:
+        """A new public space, whose conversation nothing private was ever in."""
+        self.work = space(self.client, f"work{len(self.client.get(f'{API}/spaces').json())}")["id"]
+
+    def portal(self, *args: Any) -> Any:
+        assert self.client.portal is not None
+        return self.client.portal.call(*args)
 
     def private(self, space_id: str, on: bool = True) -> None:
         assert self.client.patch(f"{API}/spaces/{space_id}", json={"private": on}).is_success
@@ -140,7 +149,7 @@ def test_a_cloud_run_never_sees_a_page_a_local_only_turn_opened(
     run = world.ask("뭐가 열려 있어?", *LOOKS, news, *LOOKS[:2], answer("ok"), cloud=True)
     assert run["status"] == "done", run["error_text"]
     results = world.results(run)
-    assert all("no page of this conversation" in r["error"] for r in results[: len(LOOKS)])
+    assert all("no page you may see" in r["error"] for r in results[: len(LOOKS)])
     assert "news.example" in results[-1]["page"]
     assert "clinic" not in world.sent() and "clinic" not in json.dumps(run["steps"])
     # A new browser, not the old one with its history and logins; the looks closed nothing.
@@ -149,16 +158,6 @@ def test_a_cloud_run_never_sees_a_page_a_local_only_turn_opened(
         ["https://news.example/"],
     ]
     assert drivers[0].done == [("close", None)]
-
-
-def test_a_page_belongs_to_its_space(world: World, drivers: list[Pages]) -> None:
-    other = space(world.client, "other")["id"]
-    opens = call("browser_open", {"url": "https://news.example/"})
-    world.ask("뉴스 열어", opens, answer("네"))
-    run = world.ask("읽어 줘", LOOKS[1], answer("네"), cloud=True)
-    assert "news.example" in world.results(run)[0]["page"]  # its own space's: as before
-    run = world.ask("읽어 줘", LOOKS[1], answer("네"), space_id=other)
-    assert "error" in world.results(run)[0]
 
 
 def test_an_answer_about_a_private_page_stays_local(world: World, drivers: list[Pages]) -> None:
@@ -182,20 +181,6 @@ def test_the_record_for_the_cloud_has_no_query(world: World, drivers: list[Pages
     assert "mykeyword" not in sent and "frag" not in sent
 
 
-def test_the_record_does_not_name_a_page_gone_back_to(world: World, drivers: list[Pages]) -> None:
-    """Steps stored before pages had owners: the page may be from an earlier turn."""
-    opens = call("browser_open", {"url": "https://news.example/"})
-    run = world.ask("뉴스", opens, opens, call("browser_back", {}), answer("네"))
-    with sqlite3.connect(world.app.state.settings.db_file) as db:
-        db.execute(
-            "UPDATE agent_run_step SET result_json = replace(result_json, 'news.example', "
-            "'clinic.example') WHERE run_id = ? AND tool_name = 'browser_back'",
-            (run["id"],),
-        )
-    world.ask("고마워", answer("네"), cloud=True)
-    assert "went back a page: done" in world.sent() and "clinic" not in world.sent()
-
-
 # What a local turn read --------------------------------------------------------------------
 
 
@@ -203,8 +188,9 @@ def test_an_answer_that_quotes_a_private_space_stays_local(world: World) -> None
     world.ask("할 일 뭐 있어?", call("list_tasks", {}), answer(f"{SECRET}이 있어요"))
     world.ask("고마워", answer("네"), cloud=True)
     assert SECRET not in world.sent() and "할 일 뭐" not in world.sent()
-    # One that read only public spaces is told as before...
+    # In another conversation, one that read only public spaces is told as before...
     world.task(world.work, "보고서")
+    world.fresh()
     mine = call("list_tasks", {"space_id": world.work})
     world.ask("업무 할 일은?", mine, answer("보고서요"))
     world.ask("응", answer("네"), cloud=True)
@@ -225,8 +211,7 @@ def test_every_tool_that_reads_a_private_space_marks_the_turn(world: World, tool
     world.ask("기억해", remember, answer("네"), space_id=world.diary)
     task = world.client.get(f"{API}/tasks", params={"space_id": world.diary}).json()[0]["id"]
     args = {"task_id": task, "status": "done"} if tool == "update_task" else {}
-    run = world.ask("알려줘", call(tool, args), answer(SECRET))
-    assert run["router_decision_json"]["local_only"], run["steps"]
+    world.ask("알려줘", call(tool, args), answer(SECRET))
     world.ask("고마워", answer("네"), cloud=True)
     assert SECRET not in world.sent()
 
@@ -269,23 +254,6 @@ def test_what_a_marked_turn_leaves_behind_stays_local(world: World) -> None:
         wait_run(client, run["id"])
     world.ask("기억나?", call("recall", {}), answer("네"), cloud=True)
     assert SECRET not in world.sent()
-
-
-def test_private_text_goes_into_a_public_task_only_when_the_user_agrees(world: World) -> None:
-    copies = call("create_task", {"title": SECRET})
-    world.local.turns = [call("list_tasks", {}), copies, answer("했어요")]
-    posted = post(world.client, world.work, "할 일로 복사해 줘").json()["run"]
-    wait_run(world.client, posted["id"], "waiting_approval")
-    [card] = world.client.get(f"{API}/approvals", params={"status": "pending"}).json()
-    assert card["payload_json"]["args"] == {"title": SECRET}
-    world.client.post(f"{API}/approvals/{card['id']}/resolve", json={"approve": False})
-    wait_run(world.client, posted["id"])
-    # Not asked: a change without text, and one that stays in the private space.
-    mine = world.task(world.work, "보고서")
-    done = call("update_task", {"task_id": mine, "status": "done"})
-    inside = call("create_task", {"title": SECRET, "space_id": world.diary})
-    run = world.ask("끝냈어", call("list_tasks", {}), done, inside, answer("네"))
-    assert run["status"] == "done"
 
 
 def test_a_rule_that_fires_on_a_marked_turn_stays_local(world: World) -> None:
@@ -370,37 +338,286 @@ def test_a_space_made_private_while_the_summary_is_written(
     assert done["status"] == "error" and len(writer.chats) == i  # pyright: ignore[reportPossiblyUnboundVariable]
 
 
-# Answers from before the mark ------------------------------------------------------------------
+# Where a text came from travels with it ----------------------------------------------------------
 
 
-def test_the_migration_marks_old_answers(world: World, settings: Settings) -> None:
-    run = world.ask("할 일 뭐 있어?", call("list_tasks", {}), answer(f"{SECRET}이 있어요"))
-    public = world.ask("업무는?", call("list_tasks", {"space_id": world.work}), answer("없어요"))
-    with sqlite3.connect(settings.db_file) as db:
-        db.execute(
-            "UPDATE agent_run SET router_decision_json = "
-            "json_remove(router_decision_json, '$.local_only', '$.spaces_read')"
-        )
+def test_a_quote_of_a_quote_stays_local(world: World) -> None:
+    world.ask("할 일 뭐 있어?", call("list_tasks", {}), answer(f"{SECRET}이 있어요"))
+    world.ask("짧게", answer(f"요약: {SECRET}"))  # read nothing itself
+    world.ask("더 짧게", answer(SECRET))
     world.ask("고마워", answer("네"), cloud=True)
-    assert SECRET in world.sent()  # as it was
-    world.remote.calls.clear()
-    script = BACKEND / "alembic/versions/1ff9cb7b54ee_turns_that_stay_local.py"
+    assert SECRET not in world.sent()
+
+
+def test_a_turn_in_a_space_made_public_is_told(world: World) -> None:
+    world.ask("오늘 일기", answer("잘 썼어요"), space_id=world.diary)
+    world.private(world.diary, False)
+    world.ask("고마워", answer("네"), cloud=True, space_id=world.diary)
+    assert "잘 썼어요" in world.sent()
+
+
+def test_what_came_from_a_space_made_private_later_stays_local(
+    world: World, drivers: list[Pages]
+) -> None:
+    other = space(world.client, "other")["id"]
+    world.task(other, "나중 비밀")
+    later = datetime.now(UTC) + timedelta(hours=2)
+    world.ask(
+        "정리해 줘",
+        call("list_tasks", {"space_id": other}),
+        call("remember", {"content": "나중 비밀은 금요일"}),
+        call("create_task", {"title": "나중 비밀 준비"}),
+        call("create_event", {"title": "나중 비밀 회의", "start_date": "2026-12-28"}),
+        call("schedule_follow_up", {"prompt": "나중 비밀 했어?", "due_at": later.isoformat()}),
+        call("create_draft", {"title": "초안", "content": "나중 비밀"}),
+        call("browser_open", {"url": "https://later.example/"}),
+        answer("했어요"),
+    )
+    world.private(other)
+    client = world.client
+    looks = [call(name, {}) for name in ("recall", "list_tasks", "list_events", "browser_read")]
+    run = world.ask("뭐가 있어?", *looks, answer("네"), cloud=True)
+    assert run["status"] == "done", run["error_text"]
+    assert world.results(run)[:3] == [[], [], []] and "error" in world.results(run)[3]
+    world.portal(world.app.state.follow_ups.tick, later + timedelta(minutes=1))
+    [question] = client.get(f"{API}/follow-ups", params={"status": "all"}).json()
+    asked = question["asked_message_id"]
+    world.ask("그건 됐고", answer("네"), cloud=True, thread_id=asked)
+    [draft] = client.get(f"{API}/spaces/{world.work}/drafts").json()
+    bot = {"name": "sky", "display_name": "sky", "provider_id": world.cloud}
+    made = client.post(f"{API}/bots", json=bot).json()
+    handoff = {"bot_id": made["id"], "instruction": "봐줘"}
+    assert client.post(f"{API}/drafts/{draft['id']}/handoff", json=handoff).status_code == 403
+    assert "나중 비밀" not in world.sent() and "later.example" not in world.sent()
+
+
+def test_moving_a_task_out_of_a_private_space_is_the_users_decision(world: World) -> None:
+    mine = world.task(world.diary, "옮긴 할 일")
+    world.client.patch(f"{API}/tasks/{mine}", json={"space_id": world.work})
+    copied = world.ask(
+        "일기 할 일을 업무로 옮겨 줘",
+        call("list_tasks", {}),
+        call("create_task", {"title": SECRET}),
+        answer("네"),
+    )
+    assert copied["status"] == "done"  # stored with its sources, so nothing to ask
+    looks = [call("list_tasks", {}), answer("네")]
+    world.ask("업무 할 일은?", *looks, cloud=True, space_id=space(world.client, "x")["id"])
+    assert "옮긴 할 일" in world.sent() and SECRET not in world.sent()
+
+
+def test_changing_the_state_of_a_task_marks_nothing(world: World) -> None:
+    mine = world.task(world.work, "보고서")
+    done = call("update_task", {"task_id": mine, "status": "done"})
+    world.ask("끝냈어", call("list_tasks", {}), done, answer("네"))
+    world.ask("뭐 했지?", call("list_tasks", {}), answer("네"), cloud=True)
+    assert "보고서" in world.sent()
+
+
+def test_what_an_artifact_asks_for_keeps_its_sources(world: World) -> None:
+    draws = call("render_artifact", {"title": "표", "kind": "html", "code": SECRET})
+    run = world.ask("그려 줘", call("list_tasks", {}), draws, answer("네"))
+    step = [s for s in run["steps"] if s["tool_name"] == "render_artifact"][0]["id"]
+    client, asked = world.client, {"source_step_id": step}
+    world.fresh()
+    task = {"space_id": world.work, "title": SECRET}
+    assert client.post(f"{API}/tasks", params=asked, json=task).status_code == 201
+    message = f"{API}/spaces/{world.work}/messages"
+    pinned = {"body": SECRET, "provider_id": world.cloud}
+    assert client.post(message, params=asked, json=pinned).status_code == 403
+    world.ask("할 일은?", call("list_tasks", {}), answer("네"), cloud=True)
+    assert SECRET not in world.sent()
+
+
+@pytest.mark.unknown_sources
+def test_an_unknown_origin_is_private_only_if_there_is_something_private(world: World) -> None:
+    """An answer whose run is not recorded: nobody can say what it was told."""
+
+    def orphan() -> None:
+        with sqlite3.connect(world.app.state.settings.db_file) as db:
+            db.execute(
+                "INSERT INTO message (id, space_id, role, body, created_at) "
+                "VALUES (?, ?, 'assistant', '누가 한 말', '2026-01-01 00:00:00')",
+                (str(uuid.uuid4()), world.work),
+            )
+
+    orphan()
+    world.ask("뭐라고?", answer("네"), cloud=True)
+    assert "누가 한 말" not in world.sent()
+    [task] = world.client.get(f"{API}/tasks", params={"space_id": world.diary}).json()
+    world.client.delete(f"{API}/tasks/{task['id']}")
+    assert world.client.delete(f"{API}/spaces/{world.diary}").status_code == 204
+    world.ask("뭐라고?", answer("네"), cloud=True)
+    assert "누가 한 말" not in world.sent()  # it may be from the one that is gone
+    with sqlite3.connect(world.app.state.settings.db_file) as db:
+        db.execute("DELETE FROM event_log WHERE object_type = 'space'")
+    world.ask("뭐라고?", answer("네"), cloud=True)
+    assert "누가 한 말" in world.sent()  # there never was a private one: as before
+
+
+# The browser in the user's own hands ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["the same space", "a private space", "no space"])
+def test_a_page_the_user_moved_to_belongs_to_where_the_user_was(
+    world: World, drivers: list[Pages], where: str
+) -> None:
+    opens = call("browser_open", {"url": "https://news.example/"})
+    world.ask("뉴스 열어", opens, answer("네"), cloud=True)
+    browser = world.app.state.browser
+    browser.control(True)
+    was = {"the same space": world.work, "a private space": world.diary}.get(where)
+    world.portal(browser.input, {"type": "goto", "url": "clinic.example", "space_id": was})
+    browser.control(False)
+    run = world.ask("읽어 줘", call("browser_read", {}), answer("네"), cloud=True)
+    seen = "clinic.example" in json.dumps(world.results(run))
+    assert seen == (where == "the same space")
+
+
+def test_the_browser_is_shared_by_public_spaces(world: World, drivers: list[Pages]) -> None:
+    opens = call("browser_open", {"url": "https://news.example/"})
+    world.ask("뉴스 열어", opens, answer("네"))
+    world.fresh()
+    run = world.ask("읽어 줘", call("browser_read", {}), answer("네"), cloud=True)
+    assert "news.example" in world.results(run)[0]["page"] and len(drivers) == 1
+
+
+def test_a_public_turn_does_not_take_on_a_private_browser(
+    world: World, drivers: list[Pages]
+) -> None:
+    mine = call("browser_open", {"url": "https://clinic.example/mine"})
+    world.ask("열어", mine, answer("네"), space_id=world.diary)
+    news = call("browser_open", {"url": "https://news.example/"})
+    world.ask("뉴스 열어", news, answer("뉴스예요"))
+    assert len(drivers) == 2
+    world.ask("고마워", answer("네"), cloud=True)
+    assert "뉴스예요" in world.sent()
+
+
+def test_what_a_private_turn_types_marks_the_page(world: World, drivers: list[Pages]) -> None:
+    opens = call("browser_open", {"url": "https://search.example/"})
+    types = call("browser_type", {"ref": "e1", "text": SECRET})
+    world.local.turns = [call("list_tasks", {}), opens, types, answer("찾았어요")]
+    posted = post(world.client, world.work, "검색해 줘").json()["run"]
+    wait_run(world.client, posted["id"], "waiting_approval")  # a website keeps no sources
+    [card] = world.client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    world.client.post(f"{API}/approvals/{card['id']}/resolve", json={"approve": True})
+    wait_run(world.client, posted["id"])
+    world.fresh()
+    world.ask("뭐라고 써 있어?", call("browser_read", {}), answer(SECRET))
+    world.ask("고마워", answer("네"), cloud=True)
+    assert SECRET not in world.sent()
+
+
+# Answers from before the sources ----------------------------------------------------------------
+
+
+def migrate(settings: Settings) -> None:
+    """Forgets the sources and works them out as the migration does."""
+    script = BACKEND / "alembic/versions/1ff9cb7b54ee_sources.py"
     migration = runpy.run_path(str(script))
     engine = sa.create_engine(f"sqlite:///{settings.db_file}")
     with engine.begin() as connection:
-        migration["mark_old_turns"](connection)
+        for table in migration["TABLES"]:
+            connection.execute(sa.text(f"UPDATE {table} SET sources = '[\"unknown\"]'"))
+        migration["find_sources"](connection)
     engine.dispose()
-    runs = {r["id"]: r["router_decision_json"] for r in world.client.get(f"{API}/runs").json()}
-    assert runs[run["id"]]["local_only"] and not runs[public["id"]].get("local_only")
+
+
+def test_the_migration_finds_what_old_turns_were_told(
+    world: World, settings: Settings, drivers: list[Pages]
+) -> None:
+    later = datetime.now(UTC) + timedelta(hours=2)
+    world.ask("업무는?", call("list_tasks", {"space_id": world.work}), answer("없어요"))
+    world.ask(
+        "할 일 뭐 있어?",
+        call("list_tasks", {}),
+        call("remember", {"content": f"{SECRET}은 금요일"}),
+        call("create_task", {"title": f"{SECRET} 준비"}),
+        call("create_event", {"title": f"{SECRET} 날", "start_date": "2026-12-28"}),
+        call("schedule_follow_up", {"prompt": f"{SECRET} 갔어?", "due_at": later.isoformat()}),
+        call("create_draft", {"title": "초안", "content": SECRET}),
+        answer(f"{SECRET}이 있어요"),
+    )
+    world.ask("짧게", answer(f"요약: {SECRET}"))
+    sources = "SELECT id, sources FROM {} ORDER BY id"
+    tables = ("agent_run", "message", "memory", "task", "event", "follow_up", "draft")
+
+    def stored() -> dict[str, list[tuple[str, set[str]]]]:
+        with sqlite3.connect(settings.db_file) as db:
+            return {
+                t: [(i, set(json.loads(s))) for i, s in db.execute(sources.format(t))]
+                for t in tables
+            }
+
+    before = stored()
+    migrate(settings)
+    assert stored() == before  # nothing lost, nothing more than was so
     world.ask("고마워", answer("네"), cloud=True)
     assert SECRET not in world.sent() and "업무는?" in world.sent()
 
 
-def test_nobody_reads_a_page_only_the_user_opened(world: World, drivers: list[Pages]) -> None:
-    browser, portal = world.app.state.browser, world.client.portal
-    assert portal is not None
-    browser.control(True)
-    portal.call(browser.input, {"type": "goto", "url": "clinic.example"})
-    browser.control(False)
-    with pytest.raises(BrowserError, match="no page"):
-        portal.call(browser.use, "r", "read", FakeDriver.snapshot, 1, world.work, True)
+def test_the_migration_follows_a_page_that_was_typed_into(
+    world: World, settings: Settings, drivers: list[Pages]
+) -> None:
+    opens = call("browser_open", {"url": "https://search.example/"})
+    world.ask("검색 열어", opens, answer("열었어요"))
+    types = call("browser_type", {"ref": "e1", "text": "x"})
+    world.ask("일기 봐", call("list_tasks", {}), answer("네"), space_id=world.diary)
+    world.local.turns = [types, answer("네")]
+    posted = post(world.client, world.diary, "써 줘").json()["run"]
+    wait_run(world.client, posted["id"], "waiting_approval")
+    [card] = world.client.get(f"{API}/approvals", params={"status": "pending"}).json()
+    world.client.post(f"{API}/approvals/{card['id']}/resolve", json={"approve": True})
+    wait_run(world.client, posted["id"])
+    world.fresh()
+    world.ask("뭐라고 써 있어?", call("browser_read", {}), answer(SECRET))
+    migrate(settings)
+    world.ask("고마워", answer("네"), cloud=True)
+    assert SECRET not in world.sent()
+
+
+def test_the_migration_goes_on_past_unreadable_records(world: World, settings: Settings) -> None:
+    broken = world.ask("이상한 답", call("list_spaces", {}), answer("깨진 기록"))
+    fine = space(world.client, "fine")["id"]
+    world.ask("좋은 답", answer("멀쩡해요"), space_id=fine)
+    with sqlite3.connect(settings.db_file) as db:
+        db.execute(
+            "UPDATE agent_run_step SET result_json = '{\"id\": ' WHERE run_id = ? "
+            "AND kind = 'tool_result'",
+            (broken["id"],),
+        )
+        db.execute(
+            "UPDATE agent_run SET router_decision_json = '{oops' WHERE id = ?", (broken["id"],)
+        )
+        db.execute("DELETE FROM agent_run_step WHERE result_json IS NULL AND kind = 'status'")
+    migrate(settings)
+    with sqlite3.connect(settings.db_file) as db:
+        db.execute("UPDATE agent_run SET router_decision_json = '{}' WHERE id = ?", (broken["id"],))
+        db.execute("UPDATE agent_run_step SET result_json = NULL WHERE run_id = ?", (broken["id"],))
+    world.ask("고마워", answer("네"), cloud=True)
+    world.ask("고마워", answer("네"), cloud=True, space_id=fine)
+    assert "깨진 기록" not in world.sent() and "멀쩡해요" in world.sent()
+
+
+# The gate -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("when", ["while the history is read", "just before the request"])
+def test_the_space_made_private_before_the_first_request(
+    world: World, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    def flips(original: Any) -> Any:
+        async def first(*args: Any) -> Any:
+            out = await original(*args)
+            await asyncio.to_thread(world.private, world.work)
+            return out
+
+        return first
+
+    if when.startswith("while"):
+        monkeypatch.setattr(turn_record, "records", flips(turn_record.records))
+    else:
+        monkeypatch.setattr(_Hooks, "told", flips(_Hooks.told))
+    run = world.ask("정리해", answer("네"), cloud=True)
+    assert run["error_text"].startswith("became_private") and not world.remote.calls

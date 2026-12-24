@@ -67,7 +67,10 @@ export interface paths {
         /** List Tasks */
         get: operations["list_tasks_api_v1_tasks_get"];
         put?: never;
-        /** Create Task */
+        /**
+         * Create Task
+         * @description `source_step_id`: the artifact that asked for it (its words, not the user's).
+         */
         post: operations["create_task_api_v1_tasks_post"];
         delete?: never;
         options?: never;
@@ -554,7 +557,10 @@ export interface paths {
          */
         get: operations["list_messages_api_v1_spaces__space_id__messages_get"];
         put?: never;
-        /** Post Message */
+        /**
+         * Post Message
+         * @description `source_step_id`: the artifact that asked for it (its words, not the user's).
+         */
         post: operations["post_message_api_v1_spaces__space_id__messages_post"];
         delete?: never;
         options?: never;
@@ -4361,7 +4367,9 @@ export interface operations {
     };
     create_task_api_v1_tasks_post: {
         parameters: {
-            query?: never;
+            query?: {
+                source_step_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5411,7 +5419,9 @@ export interface operations {
     };
     post_message_api_v1_spaces__space_id__messages_post: {
         parameters: {
-            query?: never;
+            query?: {
+                source_step_id?: string | null;
+            };
             header?: never;
             path: {
                 space_id: string;

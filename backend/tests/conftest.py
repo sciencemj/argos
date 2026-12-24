@@ -1,15 +1,43 @@
 import asyncio
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
+from argos import services
 from argos.config import Settings
 from argos.db import Base, make_engine
 from argos.main import create_app
+from argos.models import UNKNOWN
 from argos.providers import LocalityProbe
+
+SOURCED = [m.class_ for m in Base.registry.mappers if hasattr(m.class_, "sources")]
+_unknown: list[str] = []
+
+
+def _written(_mapper: Any, _connection: Any, row: Any) -> None:
+    if row.sources is None or UNKNOWN in row.sources:
+        _unknown.append(f"{type(row).__name__}: {services.snapshot(row)}")
+
+
+for _model in SOURCED:
+    event.listen(_model, "before_insert", _written)
+    event.listen(_model, "before_update", _written)
+
+
+@pytest.fixture(autouse=True)
+def every_text_has_sources(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fails any test in which Argos stored a text without saying where it came from
+    (privacy.py). `unknown_sources` marks the tests in which that is right."""
+    _unknown.clear()
+    yield
+    if request.node.get_closest_marker("unknown_sources") is None:
+        assert not _unknown, "stored without sources"
+
 
 # What the fake Ollama server has: local models, and one that runs on ollama.com.
 FAKE_OLLAMA_MODELS = [

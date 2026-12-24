@@ -1,64 +1,81 @@
-"""What must stay off cloud models although its space is not private: turns routed as
-private or sensitive, turns whose tools read a private space (their answer may quote it),
-and what such a turn left behind (a question asked later, a draft)."""
+"""Where a text came from travels with it, and decides what a cloud model may be sent.
 
-from collections.abc import Iterable, Sequence
+Everything that can end up in a prompt stores its `sources`: the ids of the spaces it came
+from, plus the two marks below. What a run writes gets the sources of all that was in its
+prompt (`services` adds them to every write of a run, `outgoing` collects them), so a text
+that quotes a quote is covered without anyone looking for quotations.
 
-from sqlalchemy import or_, select
+Nothing is decided when it is stored. `OPEN` says what is public now, and is the one rule:
+`hidden` applies it to a set, `visible` to the rows of a query, and `outgoing.allow` to a
+finished request right before it leaves."""
+
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from sqlalchemy import ColumnElement, exists, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos.models import AgentRun, Message, Space
-from argos.router import SENSITIVE, local_only
+from argos.models import UNKNOWN, Base, EventLog, Space
 
-# In a run's router_decision_json: the spaces whose items its tools returned.
-SPACES_READ = "spaces_read"
-# Stands in SPACES_READ for something private that belongs to no space (a page a local
-# model had open, a memory from a sensitive turn): like a deleted space, never public.
-NOWHERE = "-"
+# Never for a cloud model whatever the spaces are: OS context, sensitive content.
+LOCAL = "local"
+MARKS = frozenset((LOCAL, UNKNOWN))
 
+SENSITIVE = re.compile(
+    r"비밀번호|패스워드|password|passwd|주민(등록)?번호|계좌|카드\s?번호|여권|진단|병원|처방|"
+    r"api[\s_-]?key|secret|token|ssn|social security",
+    re.I,
+)
 
-async def hidden(session: AsyncSession, space_ids: Iterable[str]) -> set[str]:
-    """Those that are private now, or gone (unknown, so treated as private)."""
-    asked = set(space_ids)
-    if not asked:
-        return asked
-    public = select(Space.id).where(Space.id.in_(asked), Space.private.is_(False))
-    return asked - set(await session.scalars(public))
-
-
-async def staying(session: AsyncSession, runs: Sequence[AgentRun]) -> set[str]:
-    """The ids of the runs that no cloud model may be told of. Looked up each time: a
-    space may have been made private after a run read it."""
-    read = {r.id: set((r.router_decision_json or {}).get(SPACES_READ) or ()) for r in runs}
-    private = await hidden(session, set[str]().union(*read.values()))
-    return {r.id for r in runs if local_only(r.router_decision_json) or read[r.id] & private}
-
-
-async def run_stays(session: AsyncSession, run_id: str | None) -> bool:
-    run = await session.get(AgentRun, run_id, populate_existing=True) if run_id else None
-    return run is not None and bool(await staying(session, [run]))
+# A text of unknown origin could be from any space: public only if none was ever private.
+_was_private = or_(
+    exists().where(Space.private.is_(True)),
+    exists().where(
+        EventLog.object_type == "space",
+        EventLog.kind == "object.deleted",
+        EventLog.before_json["private"].as_boolean().is_(True),
+    ),
+)
+# What is public now. A deleted space is not in it, nor is LOCAL.
+OPEN = union_all(
+    select(Space.id).where(Space.private.is_(False)),
+    select(literal(UNKNOWN)).where(~_was_private),
+)
 
 
-async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
-    """History a cloud model may see: no message of a turn that stays here (the user's
-    message or the reply to it), nothing marked local and no user message the rules call
-    sensitive."""
-    ids = [m.id for m in history]
-    run_ids = [m.run_id for m in history if m.run_id]
-    runs = list(
-        await session.scalars(
-            select(AgentRun)
-            .where(or_(AgentRun.message_id.in_(ids), AgentRun.id.in_(run_ids)))
-            .execution_options(populate_existing=True)
-        )
-    )
-    stay = await staying(session, runs)
-    asked = {r.message_id for r in runs if r.id in stay}
-    return [
-        m
-        for m in history
-        if not m.local_only
-        and m.id not in asked
-        and m.run_id not in stay
-        and not (m.role == "user" and SENSITIVE.search(m.body))
-    ]
+async def hidden(session: AsyncSession, sources: Iterable[str]) -> set[str]:
+    """Those of `sources` that keep a text off cloud models now."""
+    asked = set(sources)
+    return asked - set(await session.scalars(OPEN)) if asked else asked
+
+
+def visible(model: type[Base]) -> ColumnElement[bool]:
+    """`hidden` for the rows of a query: those a cloud model may see. In the reading query
+    itself, so that a space made private meanwhile never leaks."""
+    source = func.json_each(model.__table__.c.sources).table_valued("value")
+    kept = select(source.c.value).where(source.c.value.not_in(OPEN))
+    return ~kept.correlate(model.__table__).exists()
+
+
+def place(item: Base | Mapping[str, Any]) -> set[str]:
+    """The spaces an item is in or was said in, by its fields."""
+
+    def field(name: str) -> Any:
+        return item.get(name) if isinstance(item, Mapping) else getattr(item, name, None)
+
+    found = {field("space_id"), field("source_space_id")}
+    scope = field("scope")
+    if scope and scope != "main":  # a memory of a space, or of a bot (never public)
+        found.add(str(scope).removeprefix("space:"))
+    return {i for i in found if isinstance(i, str)}
+
+
+def of(item: Any) -> set[str]:
+    """Where a stored item came from."""
+    return set(item.sources) | place(item)
+
+
+def typed(text: str) -> set[str]:
+    """What the user's own words add to the space they wrote them in."""
+    return {LOCAL} if SENSITIVE.search(text) else set()

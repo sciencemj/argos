@@ -9,9 +9,9 @@ from urllib.parse import urlsplit
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from argos import privacy
 from argos.models import AgentRun, AgentRunStep, Message
-from argos.privacy import staying
-from argos.router import SENSITIVE
+from argos.privacy import SENSITIVE
 
 MAX_LINES = 8  # per turn, the latest ones
 HEAD = (
@@ -53,10 +53,12 @@ def _address(url: str) -> str:
     return host + parts.path + (" and a query left out here" if parts.query else "")
 
 
-async def records(session: AsyncSession, history: list[Message], cloud: bool) -> dict[str, str]:
-    """For each user message in `history`, the record of the turns before it. `history` is
-    what the model gets: for a cloud model, already without private and sensitive turns
-    (`privacy.shareable`), and a turn whose question is not in it is not told of."""
+async def records(
+    session: AsyncSession, history: list[Message], cloud: bool
+) -> dict[str, tuple[str, set[str]]]:
+    """For each user message in `history`, the record of the turns before it and where that
+    came from. `history` is what the model gets, for a cloud model only what it may see: a
+    turn whose question is not in it is not told of."""
     asked = [m.id for m in history if m.role == "user"]
     replies = [m.run_id for m in history if m.run_id]
     rows = await session.scalars(
@@ -66,10 +68,11 @@ async def records(session: AsyncSession, history: list[Message], cloud: bool) ->
     )
     runs = [r for r in rows if r.finished_at is not None]
     if cloud:
-        stay = await staying(session, runs)
-        runs = [r for r in runs if r.message_id in asked and r.id not in stay]
+        private = await privacy.hidden(session, {s for r in runs for s in r.sources})
+        runs = [r for r in runs if r.message_id in asked and not private & set(r.sources)]
     said = await _lines(session, [r.id for r in runs], cloud)
-    out: dict[str, str] = {}
+    came = {r.id: privacy.of(r) for r in runs}
+    out: dict[str, tuple[str, set[str]]] = {}
     waiting: list[str] = []  # runs since the last user message
     told: set[str] = set()
     for message in history:
@@ -78,7 +81,8 @@ async def records(session: AsyncSession, history: list[Message], cloud: bool) ->
             if lines:
                 left = len(lines) - MAX_LINES
                 more = [f"- {left} earlier step(s) not listed"] if left > 0 else []
-                out[message.id] = "\n".join([HEAD, *more, *lines[-MAX_LINES:]])
+                text = "\n".join([HEAD, *more, *lines[-MAX_LINES:]])
+                out[message.id] = text, set[str]().union(*(came[i] for i in waiting))
             waiting = []
         # By its question as well: a turn that failed has steps but no reply.
         for run in runs:
@@ -110,23 +114,14 @@ async def _lines(session: AsyncSession, run_ids: list[str], cloud: bool) -> dict
     )
     out: dict[str, list[str]] = {}
     args: dict[str, Any] = {}
-    opened: set[str] = set()  # runs that opened a page of their own
     for run_id, kind, tool, given, url, title, error, cut, found, cleared in steps:
         if kind == "tool_call":
             args = cast(dict[str, Any], given) if isinstance(given, dict) else {}
             continue
         if cleared or not tool:  # its OS context was forgotten: so is this
             continue
-        if tool == "browser_open" and not error:
-            opened.add(run_id)
-        if tool == "browser_back":  # may be a page from before this run
-            opened.discard(run_id)
         parts = [_WEB.get(tool) or "used the tool " + _quote(tool)]
-        # To the cloud, only what this turn did on the web by itself: the browser may show a
-        # page of a private space, and other tools' arguments may name private things.
-        web = tool in _WEB
-        tell = not cloud or (web and (run_id in opened or tool == "browser_open"))
-        if tell and web:
+        if tool in _WEB:
             asked_for = args.get("url", "") if tool == "browser_open" else ""
             if address := _address(str(url or asked_for)):
                 parts.append(f"at {_quote(address, 120, _SIGNS.replace('_', ''))}")
@@ -134,10 +129,10 @@ async def _lines(session: AsyncSession, run_ids: list[str], cloud: bool) -> dict
                 parts.append(f"with the page title {_quote(title)}")
             if tool == "browser_find":
                 parts.append(f"for {_quote(args.get('words', ''))}")
-        elif tell and (main := next((args[k] for k in _MAIN if args.get(k)), "")):
+        elif main := next((args[k] for k in _MAIN if args.get(k)), ""):
             parts.append(f"about {_quote(main)}")
         if error:
-            outcome = "it failed" + (f": {_quote(_error(error), 120)}" if tell else "")
+            outcome = f"it failed: {_quote(_error(error), 120)}"
         elif cut:
             outcome = "done, but the page was cut and the rest was not read"
         elif found is not None:

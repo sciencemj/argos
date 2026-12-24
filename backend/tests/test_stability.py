@@ -4,6 +4,7 @@ import weakref
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from argos import services, tools
@@ -42,6 +43,7 @@ async def test_unload_frees_a_model_held_by_a_reference_cycle() -> None:
         gc.enable()
 
 
+@pytest.mark.unknown_sources
 def test_list_events_keeps_upcoming_events_past_the_limit(settings: Settings) -> None:
     app: Any = create_app(settings)
     with TestClient(app) as client:
@@ -107,6 +109,7 @@ def test_the_automation_loop_prunes_old_runs(settings: Settings) -> None:
         assert client.portal.call(scenario) == 0  # pyright: ignore[reportOptionalMemberAccess]
 
 
+@pytest.mark.unknown_sources
 def test_the_run_list_can_leave_the_steps_out(settings: Settings) -> None:
     app: Any = create_app(settings)
     with TestClient(app) as client:

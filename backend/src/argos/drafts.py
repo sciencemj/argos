@@ -81,30 +81,42 @@ async def create(
     async with services.write_lock(session):
         if await session.get(Space, space_id) is None:
             raise services.NotFoundError(f"space {space_id} not found")
-        local, source = bool(data.get("local_only")), None
+        source = came = None
         same = select(Draft).where(Draft.space_id == space_id).limit(1)
         if ref := data.get("source_message_id"):
             message = await session.get(Message, ref)
             if message is None or message.space_id != space_id:
                 raise services.NotFoundError(f"message {ref} not found")
             source, same = message.body, same.where(Draft.source_message_id == ref)
-            local = not await privacy.shareable(session, [message])
+            came = privacy.of(message)
         elif ref := data.get("source_step_id"):
-            source, run_id = await _artifact_source(session, ref, space_id)
-            local = await privacy.run_stays(session, run_id)
+            source, came = await _artifact_source(session, ref, space_id)
             same = same.where(Draft.source_step_id == ref)
         if source is not None:
             if (existing := await session.scalar(same)) is not None:
                 return existing, False
             if not data.get("content"):
                 data = {**data, "content": source}
-            data = {**data, "local_only": local}
+            data = {**data, "sources": came}
         return await services.create(session, hub, Draft, data, actor), True
 
 
-async def _artifact_source(session: AsyncSession, step_id: str, space_id: str) -> tuple[str, str]:
-    """The artifact's code as one fenced block (shown as text, never run here) and the run
-    that drew it."""
+async def artifact_sources(session: AsyncSession, step_id: str | None) -> set[str]:
+    """Where the words of an artifact came from: those of the run that drew it."""
+    if step_id is None:
+        return set()
+    step = await session.get(AgentRunStep, step_id)
+    run = step and await session.get(AgentRun, step.run_id)
+    if step is None or run is None:
+        raise services.NotFoundError(f"artifact {step_id} not found")
+    return privacy.of(run)
+
+
+async def _artifact_source(
+    session: AsyncSession, step_id: str, space_id: str
+) -> tuple[str, set[str]]:
+    """The artifact's code as one fenced block (shown as text, never run here) and where
+    the run that drew it had it from."""
     step = await session.get(AgentRunStep, step_id)
     run = step and await session.get(AgentRun, step.run_id)
     if (
@@ -119,7 +131,7 @@ async def _artifact_source(session: AsyncSession, step_id: str, space_id: str) -
     if not isinstance(raw, dict):
         raise services.NotFoundError(f"artifact {step_id} was cleared")
     args = cast(dict[str, Any], raw)
-    return f"```{args.get('kind', '')}\n{args.get('code', '')}\n```", run.id
+    return f"```{args.get('kind', '')}\n{args.get('code', '')}\n```", privacy.of(run)
 
 
 async def edit(
@@ -163,6 +175,7 @@ async def comment(
             "quote": quote_of(blocks[index]),
             "body": body,
             "proposed_text": proposed_text,
+            "sources": privacy.of(draft),  # the quote's
         }
         row = await services.create(session, hub, DraftComment, data, actor)
         return draft, row
@@ -212,7 +225,11 @@ async def resolve(
             if index >= len(blocks) or not blocks[index].strip().startswith(row.quote):
                 raise services.ConflictError("the paragraph has changed", "draft_conflict")
             blocks[index] = new
-            changes = {"content": join(blocks), "revision": draft.revision + 1}
+            changes = {
+                "content": join(blocks),
+                "revision": draft.revision + 1,
+                "sources": row.sources,
+            }
             draft = await services.update(session, hub, Draft, draft_id, changes, actor)
         row = await services.update(
             session, hub, DraftComment, comment_id, {"status": status}, actor

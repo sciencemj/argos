@@ -5,7 +5,7 @@ through services (so it is logged and undoable like any other write)."""
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Set
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -20,6 +20,7 @@ from argos import (
     compaction,
     context_window,
     images,
+    outgoing,
     perception,
     privacy,
     services,
@@ -34,7 +35,6 @@ from argos.models import (
     AgentRunStep,
     Approval,
     Bot,
-    Event,
     Message,
     ModelProvider,
     Space,
@@ -43,7 +43,7 @@ from argos.models import (
     utcnow,
 )
 from argos.providers import LLMFactory, LocalityProbe, price
-from argos.router import RouteDecision, local_only
+from argos.router import RouteDecision
 from argos.runtime import (
     MLX_CHAT_SETTING,
     Completion,
@@ -61,8 +61,6 @@ from argos.ws import Hub
 
 log = logging.getLogger(__name__)
 
-PUBLISHES = ("create_task", "update_task", "create_event", "update_event", "browser_type")
-TEXTS = ("title", "notes", "location", "text")
 ACTIVE = ("queued", "running", "waiting_approval")
 
 
@@ -288,6 +286,7 @@ class Runner:
             provider_id=decision.provider_id,
             model_id=decision.model_id,
             router_decision_json=decision.model_dump(mode="json"),
+            sources=sorted(privacy.of(message)),
             status="queued",
             permission_mode=mode,
         )
@@ -435,11 +434,6 @@ class Runner:
             # Where the model runs now: the connection may have changed since routing.
             await self.where.refresh([provider])
             cloud = self.where(provider, model_id) == "cloud"
-            if cloud and (space.private or local_only(run.router_decision_json)):
-                raise services.ForbiddenError(
-                    "this turn must stay local, but its model now runs in the cloud",
-                    "private_cloud_blocked",
-                )
             asked = await session.get(Message, run.message_id or "")
             thread = asked.thread_id if asked else None
             past = await compaction.load(session, space.id, thread, cloud)
@@ -453,37 +447,56 @@ class Runner:
             )
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
-        llm = await self.llm_factory(provider, model_id)
+        guarded = self.guarded_sessions(run_id)
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
+
+        async def connect() -> outgoing.Outgoing:
+            return await outgoing.connect(
+                self.llm_factory,
+                provider,
+                model_id,
+                self.where,
+                self.sessionmaker,
+                # The question may be left out of what a cloud model sees: then it is not
+                # asked at all.
+                sources=run.sources,
+                told=hooks.told,
+            )
+
+        gated = await connect()
+        llm = gated.inner
         apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
             async with self.sessionmaker() as session:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
             llm.answer_tokens = MlxChatConfig.model_validate(saved or {}).answer_tokens
-        guarded = self.guarded_sessions(run_id)
-        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded, past.messages)
         see = bool(getattr(llm, "takes_images", False)) and not cloud
 
         def told(m: Message) -> Msg:
             message = self._history_msg(m, see, plain)
+            message.sources = privacy.of(m)
             if m.id in done:
-                message.content = f"{done[m.id]}\n\n{message.content}"
+                record, came = done[m.id]
+                message.content = f"{record}\n\n{message.content}"
+                message.sources = message.sources | came
             return message
 
-        async def summarise(system: str, text: str) -> str:
+        async def summarise(system: str, text: str, came: Set[str]) -> str:
             """By the turn's own model, which may see all of it: no one else is asked."""
-            writer = await self.llm_factory(provider, model_id)
-            if isinstance(writer, MlxChatLLM):
-                writer.keep_prompt = False
-                writer.answer_tokens = compaction.SUMMARY_TOKENS
+            writer = await connect()
+            if isinstance(writer.inner, MlxChatLLM):
+                writer.inner.keep_prompt = False
+                writer.inner.answer_tokens = compaction.SUMMARY_TOKENS
             self.report_state(run, "summarizing")
             await hooks.before_call()
-            written = await complete(writer, [Msg("system", system), Msg("user", text)])
+            asked = [Msg("system", system, sources=came), Msg("user", text, sources=came)]
+            written = await complete(writer, asked)
             await hooks.usage(written)
             return written.text
 
-        async def keep(covered: int, body: str) -> None:
+        async def keep(covered: int, body: str, came: Set[str]) -> None:
             part = past.messages[:covered]
-            await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body)
+            await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body, came)
 
         system = system_prompt(space, bot)
         specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
@@ -498,13 +511,16 @@ class Runner:
             lambda m: told(m).content,
             lambda m: context_window.size(told(m)),
             room,
+            lambda m: told(m).sources or set(),
             summarise,
             keep,
         )
-        messages = [Msg("system", system), *map(told, view.messages)]
+        here = frozenset((space.id,))
+        messages = [Msg("system", system, sources=here), *map(told, view.messages)]
         if view.note:  # with the first question kept, not in the system prompt (its cache)
             if len(messages) < 2 or messages[1].role != "user":
-                messages.insert(1, Msg("user"))
+                messages.insert(1, Msg("user", sources=here))
+            messages[1].sources = view.sources | (messages[1].sources or set())
             messages[1].content = f"{view.note}\n\n{messages[1].content}".strip()
         for message in reversed(messages):
             if message.role == "user":
@@ -521,12 +537,12 @@ class Runner:
             run_id=run.id,
             bot_id=run.bot_id,
             browser=self.browser,
-            spaces=hooks.spaces,
+            sources=hooks.sources,
             timezone=self.settings.timezone,
         )
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
         result = await run_loop(
-            llm,
+            gated,
             messages,
             registry,
             ctx,
@@ -552,6 +568,7 @@ class Runner:
                     "role": "assistant",
                     "body": perception.CLEARED_REPLY if cleared else result.text or "(빈 답변)",
                     "run_id": run_id,
+                    "sources": hooks.sources,
                 },
                 actor,
             )
@@ -574,11 +591,11 @@ class _Hooks:
         cloud: bool,
         slot: Slot,
         guarded: async_sessionmaker[AsyncSession],
-        history: list[Message],
     ) -> None:
         self.runner = runner
-        self.history = history  # what the model is told of, itself or summarised
-        self.spaces: set[str] = set()  # ToolContext.spaces
+        # Where all that was in its prompts came from; ToolContext.sources is this set.
+        self.sources = set(run.sources)
+        self._stored = set(run.sources)
         self.run = run
         self.guarded = guarded
         self.run_id = run.id
@@ -591,8 +608,8 @@ class _Hooks:
         self.seq = 0
 
     async def before_call(self) -> None:
-        """Right before every cloud request, a summary's too: a long tool loop stops at the
-        budget, and when something it would send became private meanwhile."""
+        """Before every cloud request, a summary's too: a long tool loop stops at the
+        budget. What may be sent is not looked at here but in `outgoing`, after this."""
         if not self.cloud:
             return
         runner = self.runner
@@ -602,18 +619,25 @@ class _Hooks:
             )
             if limit is not None:
                 raise budgets.BudgetExceededError(f"cloud budget exceeded ({limit})")
-            space = await session.get(Space, self.space_id, populate_existing=True)
-            if (
-                space is None
-                or space.private
-                or await privacy.run_stays(session, self.run_id)
-                or len(await privacy.shareable(session, self.history)) < len(self.history)
-            ):
-                raise services.ForbiddenError(
-                    "became_private: something in this conversation became private, so it is "
-                    "not sent to a cloud model",
-                    "private_cloud_blocked",
-                )
+
+    async def told(self, sources: Set[str]) -> None:
+        """What the next request is made from, stored before it is sent."""
+        self.sources |= sources
+        if not self.sources <= self._stored:
+            async with self.runner.sessionmaker() as session, services.write_lock(session):
+                await self._store(session)
+
+    async def _store(self, session: AsyncSession) -> None:
+        """On the run and on its question: without the answer it asks nothing, and with it it
+        may say what the answer is about. Not in event_log, like the run itself."""
+        now = sorted(self.sources)
+        run = await session.get(AgentRun, self.run_id, populate_existing=True)
+        if run is not None:
+            run.sources = now
+        asked = await session.get(Message, self.run.message_id or "", populate_existing=True)
+        if asked is not None:
+            asked.sources = sorted({*asked.sources, *now})
+        self._stored = set(now)
 
     async def usage(self, completion: Completion) -> None:
         """Metered per call, so budgets see a run's spending while it runs."""
@@ -671,25 +695,16 @@ class _Hooks:
             run = await session.get(AgentRun, self.run_id, populate_existing=True)
             decision: dict[str, Any] = (run.router_decision_json if run else None) or {}
             if run is not None and tool_name == "os_context" and kind == "tool_call":
-                # Its reply (and the question) may quote that context: keep the turn out
-                # of every later cloud history, like a private or sensitive turn. The first
-                # read is what a later "지우기" is measured against.
+                # The first read is what a later "지우기" is measured against.
                 run.router_decision_json = {
                     **decision,
-                    "local_only": True,
                     "os_context": True,
                     "os_context_at": decision.get("os_context_at") or utcnow().isoformat(),
                 }
             elif await perception.read_then_cleared(session, decision):
                 args, result = perception.scrub_step(kind, args, result)
-            if run is not None and self.spaces - set(decision.get(privacy.SPACES_READ) or ()):
-                # Before the model gets the result. The answer may quote it, so a turn that
-                # read something private stays here for good, like a private one.
-                decision = {**(run.router_decision_json or {})}
-                decision[privacy.SPACES_READ] = sorted(self.spaces)
-                if await privacy.hidden(session, self.spaces):
-                    decision["local_only"] = True
-                run.router_decision_json = decision
+            if not self.sources <= self._stored:
+                await self._store(session)  # with the result they came with
             step = AgentRunStep(
                 run_id=self.run_id,
                 seq=self.seq,
@@ -725,31 +740,17 @@ class _Hooks:
     ) -> Literal["run", "ask", "refuse"]:
         """A run that read OS context: once that context is cleared it may not call any
         tool, and until then every write goes past the user first (it may carry the
-        context into a task, note or event). So does text that a run which read a private
-        space would put where cloud models can read it."""
+        context into a task, note or event). So does typing into a web page after reading
+        something private: what Argos stores keeps its sources, a website does not."""
         async with self.runner.sessionmaker() as session:
             run = await session.get(AgentRun, self.run_id, populate_existing=True)
             decision_json = (run.router_decision_json if run else None) or {}
             read = bool(decision_json.get("os_context_at"))
             if read and await perception.read_then_cleared(session, decision_json):
                 return "refuse"
-            if decision == "run" and await self._carries_out(session, call, tool):
+            if tool.name == "browser_type" and await privacy.hidden(session, self.sources):
                 return "ask"
         return "ask" if read and tool.kind != "read" else decision
-
-    async def _carries_out(self, session: AsyncSession, call: ToolCall, tool: ToolDef) -> bool:
-        """Only the tools whose result has no mark of its own (a memory, follow-up or draft
-        keeps the turn's)."""
-        if tool.name not in PUBLISHES or not await privacy.hidden(session, self.spaces):
-            return False
-        args, source = call.arguments, str(self.space_id)
-        if item_id := args.get("task_id") or args.get("event_id"):
-            model = Task if tool.name == "update_task" else Event
-            item = await session.get(model, str(item_id))
-            source = item.space_id if item else source
-        target = str(args.get("space_id") or source)
-        hidden = await privacy.hidden(session, {source, target})
-        return target not in hidden and (source in hidden or any(args.get(k) for k in TEXTS))
 
     async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
         runner = self.runner
@@ -762,6 +763,7 @@ class _Hooks:
                     {
                         "action": "tool",
                         "run_id": self.run_id,
+                        "sources": self.sources,
                         "payload_json": {
                             "tool": tool.name,
                             "kind": tool.kind,

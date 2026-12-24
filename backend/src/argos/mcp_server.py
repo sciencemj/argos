@@ -19,7 +19,7 @@ from pydantic import Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import outgoing, privacy, services
 from argos.knowledge import QueryEmbed
 from argos.models import Approval, Event, Space, Task
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
@@ -77,7 +77,7 @@ async def run_approved(
         raise services.InvalidError("unknown approved tool", "approval_tool")
     ctx = await _context(sessionmaker, hub, str(payload.get("actor") or "agent:mcp"))
     ctx.approval_id = approval.id  # the tool stamps it in the delete's transaction
-    await tool.fn(ctx, tool.params.model_validate(payload.get("args") or {}))
+    await tool.call(ctx, tool.params.model_validate(payload.get("args") or {}))
 
 
 def _signature(tool: ToolDef) -> inspect.Signature:
@@ -111,8 +111,9 @@ def build_mcp(app: FastAPI) -> MCPServer:
             item = await session.get(TARGETS[tool.name], target_id)
             if item is None:
                 raise services.NotFoundError(f"{tool.name.removeprefix('delete_')} not found")
-            private = await session.scalar(select(Space.private).where(Space.id == item.space_id))
-            if private:
+            sources = privacy.of(item)
+            ctx.came(*sources)
+            if await privacy.hidden(session, sources):
                 raise services.ForbiddenError(
                     "a cloud model cannot read or change a private space", "private_space"
                 )
@@ -129,6 +130,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
                         "actor": ctx.actor,
                         "title": item.title,
                     },
+                    "sources": sources,
                 },
                 ctx.actor,
             )
@@ -152,7 +154,9 @@ def build_mcp(app: FastAPI) -> MCPServer:
                 if tool.kind == "destructive":
                     result = await ask(tool, tool_ctx, args)
                 else:
-                    result = await tool.fn(tool_ctx, args)
+                    result = await tool.call(tool_ctx, args)
+                # An outside agent counts as a cloud model: its answer passes the same gate.
+                await outgoing.allow(app.state.sessionmaker, tool_ctx.sources)
                 # One JSON text block (MCP would split a list into one block per item).
                 return json.dumps(result, ensure_ascii=False)
             except (services.KernelError, ValidationError) as exc:
