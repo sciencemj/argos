@@ -13,8 +13,14 @@ switch, or move the downloaded models there first.
   checked again), then renamed into place. A model already there as the same complete
   download is used as it is; any other existing folder of that name stops the move,
   nothing is overwritten. Only when every model is in place does the location switch,
-  then the old files go. A failure or cancel before that leaves the old place as it was
-  and removes what this move made; a quit leaves at most copies behind."""
+  then each model's old files go, only after its new copy is checked again, file by file
+  against the checksums, and proven to be other files than the old ones (a link from the
+  new place to the old one would otherwise lose the only copy). A failure or cancel
+  before the switch leaves the old place as it was and removes what this move made; a
+  quit leaves at most copies behind. Only files Argos can prove it made are removed
+  (`owned_files`, marked working folders).
+- Not while a model is deleted, its download started or put to use (their store locks):
+  a delete waiting on the database must not land in the new place."""
 
 import asyncio
 import contextlib
@@ -26,18 +32,22 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from argos import services
 from argos.mlx_models import (
     MANIFEST,
+    SCRATCH_MARK,
     Entry,
     MlxDownloads,
     ModelsLocation,
     is_complete,
-    wanted,
+    make_scratch,
+    owned_files,
+    remove_owned,
+    remove_scratch,
 )
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.supervisor import Job, JobSupervisor
@@ -66,7 +76,7 @@ def target_of(location: ModelsLocation, raw: str | None) -> Path:
 
 def check_target(location: ModelsLocation, target: Path) -> None:
     current = location.path
-    if target.resolve() == current.resolve():
+    if same_place(target, current, nested=False):
         raise services.InvalidError("the models are already there", "models_path_same")
     if target == location.default:
         target.mkdir(parents=True, exist_ok=True)
@@ -77,20 +87,63 @@ def check_target(location: ModelsLocation, target: Path) -> None:
             pass
     except OSError as exc:
         raise services.InvalidError(f"{target} is not writable", "models_path_unwritable") from exc
-    new, old = target.resolve(), current.resolve()
-    if new.is_relative_to(old) or old.is_relative_to(new):
+    if same_place(target, current):
         raise services.InvalidError(
             "pick a folder outside the current models folder", "models_path_nested"
         )
 
 
+def _within(inner: Path, outer: Path) -> bool:
+    for p in (inner, *inner.parents):
+        if p == outer:
+            return True
+        with contextlib.suppress(OSError):
+            if os.path.samefile(p, outer):
+                return True
+    return False
+
+
+def same_place(a: Path, b: Path, nested: bool = True) -> bool:
+    """`a` and `b` are one folder or file (or, with `nested`, one holds the other). Links
+    are resolved and existing folders compared as files on disk, so another spelling of
+    the same place (letter case on a case-insensitive drive, a firmlink) counts too."""
+    x, y = Path(os.path.realpath(a)), Path(os.path.realpath(b))
+    if not nested:
+        return x == y or _same_file(x, y)
+    return _within(x, y) or _within(y, x)
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def one_file(a: Path, b: Path) -> bool:
+    """`a` and `b` are the same file entry on disk: removing one removes the other. A hard
+    link in another folder is a separate entry (its data stays); one in the same folder is
+    counted as the same, to be safe."""
+    x, y = os.path.realpath(a), os.path.realpath(b)
+    return x == y or (_same_file(Path(x), Path(y)) and _same_file(Path(x).parent, Path(y).parent))
+
+
 def plan(stores: list[MlxDownloads[Any]], target: Path) -> list[Item]:
     items: list[Item] = []
     for store in stores:
+        if same_place(target / store.folder, store.root()):
+            raise services.InvalidError(
+                f"{target / store.folder} leads to the current models folder",
+                "models_path_same",
+            )
         for key, entry in store.catalog.items():
             if not store.downloaded(key):
                 continue
             dst = target / store.folder / key
+            if same_place(dst, store.root() / key):
+                raise services.InvalidError(
+                    f"{dst} leads to the current copy of {entry.label}", "models_path_same"
+                )
             if is_complete(dst, entry):
                 items.append(Item(entry, store.root() / key, dst, copy=False))
             elif dst.exists() or dst.is_symlink():
@@ -105,11 +158,9 @@ def plan(stores: list[MlxDownloads[Any]], target: Path) -> list[Item]:
 
 def _names(folder: Path) -> list[str]:
     """The files a download's manifest lists, then the manifest itself."""
-    manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
-    names = [str(f["name"]) for f in manifest["files"]]
-    if not all(wanted(n) for n in names):
-        raise LLMError(f"{folder} lists a file outside the model")
-    return [*names, MANIFEST]
+    if not (names := owned_files(folder)):
+        raise LLMError(f"{folder} is not a complete Argos download")
+    return names
 
 
 def _bytes(items: list[Item]) -> int:
@@ -147,8 +198,7 @@ def _sha256(path: Path, stop: threading.Event, tick: Callable[[int], None]) -> s
 def _stage(item: Item, link: bool, stop: threading.Event, tick: Callable[[int], None]) -> None:
     """The model's files into a hidden folder next to its new place, checked, then renamed."""
     staging = item.dst.with_name(STAGING + item.dst.name)
-    shutil.rmtree(staging, ignore_errors=True)  # a quit move's leftovers: this move's own name
-    staging.mkdir(parents=True)
+    make_scratch(staging)
     copied: list[str] = []
     for name in _names(item.src):
         src, dst = item.src / name, staging / name
@@ -169,17 +219,33 @@ def _stage(item: Item, link: bool, stop: threading.Event, tick: Callable[[int], 
             raise LLMError(f"the copy of {name} does not match its checksum")
     if item.dst.exists() or item.dst.is_symlink():
         raise LLMError(f"{item.dst} appeared during the move")
+    (staging / SCRATCH_MARK).unlink()
     staging.rename(item.dst)
 
 
-def _remove(folder: Path) -> None:
-    """A model's own files (its manifest's list) and the folders left empty; anything
-    else in the folder stays."""
-    for name in _names(folder)[::-1]:  # the manifest last: it marks the folder complete
-        (folder / name).unlink(missing_ok=True)
-    for root, _dirs, _files in os.walk(folder, topdown=False):
-        with contextlib.suppress(OSError):
-            Path(root).rmdir()
+def proven_copy(src: Path, dst: Path, stop: threading.Event, tick: Callable[[int], None]) -> None:
+    """Raises unless `dst` holds a complete copy of the download in `src` that removing
+    `src` cannot touch: the same revision and files, each a different file than its
+    original (links resolved: a hard link is fine, a path through a symbolic link to the
+    old place is not), at the same size and checksum (the manifest's, else the original's).
+    The one check before any original is removed; also catches a drive gone since."""
+    names = _names(src)
+    old: dict[str, Any] = json.loads((src / MANIFEST).read_text())
+    try:
+        new: dict[str, Any] = json.loads((dst / MANIFEST).read_text())
+    except (OSError, ValueError) as exc:
+        raise LLMError(f"{dst} has no readable copy") from exc
+    if new.get("revision") != old.get("revision") or owned_files(dst) != names:
+        raise LLMError(f"{dst} is not the same download")
+    sums = {str(f["name"]): f.get("sha256") for f in old["files"]}
+    for name in names:
+        a, b = src / name, dst / name
+        if one_file(a, b):
+            raise LLMError(f"{b} is the original itself")
+        if b.stat().st_size != a.stat().st_size:
+            raise LLMError(f"{b} is not the size of the original")
+        if _sha256(b, stop, tick) != (sums.get(name) or _sha256(a, stop, lambda _n: None)):
+            raise LLMError(f"{b} does not match the original")
 
 
 async def _thread[T](stop: threading.Event, fn: Callable[..., T], *args: Any) -> T:
@@ -212,7 +278,12 @@ async def _move(
     loop = asyncio.get_running_loop()
     stop = threading.Event()
     link = _same_volume(location.path, target)
-    total = max(1, 2 * await _thread(stop, _bytes, items))  # copied, then read back
+    copied = await _thread(stop, _bytes, items)
+    found = await _thread(stop, _bytes, [replace(i, copy=True) for i in items if not i.copy])
+    every = copied + found
+    # Copied and read back; copies found there read before the switch; all read again
+    # before their originals go.
+    total = max(1, 2 * copied + found + every)
     done, sent = 0, 0.0
     progress(0, total)
 
@@ -231,27 +302,28 @@ async def _move(
             if item.copy:
                 await _thread(stop, _stage, item, link, stop, tick)
                 made.append(item.dst)
-        progress(total, total)
+            else:  # a copy that was there already: used only if it checks out
+                await _thread(stop, proven_copy, item.src, item.dst, stop, tick)
         async with runtime.lock:  # a call during the copy may have loaded an old file
             runtime.unload()
             location.set(target)
     except BaseException:
         for folder in made:  # this move's own copies; the old place is untouched
             with contextlib.suppress(OSError):
-                await asyncio.to_thread(shutil.rmtree, folder)
+                await asyncio.to_thread(remove_owned, folder)
         raise
     finally:
         for item in items:
-            with contextlib.suppress(OSError):
-                await asyncio.to_thread(
-                    shutil.rmtree, item.dst.with_name(STAGING + item.dst.name), True
-                )
+            with contextlib.suppress(OSError, LLMError):
+                await asyncio.to_thread(remove_scratch, item.dst.with_name(STAGING + item.dst.name))
     left: list[str] = []
     for item in items:
         try:
-            await asyncio.to_thread(_remove, item.src)
-        except (OSError, LLMError, ValueError, KeyError):
+            await _thread(stop, proven_copy, item.src, item.dst, stop, tick)
+            await asyncio.to_thread(remove_owned, item.src)
+        except (OSError, LLMError, ValueError, KeyError, TypeError):
             left.append(item.entry.label)
+    progress(total, total)
     note(f"완료: 예전 위치에 남은 모델 {', '.join(left)}" if left else "완료: 새 위치로 옮김")
 
 
@@ -271,6 +343,8 @@ def change(
         raise services.ConflictError("a model is downloading", "mlx_downloading")
     if runtime.lock.locked():
         raise services.ConflictError("a model is running", "mlx_busy")
+    if any(store.lock.locked() for store in stores):  # a delete may be waiting on the database
+        raise services.ConflictError("a model is being deleted or put to use", "models_busy")
     target = target_of(location, raw)
     check_target(location, target)
     if move and location.missing():

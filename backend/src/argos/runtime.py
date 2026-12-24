@@ -526,7 +526,9 @@ def _mlx_load(model_id: str) -> MlxModel:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
     source = model_id.removesuffix(VISION)
     if Path(source).is_absolute() and not Path(source).is_dir():  # else a Hub download
-        raise LLMError(f"the model folder {source} is not there (is its drive connected?)")
+        raise LLMError(
+            f"the model is not at {source}: download it in Settings (or connect its drive)"
+        )
     vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
     if model_id.endswith(VISION):
         model, tokenizer, *rest = _vlm_load(Path(source))

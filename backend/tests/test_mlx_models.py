@@ -237,7 +237,8 @@ def test_use_on_a_router_model_points_the_router_at_it(mlx_app: tuple[Any, TestC
 def test_a_downloaded_repo_runs_from_its_folder(mlx_app: tuple[Any, TestClient]) -> None:
     app, _ = mlx_app
     repo = CHAT_CATALOG[QWEN].repo
-    assert app.state.mlx.resolve(repo) == repo  # not downloaded: mlx-lm gets the repo
+    # Not downloaded: still its folder (a clear load error), never a Hub download.
+    assert app.state.mlx.resolve(repo) == str(app.state.mlx_models.model_dir(QWEN))
     install(app, QWEN)
     folder = str(app.state.mlx_models.model_dir(QWEN))
     assert app.state.mlx.resolve(repo) == folder
@@ -339,8 +340,10 @@ def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(
     app, client = mlx_app
     store, runtime = app.state.mlx_models, app.state.mlx
     folder = store.model_dir(QWEN)
-    folder.mkdir(parents=True)
-    (folder / "model.safetensors").write_bytes(b"old")  # no manifest: not downloaded
+    install(app, QWEN)
+    manifest = json.loads((folder / MANIFEST).read_text())
+    manifest["revision"] = "0" * 40  # an older revision: not downloaded any more
+    (folder / MANIFEST).write_text(json.dumps(manifest))
     runtime.model_id = runtime.memo.model_id = store.runtime_id(folder)
     runtime._model = object()
     runtime.memo.kept = [([1, 2], object())]

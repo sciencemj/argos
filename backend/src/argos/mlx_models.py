@@ -50,6 +50,8 @@ Role = Literal["chat", "router"]
 WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken", ".mvn")
 WEIGHTS_SUFFIX = ".safetensors"
 MANIFEST = "argos-manifest.json"
+# Marks a hidden working folder (`.partial-<key>`, `.moving-<key>`) as made by Argos.
+SCRATCH_MARK = ".argos-scratch"
 LOCATION_FILE = "models-location.json"
 
 
@@ -370,6 +372,71 @@ def wanted(name: str) -> bool:
     )
 
 
+# Ownership: Argos removes only what it can prove it made. A model folder's own files are
+# the ones its manifest lists (inside the folder, not through a link out of it); a working
+# folder is Argos's when it carries SCRATCH_MARK. Anything else is the user's and stays.
+
+
+def owned_files(folder: Path, repo: str | None = None) -> list[str]:
+    """The files of `folder` its Argos manifest lists (for `repo`, when given), then the
+    manifest itself; empty when there is no readable manifest. A listed name that leads
+    out of the folder (through a linked subfolder) is not counted."""
+    try:
+        manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text())
+        names = [str(f["name"]) for f in manifest["files"]]
+        if repo is not None and manifest.get("repo") != repo:
+            return []
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    root = os.path.realpath(folder)
+
+    def within(name: str) -> bool:
+        parent = os.path.dirname(os.path.realpath(folder / name))
+        return parent == root or parent.startswith(root + os.sep)
+
+    inside = [n for n in names if wanted(n) and within(n)]
+    return [*inside, MANIFEST] if len(inside) == len(names) else []
+
+
+def remove_owned(folder: Path, repo: str | None = None) -> None:
+    """A model folder's own files (`owned_files`), the manifest last, then the folders
+    they were in when that left them empty; a folder Argos cannot prove is a model folder
+    is not touched, nor any other folder in it."""
+    names = owned_files(folder, repo)
+    for name in names[::-1]:  # the manifest last: it marks the folder complete
+        (folder / name).unlink(missing_ok=True)
+    held = {p for n in names for p in (folder / n).parents if folder in p.parents}
+    if names and not folder.is_symlink():
+        held.add(folder)
+    for path in sorted(held, key=lambda p: len(p.parts), reverse=True):  # deepest first
+        with contextlib.suppress(OSError):
+            path.rmdir()
+
+
+def remove_scratch(path: Path) -> None:
+    """Removes a working folder of a download or move, only when it is marked as Argos's.
+    A folder of that name the user made stays, and stops the download or move."""
+    if not path.exists() and not path.is_symlink():
+        return
+    if path.is_symlink() or not (path / SCRATCH_MARK).is_file():
+        raise LLMError(f"{path} was not made by Argos: left as it is")
+    shutil.rmtree(path)
+
+
+def make_scratch(path: Path) -> None:
+    remove_scratch(path)  # a quit download's or move's leftovers
+    path.mkdir(parents=True)
+    (path / SCRATCH_MARK).touch()
+
+
+def free_for(folder: Path, model: Entry) -> bool:
+    """Nothing of the user's is in the way of installing `model` at `folder`: it is
+    absent, or an Argos copy of the same model (an older revision is replaced)."""
+    if not folder.exists() and not folder.is_symlink():
+        return True
+    return not folder.is_symlink() and bool(owned_files(folder, model.repo))
+
+
 def _make_parent(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -394,8 +461,13 @@ def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile])
         for f in files
     ]
     manifest = {"repo": model.repo, "revision": model.revision, "files": entries}
+    if not free_for(target, model):
+        raise LLMError(f"{target} holds files Argos did not put there: left as it is")
+    remove_owned(target, model.repo)  # an older copy; files of the user's would stay ...
+    if target.exists():  # ... and stop the install
+        raise LLMError(f"{target} holds files Argos did not put there: left as it is")
     (partial / MANIFEST).write_text(json.dumps(manifest, indent=1))
-    shutil.rmtree(target, ignore_errors=True)
+    (partial / SCRATCH_MARK).unlink()
     partial.rename(target)
 
 
@@ -532,6 +604,11 @@ class MlxDownloads[E: Entry]:
         if (why := self.check()) is not None:
             raise services.ConflictError("MLX cannot run on this computer", why)
         self.refuse_while_moving()
+        if not free_for(self.model_dir(key), model):
+            raise services.ConflictError(
+                f"{self.model_dir(key)} already exists and is not an Argos download",
+                "models_folder_taken",
+            )
         root = self.root()
         root.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(root).free < model.size * 1.1:
@@ -559,7 +636,7 @@ class MlxDownloads[E: Entry]:
         target = self.model_dir(model.key)
         async with self.runtime.lock:  # never removed under a running call
             self._forget(target)
-            await _in_thread(shutil.rmtree, target, True)
+            await _in_thread(remove_owned, target, model.repo)
 
     def refuse_while_moving(self) -> None:
         if self.location.busy():
@@ -584,8 +661,7 @@ class MlxDownloads[E: Entry]:
         partial = self.root() / f".partial-{model.key}"
         endpoint = self.settings.hf_endpoint.rstrip("/")
         try:
-            await _in_thread(shutil.rmtree, partial, True)
-            await _in_thread(lambda: partial.mkdir(parents=True))
+            await _in_thread(make_scratch, partial)
             async with httpx2.AsyncClient(
                 follow_redirects=True,  # files are served from Hugging Face's CDN
                 timeout=httpx2.Timeout(30, read=120),
@@ -634,8 +710,9 @@ class MlxDownloads[E: Entry]:
                 raise LLMError("the downloaded files did not check out")
             note("완료: 검증한 파일만 설치")
         finally:
-            with contextlib.suppress(OSError):  # a failed or cancelled download leaves nothing
-                await _in_thread(shutil.rmtree, partial, True)
+            # A failed or cancelled download leaves nothing (a folder not its own stays).
+            with contextlib.suppress(OSError, LLMError):
+                await _in_thread(remove_scratch, partial)
 
     async def _list(self, http: httpx2.AsyncClient, endpoint: str, model: E) -> list[RemoteFile]:
         url = f"{endpoint}/api/models/{model.repo}/revision/{model.revision}"
@@ -684,11 +761,12 @@ class MlxChatModels(MlxDownloads[ChatModel]):
         )
 
     def resolve(self, model_id: str) -> str:
-        """A catalog repo downloaded here runs from its verified folder; anything else
-        (another repo, a path) goes to mlx-lm unchanged. With the models folder missing a
-        catalog repo still names its folder there, which fails to load with a clear error
-        instead of mlx-lm fetching the model again somewhere else."""
+        """A catalog repo always names its folder in the models folder: it runs from the
+        verified download there, and when there is none (not downloaded, or the folder's
+        drive is gone) it fails to load with a clear error instead of mlx-lm fetching the
+        model from the Hub behind the user's back. Anything else (another repo, a path)
+        goes to mlx-lm unchanged."""
         for model in self.catalog.values():
-            if model.repo == model_id and (self.location.missing() or self.downloaded(model.key)):
+            if model.repo == model_id:
                 return str(self.root() / model.key)
         return model_id

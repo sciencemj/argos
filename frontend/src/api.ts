@@ -165,6 +165,9 @@ const ERROR_TEXT: Record<string, string> = {
   image_too_large: "사진이 너무 커요 (20MB까지).",
   no_image: "붙인 사진을 찾을 수 없어요. 다시 붙여 주세요.",
   models_moving: "모델을 옮기는 중이에요. 끝난 뒤 다시 해 주세요.",
+  models_busy: "모델을 지우거나 연결하는 중이에요. 끝난 뒤 다시 해 주세요.",
+  models_folder_taken:
+    "모델 폴더 자리에 Argos가 받지 않은 파일이 있어요. 그 폴더를 옮긴 뒤 다시 받아 주세요.",
   models_location_missing:
     "모델 저장 위치를 찾을 수 없어요. 외장 드라이브가 연결됐는지 확인하거나 다른 위치를 골라 주세요.",
   models_path_relative: "/로 시작하는 전체 경로를 적어 주세요.",

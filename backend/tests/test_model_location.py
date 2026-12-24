@@ -10,12 +10,14 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from test_os import portal
 
-from argos import model_move
+from argos import api_agents, model_move
 from argos.config import Settings
 from argos.main import create_app
 from argos.mlx_models import CHAT_CATALOG, LOCATION_FILE, MANIFEST, adopt_v03
@@ -70,7 +72,7 @@ def ready(app: Any) -> list[bool]:
 def wait_move(app: Any) -> Any:
     job = app.state.models_location.moving
     for _ in range(500):
-        if job.task.done():
+        if job.finished_at is not None:  # its status is set a moment after the task ends
             return job
         time.sleep(0.01)
     raise AssertionError("the move did not end")
@@ -276,7 +278,7 @@ def test_a_missing_folder_is_reported_and_never_recreated(
     # A connection naming the repo gets the missing folder (a clear error), never the Hub.
     resolved = app.state.mlx_models.resolve(CHAT_CATALOG[QWEN].repo)
     assert resolved == str(drive / "mlx" / QWEN)
-    with pytest.raises(LLMError, match="is not there"):
+    with pytest.raises(LLMError, match="connect its drive"):
         _mlx_load_or_skip(resolved)
     # Only switching back still works.
     assert client.put(f"{API}/mlx/location", json={"path": None}).json()["is_default"]
@@ -344,3 +346,163 @@ def test_several_downloaded_models_go_in_one_delete_unless_one_is_in_use(
     assert {m["key"] for m in left} == {QWEN, WHISPER}
     assert ready(app) == [True, False, True]
     assert not app.state.mlx_models.model_dir(eight).exists()
+
+
+def _move_to(app: Any, client: TestClient, target: Path) -> Any:
+    """Asks to move the models to `target`: the finished job, or the refusal's body."""
+    answer = client.put(f"{API}/mlx/location", json={"path": str(target), "move": True})
+    if answer.status_code != 200:
+        return answer.json()
+    return wait_move(app) if answer.json()["job_id"] else None
+
+
+@pytest.mark.parametrize("level", ["store", "model", "case"])
+def test_a_target_that_leads_back_to_the_models_never_loses_them(
+    app_client: tuple[Any, TestClient],
+    settings: Settings,
+    tmp_path_factory: pytest.TempPathFactory,
+    level: str,
+) -> None:
+    app, client = app_client
+    install_all(app)
+    old = settings.data_dir / "models"
+    if level == "case":  # the same folder spelled otherwise (a case-insensitive drive)
+        target = old.with_name("MODELS")
+        if not target.is_dir():
+            pytest.skip("this drive tells letter case apart")
+    else:
+        target = tmp_path_factory.mktemp("drive")
+        if level == "store":  # the new place's whole catalog folder links to the old one
+            (target / "mlx").symlink_to(old / "mlx")
+        else:  # one model's folder links to its current copy
+            (target / "mlx").mkdir()
+            (target / "mlx" / QWEN).symlink_to(old / "mlx" / QWEN)
+    outcome = _move_to(app, client, target)
+    assert (old / "mlx" / QWEN / "model.safetensors").read_bytes() == WEIGHTS
+    assert outcome == {"detail": ANY, "code": "models_path_same"}
+    assert client.get(f"{API}/mlx/location").json()["is_default"]
+    assert ready(app) == [True, True, True]
+
+
+def test_folders_and_files_argos_did_not_make_are_never_removed(
+    app_client: tuple[Any, TestClient],
+    settings: Settings,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    mine = store.model_dir(QWEN)
+    mine.mkdir(parents=True)
+    (mine / "notes.txt").write_text("mine")  # a folder of the model's name, no manifest
+    # Deleting the model that is not downloaded, or downloading it there, leaves it.
+    client.delete(f"{API}/mlx/models/{QWEN}")
+    assert (mine / "notes.txt").read_text() == "mine"
+    refused = client.post(f"{API}/mlx/models/{QWEN}/download").json()
+    assert refused["code"] == "models_folder_taken"
+    # A download's working folder of the user's: the download stops, the folder stays.
+    store.transport = httpx2.MockTransport(lambda _r: httpx2.Response(404))
+    partial = store.root() / ".partial-tev1-0.8b"
+    partial.mkdir()
+    (partial / "keep.txt").write_text("mine")
+    client.post(f"{API}/mlx/models/tev1-0.8b/download")
+    for _ in range(500):
+        if store.job("tev1-0.8b") is None:
+            break
+        time.sleep(0.01)
+    assert (partial / "keep.txt").read_text() == "mine"
+    # A deleted download takes only its own files: an empty folder of the user's stays.
+    eight = QWEN + "-8bit"
+    write_model(store.model_dir(eight), CHAT_CATALOG[eight])
+    (store.model_dir(eight) / "mine").mkdir()
+    client.delete(f"{API}/mlx/models/{eight}")
+    assert not store.downloaded(eight) and (store.model_dir(eight) / "mine").is_dir()
+    # A move's working folder of the user's at the new place stops the move and stays.
+    write_model(store.model_dir("phi-4-mini"), CHAT_CATALOG["phi-4-mini"])
+    target = tmp_path_factory.mktemp("drive")
+    (target / "mlx" / ".moving-phi-4-mini").mkdir(parents=True)
+    (target / "mlx" / ".moving-phi-4-mini" / "keep.txt").write_text("mine")
+    job = _move_to(app, client, target)
+    assert job.status == "failed"
+    assert (target / "mlx" / ".moving-phi-4-mini" / "keep.txt").read_text() == "mine"
+    assert store.downloaded("phi-4-mini") and (mine / "notes.txt").read_text() == "mine"
+
+
+@pytest.mark.parametrize("trouble", ["corrupt", "unplugged"])
+def test_the_old_copy_goes_only_after_the_new_one_checks_out_again(
+    app_client: tuple[Any, TestClient],
+    settings: Settings,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    trouble: str,
+) -> None:
+    app, client = app_client
+    monkeypatch.setattr(model_move, "_same_volume", other_volume)
+    install_all(app)
+    old = settings.data_dir / "models" / "mlx" / QWEN
+    target = tmp_path_factory.mktemp("drive")
+    if trouble == "corrupt":  # already there with its manifest, same size, other bytes
+        write_model(target / "mlx" / QWEN, CHAT_CATALOG[QWEN], b"x" * len(WEIGHTS))
+        (target / "mlx" / QWEN / MANIFEST).write_bytes((old / MANIFEST).read_bytes())
+    else:  # the drive unplugged (here: the copy gone) right after the switch
+        switch = app.state.models_location.set
+
+        def unplugged(path: Path) -> None:
+            switch(path)
+            (target / "mlx" / QWEN / "model.safetensors").unlink()
+
+        monkeypatch.setattr(app.state.models_location, "set", unplugged)
+    job = _move_to(app, client, target)
+    assert (old / "model.safetensors").read_bytes() == WEIGHTS
+    if trouble == "corrupt":  # never switched to
+        assert job.status == "failed" and client.get(f"{API}/mlx/location").json()["is_default"]
+    else:  # switched, and the old copy left for the user
+        assert job.status == "done" and CHAT_CATALOG[QWEN].label in job.log[-1]
+
+
+def test_a_delete_waiting_on_the_database_keeps_the_location(
+    app_client: tuple[Any, TestClient],
+    settings: Settings,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, client = app_client
+    store = app.state.mlx_models
+    eight = QWEN + "-8bit"
+    write_model(store.model_dir(eight), CHAT_CATALOG[eight])
+    other = tmp_path_factory.mktemp("drive")  # holds its own copy of the same model
+    write_model(other / "mlx" / eight, CHAT_CATALOG[eight])
+    waiting, release = threading.Event(), threading.Event()
+    listed = api_agents._downloaded  # pyright: ignore[reportPrivateUsage]
+
+    async def slow(*args: Any) -> Any:
+        if not waiting.is_set():
+            waiting.set()
+            await asyncio.to_thread(release.wait, 5)
+        return await listed(*args)
+
+    monkeypatch.setattr(api_agents, "_downloaded", slow)
+    body = {"models": [{"store": "mlx", "key": eight}]}
+    deleting = threading.Thread(
+        target=lambda: client.post(f"{API}/mlx/downloaded/delete", json=body)
+    )
+    deleting.start()
+    assert waiting.wait(5)
+    switched = client.put(f"{API}/mlx/location", json={"path": str(other), "move": False})
+    release.set()
+    deleting.join(5)
+    assert (other / "mlx" / eight / "model.safetensors").read_bytes() == WEIGHTS
+    assert switched.json().get("code") == "models_busy"
+    assert not (settings.data_dir / "models" / "mlx" / eight).exists()
+
+
+def test_an_empty_location_never_fetches_a_catalog_model_from_the_hub(
+    app_client: tuple[Any, TestClient], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    app, client = app_client
+    install_all(app)
+    empty = tmp_path_factory.mktemp("empty")
+    client.put(f"{API}/mlx/location", json={"path": str(empty), "move": False})
+    repo = CHAT_CATALOG[QWEN].repo
+    assert app.state.mlx_models.resolve(repo) == str(empty / "mlx" / QWEN)  # not the repo
+    with pytest.raises(LLMError, match="download it"):
+        _mlx_load_or_skip(app.state.mlx_models.resolve(repo))
