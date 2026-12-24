@@ -248,6 +248,14 @@ def test_a_fired_rule_drafts_and_its_writes_wait_for_approval(settings: Settings
         assert wait_run(client, result["run_id"])["status"] == "done"
         assert client.get(f"{API}/tasks").json() == []
 
+        # The rule keeps one conversation: its next turn reads the last one.
+        llm.turns.append(answer("어제 초안을 이었어요"))
+        again = client.post(f"{API}/automations/{made['id']}/run").json()
+        assert wait_run(client, again["run_id"])["status"] == "done"
+        [thread] = client.get(f"{API}/spaces/{made['space_id']}/threads").json()
+        assert thread["id"] == result["message_id"]
+        assert "초안을 만들었어요" in str(llm.calls[-1])
+
 
 def test_a_rule_whose_turn_cannot_start_records_why(app: tuple[Any, TestClient, Starts]) -> None:
     application, client, _ = app

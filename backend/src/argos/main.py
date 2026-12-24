@@ -153,13 +153,18 @@ def create_app(config: Settings | None = None) -> FastAPI:
         async def start_automation(
             session: AsyncSession, rule: AutomationRule, body: str, message_id: str
         ) -> tuple[str, str]:
+            # Each rule has one conversation: its next turn goes where its last one went.
+            last = await automations.last_message(session, rule.id, message_id)
+            thread = await api_agents.thread_of(session, last, rule.space_id)
             posted = await api_agents.begin_turn(
                 app.state,
                 session,
                 hub,
                 runner,
                 rule.space_id,
-                MessageIn(body=body, bot_id=rule.bot_id),
+                MessageIn(
+                    body=body, bot_id=rule.bot_id, thread_id=thread, new_thread=thread is None
+                ),
                 actor=actor_for(rule.id),
                 force_mode="ask" if rule.require_approval else None,
                 message_id=message_id,

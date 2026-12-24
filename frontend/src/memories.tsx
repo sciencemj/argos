@@ -29,7 +29,8 @@ function Source({ memory }: { memory: Memory }) {
     );
   const today = spaces.find((s) => s.kind === "system")?.id;
   const to =
-    source.space_id === today ? "/today" : `/s/${source.space_id}?tab=chat`;
+    (source.space_id === today ? "/today" : `/s/${source.space_id}`) +
+    `?m=${source.message_id}`;
   return (
     <>
       <button

@@ -534,7 +534,7 @@ test("an inferred memory on Today waits for 확인 and shows where it came from"
   expect(within(waiting).getByText("나 보통 6시에 일어나")).toBeInTheDocument();
   expect(
     within(waiting).getByRole("link", { name: "대화 열기" }),
-  ).toHaveAttribute("href", "/s/s-algo?tab=chat");
+  ).toHaveAttribute("href", "/s/s-algo?m=msg1");
   fireEvent.click(screen.getByRole("button", { name: "아침형 인간 확인" }));
   await vi.waitFor(() =>
     expect(screen.queryByRole("region", { name: "확인 대기" })).toBeNull(),
@@ -687,7 +687,7 @@ test("tasks show who acts next and link back to the conversation", async () => {
   expect(within(mine).getByText("내 결정 대기")).toBeInTheDocument();
   expect(within(mine).getByRole("link", { name: "초안 보기" })).toHaveAttribute(
     "href",
-    "/s/s-algo?tab=chat",
+    "/s/s-algo?m=m1",
   );
   const bot = screen.getByText("자료 모으기").closest("li") as HTMLElement;
   expect(within(bot).getByText("봇 작업 중")).toBeInTheDocument();

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, images, knowledge, mlx_voice, model_move, services, today
@@ -661,6 +661,23 @@ async def budget_usage(
 # Chat -------------------------------------------------------------------------------------
 
 
+# The conversation of messages without a thread: every message from before conversations.
+DEFAULT_THREAD = "default"
+
+
+def _in_thread(thread: str) -> ColumnElement[bool]:
+    return Message.thread_id == (None if thread == DEFAULT_THREAD else thread)
+
+
+@router.get("/messages/{message_id}")
+async def get_message(message_id: str, session: Session) -> MessageOut:
+    """One message, so a link to it can open its conversation."""
+    message = await session.get(Message, message_id)
+    if message is None:
+        raise services.NotFoundError(f"message {message_id} not found")
+    return MessageOut.model_validate(message)
+
+
 @router.get("/spaces/{space_id}/messages")
 async def list_messages(
     space_id: str,
@@ -668,11 +685,11 @@ async def list_messages(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     thread: str | None = None,
 ) -> list[MessageOut]:
-    """The latest `limit` messages of one conversation (`thread`, else the default one),
-    oldest first."""
+    """The latest `limit` messages of one conversation (`thread`; left out or "default":
+    the one of messages without a thread), oldest first."""
     rows = await session.scalars(
         select(Message)
-        .where(Message.space_id == space_id, Message.thread_id == thread)
+        .where(Message.space_id == space_id, _in_thread(thread or DEFAULT_THREAD))
         .order_by(Message.created_at.desc())
         .limit(limit)
     )
@@ -681,20 +698,28 @@ async def list_messages(
 
 @router.get("/spaces/{space_id}/threads")
 async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
-    """The space's conversations, the one written in last first."""
+    """The space's conversations, the one written in last first. Messages without a
+    thread are one conversation, "default"."""
     last = (
         select(Message.thread_id, func.max(Message.created_at).label("at"))
-        .where(Message.space_id == space_id, Message.thread_id.is_not(None))
+        .where(Message.space_id == space_id)
         .group_by(Message.thread_id)
         .subquery()
     )
     rows = await session.execute(
-        select(Message.id, Message.body, last.c.at)
-        .join(last, last.c.thread_id == Message.id)
+        select(last.c.thread_id, func.substr(Message.body, 1, 200), last.c.at)
+        .select_from(last)
+        .outerjoin(Message, last.c.thread_id == Message.id)
         .order_by(last.c.at.desc())
-        .limit(100)
     )
-    return [ThreadOut(id=i, title=" ".join(body.split())[:60], last_at=at) for i, body, at in rows]
+    return [
+        ThreadOut(
+            id=root or DEFAULT_THREAD,
+            title=" ".join(body.split())[:60] if root else "기본 대화",
+            last_at=at,
+        )
+        for root, body, at in rows
+    ]
 
 
 _IMAGE_BODY: dict[str, Any] = {
@@ -873,7 +898,9 @@ async def list_runs(
     space_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     steps: bool = True,
+    thread: str | None = None,
 ) -> list[RunOut]:
+    """The latest runs; `thread` keeps those asked in one conversation (with space_id)."""
     query = (
         select(AgentRun)
         .where(AgentRun.kind == "turn")
@@ -882,6 +909,8 @@ async def list_runs(
     )
     if space_id is not None:
         query = query.where(AgentRun.space_id == space_id)
+    if thread is not None:
+        query = query.join(Message, Message.id == AgentRun.message_id).where(_in_thread(thread))
     runs = list(await session.scalars(query))
     found: dict[str, list[StepOut]] = {r.id: [] for r in runs}
     if steps:
@@ -1004,11 +1033,13 @@ async def post_answer(
     text: str,
     bot_id: str | None = None,
     thread_id: str | None = None,
+    new_thread_id: str | None = None,
 ) -> str | None:
     """The user's answer (to a decision card or a follow-up question) as their message in
-    `space_id`, starting a fresh turn (with `bot_id` if it still exists). If no turn can
-    start (no model, refused), the message is still posted. Returns the run's id, if any;
-    nothing when the space is gone."""
+    `space_id` (in `thread_id`, or as `new_thread_id`, the first of a new one), starting a
+    fresh turn (with `bot_id` if it still exists). If no turn can start (no model, refused),
+    the message is still posted. Returns the run's id, if any; nothing when the space is
+    gone."""
     if await session.get(Space, space_id) is None:
         return None
     if bot_id and await session.get(Bot, bot_id) is None:
@@ -1020,11 +1051,16 @@ async def post_answer(
             hub,
             runner,
             space_id,
-            MessageIn(body=text, bot_id=bot_id, thread_id=thread_id),
+            MessageIn(
+                body=text, bot_id=bot_id, thread_id=thread_id, new_thread=new_thread_id is not None
+            ),
+            message_id=new_thread_id,
         )
         return posted.run.id
     except services.KernelError:
         data = {"space_id": space_id, "role": "user", "body": text, "thread_id": thread_id}
+        if new_thread_id is not None:
+            data["id"] = data["thread_id"] = new_thread_id
         await services.create(session, hub, Message, data, USER)
         return None
 
@@ -1105,7 +1141,7 @@ async def resolve_approval(
         sessionmaker = request.app.state.sessionmaker
         tracked = request.app.state.approval_work
         await carry_out(approval, sessionmaker, hub, runner.registry, tracked)
-    return ApprovalOut.model_validate(approval)
+    return (await today.approvals_out(session, [approval]))[0]
 
 
 # Artifacts (render_artifact mini apps) -----------------------------------------------------

@@ -45,10 +45,21 @@ def test_conversations_in_a_space_keep_their_own_history(settings: Settings) -> 
         assert shown() == ["기본 대화 글", "a1"]
         assert shown(thread=root["id"])[:3] == ["새 주제", "a2", "이어서"]
         threads = client.get(f"{API}/spaces/{target}/threads").json()
-        assert [(t["id"], t["title"]) for t in threads] == [(root["id"], "새 주제")]
+        assert [(t["id"], t["title"]) for t in threads] == [
+            (root["id"], "새 주제"),
+            ("default", "기본 대화"),  # messages without a thread are still there
+        ]
+        assert shown(thread="default") == shown()
+        assert client.get(f"{API}/messages/{root['id']}").json()["thread_id"] == root["id"]
+        assert client.get(f"{API}/messages/nope").status_code == 404
+        for thread, count in ((root["id"], 2), ("default", 1)):
+            params = {"space_id": target, "thread": thread}
+            assert len(client.get(f"{API}/runs", params=params).json()) == count
 
         # A decision asked in a conversation is answered in that conversation.
         approval = client.get(f"{API}/approvals", params={"status": "pending"}).json()[0]
+        asking = client.get(f"{API}/messages/{approval['message_id']}").json()
+        assert (asking["body"], asking["thread_id"]) == ("이어서", root["id"])
         body = {"approve": True, "choice": "가"}
         resolved = client.post(f"{API}/approvals/{approval['id']}/resolve", json=body)
         assert resolved.status_code == 200, resolved.text

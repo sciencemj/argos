@@ -9,7 +9,17 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos.models import Approval, DreamSuggestion, Event, FollowUp, Memory, Space, Task, utcnow
+from argos.models import (
+    AgentRun,
+    Approval,
+    DreamSuggestion,
+    Event,
+    FollowUp,
+    Memory,
+    Space,
+    Task,
+    utcnow,
+)
 from argos.schemas import (
     ApprovalOut,
     DreamOut,
@@ -131,14 +141,20 @@ async def events_on(
 
 
 async def approvals_out(session: AsyncSession, rows: Iterable[Approval]) -> list[ApprovalOut]:
-    """Approvals as listed, a decision with its linked task's current title."""
+    """Approvals as listed, with the message each was asked from and a decision's linked
+    task's current title."""
     approvals = list(rows)
     ids = {a.payload_json.get("task_id") for a in approvals} - {None}
     titles = {t.id: t.title for t in await session.scalars(select(Task).where(Task.id.in_(ids)))}
+    asked = select(AgentRun.id, AgentRun.message_id).where(
+        AgentRun.id.in_({a.run_id for a in approvals} - {None})
+    )
+    messages = {run_id: message_id for run_id, message_id in await session.execute(asked)}
     out: list[ApprovalOut] = []
     for approval in approvals:
         item = ApprovalOut.model_validate(approval)
         item.task_title = titles.get(approval.payload_json.get("task_id") or "")
+        item.message_id = messages.get(approval.run_id or "")
         out.append(item)
     return out
 

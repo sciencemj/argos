@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
+import { setConversation } from "./conversation";
 import { routes } from "./routes";
 
 type Handler = (request: Request) => unknown;
@@ -23,7 +24,11 @@ export function stubApi(handlers: Record<string, Handler | unknown>) {
   return requests;
 }
 
-export function renderApp(path: string) {
+/** Opens with the messages without a thread on screen in the fixtures' spaces, as if that
+ * conversation were in use; `fresh` opens the app as a user does. */
+export function renderApp(path: string, { fresh = false } = {}) {
+  for (const id of ["s-today", "s-algo"])
+    setConversation(id, fresh ? "new" : "default");
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

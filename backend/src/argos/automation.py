@@ -522,6 +522,15 @@ class Automations:
         )
         return {r.rule_id: r for r in rows}
 
+    async def last_message(self, session: AsyncSession, rule_id: str, than: str) -> str | None:
+        """The message the rule posted last, other than `than`."""
+        return await session.scalar(
+            select(AutomationRun.message_id)
+            .where(AutomationRun.rule_id == rule_id, AutomationRun.message_id != than)
+            .order_by(AutomationRun.created_at.desc())
+            .limit(1)
+        )
+
     async def prune(self, keep_days: int = 30) -> None:
         cutoff = utcnow() - timedelta(days=keep_days)
         async with self.sessionmaker() as session, services.write_lock(session):

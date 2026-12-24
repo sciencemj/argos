@@ -371,7 +371,7 @@ export function TodayPage() {
         <SpaceChat
           space={todaySpace}
           asks={asks}
-          since={new Date(`${today.day}T00:00:00`).getTime()}
+          fromTop
           placeholder="Argos에게 말 걸기. 메모만 남겨도 정리해요"
           empty="일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
         />

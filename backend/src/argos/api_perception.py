@@ -155,7 +155,7 @@ async def shortcut(
     secrets: Secrets,
 ) -> ShortcutOut:
     """From a macOS Shortcut: the text (redacted like any capture) becomes a task, a note,
-    or a turn in #today or the given space."""
+    or a new conversation in #today or the given space."""
     await _authorize(request, secrets)
     if not (await perception.load_config(session)).shortcuts_enabled:
         raise services.ForbiddenError("macOS Shortcuts are off", "shortcut_off")
@@ -169,7 +169,13 @@ async def shortcut(
         if space_id is None:
             raise services.NotFoundError("the #today space is gone", "no_today")
         posted = await begin_turn(
-            request.app.state, session, hub, runner, space_id, MessageIn(body=text), actor=ACTOR
+            request.app.state,
+            session,
+            hub,
+            runner,
+            space_id,
+            MessageIn(body=text, new_thread=True),
+            actor=ACTOR,
         )
         return ShortcutOut(action="ask", id=posted.message.id, space_id=space_id)
     if body.action == "note":
