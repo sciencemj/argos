@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from argos.agent_browser import AgentBrowser, BrowserError, Element, explain
 from argos.browser_proxy import PublicProxy, public
 from argos.config import Settings
-from argos.harness import run_loop
+from argos.harness import MAX_RESULT_CHARS, run_loop
 from argos.main import create_app
 from argos.runtime import (
     Completion,
@@ -38,6 +38,7 @@ class FakeDriver:
         }
         self.done: list[tuple[str, Any]] = []
         self.url = "about:blank"
+        self.page = "- button [ref=e1]"
 
     async def start(self, on_frame: Callable[[str], None]) -> None:
         on_frame("Zm9v")
@@ -49,7 +50,7 @@ class FakeDriver:
         self.done.append(("back", None))
 
     async def snapshot(self) -> str:
-        return "- button [ref=e1]"
+        return self.page
 
     async def screenshot(self) -> str:
         return "anBn"
@@ -273,6 +274,34 @@ def test_a_model_without_pictures_is_asked_again_without_them() -> None:
     asyncio.run(complete(llm, [Msg("tool", "shot", tool_call_id="1", images=["anBn"])]))
     assert len(sent[0]) == 2 and len(sent[1]) == 1
     assert "could not be shown" in sent[1][0]["content"]
+
+
+def test_a_cut_page_says_so_and_can_be_searched(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        filler = "\n".join(f'  - link "a \\"b\\" {i}" [ref=e{i}]' for i in range(2000))
+        driver.page = f'- main:\n{filler}\n  - text: the needle\n- link "Menu" [ref=e9]'
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=make(tmp_path, driver))  # type: ignore[arg-type]
+        hooks = Hooks()
+        messages: list[Msg] = []
+        calls = [
+            ToolCall("1", "browser_open", {"url": "example.com"}),
+            ToolCall("2", "browser_find", {"words": "needle"}),
+            ToolCall("3", "browser_find", {"words": "zebra"}),
+            ToolCall("4", "browser_read", {"whole": True}),
+        ]
+        await run_loop(Script(*calls), messages, core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+        opened, found, nothing, whole = hooks.results
+        assert opened["truncated"] and "needle" not in opened["page"]
+        assert "NOT read" in opened["note"] and "browser_find" in opened["note"]
+        assert opened["view"] == "main content" and whole["view"] == "whole page"
+        assert found["found"] and "the needle" in found["page"] and "UNTRUSTED" in found["page"]
+        assert nothing["found"] is False and "page" not in nothing and "None of" in nothing["note"]
+        # It reaches the model whole: the loop's own limit would cut it without a word.
+        sent = [m.content for m in messages if m.role == "tool"]
+        assert max(map(len, sent)) < MAX_RESULT_CHARS and "NOT read" in sent[0]
+
+    asyncio.run(go())
 
 
 def test_a_failed_click_says_why_and_not_to_repeat_it() -> None:

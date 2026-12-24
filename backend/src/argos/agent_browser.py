@@ -19,7 +19,6 @@ VIEWPORT = (1000, 700)
 NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
 IDLE_CLOSE = 15 * 60  # seconds without use
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
-MAX_PAGE_CHARS = 12_000
 # Pressing something like this can't be taken back: always ask first.
 RISKY = re.compile(
     r"제출|결제|구매|주문|삭제|탈퇴|전송|보내|송금|이체|신청|확정|동의|해지|취소|"
