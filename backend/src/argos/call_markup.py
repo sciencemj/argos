@@ -164,7 +164,8 @@ def shown_length(text: str, tools: Iterable[str], own: str) -> int:
 
 def plain(text: str, steps: list[AgentRunStep], tools: Iterable[str], results: bool = True) -> str:
     """`text` with each raw call replaced by what the run's steps say happened to it.
-    `results`: with the tool's result, cut short; else only whether it ran."""
+    `results`: with the tool's result, cut short (the screen); else (the model) a call that
+    ran is left out: `turn_record` tells of it, once and also when it failed."""
     ran: list[tuple[AgentRunStep, AgentRunStep]] = []  # (call, its result)
     asked: AgentRunStep | None = None
     for step in steps:
@@ -182,9 +183,9 @@ def plain(text: str, steps: list[AgentRunStep], tools: Iterable[str], results: b
         )
         label = f"도구 {span.tool}" if span.tool else "도구"
         if done is None:
-            note = f"({label} 호출은 실행되지 않았어요)"
+            note = f"(글로만 쓴 {label} 호출은 실행되지 않았어요)"
         elif not results:
-            note = f"({label} 호출이 처리됐어요)"
+            note = ""
         else:
             result = json.dumps(done[1].result_json, ensure_ascii=False, default=str)
             # A result may itself quote markup (a web page): never let it back in.
@@ -194,7 +195,8 @@ def plain(text: str, steps: list[AgentRunStep], tools: Iterable[str], results: b
             ran.remove(done)
         out += text[at : span.start] + note
         at = span.end
-    return out + text[at:]
+    out = (out + text[at:]).strip()
+    return out or "(도구를 썼어요)"  # no provider takes an empty turn
 
 
 def _same(args: Any, raw: str) -> bool:

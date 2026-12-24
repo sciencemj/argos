@@ -133,7 +133,7 @@ def ran(args: dict[str, Any], result: Any) -> list[AgentRunStep]:
     ]
 
 
-NOT_RUN = "(도구 create_task 호출은 실행되지 않았어요)"
+NOT_RUN = "(글로만 쓴 도구 create_task 호출은 실행되지 않았어요)"
 
 
 @pytest.mark.parametrize("written", [*WRITTEN])
@@ -141,9 +141,8 @@ def test_a_raw_call_becomes_what_happened(written: str) -> None:
     text = f"네.\n{WRITTEN[written]}\n끝"
     done = ran({"title": "A"}, {"id": "t1"})
     assert plain(text, done, NAMES) == '네.\n(도구 create_task 결과: {"id": "t1"})\n끝'
-    assert (
-        plain(text, done, NAMES, results=False) == "네.\n(도구 create_task 호출이 처리됐어요)\n끝"
-    )
+    assert plain(text, done, NAMES, results=False) == "네.\n\n끝"
+    assert plain(WRITTEN[written], done, NAMES, results=False) == "(도구를 썼어요)"
     assert plain(text, [], NAMES) == f"네.\n{NOT_RUN}\n끝"
     # Another call of the same tool ran: not this one.
     assert plain(text, ran({"title": "다른 일"}, {"id": "t1"}), NAMES) == f"네.\n{NOT_RUN}\n끝"
@@ -176,15 +175,18 @@ async def test_old_answers_reach_models_and_the_screen_without_markup(
         await session.commit()
     told = '네.\n(도구 create_task 결과: {"id": "t1"})'
     wait_run(client, post(client, target, "또", provider_id=local["id"]).json()["run"]["id"])
-    assert [m.content for m in model.calls[1] if m.role == "assistant"] == [told]
+    # The model hears of the call once, from the record before the next question.
+    assert [m.content for m in model.calls[1] if m.role == "assistant"] == ["네."]
+    asked = model.calls[1][-1].content
+    assert asked.count("create task") == 1 and "about “A”: done" in asked and "t1" not in asked
     shown = {m["run_id"]: m["body"] for m in client.get(f"{API}/spaces/{target}/messages").json()}
     assert shown[first] == told
     async with app.state.sessionmaker() as session:
         row = await session.scalar(select(Message).where(Message.run_id == first))
         assert row.body == raw  # the row is not rewritten
-    # A cloud model is told that it was handled, not what came back.
+    # Nor does a cloud model get what came back.
     cloud = provider(client, "anthropic", "claude", api_key="k", allow_in_auto=True)
     app.state.llm_factory = Factory(remote := FakeLLM(answer("네")))
     wait_run(client, post(client, target, "더", provider_id=cloud["id"]).json()["run"]["id"])
     sent = json.dumps([m.content for m in remote.calls[0]], ensure_ascii=False)
-    assert "호출이 처리됐어요" in sent and "t1" not in sent
+    assert "create task" in sent and "tool_call" not in sent and "t1" not in sent

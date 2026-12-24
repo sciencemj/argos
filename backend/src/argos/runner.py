@@ -419,10 +419,9 @@ class Runner:
             # With the question that followed, so it never changes afterwards: what an in-app
             # model has already read of the system prompt and tools stays valid.
             done = await turn_record.records(session, history, cloud)
-            # Raw call markup in an old answer would be copied. A cloud model is not given
-            # the results: a local run may have read what a cloud one may not.
+            # Raw call markup in an old answer would be copied. What ran is in the record.
             plain = await call_markup.plain_bodies(
-                session, history, self.registry.tools, results=not cloud
+                session, history, self.registry.tools, results=False
             )
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
