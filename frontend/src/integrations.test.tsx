@@ -345,3 +345,40 @@ test("OS perception starts off, shows the shortcut token once and clears capture
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
   );
 });
+
+test("events gone from the calendar are kept until the user decides", async () => {
+  const gone = (id: string) => ({
+    id,
+    calendar: "Home",
+    app_title: `일정 ${id}`,
+    calendar_title: "",
+    gone: true,
+  });
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/connectors": [
+      connector({
+        key: "caldav",
+        label: "iCloud 캘린더",
+        enabled: true,
+        status: { state: "ok", conflicts: 2, counts: { kept: 2 } },
+      }),
+    ],
+    "GET /api/v1/connectors/caldav/conflicts": [gone("a"), gone("b")],
+    "POST /api/v1/connectors/caldav/conflicts/a": {},
+    "POST /api/v1/connectors/caldav/conflicts/b": {},
+  });
+  renderApp("/settings?tab=knowledge");
+  expect(await screen.findByText(/2개는 캘린더에서 사라졌어요/)).toBeVisible();
+  expect(screen.getByText(/지우지 않고 둠 2/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "모두 지우기" }));
+  await vi.waitFor(async () => {
+    for (const id of ["a", "b"])
+      expect(
+        await bodies(
+          requests,
+          `POST /api/v1/connectors/caldav/conflicts/${id}`,
+        ),
+      ).toEqual([{ keep: "calendar" }]);
+  });
+});

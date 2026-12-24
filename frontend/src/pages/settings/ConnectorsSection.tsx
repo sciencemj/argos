@@ -60,6 +60,7 @@ const COUNT: Record<string, string> = {
   pushed: "올림",
   deleted: "지움",
   conflicts: "충돌",
+  kept: "지우지 않고 둠",
   courses: "과목",
   notices: "공지·알림",
   closed: "닫힘",
@@ -146,9 +147,43 @@ function Conflicts() {
   const { data: conflicts = [] } = useCalendarConflicts(true);
   const resolve = useResolveConflict();
   if (conflicts.length === 0) return null;
+  const gone = conflicts.filter((c) => c.gone);
+  const all = (keep: "app" | "calendar") =>
+    gone.forEach((c) => {
+      resolve.mutate({ id: c.id, keep });
+    });
   return (
     <div className="flex flex-col gap-1">
-      <span className={label}>양쪽에서 바뀐 일정</span>
+      <span className={label}>골라야 할 일정</span>
+      {gone.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-2 text-[12px] text-meta">
+          <span className="min-w-0 flex-1">
+            {gone.length}개는 캘린더에서 사라졌어요. 한꺼번에 사라졌거나,
+            캘린더가 보이지 않거나, Argos에서 고친 내용이 있어 지우지 않고 남겨
+            뒀어요. 캘린더에 다시 보이면 저절로 정리돼요.
+          </span>
+          {gone.length > 1 && (
+            <>
+              <button
+                type="button"
+                className={btn.ghost}
+                disabled={resolve.isPending}
+                onClick={() => all("app")}
+              >
+                모두 남기기
+              </button>
+              <button
+                type="button"
+                className={btn.ghost}
+                disabled={resolve.isPending}
+                onClick={() => all("calendar")}
+              >
+                모두 지우기
+              </button>
+            </>
+          )}
+        </p>
+      )}
       <ul className="m-0 flex list-none flex-col p-0">
         {conflicts.map((c) => (
           <li
@@ -156,7 +191,9 @@ function Conflicts() {
             className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0"
           >
             <span className="min-w-0 flex-1 text-[13.5px] text-text-2">
-              앱: {c.app_title} · 캘린더({c.calendar}): {c.calendar_title}
+              {c.gone
+                ? `${c.app_title} · 캘린더(${c.calendar})에서 사라짐`
+                : `앱: ${c.app_title} · 캘린더(${c.calendar}): ${c.calendar_title}`}
             </span>
             <button
               type="button"
@@ -164,7 +201,7 @@ function Conflicts() {
               disabled={resolve.isPending}
               onClick={() => resolve.mutate({ id: c.id, keep: "app" })}
             >
-              앱 쪽 남기기
+              {c.gone ? "남기기" : "앱 쪽 남기기"}
             </button>
             <button
               type="button"
@@ -172,7 +209,7 @@ function Conflicts() {
               disabled={resolve.isPending}
               onClick={() => resolve.mutate({ id: c.id, keep: "calendar" })}
             >
-              캘린더 쪽 남기기
+              {c.gone ? "지우기" : "캘린더 쪽 남기기"}
             </button>
           </li>
         ))}
