@@ -598,16 +598,22 @@ def web_address(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
+def front_page(url: str) -> str:
+    return f"{url.split('://')[0]}://{urlsplit(url).netloc.rpartition('@')[2]}/"
+
+
+MISSING = (400, 404, 410)  # HTTP: nothing is at that address
+
+
 def _answered(status: int | None, url: str) -> dict[str, Any]:
     """What the site's own answer means, which its page may not say."""
-    if status in (400, 404, 410):
-        front = f"{url.split('://')[0]}://{urlsplit(url).netloc.rpartition('@')[2]}/"
+    if status in MISSING:
         return {
             "status": status,
             "error": f"HTTP {status}: this address does not exist. Do not try variations of it "
             "or make up another. If the page the site shows instead has a search, use it now: "
             "browser_type with its ref and submit=true. If not, open the site's front page "
-            f"({front}) and use its search box or links.",
+            f"({front_page(url)}) and use its search box or links.",
         }
     if status and status >= 400:
         return {

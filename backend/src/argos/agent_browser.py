@@ -115,18 +115,14 @@ def explain(exc: Exception) -> str:
     return message
 
 
-# What a form that only searches does not say anywhere.
-_NO_SEARCH = RISKY.pattern + (
-    r"|로그인|가입|예약|등록|게시|댓글|답글|구독|저장|작성|초대|log[-_ ]?in|sign[-_ ]?(in|up|on)|"
-    r"register|subscribe|\bbook(ing)?\b|reserv|\bpost\b|publish|comment|reply|invite|save|"
-    r"upload|create|\badd\b"
-)
-
-# `search`: whether Enter in a field, or a button, only searches. Scripts handle many forms,
-# so a GET form proves nothing: it takes two signs of a search and none of anything else.
-# When unsure it is no search, and the user is asked. The form's own properties are read past
-# the fields named like them (a field called "action" hides `form.action`).
-_DESCRIBE = r"""(node, noSearch) => {
+# `search`: whether Enter in a field, or a form's button, only searches. The answer is no
+# unless all of it says search where the user can see it: the field, and the button or, when
+# that says nothing, a search landmark around them. Never from what only the page's code says
+# (names, addresses): "query" and "research" are in many forms. A field may say what it
+# searches, but a button must say nothing more: "검색 기록 삭제" deletes. RISKY words in it
+# always ask; no longer list decides, it would always miss some. The form's own properties
+# are read past the fields named like them (a field called "method" hides `form.method`).
+_DESCRIBE = r"""(node, risky) => {
   const el = node.closest('button, a, input, select, textarea, [role=button]') || node;
   const type = (el.type || '').toLowerCase();
   const button = el.tagName === 'BUTTON' || type === 'submit' || type === 'button'
@@ -135,41 +131,56 @@ _DESCRIBE = r"""(node, noSearch) => {
     || (button ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt')
     || el.getAttribute('placeholder') || el.getAttribute('name') || el.tagName;
   const searches = () => {
-    const words = /검색|찾기|search|query|keyword/i;
-    const other = new RegExp(noSearch, 'i');
+    // Whole words: 검색, 뉴스검색, 검색어를, Search. Not "research".
+    const word = /(?<![\p{L}\p{N}])(search|\p{L}*검색(하기|창|어\p{L}{0,2})?)(?![\p{L}\p{N}])/iu;
+    const says = text => word.test(text) || text.trim() === '찾기';
     const get = (form, key) =>
       Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, key).get.call(form);
     const is = (e, ...types) => types.includes((e.type || '').toLowerCase());
     const line = e => ['INPUT', 'TEXTAREA'].includes(e.tagName)
       && is(e, '', 'text', 'search', 'textarea');
     const shown = e => e.getClientRects().length > 0;
-    const said = e => [e.name, ...['aria-label', 'placeholder', 'title', 'alt']
-      .map(k => e.getAttribute(k)), ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
-    const path = to => {
-      try { return to && decodeURI(new URL(to, document.baseURI).pathname); }
-      catch { return to; }
+    // All a button says: its text and label, or else its tooltip and what its icon says.
+    const told = (e, ...keys) => keys.map(k => e.getAttribute(k));
+    const texts = e => {
+      const clean = all => all.map(t => (t || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const own = clean([e.innerText, is(e, 'submit') && e.value, ...told(e, 'aria-label')]);
+      return own.length ? own : clean([...told(e, 'title', 'alt'),
+        ...[...e.querySelectorAll('*')].flatMap(i => [...told(i, 'aria-label', 'title', 'alt'),
+          i.tagName === 'title' && i.textContent])]);
+    };
+    // 검색, 통합검색, Search, or after the site's own name: "Google 검색" on google.com.
+    const only = text => {
+      if (new RegExp(risky, 'i').test(text)) return false;
+      const [, site] = /^(\S+) (?:검색|search)$/i.exec(text) || [];
+      return /^(\p{L}*검색|검색하기|찾기|search)$/iu.test(text)
+        || !!site && location.hostname.split('.').includes(site.toLowerCase());
     };
     const form = el.form;
-    const parts = form ? [...get(form, 'elements')] : [];
-    const field = form && is(el, 'submit', 'image') ? parts.find(e => line(e) && shown(e)) : el;
-    if (!field || !line(field) || other.test(said(field))) return false;
-    const to = form ? path(form.getAttribute('action')) || '' : '';
-    if (form) {
-      const buttons = parts.filter(e => is(e, 'submit', 'image'));
-      const none = parts.some(e => e !== field && (is(e, 'password', 'file')
-        || shown(e) && (line(e) || is(e, 'email', 'tel'))));
-      // A button may send the form its own way, and Enter presses the first of them.
-      if (none || get(form, 'method') !== 'get' || other.test(to) || buttons.some(b =>
-        !['', 'get'].includes((b.getAttribute('formmethod') || '').toLowerCase())
-        || other.test(path(b.getAttribute('formaction')) || '')
-        || other.test(`${said(b)} ${b.innerText} ${b.value}`))) return false;
-    }
-    return [
-      is(field, 'search') || field.getAttribute('role') === 'searchbox',
-      words.test(said(field)) || field.name === 'q',
-      !!field.closest('[role=search], search'),
-      words.test(to),
-    ].filter(Boolean).length >= 2;
+    const parts = form ? [...get(form, 'elements')].filter(e => e.tagName !== 'FIELDSET') : [];
+    const sends = is(el, 'submit', 'image');
+    const field = form && sends ? parts.find(e => line(e) && shown(e)) : el;
+    if (!field || !line(field)) return false;
+    // In a dialog only when the dialog is the search, not adding a member found by name.
+    const dialog = field.closest('dialog, [role=dialog], [role=alertdialog], [aria-modal=true]');
+    const title = dialog && ((dialog.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => id && document.getElementById(id)?.innerText || '').join(' ').trim()
+      || dialog.getAttribute('aria-label') || '');
+    if (dialog && !/^(\p{L}+ )?(search|검색)$/iu.test(title)) return false;
+    const place = !!dialog || !!field.closest('[role=search], search');
+    const label = [field.placeholder, ...[...(field.labels || [])].map(l => l.innerText)];
+    if (place) label.push(field.getAttribute('aria-label') || '');
+    if (!is(field, 'search') && field.getAttribute('role') !== 'searchbox'
+      && !label.some(says)) return false;
+    if (!form) return place;
+    const button = sends ? el : parts.find(e => is(e, 'submit', 'image') && !e.disabled);
+    const others = parts.filter(e => e !== field && !is(e, 'submit', 'image', 'button', 'reset'));
+    if (get(form, 'method') !== 'get' || button?.hasAttribute('formaction')
+      || (button?.getAttribute('formmethod') || 'get').toLowerCase() !== 'get'
+      || others.some(e => shown(e) || e.required || is(e, 'password', 'email', 'tel', 'file')
+        || !place && e.value)) return false;
+    const said = button ? texts(button) : [];
+    return said.length ? said.every(only) : place;
   };
   return {
     name: String(name).replace(/\s+/g, ' ').trim().slice(0, 120),
@@ -332,7 +343,26 @@ class PlaywrightDriver:
             await self._page.wait_for_load_state("load", timeout=5_000)
 
     async def goto(self, url: str) -> int | None:
-        answer = await self._page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        page, kinds = self._page, list[str]()
+
+        def heard(response: Any) -> None:
+            if response.request.is_navigation_request() and response.frame == page.main_frame:
+                kinds.append(response.headers.get("content-type", "").split(";")[0])
+
+        page.on("response", heard)
+        try:
+            answer = await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        except Exception as exc:
+            if "Download is starting" not in str(exc):
+                raise
+            kind = f" ({kinds[-1][:80]})" if kinds and kinds[-1] else ""
+            raise BrowserError(
+                f"this address is a file{kind}, not a page, and this browser can't show files. "
+                "The address does exist: look for a page with the same content, or give the "
+                "user the address"
+            ) from None
+        finally:
+            page.remove_listener("response", heard)
         await self._settle()
         return answer.status if answer else None
 
@@ -373,7 +403,7 @@ class PlaywrightDriver:
 
     async def describe(self, ref: str) -> Element:
         node = await self._ref(ref).element_handle(timeout=5_000)
-        about = await node.evaluate(_DESCRIBE, _NO_SEARCH)
+        about = await node.evaluate(_DESCRIBE, RISKY.pattern)
         return Element(**about, url=self._page.url, node=node)
 
     async def same(self, ref: str, asked: Element) -> bool:
@@ -737,11 +767,12 @@ class AgentBrowser:
         written there; in no space, nobody knows whose it is. A click or a scroll on a
         picture of another size is dropped, and so is what is typed after such a click: it
         was meant for what they pressed. They see the new picture and press again. What had
-        to wait for a step of the agent is dropped too: that may have opened another page."""
+        to wait for a step of the agent is dropped too: that may have opened another page. An
+        address, back and forward mean the same on any page."""
         if not self.controlled:
             return
         kind = message.get("type")
-        waited = self._step is not None and kind != "goto"
+        waited = self._step is not None and kind not in ("goto", "back", "forward")
         async with self._lock:
             if waited or not self.controlled:  # or handed back while this waited
                 return

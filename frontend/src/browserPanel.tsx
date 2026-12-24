@@ -57,6 +57,7 @@ const KEYS = new Set([
  * would change it in turn for ever. */
 function usePageHeight(area: RefObject<HTMLElement | null>) {
   const [wanted, setWanted] = useState(0);
+  const { connections } = useBrowser();
   useEffect(() => {
     const el = area.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -74,13 +75,14 @@ function usePageHeight(area: RefObject<HTMLElement | null>) {
       observer.disconnect();
     };
   }, [area]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asks again on a new connection
   useEffect(() => {
     if (!wanted) return;
     const ask = () => sendBrowser({ type: "size", height: wanted });
     if (document.hasFocus()) ask();
     window.addEventListener("focus", ask);
     return () => window.removeEventListener("focus", ask);
-  }, [wanted]);
+  }, [wanted, connections]);
 }
 
 /** The agent's mouse: it glides from its last place to where the agent pressed, and a

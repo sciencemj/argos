@@ -18,8 +18,8 @@ from PIL import Image
 from argos import browser_proxy
 from argos.agent_browser import (
     _DESCRIBE,  # pyright: ignore[reportPrivateUsage]
-    _NO_SEARCH,  # pyright: ignore[reportPrivateUsage]
     HEIGHT,
+    RISKY,
     WIDTH,
     AgentBrowser,
     BrowserError,
@@ -472,7 +472,7 @@ def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> Non
         sent: list[dict[str, Any]] = [
             {"type": "click", "x": 1, "y": 2, "size": before},
             {"type": "key", "key": "Enter"},
-            {"type": "back"},
+            {"type": "reload"},  # may send a form again
         ]
         users = [asyncio.create_task(browser.input(m)) for m in sent]
         await asyncio.sleep(0.01)
@@ -487,6 +487,18 @@ def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> Non
         await browser.input({"type": "click", "x": 3, "y": 4, "size": size()})
         await browser.input({"type": "text", "text": "y"})
         assert driver.done == [("mouse", (3.0, 4.0)), ("text", "y")]
+
+        # The toolbar's own way out takes one press.
+        browser.control(False)
+        waits.clear()
+        usable.clear()
+        late = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        browser.control(True)
+        await browser.input({"type": "back"})
+        with pytest.raises(BrowserError, match="took over"):
+            await late
+        assert driver.done[2:] == [("back", None)]
 
         # A stopped run is still a stopped run, whoever has the browser.
         browser.control(False)
@@ -817,75 +829,319 @@ def test_enter_is_not_pressed_in_a_field_that_typing_changed(tmp_path: Path) -> 
     assert "Enter was not pressed" in hooks.results[-1]["error"]
 
 
-def test_an_address_that_does_not_exist_is_said_and_guessing_stops(tmp_path: Path) -> None:
+def opened(driver: FakeDriver, tmp_path: Path, *urls: str) -> tuple[Hooks, str]:
+    return run_calls(make(tmp_path, driver), *[("browser_open", {"url": u}) for u in urls])
+
+
+def test_guessing_addresses_is_refused_and_the_run_goes_on(tmp_path: Path) -> None:
     driver = FakeDriver()
-    guesses = [f"https://search.a.example/search?query={i}" for i in range(5)]
+    guesses = [f"https://a.example/search?query={i}" for i in range(5)]
     driver.gone = set(guesses)
-    opens = [("browser_open", {"url": url}) for url in guesses]
-    hooks, text = run_calls(make(tmp_path, driver), opens[0], OPEN, *opens[1:])
+    front = "https://a.example/"
+    hooks, text = opened(driver, tmp_path, *guesses, front, "https://a.example/1")
     first = hooks.results[0]
     assert first["status"] == 404 and "does not exist" in first["error"]
-    assert "https://search.a.example/)" in first["error"] and "page" in first
-    assert "error" not in hooks.results[1]
-    assert driver.loads == 4 and "browser_open" in text  # the front page is not a guess
+    assert f"({front})" in first["error"] and "page" in first
+    for refused in hooks.results[3:5]:
+        assert "not opened" in refused["error"] and front in refused["error"]
+        assert "status" not in refused
+    assert driver.loads == 5  # three guesses, the front page and, after it, another
+    assert not any("error" in r for r in hooks.results[5:]) and len(hooks.results) == 7
+    assert not text  # nothing said that the run was stopped
 
 
-def test_using_a_page_forgives_its_dead_links(tmp_path: Path) -> None:
-    driver = FakeDriver()
-    dead = [f"https://a.example/{i}" for i in range(4)]
-    driver.gone = set(dead)
-    opens = [("browser_open", {"url": url}) for url in dead]
-    press = ("browser_click", {"ref": "e1"})
-    _, text = run_calls(make(tmp_path, driver), *opens[:2], press, *opens[2:], OPEN)
-    assert driver.loads == 5 and not text
+@pytest.mark.parametrize(
+    ("leads", "refused"),
+    [("", [6, 7]), ("https://a.example:81/news", [])],  # where the press leads
+)
+def test_only_a_page_that_opens_starts_the_count_again(
+    tmp_path: Path, leads: str, refused: list[int]
+) -> None:
+    class Site(FakeDriver):
+        async def click(self, ref: str) -> tuple[float, float] | None:
+            self.url = leads or self.url
+            return await super().click(ref)
+
+    driver = Site()
+    urls = [f"https://a.example:81/{i}" for i in range(5)]
+    driver.gone = set(urls)
+    calls: list[tuple[str, dict[str, Any]]] = [("browser_open", {"url": u}) for u in urls]
+    calls.insert(1, ("browser_read", {}))
+    calls.insert(3, ("browser_click", {"ref": "e1"}))
+    calls.insert(5, ("browser_back", {}))
+    hooks, _ = run_calls(make(tmp_path, driver), *calls)
+    errors = [str(r.get("error", "")) for r in hooks.results]
+    assert all("https://a.example:81/)" in e for e in errors if e)
+    assert [i for i, e in enumerate(errors) if "not opened" in e] == refused
+
+
+def test_a_front_page_that_refuses_starts_the_count_again(tmp_path: Path) -> None:
+    class Site(FakeDriver):
+        async def goto(self, url: str) -> int | None:
+            await super().goto(url)
+            return 404 if "dead" in url else 403
+
+    dead = [f"https://a.example/dead{i}" for i in range(4)]
+    driver = Site()
+    hooks, _ = opened(driver, tmp_path, *dead[:3], "https://a.example/", dead[3])
+    assert driver.loads == 5 and hooks.results[-1]["status"] == 404
+    assert "warning" in hooks.results[3]
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        # Links the user wants checked, some of them dead.
+        [f"https://a.example/{x}" for x in ("1", "dead2", "3", "dead4", "5", "dead6", "7", "8")],
+        [f"https://a.example/{'dead' if i in (3, 9, 14) else 'p'}{i}" for i in range(20)],
+        # Blogs that share a domain.
+        [*(f"https://{x}.tistory.com/dead" for x in "abc"), "https://d.tistory.com/1"],
+        # Files, which are there.
+        [*(f"https://arxiv.org/pdf/{i}.pdf" for i in range(4)), "https://arxiv.org/abs/4"],
+    ],
+)
+def test_dead_links_and_files_in_honest_work_stop_nothing(tmp_path: Path, urls: list[str]) -> None:
+    class Site(FakeDriver):
+        async def goto(self, url: str) -> int | None:
+            await super().goto(url)
+            if url.endswith(".pdf"):
+                raise BrowserError("this address is a file")
+            return 404 if "dead" in url else 200
+
+    driver = Site()
+    hooks, text = opened(driver, tmp_path, *urls)
+    assert driver.loads == len(hooks.results) == len(urls) and not text
 
 
 CHROMIUM = Path.home() / "Library/Caches/ms-playwright"
 FIELD = "<input id=x type=search name=q placeholder=검색>"
+# #x: the field, #y: the button. The user is asked about both, or about neither.
+SEARCHES = {
+    "naver.com": (
+        "<form role=search action=/search.naver><input type=hidden name=where value=nex>"
+        "<input id=x type=search name=query placeholder='검색어를 입력해 주세요.'>"
+        "<button id=y> 검색 </button><button>AI 검색</button></form>"
+    ),
+    "news.naver.com": (
+        "<form role=search><input id=x type=search placeholder='뉴스 검색'>"
+        "<button type=button>입력 내용 삭제</button><button id=y>뉴스검색</button></form>"
+    ),
+    "google.com": (
+        "<form role=search action=/search><textarea id=x name=q aria-label=검색></textarea>"
+        "<input id=y type=submit value='Google 검색'>"
+        "<input type=submit value='Feeling Lucky'></form>"
+    ),
+    "youtube.com": (
+        "<div role=search><form><input id=x name=search_query placeholder=검색></form></div>"
+    ),
+    "wikipedia.org": (
+        "<div role=search><form action=/w/index.php>"
+        "<input id=x type=search name=search placeholder='Search Wikipedia'>"
+        "<button id=y>Search</button><input type=hidden name=title value=Special:Search>"
+        "</form></div>"
+    ),
+    "finance.yahoo.com": (
+        "<form role=search action=/lookup><button type=button>Clear</button>"
+        "<input id=x type=search name=p placeholder='Search for news, tickers or companies'>"
+        "<button id=y aria-label=Search></button><input type=hidden name=fr value=finance>"
+        "</form>"
+    ),
+    "github.com": (
+        "<div role=dialog aria-labelledby=t><h1 id=t>Quick search</h1>"
+        "<input id=x aria-label='Search or jump to' placeholder='Search or jump to...'></div>"
+    ),
+    "an icon": f"<form role=search>{FIELD}<button id=y><svg></svg></button></form>",
+    "a label": "<form><label>찾기 <input id=x></label><button id=y>찾기</button></form>",
+    "no landmark": f"<form action=/find>{FIELD}<button id=y>검색</button></form>",
+    # A field named like a property of the form does not hide it.
+    "named method": f"<form role=search>{FIELD}<input type=hidden name=method value=post></form>",
+}
+OTHERS = {
+    "키워드 알림": (
+        "<h2>키워드 알림</h2><form action=/keywords>"
+        "<input id=x name=keyword placeholder='알림 받을 키워드'><button id=y>추가</button>"
+        "</form>"
+    ),
+    "비밀번호 찾기": (
+        "<h2>비밀번호 찾기</h2><form action=/member/pw_search>"
+        "<input id=x name=userid title='비밀번호 찾기 아이디'><button id=y>다음</button>"
+        "</form>"
+    ),
+    "연구 참여": (
+        "<form action=/research/participant><input id=x name=research_name placeholder=이름>"
+        "<button id=y>참여하기</button></form>"
+    ),
+    "join our research": (
+        "<form action=/research/join><input id=x name=researcher placeholder='Your research "
+        "name'><button id=y>Join</button></form>"
+    ),
+    "문서 공유": (
+        "<form><input id=x type=search placeholder='사용자 검색'><button id=y>공유</button></form>"
+    ),
+    "vote": (
+        "<form><input id=x type=search placeholder='Search candidates'><button id=y>Vote"
+        "</button></form>"
+    ),
+    "후원": (
+        "<form><input id=x type=search placeholder='단체 검색'>"
+        "<input type=number value=50000><button id=y>후원하기</button></form>"
+    ),
+    "후원, 검색 버튼": (
+        f"<form role=search>{FIELD}<input type=number value=5><button id=y>검색</button></form>"
+    ),
+    "멤버 추가": (
+        "<div role=dialog><h2>멤버 추가</h2>"
+        "<input id=x type=search placeholder='이름으로 검색'></div>"
+    ),
+    "멤버 추가, named": (
+        "<div role=dialog aria-label='멤버 추가'><div role=search>"
+        "<input id=x type=search placeholder='이름으로 검색'></div></div>"
+    ),
+    "상담 채팅": (
+        "<form action=/chat/query><textarea id=x name=query placeholder='메시지를 "
+        "입력하세요'></textarea><button id=y><svg></svg></button></form>"
+    ),
+    "상담 채팅, labelled": (
+        "<form action=/chat/query><textarea id=x name=query placeholder='메시지를 "
+        "입력하세요'></textarea><button id=y aria-label='보내기 아이콘'></button></form>"
+    ),
+    "ask our team": (
+        "<form action=/query><textarea id=x name=query placeholder='Type your question'>"
+        "</textarea><button id=y>Ask</button></form>"
+    ),
+    "Q&A board": (
+        "<form action=/queries/new><textarea id=x name=query placeholder='Your query'>"
+        "</textarea><button id=y>Go</button></form>"
+    ),
+    "hidden order": (
+        "<form action=/list><input type=hidden name=mode value=order>"
+        "<input id=x type=search name=q placeholder=상품><button id=y>검색</button></form>"
+    ),
+    "newsletter": (
+        "<form action=/newsletter><input id=x name=email placeholder='이메일 주소'>"
+        "<button id=y>받기</button></form>"
+    ),
+    "newsletter in a search landmark": (
+        "<div role=search><form><input id=x name=contact placeholder=이메일>"
+        "<button id=y>받기</button></form></div>"
+    ),
+    "login name": "<form action=/login><input id=x name=username><button id=y>다음</button></form>",
+    "address bar": (
+        "<form action=/go><input id=x name=url placeholder='Search or enter address'>"
+        "<button id=y>Go</button></form>"
+    ),
+    "comment": (
+        "<form action=/search/comments><textarea id=x name=query placeholder='댓글 달기'>"
+        "</textarea></form>"
+    ),
+    "chat without a form": "<input id=x placeholder='메시지 입력'>",
+    "posts": f"<form method=post role=search>{FIELD}<button id=y>검색</button></form>",
+    "posts, hidden": (
+        f"<form role=search method=post><input type=hidden name=method value=get>{FIELD}</form>"
+    ),
+    "the button posts": (
+        f"<form role=search>{FIELD}<button id=y formmethod=post>검색</button></form>"
+    ),
+    "the button goes elsewhere": (
+        f"<form role=search>{FIELD}<button id=y formaction=/pay>검색</button></form>"
+    ),
+    "password": f"<form role=search>{FIELD}<input type=password><button id=y>검색</button></form>",
+    "e-mail": f"<form role=search>{FIELD}<input type=email><button id=y>검색</button></form>",
+    "a message too": (
+        f"<form role=search>{FIELD}<textarea></textarea><button id=y>검색</button></form>"
+    ),
+    "a date too": f"<form role=search>{FIELD}<input type=date><button id=y>검색</button></form>",
+    # The user can't see that these search. A name alone is not enough, however likely.
+    "name alone": (
+        "<form action=/search><input id=x name=q><button id=y aria-label=Search></button></form>"
+    ),
+    "no button, no landmark": f"<form action=/search>{FIELD}</form>",
+    "a rich text field": (
+        "<div role=search><div id=x role=searchbox contenteditable>검색</div></div>"
+    ),
+}
+# Buttons in a search form that do something else, or may: they speak of a search, and more.
+NO_SEARCH_BUTTONS = [
+    "<button id=y>검색 기록 삭제</button>",
+    "<button id=y>최근 검색어 전체 삭제</button>",
+    "<button id=y>Delete search history</button>",
+    "<button id=y>Save search</button>",
+    "<button id=y>이 검색 알림 신청</button>",
+    "<button id=y>검색 광고 결제</button>",
+    "<button id=y aria-label='검색 결과 추가'>+</button>",
+    "<button id=y aria-label='검색 결과 삭제'>검색</button>",
+    "<button id=y aria-label=검색>검색 저장</button>",
+    "<button id=y><img alt='검색 기록 삭제'></button>",
+    "<button id=y><svg><title>Delete</title></svg></button>",
+    "<input id=y type=submit value='검색어 저장'>",
+    "<button id=y>검색어</button>",
+    "<button id=y>주문검색</button>",  # one word, but a risky one
+]
 
 
 @pytest.mark.skipif(
     not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
 )
 def test_what_counts_as_a_search_on_a_real_page() -> None:
-    searches = [
-        f"<form action=/find>{FIELD}<button id=y>검색</button></form>",
-        "<form role=search><input id=x name=query><button id=y aria-label=Go></button></form>",
-        "<form action=/search><textarea id=x name=q></textarea><input id=y type=submit></form>",
-        "<div role=search><input id=x placeholder='검색어 입력'></div>",
-        f"<form action=/search>{FIELD}<select name=sort></select>"
-        "<input type=hidden name=action value=x></form>",
-        # A field named like a property of the form does not hide it.
-        f"<form action=/search>{FIELD}<input type=hidden name=method value=post></form>",
-    ]
-    others = [
-        "<form><input id=x name=title><button id=y>확인</button></form>",
-        "<form><input id=x placeholder=검색><button id=y>Go</button></form>",  # one sign
-        f"<form method=post action=/search>{FIELD}<button id=y>검색</button></form>",
-        f"<form action=/search>{FIELD}<button id=y formmethod=post>검색</button></form>",
-        f"<form action=/search>{FIELD}<button id=y formaction=/pay>검색</button></form>",
-        f"<form action=/search>{FIELD}<button id=y>결제</button></form>",
-        f"<form action=/login>{FIELD}<button id=y>검색</button></form>",
-        f"<form role=search>{FIELD}<input type=password><button id=y>검색</button></form>",
-        f"<form role=search>{FIELD}<textarea></textarea><button id=y>검색</button></form>",
-        f"<form role=search>{FIELD}<input type=email><button id=y>검색</button></form>",
-        "<form role=search><input id=x type=search name=q placeholder='댓글 검색'></form>",
-        "<div role=search><div id=x role=searchbox contenteditable>검색</div></div>",
-        "<form role=search method=post><input name=method value=get type=hidden>"
-        "<input id=x type=search name=q></form>",
-    ]
+    async def empty(route: Any) -> None:
+        await route.fulfill(body="")
 
     async def go() -> None:
         driver = PlaywrightDriver(CHROMIUM)
         await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
         try:
             page = driver._page  # pyright: ignore[reportPrivateUsage]
-            for html, wanted in [(h, True) for h in searches] + [(h, False) for h in others]:
+            # A button may have the site's name before the word.
+            await page.route("**/*", empty)
+            await page.goto("https://www.google.com/")
+            pages = [(name, html, "xy") for name, html in SEARCHES.items()]
+            pages += [(name, html, "") for name, html in OTHERS.items()]
+            for button in NO_SEARCH_BUTTONS:
+                # Enter presses the form's first button.
+                pages.append((button, f"<form role=search>{FIELD}{button}</form>", ""))
+                after = f"<form role=search>{FIELD}<button>검색</button>{button}</form>"
+                pages.append((f"second {button}", after, "x"))
+            wrong: list[str] = []
+            for name, html, searches in pages:
                 await page.set_content(html)
                 for box in await page.query_selector_all("#x, #y"):
-                    found = await box.evaluate(_DESCRIBE, _NO_SEARCH)
-                    assert found["search"] is wanted, (html, found)
+                    which = await box.get_attribute("id")
+                    if (await box.evaluate(_DESCRIBE, RISKY.pattern))["search"] is not (
+                        which in searches
+                    ):
+                        wrong.append(f"{name} {which}")
+            assert not wrong
         finally:
             await driver.close()
+
+    asyncio.run(go())
+
+
+@pytest.mark.skipif(
+    not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
+)
+def test_a_file_is_no_missing_address() -> None:
+    async def go() -> None:
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            body = b"%PDF-1.4\n%%EOF"
+            head = (
+                f"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {len(body)}"
+            )
+            writer.write(head.encode() + b"\r\nConnection: close\r\n\r\n" + body)
+            await writer.drain()
+            writer.close()
+
+        site = await asyncio.start_server(serve, "127.0.0.1", 0)
+        driver = PlaywrightDriver(CHROMIUM)
+        driver._proxy = PublicProxy(allowed=lambda _a: True)  # pyright: ignore[reportPrivateUsage]
+        await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
+        try:
+            port = site.sockets[0].getsockname()[1]
+            with pytest.raises(BrowserError, match=r"a file \(application/pdf\)"):
+                await driver.goto(f"http://127.0.0.1:{port}/a.pdf")
+        finally:
+            await driver.close()
+            site.close()
 
     asyncio.run(go())
