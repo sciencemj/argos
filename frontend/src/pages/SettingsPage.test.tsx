@@ -597,3 +597,23 @@ test("the in-app answer limit is saved for in-app models only", async () => {
     { answer_tokens: 4096 },
   ]);
 });
+
+test("stopping an answer that repeats itself is on, and off with one click", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+    "GET /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: true },
+    "PUT /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: false },
+  });
+  renderApp("/settings");
+  const box = await screen.findByRole("checkbox", {
+    name: "같은 말을 반복하면 멈추기",
+  });
+  expect(box).toBeChecked();
+  fireEvent.click(box);
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+      { answer_tokens: 4096, stop_repeats: false }, // the limit stays
+    ]),
+  );
+});

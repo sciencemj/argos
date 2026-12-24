@@ -395,7 +395,8 @@ export interface paths {
         };
         /**
          * Get Mlx Settings
-         * @description In-app models' answer length limit (tokens; thinking comes on top).
+         * @description In-app models' answer length limit (tokens; thinking comes on top) and whether an
+         *     answer that repeats itself is stopped.
          */
         get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
         /**
@@ -3320,7 +3321,8 @@ export interface components {
         /**
          * MlxChatConfig
          * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
-         *     thinking budget comes on top). Other connection kinds keep their own limits.
+         *     thinking budget comes on top), and whether one that repeats itself endlessly is
+         *     stopped. Other connection kinds keep their own limits.
          */
         MlxChatConfig: {
             /**
@@ -3328,6 +3330,11 @@ export interface components {
              * @default 8192
              */
             answer_tokens?: number;
+            /**
+             * Stop Repeats
+             * @default true
+             */
+            stop_repeats?: boolean;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {

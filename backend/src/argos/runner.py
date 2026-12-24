@@ -49,6 +49,7 @@ from argos.runtime import (
     Completion,
     MlxChatLLM,
     Msg,
+    RepeatedError,
     RunState,
     ToolCall,
     apply_effort,
@@ -480,6 +481,8 @@ class Runner:
             except Exception:
                 log.exception("the approvals of run %s were not voided", run_id)
             written = "".join(hooks.written) if hooks else ""
+            if isinstance(exc, RepeatedError):
+                written = written[: len(written) - exc.extra]
             answer = call_markup.without_unfinished(written, self.registry.tools)
         reply_id = None
         if hooks and answer:
@@ -558,7 +561,8 @@ class Runner:
         if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
             async with self.sessionmaker() as session:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
-            llm.answer_tokens = MlxChatConfig.model_validate(saved or {}).answer_tokens
+            chosen = MlxChatConfig.model_validate(saved or {})
+            llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
         see = bool(getattr(llm, "takes_images", False)) and not cloud
 
         def told(m: Message) -> Msg:
@@ -576,10 +580,14 @@ class Runner:
             if isinstance(writer.inner, MlxChatLLM):
                 writer.inner.keep_prompt = False
                 writer.inner.answer_tokens = compaction.SUMMARY_TOKENS
+                writer.inner.stop_repeats = getattr(llm, "stop_repeats", False)
             self.report_state(run, "summarizing")
             await hooks.before_call()
             asked = [Msg("system", system, sources=came), Msg("user", text, sources=came)]
-            written = await complete(writer, asked)
+            try:
+                written = await complete(writer, asked)
+            except RepeatedError as exc:
+                return exc.text
             await hooks.usage(written)
             return written.text
 

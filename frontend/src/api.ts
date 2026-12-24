@@ -53,6 +53,7 @@ export type KnowledgeConfig = Schemas["KnowledgeConfig"];
 export type KnowledgeSettings = Schemas["KnowledgeSettingsOut"];
 export type MlxEmbeddingModel = Schemas["MlxEmbeddingModelOut"];
 export type MlxModel = Schemas["MlxModelOut"];
+export type MlxSettings = Schemas["MlxChatConfig"];
 export type VoiceModel = Schemas["VoiceModelOut"];
 export type VoiceText = Schemas["VoiceTextOut"];
 export type Citation = Schemas["Citation"];
@@ -1741,8 +1742,7 @@ export const useUnloadMlx = () =>
 
 export const usePutMlxSettings = () =>
   useWrite(
-    (body: { answer_tokens: number }) =>
-      data(api.PUT("/api/v1/mlx/settings", { body })),
+    (body: MlxSettings) => data(api.PUT("/api/v1/mlx/settings", { body })),
     keys.mlxSettings,
   );
 

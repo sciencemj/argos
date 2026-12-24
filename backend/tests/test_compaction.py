@@ -18,7 +18,7 @@ from argos.context_window import CUT, NOTE, STUB, STUB_DONE, Room, bound, mlx_pr
 from argos.main import create_app
 from argos.models import ModelProvider
 from argos.providers import LocalityProbe
-from argos.runtime import Event, Msg, OpenAIChatLLM, ToolCall, ToolSpec
+from argos.runtime import Event, Msg, OpenAIChatLLM, RepeatedError, ToolCall, ToolSpec
 
 LONG = "가나다 " * 120  # about 430 tokens
 
@@ -141,6 +141,19 @@ def test_the_summary_reads_old_answers_without_raw_calls_and_says_it_is_working(
     assert "tool_call" not in "".join(m.content for chat in llm.chats for m in chat)
     say(client, target, "이어서")  # its row still has the raw call: the summary holds
     assert len(rows(app)) == 1 and len(llm.asked) == 1
+
+
+def test_a_summary_that_got_stuck_is_kept_with_the_loop_once(
+    small: tuple[Any, TestClient],
+) -> None:
+    app, client = small
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")["id"]
+    app.state.llm_factory = Factory(Writer(RepeatedError("- 발표는 금요일", 900)))
+    for i in range(6):
+        assert say(client, target, f"질문 {i} {LONG}")["status"] == "done"
+    assert [body for *_, body in rows(app)] == ["- 발표는 금요일"]
 
 
 @pytest.mark.parametrize("broken", [RuntimeError("down"), ""])
