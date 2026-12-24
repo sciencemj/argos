@@ -419,6 +419,8 @@ def test_mcp_serves_the_domain_tools_as_the_calling_agent(
     assert error
     error, _ = tool(client, "create_task", {"title": ""})
     assert error  # argument validation reaches the agent as a tool error
+    error, _ = tool(client, "list_tasks", {"status": "todo", "note": "extra"})
+    assert not error  # what an outside agent adds is still left out, not refused
 
 
 def test_mcp_deletes_only_after_the_users_approval(app_client: tuple[Any, TestClient]) -> None:

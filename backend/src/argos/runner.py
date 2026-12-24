@@ -522,6 +522,7 @@ class Runner:
             bot_id=run.bot_id,
             browser=self.browser,
             spaces=hooks.spaces,
+            timezone=self.settings.timezone,
         )
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
         result = await run_loop(

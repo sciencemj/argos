@@ -3,7 +3,7 @@ tasks due by tonight (overdue first), what got done, what waits for the user, me
 
 import re
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select
@@ -28,15 +28,9 @@ from argos.schemas import (
     TaskOut,
     TodayOut,
 )
-from argos.tools import memories_out, usable_memory
+from argos.tools import day_bounds, memories_out, usable_memory
 
 DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
-
-
-def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
-    """The local day as a UTC [start, end) range."""
-    start = datetime.combine(day, time(), ZoneInfo(timezone))
-    return start.astimezone(UTC), (start + timedelta(days=1)).astimezone(UTC)
 
 
 def _rule(rrule: str) -> dict[str, str]:

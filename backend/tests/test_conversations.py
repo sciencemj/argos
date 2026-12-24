@@ -15,7 +15,7 @@ def test_conversations_in_a_space_keep_their_own_history(settings: Settings) -> 
         provider(client, "ollama", "qwen3")
         set_router(client, adapter="rule")
         target = space(client, "os")["id"]
-        decide = {"question": "어느 쪽?", "rationale": "r", "options": ["가", "나"]}
+        decide = {"question": "어느 쪽?", "context": "r", "options": ["가", "나"]}
         llm = FakeLLM(
             answer("a1"),
             answer("a2"),
