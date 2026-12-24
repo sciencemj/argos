@@ -3,11 +3,12 @@ event_log (undo, audit) and reach the screen over /ws like the user's own edits.
 cloud model never sees or touches a private space: lists leave them out and any id inside
 one is refused."""
 
+import contextlib
 import json
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -75,6 +76,23 @@ class ToolContext:
         self.said = True
 
 
+def local_times(value: Any, zone: ZoneInfo, key: str = "") -> Any:
+    """A result with its times (`…_at`, `at`, the times in `exdates`) in the user's timezone,
+    with the offset: small models read a UTC time out as it is. The same moments, so passed
+    back they change nothing. Dates and other text stay as they are."""
+    if isinstance(value, dict):
+        fields = cast(dict[str, Any], value)
+        return {k: local_times(v, zone, k) for k, v in fields.items()}
+    if isinstance(value, list):
+        return [local_times(v, zone, key) for v in cast(list[Any], value)]
+    if isinstance(value, str) and (key.endswith("_at") or key in ("at", "exdates")):
+        with contextlib.suppress(ValueError, OverflowError):
+            moment = datetime.fromisoformat(value)
+            if moment.tzinfo is not None:
+                return moment.astimezone(zone).isoformat()
+    return value
+
+
 @dataclass
 class ToolDef:
     name: str
@@ -108,7 +126,7 @@ class ToolDef:
         output = await self.fn(ctx, args)
         if not ctx.said:
             ctx.came(UNKNOWN)
-        return output
+        return local_times(output, ZoneInfo(ctx.timezone))
 
     def spec(self) -> ToolSpec:
         return ToolSpec(self.name, self.description, self.params.model_json_schema())
@@ -355,6 +373,9 @@ async def _guard_item(
 ) -> None:
     item = await session.get(model, item_id, populate_existing=True)
     await _open(session, ctx, privacy.of(item) if item else set())
+    if item is None:
+        kind = model.__tablename__
+        raise services.NotFoundError(f"{kind} {item_id} not found: list_{kind}s gives the ids")
 
 
 # Writes check the guard and write under one write lock (services.write_lock nests): a
