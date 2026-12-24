@@ -5,6 +5,7 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 
 import ast
 import asyncio
+import difflib
 import gc
 import importlib
 import importlib.util
@@ -15,7 +16,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -98,11 +99,43 @@ async def complete(llm: LLM, messages: list[Msg]) -> Completion:
     raise LLMError("the model returned nothing")
 
 
+CALL_CUT = "the call was cut off before it ended and was not run: write it again, shorter"
+# A string (Gemma's, JSON's) or a comma after nothing is kept; a comma before a closing
+# bracket is dropped.
+_TRAILING = re.compile(r'(<\|"\|>.*?<\|"\|>|"(?:[^"\\]|\\.)*"|[{\[,]\s*,)|,(?=\s*[}\]])', re.S)
+
+
+def _tidy(raw: str) -> str:
+    return _TRAILING.sub(lambda m: m[1] or "", raw)
+
+
+def _loads(raw: str) -> Any:
+    """JSON, small slips allowed: trailing commas and raw control characters. Nothing is
+    ever closed for the model, so what was cut off still fails."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        try:
+            return json.loads(_tidy(raw), strict=False)
+        except json.JSONDecodeError:
+            raise exc from None
+
+
+def closest_tool(name: str, names: Iterable[str]) -> str | None:
+    """The offered tool a wrong name most likely meant, if one is close."""
+    plain = {re.sub(r"[^a-z0-9]", "", n.lower()): n for n in names}
+    for wanted in (name, re.split(r"[./:]", name)[-1]):  # also without "functions."
+        key = re.sub(r"[^a-z0-9]", "", wanted[:100].lower())
+        if found := difflib.get_close_matches(key, plain, n=1, cutoff=0.7):
+            return plain[found[0]]
+    return None
+
+
 def _parse_args(raw: str) -> tuple[dict[str, Any], str | None]:
     if not raw.strip():
         return {}, None
     try:
-        value = json.loads(raw)
+        value = _loads(raw)
     except json.JSONDecodeError as exc:
         return {}, f"invalid JSON arguments: {exc}"
     if not isinstance(value, dict):
@@ -198,6 +231,7 @@ class OpenAIChatLLM:
         text: list[str] = []
         slots: dict[int, dict[str, str]] = {}
         usage = (0, 0)
+        cut = False  # stopped at the length limit
 
         try:
             try:
@@ -219,6 +253,7 @@ class OpenAIChatLLM:
                 if chunk.usage is not None:
                     usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
                 for choice in chunk.choices:
+                    cut = cut or choice.finish_reason == "length"
                     delta = choice.delta
                     if delta.content:
                         text.append(delta.content)
@@ -236,6 +271,9 @@ class OpenAIChatLLM:
         for index in sorted(slots):
             slot = slots[index]
             args, error = _parse_args(slot["args"])
+            # Only the last call can be the one cut off; no arguments yet looks like none.
+            if cut and index == max(slots) and (error or not args):
+                error = CALL_CUT
             calls.append(ToolCall(slot["id"] or f"call_{index}", slot["name"], args, error))
         yield Completion("".join(text), calls, usage[0], usage[1])
 
@@ -320,6 +358,10 @@ class AnthropicLLM:
             for b in final.content
             if b.type == "tool_use"
         ]
+        # The SDK closes a cut-off call's arguments itself, so they look whole.
+        if final.stop_reason == "max_tokens" and final.content[-1:]:
+            if final.content[-1].type == "tool_use":
+                calls[-1].error = CALL_CUT
         raw = [b.model_dump(exclude_none=True) for b in final.content]
         usage = final.usage
         yield Completion(text, calls, usage.input_tokens, usage.output_tokens, raw=raw)
@@ -841,7 +883,15 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
         parsed, error = _parse_args(body)
     else:
         try:
-            parsed, error = parser(body, specs), None
+            try:
+                parsed, error = parser(body, specs), None
+            except json.JSONDecodeError:
+                if _kind(parser) == "json_tools":
+                    parsed, error = _loads(body), None
+                elif _kind(parser) == "gemma4":
+                    parsed, error = parser(_tidy(body), specs), None
+                else:
+                    raise
         except json.JSONDecodeError as exc:  # its values, never the text itself
             parsed, error = {}, f"a value is not valid ({exc.msg})"
         except Exception:  # each mlx-lm parser fails in its own way
@@ -1178,9 +1228,11 @@ def _broken(
 
 
 def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
-    if tool is None or tool in {s["function"]["name"] for s in specs}:
+    names = [s["function"]["name"] for s in specs]
+    if tool is None or tool in names:
         return ""
-    return f", and there is no tool named {tool}"
+    close = closest_tool(tool, names)
+    return f", and there is no tool named {tool}" + (f" (the closest is {close})" if close else "")
 
 
 def _call(tool: str | None) -> str:
@@ -1243,8 +1295,9 @@ def _close(events: list[str | None]) -> tuple[list[str], list[str], list[str]]:
 
 
 def tool_example(syntax: ToolSyntax, specs: list[dict[str, Any]], tool: str | None) -> str:
-    """One correct call in the model's own syntax: to `tool` if it is offered, else to the
-    first tool, with placeholder values from its schema. Empty without tools."""
+    """One correct call in the model's own syntax: to `tool` (or the closest one offered), else
+    to the first tool, with placeholder values from its schema. Empty without tools."""
+    tool = closest_tool(tool, [s["function"]["name"] for s in specs]) if tool else None
     spec = next((s for s in specs if s["function"]["name"] == tool), specs[0] if specs else None)
     if spec is None:
         return ""

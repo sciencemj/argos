@@ -4,6 +4,7 @@ permission gate), feed the results back, repeat until it answers without tools."
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
@@ -11,7 +12,8 @@ from typing import Any, Literal, Protocol, cast
 from pydantic import ValidationError
 
 from argos import services
-from argos.runtime import LLM, Completion, Msg, TextDelta, ToolCall
+from argos.router import SENSITIVE
+from argos.runtime import LLM, Completion, Msg, TextDelta, ToolCall, closest_tool
 from argos.tools import ToolContext, ToolDef, ToolKind, ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -100,13 +102,65 @@ class Result:
     cost_usd: float | None = None
 
 
-async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
+# Values that look like keys, besides what the router calls sensitive.
+_SECRET = re.compile(r"\b(sk|pk|ghp|gho|xox[a-z]|AKIA|eyJ)[-_\w]{8,}|Bearer ", re.I)
+
+
+def _received(value: Any, field: str, hidden: bool) -> str:
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    if hidden or SENSITIVE.search(f"{field} {text}") or _SECRET.search(text):
+        return f"received a value of type {type(value).__name__} (not repeated here)"
+    return f"received {text[:80]}{'…' if len(text) > 80 else ''}"
+
+
+def invalid_arguments(exc: ValidationError, tool: ToolDef, given: dict[str, Any]) -> list[str]:
+    """One line for each wrong argument: what is wrong and, shortened, what was received."""
+    fields = tool.params.model_fields
+    problems: dict[str, tuple[list[str], str]] = {}
+    for error in exc.errors(include_url=False):
+        # `loc` also names the member of a union that was tried: only what is in `given`.
+        path: list[str] = []
+        value: Any = given
+        for key in error["loc"]:
+            if isinstance(value, dict) and key in value:
+                value = cast(dict[Any, Any], value)[key]
+            elif isinstance(value, list) and isinstance(key, int):
+                value = cast(list[Any], value)[key]
+            else:
+                if error["type"] == "missing":
+                    path.append(str(key))
+                break
+            path.append(str(key))
+        name = ".".join(path) or "arguments"
+        missing = error["type"] == "missing"
+        field = fields.get(path[0]) if path else None
+        hidden = not path or (field is not None and not field.repr)
+        said = "" if missing else _received(value, name, hidden)
+        reasons = problems.setdefault(name, ([], said))[0]
+        reason = "required but not given" if missing else error["msg"]
+        if reason not in reasons:
+            reasons.append(reason)
+    lines = [f"{n}: {', or '.join(r)}{f'; {v}' if v else ''}" for n, (r, v) in problems.items()]
+    if unknown := [k[:40] for k in given if k not in fields][:5]:
+        lines.append(f"not arguments of {tool.name}: {', '.join(unknown)} (it takes: "
+                     f"{', '.join(fields) or 'none'})")  # fmt: skip
+    return lines
+
+
+def check_call(tool: ToolDef, call: ToolCall) -> dict[str, Any] | None:
+    """Why this call cannot run, for the model to fix, or None."""
     if call.error:
         return {"error": call.error}
     try:
-        args = tool.params.model_validate(call.arguments)
+        tool.params.model_validate(call.arguments)
     except ValidationError as exc:
-        return {"error": "invalid arguments", "details": exc.errors(include_url=False)}
+        details = invalid_arguments(exc, tool, call.arguments)
+        return {"error": "invalid arguments", "details": details}
+    return None
+
+
+async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
+    args = tool.params.model_validate(call.arguments)
     try:
         return await tool.fn(ctx, args)
     except services.KernelError as exc:
@@ -159,7 +213,9 @@ async def run_loop(
                     call.arguments["target"] = label
             await hooks.step("tool_call", call.name, call.arguments)
             if tool is None or (ctx.cloud and tool.local_only):
-                output: Any = {"error": f"unknown tool {call.name}"}
+                close = closest_tool(call.name, [s.name for s in specs])
+                hint = f": did you mean {close}?" if close else ""
+                output: Any = {"error": f"unknown tool {call.name[:60]}{hint}"}
             elif (
                 gate := await hooks.gate(call, tool, "ask" if label else decide(tool.kind, mode))
             ) == "refuse":
@@ -167,6 +223,8 @@ async def run_loop(
                     "error": "the OS context this run read was cleared: no more tool calls",
                     "code": "context_cleared",
                 }
+            elif (wrong := check_call(tool, call)) is not None:
+                output = wrong  # before asking the user to approve what cannot run
             elif gate == "ask" and not await hooks.approve(call, tool):
                 output = {"error": "the user did not approve this action"}
             else:
