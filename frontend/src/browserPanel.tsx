@@ -1,11 +1,43 @@
-import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
-import { useCancelRun, useCloseBrowser, useInstallBrowser } from "./api";
-import { sendBrowser, showBrowser, useBrowser } from "./browserStore";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  ACTIVE,
+  useCancelRun,
+  useCloseBrowser,
+  useInstallBrowser,
+  useRuns,
+} from "./api";
+import {
+  type BrowserState,
+  sendBrowser,
+  showBrowser,
+  useBrowser,
+} from "./browserStore";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ExternalIcon,
+  LockIcon,
+  PanelRightIcon,
+  ReloadIcon,
+} from "./icons";
+import { confirmLink, openable } from "./links";
 import { btn, card, ErrorText, field, label } from "./ui";
 
-/** The browser's own size: clicks are sent in these pixels. */
+/** The page's own width; its height (`state.height`) follows the panel, within these.
+ * Clicks are sent in these pixels. */
 const WIDTH = 1000;
-const HEIGHT = 700;
+const HEIGHT = [700, 1800] as const;
+/** A resize has settled when nothing moved for this long. */
+const SETTLED = 300;
 const KEYS = new Set([
   "Enter",
   "Backspace",
@@ -18,14 +50,44 @@ const KEYS = new Set([
   "ArrowRight",
 ]);
 
+/** Asks for a page as tall as `area` has room for. With several windows open, the one in
+ * use decides: only a focused window asks, also when it gets the focus back. */
+function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
+  const [wanted, setWanted] = useState(0);
+  useEffect(() => {
+    const el = area.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const free = Math.round((WIDTH * el.clientHeight) / el.clientWidth);
+        if (free) setWanted(Math.min(Math.max(free, HEIGHT[0]), HEIGHT[1]));
+      }, SETTLED);
+    });
+    observer.observe(el);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [area]);
+  useEffect(() => {
+    if (!wanted || wanted === height) return;
+    const ask = () => sendBrowser({ type: "size", height: wanted });
+    if (document.hasFocus()) ask();
+    window.addEventListener("focus", ask);
+    return () => window.removeEventListener("focus", ask);
+  }, [wanted, height]);
+}
+
 /** The agent's mouse: it glides from its last place to where the agent pressed, and a
  * ring marks the press once it is there. */
 function AgentPointer({ small = false }: { small?: boolean }) {
-  const { pointer } = useBrowser();
-  if (!pointer) return null;
+  const { pointer, state } = useBrowser();
+  if (!pointer || !state) return null;
   const at = {
     left: `${(pointer.x / WIDTH) * 100}%`,
-    top: `${(pointer.y / HEIGHT) * 100}%`,
+    top: `${(pointer.y / state.height) * 100}%`,
   };
   return (
     <>
@@ -50,7 +112,8 @@ function AgentPointer({ small = false }: { small?: boolean }) {
 }
 
 function Screen({ controlled }: { controlled: boolean }) {
-  const { frame } = useBrowser();
+  const { frame, state } = useBrowser();
+  const height = state?.height ?? HEIGHT[0];
   const typing = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   // Whatever the field holds (typed, pasted or a finished Hangul syllable) goes over.
@@ -66,12 +129,14 @@ function Screen({ controlled }: { controlled: boolean }) {
     sendBrowser({
       type: "click",
       x: ((event.clientX - box.left) / box.width) * WIDTH,
-      y: ((event.clientY - box.top) / box.height) * HEIGHT,
+      y: ((event.clientY - box.top) / box.height) * height,
     });
     typing.current?.focus();
   };
   const key = (event: KeyboardEvent) => {
     if (composing.current || event.nativeEvent.isComposing) return;
+    // Tab goes to the page, so another key has to lead out of it.
+    if (event.key === "F6") document.getElementById("browser-control")?.focus();
     const shortcut = (event.metaKey || event.ctrlKey) && event.key === "a";
     if (!KEYS.has(event.key) && !shortcut) return;
     event.preventDefault();
@@ -79,8 +144,8 @@ function Screen({ controlled }: { controlled: boolean }) {
   };
   return (
     <div
-      className={`relative w-full shrink-0 overflow-hidden rounded-xl border bg-card ${controlled ? "border-cta" : "border-line"}`}
-      style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
+      className="relative w-full shrink-0 overflow-hidden bg-card"
+      style={{ aspectRatio: `${WIDTH} / ${height}` }}
       onWheel={(event) => {
         if (controlled) sendBrowser({ type: "scroll", dy: event.deltaY });
       }}
@@ -95,7 +160,7 @@ function Screen({ controlled }: { controlled: boolean }) {
           <img
             alt=""
             draggable={false}
-            className="size-full"
+            className="block w-full" // its own height: a frame from before a resize is not stretched
             src={`data:image/jpeg;base64,${frame}`}
           />
         )}
@@ -103,7 +168,7 @@ function Screen({ controlled }: { controlled: boolean }) {
       {!controlled && <AgentPointer />}
       <textarea
         ref={typing}
-        aria-label="브라우저에 입력"
+        aria-label="브라우저에 입력 (F6을 누르면 나가요)"
         tabIndex={controlled ? 0 : -1}
         className="absolute bottom-0 left-0 h-px w-px resize-none border-0 p-0 opacity-0"
         onKeyDown={key}
@@ -122,89 +187,390 @@ function Screen({ controlled }: { controlled: boolean }) {
   );
 }
 
-/** The agent's browser beside the page: watch it, take over, hand it back, stop it. */
+/** What the user does in the toolbar: it takes the browser first, like 내가 하기. */
+function steer(state: BrowserState, message: Record<string, unknown>) {
+  if (!state.controlled) sendBrowser({ type: "control", on: true });
+  sendBrowser(message);
+}
+
+/** The address as browsers show it: whether it is safe, the host clear, the rest dim.
+ * Pressing it gives the whole address to edit. */
+function Address({ state }: { state: BrowserState }) {
+  const [editing, setEditing] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
+  const url = URL.canParse(state.url) ? new URL(state.url) : undefined;
+  const web = url && /^https?:$/.test(url.protocol) ? url : undefined;
+  return (
+    <form
+      className="relative min-w-0 flex-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const to = editing?.trim();
+        if (to) steer(state, { type: "goto", url: to });
+        input.current?.blur();
+      }}
+    >
+      <input
+        ref={input}
+        aria-label="주소"
+        spellCheck={false}
+        autoCapitalize="off"
+        className={`h-8 w-full rounded-full border border-transparent bg-inset px-3 text-[12.5px] outline-none focus:border-step-3 ${editing === undefined ? "text-transparent" : "text-text"}`}
+        value={editing ?? state.url}
+        onFocus={(event) => {
+          const field = event.currentTarget;
+          setEditing(state.url);
+          setTimeout(() => field.select());
+        }}
+        onBlur={() => setEditing(undefined)}
+        onChange={(event) => setEditing(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.currentTarget.blur();
+        }}
+      />
+      {editing === undefined && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center gap-1.5 px-3 text-[12.5px] text-meta"
+        >
+          {web?.protocol === "https:" && (
+            <span className="shrink-0">
+              <LockIcon />
+            </span>
+          )}
+          {web?.protocol === "http:" && (
+            <span className="shrink-0 text-warn">안전하지 않음</span>
+          )}
+          <span className="truncate">
+            {web ? (
+              <>
+                <span className="text-ink">{web.host}</span>
+                {(web.pathname + web.search + web.hash).replace(/^\/$/, "")}
+              </>
+            ) : (
+              state.url
+            )}
+          </span>
+        </span>
+      )}
+    </form>
+  );
+}
+
+function Toolbar({ state }: { state: BrowserState }) {
+  const button = (
+    name: string,
+    icon: ReactNode,
+    onClick: () => void,
+    disabled = false,
+  ) => (
+    <button
+      type="button"
+      aria-label={name}
+      title={name}
+      disabled={disabled}
+      className={`${btn.icon} disabled:opacity-35`}
+      onClick={onClick}
+    >
+      {icon}
+    </button>
+  );
+  return (
+    <div
+      role="toolbar"
+      aria-label="브라우저 도구"
+      className="flex h-[52px] shrink-0 items-center gap-0.5 px-2 pt-2" // level with the sidebar's top row
+    >
+      {state.open ? (
+        <>
+          {button(
+            "뒤로",
+            <ArrowLeftIcon />,
+            () => steer(state, { type: "back" }),
+            !state.can_back,
+          )}
+          {button(
+            "앞으로",
+            <ArrowRightIcon />,
+            () => steer(state, { type: "forward" }),
+            !state.can_forward,
+          )}
+          {button("새로고침", <ReloadIcon />, () =>
+            steer(state, { type: "reload" }),
+          )}
+          <div className="flex min-w-0 flex-1 px-1">
+            <Address state={state} />
+          </div>
+          {button(
+            "내 브라우저에서 열기",
+            <ExternalIcon />,
+            () => confirmLink(state.url),
+            !openable(state.url),
+          )}
+        </>
+      ) : (
+        <h2 className="m-0 min-w-0 flex-1 truncate px-2 text-[13.5px] font-medium text-ink">
+          에이전트 브라우저
+        </h2>
+      )}
+      {button("브라우저 접기", <PanelRightIcon />, () => showBrowser(false))}
+    </div>
+  );
+}
+
+/** No page is open: what this is, and a way to open one. */
+function StartPage({ state }: { state: BrowserState }) {
+  const install = useInstallBrowser();
+  const [address, setAddress] = useState("");
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 pb-24 text-center">
+      <p className="m-0 max-w-[340px] text-[13.5px] text-balance break-keep text-text-2">
+        에이전트가 웹을 열면 여기에 보여요. 주소를 적어 직접 열 수도 있어요. 내
+        로그인 정보가 없는 빈 브라우저예요.
+      </p>
+      {state.installed ? (
+        <form
+          className="flex w-full max-w-[340px] items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const url = address.trim();
+            if (url) steer(state, { type: "goto", url });
+          }}
+        >
+          <input
+            aria-label="주소"
+            className={field}
+            placeholder="example.com"
+            spellCheck={false}
+            autoCapitalize="off"
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+          <button type="submit" className={btn.cta} disabled={!address.trim()}>
+            열기
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className={btn.cta}
+          disabled={state.installing || install.isPending}
+          onClick={() => install.mutate(undefined)}
+        >
+          {state.installing ? "내려받는 중…" : "브라우저 내려받기 (약 200MB)"}
+        </button>
+      )}
+      <ErrorText error={install.error} />
+    </div>
+  );
+}
+
+const WIDTH_KEY = "argos.browserWidth";
+const NARROWEST = 360;
+
+function savedWidth(): number | undefined {
+  try {
+    return Number(localStorage.getItem(WIDTH_KEY)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The panel's left edge: drag it, or move it with ← →. A double click resets it. */
+function Edge({
+  onWidth,
+  onDrag,
+}: {
+  onWidth: (width?: number) => void;
+  onDrag: (dragging: boolean) => void;
+}) {
+  const [now, setNow] = useState(0);
+  const panel = (el: Element) => el.closest("aside")?.offsetWidth ?? 0;
+  const save = (width?: number) => {
+    const next = width && Math.max(NARROWEST, Math.round(width));
+    onWidth(next);
+    try {
+      if (next) localStorage.setItem(WIDTH_KEY, String(next));
+      else localStorage.removeItem(WIDTH_KEY);
+    } catch {
+      // storage is off: the width lasts until the page reloads
+    }
+  };
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: an <hr> takes no focus and no drag
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="브라우저 패널 너비"
+      aria-valuenow={now}
+      aria-valuemin={NARROWEST}
+      tabIndex={0}
+      title="끌어서 너비 바꾸기, 두 번 눌러 되돌리기"
+      className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none after:absolute after:inset-y-0 after:left-0 after:w-0.5 hover:after:bg-step-2 focus-visible:after:bg-ink active:after:bg-step-3 max-md:hidden"
+      onFocus={(event) => setNow(panel(event.currentTarget))}
+      onPointerDown={(event) =>
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }
+      onGotPointerCapture={() => onDrag(true)}
+      onLostPointerCapture={() => onDrag(false)}
+      onPointerMove={(event) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId))
+          save(window.innerWidth - event.clientX);
+      }}
+      onDoubleClick={() => save()}
+      onKeyDown={(event) => {
+        const step = { ArrowLeft: 24, ArrowRight: -24 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const width = panel(event.currentTarget) + step;
+        save(width);
+        setNow(width);
+      }}
+    />
+  );
+}
+
+const FOLD_MS = 200;
+
+/** The agent's browser beside the page: watch it, take over, hand it back, stop it.
+ * Folds like the sidebar: the width moves, what is inside keeps its own. */
 export function BrowserPanel() {
   const { state, shown } = useBrowser();
-  const cancel = useCancelRun();
-  const close = useCloseBrowser();
-  const [address, setAddress] = useState("");
-  if (!state || !shown) return null;
+  const [width, setWidth] = useState(savedWidth);
+  const [dragging, setDragging] = useState(false);
+  // What is inside stays until it has slid away.
+  const [inside, setInside] = useState(shown);
+  useEffect(() => {
+    if (shown) return setInside(true);
+    const timer = setTimeout(() => setInside(false), FOLD_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  if (!state) return null;
+  return (
+    <div
+      aria-hidden={!shown}
+      inert={!shown}
+      style={
+        {
+          // Dragged or not, the page beside it keeps some room.
+          "--panel": width
+            ? `clamp(${NARROWEST}px, ${width}px, max(${NARROWEST}px, 100vw - 600px))`
+            : `clamp(${NARROWEST}px, 42vw, 760px)`,
+        } as CSSProperties
+      }
+      className={`min-h-0 overflow-x-clip ease-out motion-reduce:transition-none max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full ${dragging ? "" : "transition-[width,visibility] duration-200"} ${shown ? "w-(--panel)" : "w-0 max-md:invisible"}`}
+    >
+      {(shown || inside) && (
+        <aside
+          aria-label="에이전트 브라우저"
+          className={`to-window-top relative h-full w-(--panel) border-l border-line-soft bg-sidebar transition-[translate,opacity] duration-200 ease-out before:-left-px before:border-l motion-reduce:transition-none max-md:w-full ${shown ? "translate-x-0 opacity-100 starting:translate-x-6 starting:opacity-0" : "translate-x-6 opacity-0"}`}
+        >
+          <Edge onWidth={setWidth} onDrag={setDragging} />
+          <Panel state={state} />
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function Panel({ state }: { state: BrowserState }) {
+  const area = useRef<HTMLDivElement>(null);
+  usePageHeight(area, state.height);
   const { controlled } = state;
   return (
-    <aside
-      aria-label="에이전트 브라우저"
-      className="panel-in to-window-top relative min-h-0 w-[clamp(360px,42vw,760px)] border-l border-line-soft bg-sidebar before:-left-px before:border-l max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full"
-    >
-      <div className="flex h-full flex-col gap-3 overflow-y-auto p-4 max-md:pt-[calc(16px+env(safe-area-inset-top))]">
-        <div className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={`size-2 rounded-full ${state.action ? "bg-cta motion-safe:animate-pulse" : "bg-line"}`}
-          />
-          <h2 className="m-0 text-[14px] font-medium text-ink">
-            에이전트 브라우저
+    <div className="flex h-full flex-col max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">
+      <Toolbar state={state} />
+      <div className="relative shrink-0 overflow-hidden border-b border-line-soft">
+        {state.open && (
+          <h2
+            className="m-0 h-7 truncate px-4 text-[12.5px] font-medium text-text-2"
+            title={state.title}
+          >
+            {state.title || (state.loading ? "여는 중…" : "제목 없는 페이지")}
           </h2>
-          <button
-            type="button"
-            className={`${btn.ghost} ml-auto`}
-            onClick={() => showBrowser(false)}
-          >
-            접기
-          </button>
-        </div>
-        {controlled ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (address.trim()) {
-                sendBrowser({ type: "goto", url: address.trim() });
-                setAddress("");
-              }
-            }}
-          >
-            <input
-              className={field}
-              aria-label="주소"
-              placeholder={state.url || "주소를 적고 Enter"}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-            />
-          </form>
-        ) : (
-          <p className="m-0 truncate text-[12.5px] text-meta" title={state.url}>
-            {state.url || "열린 페이지가 없어요"}
-          </p>
         )}
-        <Screen controlled={controlled} />
-        <p role="status" className="m-0 min-h-5 text-[13px] text-text-2">
-          {controlled
-            ? "직접 조작 중이에요. 에이전트는 기다려요."
-            : state.action}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={controlled ? btn.cta : btn.outline}
-            onClick={() => sendBrowser({ type: "control", on: !controlled })}
-          >
-            {controlled ? "이어서 해" : "내가 하기"}
-          </button>
-          {state.open && (
-            <button
-              type="button"
-              className={btn.danger}
-              onClick={() => {
-                if (state.run_id && state.action) cancel.mutate(state.run_id);
-                close.mutate(undefined);
-              }}
-            >
-              중지하고 닫기
-            </button>
+        {state.loading && (
+          <span
+            role="progressbar"
+            aria-label="페이지 여는 중"
+            className="browser-load absolute bottom-0 left-0 h-0.5 w-full bg-cta"
+          />
+        )}
+      </div>
+      <div
+        className={`relative flex min-h-0 flex-1 flex-col ${controlled && state.open ? "after:pointer-events-none after:absolute after:inset-0 after:border-[3px] after:border-cta" : ""}`}
+      >
+        <div
+          ref={area}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+        >
+          {state.open ? (
+            <Screen controlled={controlled} />
+          ) : (
+            <StartPage state={state} />
           )}
         </div>
-        {close.error && <ErrorText error={close.error} />}
+        {(state.open || controlled) && <Strip state={state} />}
       </div>
-    </aside>
+    </div>
+  );
+}
+
+/** Joined to the page: what happens in it now, and whose hands it is in. */
+function Strip({ state }: { state: BrowserState }) {
+  const cancel = useCancelRun();
+  const close = useCloseBrowser();
+  const { data: runs = [] } = useRuns(undefined, false);
+  const { controlled } = state;
+  const working =
+    !!state.action ||
+    runs.some((r) => r.id === state.run_id && ACTIVE.has(r.status));
+  const doing = controlled
+    ? "내가 조작하는 중"
+    : state.action || (working ? "다음 할 일을 정하는 중" : "쉬는 중");
+  return (
+    <div
+      className={`shrink-0 border-t ${controlled ? "border-cta bg-cta/20" : "border-line-soft bg-sidebar"}`}
+    >
+      {(state.problem || close.error) && (
+        <p role="alert" className="m-0 px-4 pt-2 text-[12.5px] text-danger">
+          {state.problem || <ErrorText error={close.error} />}
+        </p>
+      )}
+      <div className="flex items-center gap-2 py-2 pr-3 pl-4">
+        <span
+          aria-hidden="true"
+          className={`size-2 shrink-0 rounded-full ${controlled || working ? "bg-cta" : "bg-line"} ${working && !controlled ? "motion-safe:animate-pulse" : ""}`}
+        />
+        <p
+          role="status"
+          title={doing}
+          className={`m-0 min-w-0 flex-1 truncate text-[13px] ${controlled ? "font-medium text-ink" : "text-text-2"}`}
+        >
+          {doing}
+        </p>
+        <button
+          id="browser-control"
+          type="button"
+          className={controlled ? btn.cta : btn.outline}
+          onClick={() => sendBrowser({ type: "control", on: !controlled })}
+        >
+          {controlled ? "이어서 해" : "내가 하기"}
+        </button>
+        {state.open && (
+          <button
+            type="button"
+            className={btn.danger}
+            onClick={() => {
+              if (state.run_id && working) cancel.mutate(state.run_id);
+              close.mutate(undefined);
+            }}
+          >
+            중지하고 닫기
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -216,8 +582,13 @@ export function useBrowserMini(spaceId: string) {
 }
 
 export function BrowserMini({ spaceId }: { spaceId: string }) {
-  const { state, frame } = useBrowser();
+  const { state, frame, pointer } = useBrowser();
   if (!useBrowserMini(spaceId) || !state) return null;
+  // The lid keeps a laptop's shape: of a taller page, the part around the last press.
+  const above = Math.min(
+    Math.max((pointer?.y ?? 0) - HEIGHT[0] / 2, 0),
+    state.height - HEIGHT[0],
+  );
   return (
     <button
       type="button"
@@ -227,17 +598,25 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
     >
       <span
         className="laptop-lid relative block w-[88%] overflow-hidden rounded-t-xl border-[5px] border-b-[7px] border-ink bg-card transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none"
-        style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
+        style={{ aspectRatio: `${WIDTH} / ${HEIGHT[0]}` }}
       >
-        {frame && (
-          <img
-            alt=""
-            draggable={false}
-            className="laptop-screen size-full"
-            src={`data:image/jpeg;base64,${frame}`}
-          />
-        )}
-        {!state.controlled && <AgentPointer small />}
+        <span
+          className="absolute inset-x-0 top-0 block transition-[translate] duration-300 motion-reduce:transition-none"
+          style={{
+            aspectRatio: `${WIDTH} / ${state.height}`,
+            translate: `0 ${(-above / state.height) * 100}%`,
+          }}
+        >
+          {frame && (
+            <img
+              alt=""
+              draggable={false}
+              className="laptop-screen block w-full"
+              src={`data:image/jpeg;base64,${frame}`}
+            />
+          )}
+          {!state.controlled && <AgentPointer small />}
+        </span>
       </span>
       <span
         aria-hidden="true"

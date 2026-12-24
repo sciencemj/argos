@@ -11,6 +11,7 @@ import {
 import { Link, useSearchParams } from "react-router";
 import { useStreamText } from "./agentStream";
 import {
+  ACTIVE,
   type Approval,
   type ChatMessage,
   type Effort,
@@ -60,7 +61,7 @@ import {
 } from "./icons";
 import { Markdown } from "./markdown";
 import { ChatModelMenu, useChatModel } from "./modelPicker";
-import { useFollowEnd, useSmoothText } from "./motion";
+import { useFollowEnd, usePassed, useSmoothText } from "./motion";
 import { RunStatus } from "./runStatus";
 import {
   AnswerContext,
@@ -74,7 +75,9 @@ import {
   botColor,
   btn,
   Chip,
+  column,
   ErrorText,
+  Floating,
   field,
   formatTime,
   localityLabel,
@@ -127,8 +130,6 @@ const ADAPTER_LABEL: Record<string, string> = {
   rule: "규칙",
   pinned: "직접 선택",
 };
-
-const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
 
 type Decision = {
   adapter?: string;
@@ -1296,6 +1297,7 @@ export function SpaceChat({
   empty = "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
   asks,
   fromTop = false,
+  beside,
 }: {
   space: Space;
   placeholder?: string;
@@ -1304,13 +1306,15 @@ export function SpaceChat({
   asks?: Ask[];
   /** Starts at the top of the page, not at the last message. */
   fromTop?: boolean;
+  /** Next to an open draft; which of the two a phone shows. */
+  beside?: "chat" | "draft";
 }) {
   const linked = useMessageLink();
   const { data: messages = [], isLoading } = useMessages(space.id);
   const thread = useConversation(space.id);
   const setThread = (id: string) => setConversation(space.id, id);
-  const { data: threads = [] } = useThreads(space.id);
-  const { data: runs = [] } = useThreadRuns(space.id);
+  const { data: threads = [], isLoading: listing } = useThreads(space.id);
+  const { data: runs = [], isLoading: loadingRuns } = useThreadRuns(space.id);
   const { data: approvals = [] } = useApprovals();
   const { data: providers } = useProviders();
   const { data: router } = useRouterConfig();
@@ -1323,6 +1327,7 @@ export function SpaceChat({
     () => linked || send.isPending || holding.current,
   );
   const follow = useFollowEnd(!fromTop);
+  const [rowMark, rowPassed] = usePassed();
   // Another conversation (the menu, a link, an answer sent) opens at its last message.
   const seen = useRef(linked ? "" : thread);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when it changes
@@ -1397,6 +1402,51 @@ export function SpaceChat({
     };
   };
 
+  // The conversation's column, for what is drawn over the page (`page` in SpacePage).
+  const chatColumn = beside
+    ? `${column.replace("max-w-[840px]", "max-w-[1440px]")} ${beside === "draft" ? "max-md:hidden" : ""}`
+    : column;
+  const half = beside ? "-mx-2 md:mr-0 md:w-1/2" : "-mx-2";
+  // On Today the slim bar is behind the row, so only its right end is painted there, or
+  // all of it when there is no room for both.
+  const rowBox = `pointer-events-none @container z-20 flex h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
+  const row = (
+    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 @max-xl:w-full @max-xl:bg-page">
+      <div className="min-w-0">
+        <SelectMenu
+          pill
+          end
+          label="대화"
+          placeholder="새 대화"
+          value={thread}
+          options={[
+            ...(thread === "new" ? [{ value: "new", label: "새 대화" }] : []),
+            ...threads.map((t) => ({
+              value: t.id,
+              label: t.title,
+              hint: formatTime(t.last_at),
+            })),
+          ]}
+          onChange={setThread}
+        />
+      </div>
+      {thread !== "new" && (
+        <button
+          type="button"
+          className={btn.outline}
+          onClick={() => {
+            setThread("new");
+            // What is typed stays, and now starts the new conversation.
+            setAnswering(null);
+            textarea.current?.focus({ preventScroll: true });
+          }}
+        >
+          <PlusIcon size={14} />새 대화
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <>
       <section
@@ -1422,50 +1472,26 @@ export function SpaceChat({
           </div>
         )}
         {threads.length > 0 && (
-          // Stays at the top of the page's scroller. On Today the slim bar is behind it,
-          // so only its right end is painted there, or all of it when there is no room for both.
-          <div
-            className={`pointer-events-none @container sticky top-0 z-20 -mx-2 flex h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`}
-          >
-            <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 @max-xl:w-full @max-xl:bg-page">
-              <div className="min-w-0">
-                <SelectMenu
-                  pill
-                  end
-                  label="대화"
-                  placeholder="새 대화"
-                  value={thread}
-                  options={[
-                    ...(thread === "new"
-                      ? [{ value: "new", label: "새 대화" }]
-                      : []),
-                    ...threads.map((t) => ({
-                      value: t.id,
-                      label: t.title,
-                      hint: formatTime(t.last_at),
-                    })),
-                  ]}
-                  onChange={setThread}
-                />
-              </div>
-              {thread !== "new" && (
-                <button
-                  type="button"
-                  className={btn.outline}
-                  onClick={() => {
-                    setThread("new");
-                    // What is typed stays, and now starts the new conversation.
-                    setAnswering(null);
-                    textarea.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  <PlusIcon size={14} />새 대화
-                </button>
-              )}
+          <>
+            <div ref={rowMark} aria-hidden="true" className="-mb-[17px] h-px" />
+            {/* Once at the top it is drawn in the layer that does not scroll; this one
+                keeps its place, and covers the frame until the layer has it. */}
+            <div
+              className={`${rowBox} sticky top-0 -mx-2 ${rowPassed ? "invisible" : ""}`}
+            >
+              {row}
             </div>
-          </div>
+            {rowPassed && (
+              <Floating>
+                <div className={`${chatColumn} absolute inset-x-0 top-0 z-20`}>
+                  <div className={`${rowBox} relative ${half}`}>{row}</div>
+                </div>
+              </Floating>
+            )}
+          </>
         )}
-        {isLoading || linked ? (
+        {/* All at once: the row above and the replies' details would move the messages. */}
+        {isLoading || listing || loadingRuns || linked ? (
           <Skeleton />
         ) : messages.length === 0 ? (
           <div className="content-in flex flex-col items-center gap-4 py-6">
@@ -1571,55 +1597,61 @@ export function SpaceChat({
         {/* Room under the last message for the laptop floating above the composer. */}
         {laptop && <div aria-hidden="true" className="h-40" />}
       </section>
-      {/* Pinned to the bottom of the page's scroller. Outside the conversation: inside, it
-          could not rise above where the conversation starts (a phone's first screen). The 2px
-          below the edge cover the sliver that shows when the page height is fractional. */}
+      {/* The room the composer takes at the end of the page. */}
       <div
-        ref={follow.dock}
-        className="sticky -bottom-0.5 z-10 -mx-2 -mt-2 flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-4 max-md:pb-3"
-      >
-        <BrowserMini spaceId={space.id} />
-        <button
-          type="button"
-          aria-label="맨 아래로"
-          title="맨 아래로"
-          hidden={!follow.away}
-          className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
-          onClick={(event) => {
-            // Chrome drops the smooth scroll when the focused button hides on the way.
-            event.currentTarget.blur();
-            follow.end();
-          }}
-        >
-          <span className="rotate-180">
-            <ArrowUpIcon size={16} />
-          </span>
-        </button>
-        <ErrorText error={send.error} />
-        <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
-          <AnswerContext value={setAnswering}>
-            <DecisionTray asks={waiting} />
-          </AnswerContext>
-          <Composer
-            space={space}
-            active={active}
-            placeholder={placeholder}
-            send={post}
-            answering={answering}
-            onAnswering={setAnswering}
-            onHolding={(now) => {
-              holding.current = now;
-            }}
-            textareaRef={textarea}
-          />
+        aria-hidden="true"
+        className="-mt-2 h-[calc(var(--dock,0px)-env(safe-area-inset-bottom))] shrink-0"
+      />
+      <Floating>
+        <div className={`${chatColumn} absolute inset-x-0 bottom-0 z-10`}>
+          <div
+            ref={follow.dock}
+            className={`${half} pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
+          >
+            <BrowserMini spaceId={space.id} />
+            <button
+              type="button"
+              aria-label="맨 아래로"
+              title="맨 아래로"
+              hidden={!follow.away}
+              className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
+              onClick={(event) => {
+                // Chrome drops the smooth scroll when the focused button hides on the way.
+                event.currentTarget.blur();
+                follow.end();
+              }}
+            >
+              <span className="rotate-180">
+                <ArrowUpIcon size={16} />
+              </span>
+            </button>
+            <ErrorText error={send.error} />
+            <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+              <AnswerContext value={setAnswering}>
+                <DecisionTray asks={waiting} />
+              </AnswerContext>
+              <Composer
+                space={space}
+                active={active}
+                placeholder={placeholder}
+                send={post}
+                answering={answering}
+                onAnswering={setAnswering}
+                onHolding={(now) => {
+                  holding.current = now;
+                }}
+                textareaRef={textarea}
+              />
+            </div>
+            {elsewhere > 0 && (
+              <p className="m-0 px-2 text-[12px] text-meta">
+                승인을 기다리는 요청 {elsewhere}개 ·{" "}
+                <Link to="/approvals">승인 대기에서 보기</Link>
+              </p>
+            )}
+          </div>
         </div>
-        {elsewhere > 0 && (
-          <p className="m-0 px-2 text-[12px] text-meta">
-            승인을 기다리는 요청 {elsewhere}개 ·{" "}
-            <Link to="/approvals">승인 대기에서 보기</Link>
-          </p>
-        )}
-      </div>
+      </Floating>
     </>
   );
 }

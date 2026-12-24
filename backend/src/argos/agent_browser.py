@@ -5,6 +5,7 @@ over, and while they do the agent waits."""
 import asyncio
 import base64
 import contextlib
+import io
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -17,7 +18,11 @@ from argos.models import UNKNOWN
 from argos.privacy import MARKS
 from argos.supervisor import Job, JobSupervisor
 
-VIEWPORT = (1000, 700)
+WIDTH = 1000  # always: pages keep their desktop layout
+HEIGHT = (700, 1800)  # follows the panel in the app
+# A taller screenshot is made smaller, so a picture stays within what context_window counts
+# for one (PICTURE, 1,500 tokens at Anthropic's 750 pixels each).
+MAX_SHOT = 1120
 NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
 IDLE_CLOSE = 15 * 60  # seconds without use
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
@@ -55,9 +60,17 @@ class Element:
 
 
 class Driver(Protocol):
-    async def start(self, on_frame: Callable[[str], None]) -> None: ...
+    async def start(
+        self,
+        on_frame: Callable[[str], None],
+        height: int,
+        on_load: Callable[[bool], None],  # it began to load, got its address, or finished
+    ) -> None: ...
+    async def resize(self, height: int) -> None: ...
     async def goto(self, url: str) -> None: ...
     async def back(self) -> None: ...
+    async def forward(self) -> None: ...
+    async def reload(self) -> None: ...
     async def snapshot(self) -> str: ...
     async def screenshot(self) -> str: ...  # base64 JPEG of what is in view
     async def describe(self, ref: str) -> Element: ...
@@ -69,6 +82,7 @@ class Driver(Protocol):
     async def insert(self, text: str) -> None: ...
     async def scroll(self, dy: float) -> None: ...
     async def current(self) -> tuple[str, str]: ...  # (url, title)
+    async def ways(self) -> tuple[bool, bool]: ...  # is there a page (before, after)
     async def close(self) -> None: ...
 
 
@@ -111,6 +125,19 @@ _DESCRIBE = """node => {
 }"""
 
 
+def shrink(shot: bytes) -> bytes:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(shot)) as picture:
+        if picture.height <= MAX_SHOT:
+            return shot
+        scale = (WIDTH * MAX_SHOT / (picture.width * picture.height)) ** 0.5
+        small = picture.resize((int(picture.width * scale), int(picture.height * scale)))
+        out = io.BytesIO()
+        small.save(out, "JPEG", quality=80)
+        return out.getvalue()
+
+
 class PlaywrightDriver:
     def __init__(self, browsers: Path) -> None:
         self.browsers = browsers
@@ -118,17 +145,21 @@ class PlaywrightDriver:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closers: list[Callable[[], Awaitable[Any]]] = []
         self._page: Any = None
+        self._height = HEIGHT[0]
         self._cdp: Any = None
         self._opening = ""  # the tab Chromium opened that is not the page yet
         self._arrived = asyncio.Event()  # cleared while there is one
         self._arrived.set()
         self._on_frame: Callable[[str], None] = lambda _data: None
+        self._on_load: Callable[[bool], None] = lambda _on: None
 
-    async def start(self, on_frame: Callable[[str], None]) -> None:
+    async def start(
+        self, on_frame: Callable[[str], None], height: int, on_load: Callable[[bool], None]
+    ) -> None:
         from playwright.async_api import async_playwright
 
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(self.browsers)
-        self._on_frame = on_frame
+        self._on_frame, self._height, self._on_load = on_frame, height, on_load
         server = await self._proxy.start()
         self._closers.append(self._proxy.close)
         playwright = await async_playwright().start()
@@ -140,7 +171,7 @@ class PlaywrightDriver:
         )
         self._closers.append(browser.close)
         context = await browser.new_context(
-            viewport={"width": VIEWPORT[0], "height": VIEWPORT[1]},
+            viewport={"width": WIDTH, "height": height},
             accept_downloads=False,
             service_workers="block",
         )
@@ -185,10 +216,34 @@ class PlaywrightDriver:
 
         cdp.on("Page.screencastFrame", frame)
         self._cdp = cdp
+        self._on_load(False)
+        await cdp.send("Page.enable")
+        main = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
+
+        def loading(on: bool) -> Callable[[dict[str, Any]], None]:
+            def tell(event: dict[str, Any]) -> None:
+                frame = event["frame"]["id"] if "frame" in event else event["frameId"]
+                if cdp is self._cdp and frame == main:
+                    self._on_load(on)
+
+            return tell
+
+        cdp.on("Page.frameStartedLoading", loading(True))
+        cdp.on("Page.frameNavigated", loading(True))
+        cdp.on("Page.frameStoppedLoading", loading(False))
         await cdp.send(
             "Page.startScreencast",
-            {"format": "jpeg", "quality": 60, "maxWidth": VIEWPORT[0], "maxHeight": VIEWPORT[1]},
+            {"format": "jpeg", "quality": 60, "maxWidth": WIDTH, "maxHeight": HEIGHT[1]},
         )
+        await self._fit(page)
+
+    async def _fit(self, page: Any) -> None:
+        if page.viewport_size != (size := {"width": WIDTH, "height": self._height}):
+            await page.set_viewport_size(size)
+
+    async def resize(self, height: int) -> None:
+        self._height = height
+        await self._fit(self._page)  # another tab follows when it is the page (`_watch`)
 
     def _closed(self, page: Any) -> None:
         """The tab in use closed itself: back to the one before it."""
@@ -215,12 +270,25 @@ class PlaywrightDriver:
             await page.close()  # a tab with nothing before it: back to where it came from
         await self._settle()
 
+    async def forward(self) -> None:
+        await self._page.go_forward(wait_until="domcontentloaded", timeout=30_000)
+        await self._settle()
+
+    async def reload(self) -> None:
+        await self._page.reload(wait_until="domcontentloaded", timeout=30_000)
+
+    async def ways(self) -> tuple[bool, bool]:
+        history = await self._cdp.send("Page.getNavigationHistory")
+        at, entries = history["currentIndex"], history["entries"]
+        before = at > 0 and entries[at - 1]["url"] != "about:blank"
+        return before or len(self._page.context.pages) > 1, at < len(entries) - 1
+
     async def snapshot(self) -> str:
         return await self._page.aria_snapshot(mode="ai", timeout=10_000)
 
     async def screenshot(self) -> str:
         shot = await self._page.screenshot(type="jpeg", quality=70, scale="css", timeout=10_000)
-        return base64.b64encode(shot).decode()
+        return base64.b64encode(await asyncio.to_thread(shrink, shot)).decode()
 
     def _ref(self, ref: str) -> Any:
         if not re.fullmatch(r"[a-z0-9]+", ref):
@@ -330,9 +398,16 @@ class AgentBrowser:
         self._frame: str | None = None
         self._install: Job | None = None
         self._used = 0.0
+        self.height = HEIGHT[0]
+        self._wanted = HEIGHT[0]
+        self._fitting: asyncio.Task[None] | None = None
         self.url = ""
         self.title = ""
         self.action = ""
+        self.ways = (False, False)
+        self.loading = False
+        self.problem = ""  # why the address the user gave did not open
+        self._looking: asyncio.Task[None] | None = None
         self.run_id: str | None = None
         self.space_id: str | None = None  # whose conversation shows it
         # Where what is open came from (privacy.py): the runs that used it (what they typed
@@ -357,6 +432,11 @@ class AgentBrowser:
             "controlled": not self._free.is_set(),
             "run_id": self.run_id,
             "space_id": self.space_id,
+            "height": self.height,
+            "can_back": self.ways[0],
+            "can_forward": self.ways[1],
+            "loading": self.loading,
+            "problem": self.problem,
         }
 
     def watch(self) -> asyncio.Queue[dict[str, Any]]:
@@ -387,6 +467,21 @@ class AgentBrowser:
         self._frame = data
         self._send({"type": "frame", "data": data})
 
+    def _on_load(self, on: bool) -> None:
+        """The address and the title as the page gets them, not only after a step."""
+        self.loading = on
+        self._changed()
+
+        async def look(driver: Driver) -> None:
+            await self._refresh(driver)
+            if driver is self._driver:
+                self._changed()
+
+        if self._looking:
+            self._looking.cancel()
+        if self._driver is not None:
+            self._looking = asyncio.create_task(look(self._driver))
+
     # Using it ----------------------------------------------------------------------------
 
     async def _open(self) -> Driver:
@@ -398,7 +493,7 @@ class AgentBrowser:
                 )
             driver = self.make_driver(self.browsers)
             try:
-                await driver.start(self._on_frame)
+                await driver.start(self._on_frame, self.height, self._on_load)
             except Exception:
                 await driver.close()
                 raise
@@ -408,6 +503,9 @@ class AgentBrowser:
     async def _refresh(self, driver: Driver) -> None:
         with contextlib.suppress(Exception):
             self.url, self.title = await driver.current()
+            if self.url.startswith("chrome-error:"):  # not an address of anything
+                self.url = ""
+            self.ways = await driver.ways()
 
     async def use[T](
         self,
@@ -441,6 +539,7 @@ class AgentBrowser:
             self.sources |= told
             told |= self.sources
             self.run_id, self.space_id, self.action = run_id, space_id, action
+            self.problem = ""
             self._used = asyncio.get_running_loop().time()
             self._changed()
             try:
@@ -473,6 +572,22 @@ class AgentBrowser:
             self._free.set()
         self._changed()
 
+    def resize(self, height: float) -> None:
+        """The panel's shape changed: the page follows, after the step under way."""
+        self._wanted = round(min(max(height, HEIGHT[0]), HEIGHT[1]))
+        if self._fitting is None or self._fitting.done():
+            self._fitting = asyncio.create_task(self._fit())
+
+    async def _fit(self) -> None:
+        async with self._lock:
+            while self.height != self._wanted:
+                height = self._wanted
+                if self._driver is not None:
+                    with contextlib.suppress(Exception):  # a page going away has no size
+                        await self._driver.resize(height)
+                self.height = height
+                self._changed()
+
     async def input(self, message: dict[str, Any]) -> None:
         """A click, a key, text or a scroll from the panel. Only while the user has it.
         Where it leads belongs to the space the user was in (`space_id`), like a message
@@ -483,12 +598,25 @@ class AgentBrowser:
             kind = message.get("type")
             if kind != "scroll" and (kind == "goto" or self._driver is not None):
                 self.sources.add(str(message.get("space_id") or UNKNOWN))
+                self.problem = ""
             if kind == "goto":
                 driver = await self._open()
                 url = str(message.get("url", ""))
-                await driver.goto(url if "://" in url else f"https://{url}")
+                try:
+                    await driver.goto(url if "://" in url else f"https://{url}")
+                except Exception:
+                    self.problem = "페이지를 열지 못했어요. 주소를 확인해 주세요."
+                    await self._refresh(driver)
+                    self._changed()
+                    raise
             elif (driver := self._driver) is None:
                 return
+            elif kind == "back":
+                await driver.back()
+            elif kind == "forward":
+                await driver.forward()
+            elif kind == "reload":
+                await driver.reload()
             elif kind == "click":
                 await driver.mouse(float(message["x"]), float(message["y"]))
             elif kind == "key":
@@ -506,6 +634,7 @@ class AgentBrowser:
     async def close(self) -> None:
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
+        self.ways, self.loading, self.problem = (False, False), False, ""
         self.run_id = self.space_id = None
         self.sources = set()
         self._free.set()

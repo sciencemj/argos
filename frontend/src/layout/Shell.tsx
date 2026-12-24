@@ -1,4 +1,10 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useState,
+  type WheelEvent,
+} from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useSetup, useSpaces } from "../api";
 import { BrowserPanel } from "../browserPanel";
@@ -7,7 +13,7 @@ import { dragRegion, inDesktopApp, onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
 import { Toaster } from "../toast";
-import { btn } from "../ui";
+import { btn, Overlay } from "../ui";
 import { Sidebar } from "./Sidebar";
 
 const COLLAPSED_KEY = "argos.sidebarCollapsed";
@@ -85,6 +91,47 @@ function ConnectionBanner() {
 }
 
 /** Sidebar 224px (foldable) · main. Phones (≤767px): top bar and the sidebar in a drawer. */
+/** A page: its scroller, and the layer above it for what does not scroll. */
+function Page() {
+  const [layer] = useState(() => {
+    const el = document.createElement("div");
+    el.className = "pointer-events-none absolute inset-0";
+    return el;
+  });
+  const attach = useCallback(
+    (el: HTMLElement | null) => el?.append(layer),
+    [layer],
+  );
+  // The wheel over the composer still scrolls the conversation behind it.
+  const onWheel = (event: WheelEvent<HTMLElement>) => {
+    if (event.ctrlKey || !layer.contains(event.target as Node)) return;
+    for (
+      let el = event.target as Element | null;
+      el && el !== layer;
+      el = el.parentElement
+    )
+      if (
+        el.scrollHeight > el.clientHeight &&
+        /auto|scroll/.test(getComputedStyle(el).overflowY)
+      )
+        return; // a long text or list scrolls itself
+    event.currentTarget.scrollBy(0, event.deltaY);
+  };
+  return (
+    <Overlay value={layer}>
+      <div ref={attach} className="view-in h-full">
+        <div
+          data-scroller
+          onWheel={onWheel}
+          className="relative h-full overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"
+        >
+          <Outlet />
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 export function Shell() {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
@@ -149,7 +196,7 @@ export function Shell() {
       </header>
       <main
         data-folded={(collapsed && inDesktopApp()) || undefined}
-        className="relative min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+        className="relative min-h-0 overflow-hidden"
       >
         {collapsed && (
           <button
@@ -162,9 +209,8 @@ export function Shell() {
             <PanelLeftIcon />
           </button>
         )}
-        <div key={pathname} className="view-in h-full">
-          <Outlet />
-        </div>
+        {/* A new scroller for each page, so none opens where the last one was scrolled to. */}
+        <Page key={pathname} />
       </main>
       <BrowserPanel />
       <ConnectionBanner />

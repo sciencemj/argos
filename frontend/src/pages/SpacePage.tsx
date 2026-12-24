@@ -751,7 +751,7 @@ export function SpacePage() {
                 <div
                   className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
                 >
-                  <SpaceChat space={space} />
+                  <SpaceChat space={space} beside={mobileView} />
                 </div>
                 <aside
                   aria-label="초안 패널"

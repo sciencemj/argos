@@ -1276,3 +1276,8 @@ class BrowserOut(BaseModel):
     controlled: bool
     run_id: str | None
     space_id: str | None
+    height: int  # of the page's view, 1000 wide
+    can_back: bool
+    can_forward: bool
+    loading: bool
+    problem: str  # why the address the user gave did not open

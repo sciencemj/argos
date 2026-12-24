@@ -173,6 +173,12 @@ body,
   height: 100%;
 }
 
+/* A page bounces inside its own scroller; the window itself never does, or the sidebar and
+   the message box would move with it. */
+html {
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   background: var(--page);
@@ -385,6 +391,21 @@ body {
   to {
     opacity: 0;
     scale: 2;
+  }
+}
+/* A page is loading: a thin line under the address. */
+@keyframes browser-load {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 300% 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .browser-load {
+    width: 33%;
+    animation: browser-load 1.1s ease-in-out infinite;
   }
 }
 .laptop {

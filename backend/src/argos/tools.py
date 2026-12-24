@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field
@@ -596,7 +597,7 @@ async def browser_open(ctx: ToolContext, args: BrowserOpenArgs) -> Any:
         await driver.goto(url)
         return await _page(driver)
 
-    return await _browse(ctx, f"여는 중: {url[:80]}", work, opens=True)
+    return await _browse(ctx, f"{urlsplit(url).hostname or url[:80]} 여는 중", work, opens=True)
 
 
 async def browser_read(ctx: ToolContext, args: BrowserReadArgs) -> Any:
@@ -628,7 +629,7 @@ async def browser_find(ctx: ToolContext, args: BrowserFindArgs) -> Any:
             notes.append(f"{found.more} more matching part(s) are not shown: use more exact words.")
         return {**where, "found": True, "note": " ".join(notes), "page": UNTRUSTED + found.text}
 
-    return await _browse(ctx, "페이지에서 찾는 중", work)
+    return await _browse(ctx, f"페이지에서 '{words[:40]}' 찾는 중", work)
 
 
 async def browser_screenshot(ctx: ToolContext, args: NoArgs) -> Any:
@@ -685,6 +686,12 @@ async def _asked_for(ctx: ToolContext, driver: Driver, ref: str) -> Element:
     return element
 
 
+def _doing(ctx: ToolContext, what: str) -> str:
+    """For the watching user, with the name the page gives the element."""
+    name = ctx.asked.name[:40] if ctx.asked else ""
+    return f"'{name}'{what}" if name else what.removeprefix("에").strip()
+
+
 async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
     async def work(driver: Driver) -> dict[str, Any]:
         await _asked_for(ctx, driver, args.ref)
@@ -692,7 +699,7 @@ async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
             _browser(ctx).point(*at)
         return await _page(driver)
 
-    return await _browse(ctx, "누르는 중", work)
+    return await _browse(ctx, _doing(ctx, " 누르는 중"), work)
 
 
 async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
@@ -705,7 +712,7 @@ async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
         await driver.fill(args.ref, args.text)
         return await _page(driver)
 
-    return await _browse(ctx, "입력하는 중", work)
+    return await _browse(ctx, _doing(ctx, "에 입력하는 중"), work)
 
 
 async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
