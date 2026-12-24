@@ -369,7 +369,10 @@ async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> Ev
             raise InvalidError(f"cannot undo {entry.object_type}", "undo_unsupported")
         current = await session.get(model, entry.object_id, populate_existing=True)
         # updated_at is left out: an update that was itself undone leaves only that behind.
-        if _content(current) != _content(entry.after_json):
+        now, then = _content(current), _content(entry.after_json)
+        if now and then and "sources" not in then:  # logged before there were any: the row
+            now.pop("sources", None)  # keeps those it has now
+        if now != then:
             raise ConflictError(
                 "the object changed since; undo the later changes first", "undo_stale"
             )
