@@ -2,14 +2,15 @@
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
-from test_browser import Hooks, Script
-from test_runtime import TOOL, collect, mlx_syntax, sse
+from test_browser import FakeDriver, Hooks, Script, make
+from test_runtime import OWN_CALLS, TOOL, collect, mlx_syntax, sse
 
 from argos import context_window, runtime
 from argos.harness import check_call, run_loop
@@ -155,6 +156,44 @@ async def test_a_cut_off_anthropic_call_the_sdk_closed_does_not_run() -> None:
     assert final.tool_calls[0].error == runtime.CALL_CUT
 
 
+def test_arguments_a_tool_does_not_take_are_named_before_it_runs() -> None:
+    url = "https://a.example/?key=sk-abcdefgh12345678"
+    assert wrong("browser_read", {"url": url}) == [
+        "not arguments of browser_read: url (it takes: whole)",
+        "browser_read works on the page already open: open a url with browser_open",
+    ]
+    # Argos fills in `target` itself, so the model is not told of it.
+    assert wrong("browser_click", {"ref": "e1", "x": 3}) == [
+        "not arguments of browser_click: x (it takes: ref)"
+    ]
+    assert wrong("list_spaces", {"all": False})[0].endswith("(it takes: none)")
+
+
+@pytest.mark.parametrize("empty", [None, "", " ", [], {}])
+def test_an_empty_extra_argument_does_no_harm(empty: Any) -> None:
+    tool = core_tools().get("browser_read")
+    assert tool and check_call(tool, ToolCall("1", "browser_read", {"url": empty})) is None
+
+
+def test_argoss_own_label_is_not_an_unknown_argument() -> None:
+    tool = core_tools().get("browser_click")
+    call = ToolCall("1", "browser_click", {"ref": "e1", "target": "보내기"})
+    assert tool and check_call(tool, call) is None
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+def test_a_right_call_in_each_syntax_has_no_unknown_arguments(kind: str) -> None:
+    syntax = mlx_syntax(kind)
+    for tool in core_tools().tools.values():
+        params = tool.spec().parameters
+        spec = {"function": {"name": tool.name, "parameters": params}}
+        required = params.get("required") or list(params.get("properties", {}))[:1]
+        text = runtime.tool_example(syntax, [spec], tool.name)
+        _, calls, problem = runtime.read_tool_calls(text, syntax, [spec])
+        assert problem is None and sorted(calls[0].arguments) == sorted(required)
+        assert "not arguments of" not in str(check_call(tool, calls[0]))
+
+
 # Repeats ---------------------------------------------------------------------------------
 
 
@@ -267,3 +306,21 @@ def test_a_write_left_out_for_room_is_not_invited_again() -> None:
     made = {f"create:{x}": {"title": x, "text": x * 6_000} for x in "ABCD"}
     _, _, told = play("create:A create:B create:C create:D", made, room=5_000)
     assert told[0] == context_window.STUB_DONE and "do not repeat it" in told[0]
+
+
+def test_a_corrected_call_runs_and_the_same_wrong_one_is_stopped(tmp_path: Path) -> None:
+    browser = make(tmp_path, FakeDriver())
+
+    def browse(*arguments: dict[str, Any]) -> tuple[Any, list[Any]]:
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        hooks = Hooks()
+        calls = [ToolCall(str(i), "browser_read", a) for i, a in enumerate(arguments)]
+        model: Any = Script(*calls)
+        result = asyncio.run(run_loop(model, [], core_tools(), ctx, "ask", hooks))  # type: ignore[arg-type]
+        return result, hooks.results
+
+    bad = {"url": "https://a.example"}
+    result, results = browse(bad, bad, {}, {"whole": True})
+    assert [("error" in r) for r in results] == [True, True, False, False] and result.text == ""
+    result, results = browse(bad, bad, bad, bad)
+    assert len(results) == 3 and "되풀이해 멈췄어요" in result.text

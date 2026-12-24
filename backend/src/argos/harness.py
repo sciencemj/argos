@@ -154,22 +154,40 @@ def invalid_arguments(exc: ValidationError, tool: ToolDef, given: dict[str, Any]
         if reason not in reasons:
             reasons.append(reason)
     lines = [f"{n}: {', or '.join(r)}{f'; {v}' if v else ''}" for n, (r, v) in problems.items()]
-    if unknown := [k[:40] for k in given if k not in fields][:5]:
-        lines.append(f"not arguments of {tool.name}: {', '.join(unknown)} (it takes: "
-                     f"{', '.join(fields) or 'none'})")  # fmt: skip
     return lines
+
+
+def unknown_arguments(tool: ToolDef, given: dict[str, Any]) -> list[str]:
+    """What to say of arguments the tool does not take: left out silently, the model would
+    think they worked. An empty one asks for nothing and is let through."""
+    fields = tool.params.model_fields
+    unknown = [k for k, v in given.items() if k not in fields and not _empty(v)]
+    if not unknown or tool.params.model_config.get("extra") == "allow":
+        return []
+    # `target` is Argos's own on a tool that may ask first (`run_loop` fills it in).
+    takes = [f for f in fields if not (tool.confirm and f == "target")]
+    names = ", ".join(k[:40] for k in unknown[:5])
+    lines = [f"not arguments of {tool.name}: {names} (it takes: {', '.join(takes) or 'none'})"]
+    if "url" in unknown and tool.name.startswith("browser_"):
+        lines.append(f"{tool.name} works on the page already open: open a url with browser_open")
+    return lines
+
+
+def _empty(value: Any) -> bool:
+    return value in (None, [], {}) or (isinstance(value, str) and not value.strip())
 
 
 def check_call(tool: ToolDef, call: ToolCall) -> dict[str, Any] | None:
     """Why this call cannot run, for the model to fix, or None."""
     if call.error:
         return {"error": call.error}
+    details: list[str] = []
     try:
         tool.params.model_validate(call.arguments)
     except ValidationError as exc:
         details = invalid_arguments(exc, tool, call.arguments)
-        return {"error": "invalid arguments", "details": details}
-    return None
+    details += unknown_arguments(tool, call.arguments)
+    return {"error": "invalid arguments", "details": details} if details else None
 
 
 async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
