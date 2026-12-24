@@ -1309,8 +1309,8 @@ export function SpaceChat({
   const { data: messages = [], isLoading } = useMessages(space.id);
   const thread = useConversation(space.id);
   const setThread = (id: string) => setConversation(space.id, id);
-  const { data: threads = [] } = useThreads(space.id);
-  const { data: runs = [] } = useThreadRuns(space.id);
+  const { data: threads = [], isLoading: listing } = useThreads(space.id);
+  const { data: runs = [], isLoading: loadingRuns } = useThreadRuns(space.id);
   const { data: approvals = [] } = useApprovals();
   const { data: providers } = useProviders();
   const { data: router } = useRouterConfig();
@@ -1465,7 +1465,8 @@ export function SpaceChat({
             </div>
           </div>
         )}
-        {isLoading || linked ? (
+        {/* All at once: the row above and the replies' details would move the messages. */}
+        {isLoading || listing || loadingRuns || linked ? (
           <Skeleton />
         ) : messages.length === 0 ? (
           <div className="content-in flex flex-col items-center gap-4 py-6">

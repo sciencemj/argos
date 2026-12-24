@@ -91,6 +91,18 @@ export function AutoHeight({ children }: { children: ReactNode }) {
   );
 }
 
+/** Where a page's scroller ends. While the page enters (`.view-in`) it sits a few pixels
+ * low, which lengthens the scroller: following that would lift the page and drop it. */
+export function endOf(main: HTMLElement): number {
+  const view = main.querySelector(".view-in");
+  const shift = view
+    ? view.getBoundingClientRect().top -
+      main.getBoundingClientRect().top +
+      main.scrollTop
+    : 0;
+  return Math.round(main.scrollHeight - main.clientHeight - shift);
+}
+
 /** Follows a conversation to its end while the reader is there, and leaves them alone
  * once they scroll up. `end` jumps back; `away` says the end is out of sight. */
 export function useFollowEnd(startAtEnd: boolean) {
@@ -103,11 +115,12 @@ export function useFollowEnd(startAtEnd: boolean) {
     following.current = true;
     const main = scroller();
     main?.scrollTo?.({
-      top: main.scrollHeight,
+      top: endOf(main),
       behavior: calm() ? "auto" : "smooth",
     });
   };
-  useEffect(() => {
+  // Before the first paint, so a page never shows its top on the way to its end.
+  useLayoutEffect(() => {
     const main = content.current?.closest("main");
     if (!main || typeof ResizeObserver === "undefined") return;
     const left = () => main.scrollHeight - main.scrollTop - main.clientHeight;
@@ -124,7 +137,7 @@ export function useFollowEnd(startAtEnd: boolean) {
     };
     const root = document.documentElement;
     const observer = new ResizeObserver(() => {
-      if (following.current) main.scrollTop = main.scrollHeight;
+      if (following.current) main.scrollTop = endOf(main);
       setAway(left() > 240);
       // Toasts float just above the composer.
       root.style.setProperty("--dock", `${dock.current?.offsetHeight ?? 0}px`);

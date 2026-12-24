@@ -147,7 +147,9 @@ export function Shell() {
           검색·명령
         </button>
       </header>
+      {/* A new scroller for each page, so none opens where the last one was scrolled to. */}
       <main
+        key={pathname}
         data-folded={(collapsed && inDesktopApp()) || undefined}
         className="relative min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
       >
@@ -162,7 +164,7 @@ export function Shell() {
             <PanelLeftIcon />
           </button>
         )}
-        <div key={pathname} className="view-in h-full">
+        <div className="view-in h-full">
           <Outlet />
         </div>
       </main>
