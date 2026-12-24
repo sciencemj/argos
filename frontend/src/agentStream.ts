@@ -27,6 +27,14 @@ export function clearStream(runId: string) {
   if (states.delete(runId) || had) changed();
 }
 
+/** Forgets what every run was doing: after a gap in the connection it may have moved on.
+ * The next `agent.state` says it again. */
+export function clearRunStates() {
+  if (states.size === 0) return;
+  states.clear();
+  changed();
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
