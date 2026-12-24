@@ -73,7 +73,9 @@ class ChatModel(Entry):
 # Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
 # 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
 # Gemma 4 12B 2026-12-24).
-# LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
+# LFM3 (pinned at the revision v0.3 downloaded, so those copies count) and LFM3-VL:
+# no mlx-lm release reads them, so their weights load through mlx-vlm (runtime.py).
+# LFM3-VL-2B 2026-12-24.
 CHAT_CATALOG: dict[str, ChatModel] = {
     m.key: m
     for m in (
@@ -117,6 +119,26 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=2_179_993_199,
             license="MIT",
             note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+            role="chat",
+        ),
+        ChatModel(
+            key="lfm3-1.7b",
+            label="LFM3-1.7B",
+            repo="LiquidAI/LFM3-1.7B-MLX-4bit",
+            revision="91f34088d6946482cbcae11b85d4657093618c34",
+            size=991_059_565,
+            license="LFM Open License v1.0",
+            note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+            role="chat",
+        ),
+        ChatModel(
+            key="lfm3-vl-2b",
+            label="LFM3-VL-2B",
+            repo="LiquidAI/LFM3-VL-2B-MLX-4bit",
+            revision="831b59a48ce5185dd1bb3b88bc9ed96df2ec5f7d",
+            size=1_608_948_866,
+            license="LFM Open License v1.0",
+            note="사진도 읽는 작은 모델이에요. 지금은 글 대화만 써요",
             role="chat",
         ),
         # Together AI's Tev1 decision models (fine-tuned Qwen3.5) as plain 8-bit
@@ -465,6 +487,7 @@ class MlxDownloads[E: Entry]:
                     if file.sha256 is not None and digest.hexdigest() != file.sha256:
                         raise LLMError(f"{file.name} does not match its published checksum")
                     done += size
+                progress(total, total)
             target = self.model_dir(model.key)
             async with self.runtime.lock:  # new weights at the same path: old K/V is stale
                 self._forget(target)

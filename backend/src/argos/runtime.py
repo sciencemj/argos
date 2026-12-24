@@ -445,6 +445,39 @@ class MlxModel(Protocol):
     ) -> Iterator[str]: ...
 
 
+class _TextModel:
+    """An mlx-vlm model's language part, called the way mlx-lm calls its own models: the
+    same generation, prompt cache, reasoning close and tool parsing then apply."""
+
+    def __init__(self, language_model: Any) -> None:
+        self.lm = language_model
+        self.layers = language_model.layers
+
+    def __call__(self, inputs: Any, cache: Any = None, **_: Any) -> Any:
+        out = self.lm(inputs, cache=cache)
+        return getattr(out, "logits", out)
+
+    def make_cache(self) -> Any:
+        return self.lm.make_cache()
+
+    def parameters(self) -> Any:
+        return self.lm.parameters()
+
+
+def _vlm_load(folder: Path) -> tuple[Any, Any]:
+    """A downloaded model mlx-lm cannot read: weights through mlx-vlm, the tokenizer
+    (chat template, reasoning markers, tool format) through mlx-lm as for any model."""
+    try:
+        vlm: Any = importlib.import_module("mlx_vlm")
+        utils: Any = importlib.import_module("mlx_lm.utils")
+    except ImportError as exc:
+        raise LLMError("mlx-vlm is not installed (this model needs it)") from exc
+    model, _processor = vlm.load(str(folder))
+    config: dict[str, Any] = json.loads((folder / "config.json").read_text())
+    eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
+    return _TextModel(model.language_model), utils.load_tokenizer(folder, eos_token_ids=eos)
+
+
 def _mlx_load(model_id: str) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads."""
     try:
@@ -455,7 +488,12 @@ def _mlx_load(model_id: str) -> MlxModel:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
     if Path(model_id).is_absolute() and not Path(model_id).is_dir():  # else a Hub download
         raise LLMError(f"the model folder {model_id} is not there (is its drive connected?)")
-    loaded: tuple[Any, Any] = mlx_lm.load(model_id)
+    try:
+        loaded: tuple[Any, Any] = mlx_lm.load(model_id)
+    except ValueError as exc:  # an architecture only mlx-vlm has (LFM3, LFM3-VL)
+        if "not supported" not in str(exc) or not Path(model_id).is_dir():
+            raise
+        loaded = _vlm_load(Path(model_id))
     model, tokenizer = loaded
     # Reasoning markers as mlx-lm reads them from the vocabulary (Gemma: channel tags).
     think: tuple[str, str] | None = (

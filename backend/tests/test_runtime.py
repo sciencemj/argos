@@ -818,3 +818,74 @@ def test_effort_is_offered_only_where_the_connection_takes_it(tmp_path: Path) ->
     assert strata.reasoning_effort == "none"
     assert codex.argv()[-3:] == ["--effort", "low", "-"]
     assert claude.argv("")[-2:] == ["--effort", "max"]
+
+
+def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """LFM3: mlx-lm refuses the architecture, so mlx-vlm loads the weights and mlx-lm the
+    tokenizer; mlx-lm's generation then calls the language part as one of its own."""
+    (tmp_path / "config.json").write_text(json.dumps({"text_config": {"eos_token_id": [7]}}))
+    fed: list[Any] = []
+
+    class Language:
+        layers = ["layer"]
+
+        def __call__(self, inputs: Any, cache: Any = None) -> Any:
+            fed.append(list(inputs))
+            return SimpleNamespace(logits="logits")
+
+        def make_cache(self) -> list[Any]:
+            return [KVCache()]
+
+    tokenizer_args: list[Any] = []
+
+    def load_tokenizer(folder: Path, eos_token_ids: Any = None) -> Any:
+        tokenizer_args.append((folder, eos_token_ids))
+
+        def render(chat: list[dict[str, str]], **_: Any) -> str:
+            return chat[-1]["content"]
+
+        def encode(text: str, **_: Any) -> list[int]:
+            return [ord(c) for c in text]
+
+        return SimpleNamespace(
+            has_thinking=False,
+            has_tool_calling=False,
+            bos_token=None,
+            apply_chat_template=render,
+            encode=encode,
+        )
+
+    def refuse(_path: str) -> Any:
+        raise ValueError("Model type lfm3 not supported.")
+
+    def stream_generate(model: Any, _tokenizer: Any, tokens: list[int], **_: Any) -> Any:
+        assert model(tokens) == "logits" and model.layers == ["layer"]
+        yield SimpleNamespace(text="ok")
+
+    def make_prompt_cache(model: Any) -> list[Any]:
+        return model.make_cache()
+
+    def vlm_load(_folder: str) -> tuple[Any, None]:
+        return SimpleNamespace(language_model=Language()), None
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    fakes = {
+        "mlx_lm": SimpleNamespace(load=refuse, stream_generate=stream_generate),
+        "mlx_lm.models.cache": SimpleNamespace(
+            KVCache=KVCache, make_prompt_cache=make_prompt_cache
+        ),
+        "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
+        "mlx_vlm": SimpleNamespace(load=vlm_load),
+        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+    }
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    loaded = runtime_module._mlx_load(str(tmp_path))  # pyright: ignore[reportPrivateUsage]
+    out = "".join(loaded.generate([{"role": "user", "content": "hello world, hello"}], []))
+    assert out == "ok" and tokenizer_args == [(tmp_path, [7])]
+    assert fed and fed[-1] == [ord(c) for c in "hello world, hello"][-runtime_module.TAIL :]
+    with pytest.raises(ValueError, match="not supported"):  # a repo name: nothing to fall back on
+        runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
