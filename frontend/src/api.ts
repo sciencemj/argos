@@ -725,6 +725,9 @@ export const threadRunsQuery = (spaceId: string, thread: string) => ({
     ),
 });
 
+/** The states of a run that is not over. */
+export const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
+
 /** The runs of the conversation on screen, tool steps included. */
 export function useThreadRuns(spaceId: string) {
   const thread = useConversation(spaceId);

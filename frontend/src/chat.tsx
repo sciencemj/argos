@@ -11,6 +11,7 @@ import {
 import { Link, useSearchParams } from "react-router";
 import { useStreamText } from "./agentStream";
 import {
+  ACTIVE,
   type Approval,
   type ChatMessage,
   type Effort,
@@ -127,8 +128,6 @@ const ADAPTER_LABEL: Record<string, string> = {
   rule: "규칙",
   pinned: "직접 선택",
 };
-
-const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
 
 type Decision = {
   adapter?: string;

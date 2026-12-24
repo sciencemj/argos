@@ -56,7 +56,9 @@ class FakeDriver:
         self.page = "- button [ref=e1]"
         self.loads = 0
 
-    async def start(self, on_frame: Callable[[str], None], height: int) -> None:
+    async def start(
+        self, on_frame: Callable[[str], None], height: int, on_load: Callable[[bool], None]
+    ) -> None:
         self.sizes.append(height)
         on_frame("Zm9v")
 
@@ -69,6 +71,15 @@ class FakeDriver:
 
     async def back(self) -> None:
         self.done.append(("back", None))
+
+    async def forward(self) -> None:
+        self.done.append(("forward", None))
+
+    async def reload(self) -> None:
+        self.done.append(("reload", None))
+
+    async def ways(self) -> tuple[bool, bool]:
+        return True, False
 
     async def snapshot(self) -> str:
         return self.page
@@ -332,7 +343,7 @@ def test_a_tall_screenshot_costs_no_more_than_a_picture_is_counted_for() -> None
     assert shrink(shot(700)) == shot(700)
     with Image.open(io.BytesIO(shrink(shot(HEIGHT[1])))) as small:
         assert small.width * small.height / 750 <= PICTURE
-        assert abs(small.height / small.width - 1.6) < 0.01
+        assert abs(small.height / small.width - HEIGHT[1] / WIDTH) < 0.01
 
 
 def test_without_the_download_it_says_so(tmp_path: Path) -> None:
@@ -345,6 +356,9 @@ def test_without_the_download_it_says_so(tmp_path: Path) -> None:
 
 
 def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: Path) -> None:
+    async def refuse(url: str) -> None:
+        raise RuntimeError(url)
+
     app = create_app(settings)
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         driver = FakeDriver()
@@ -358,7 +372,18 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
             assert socket.receive_json()["controlled"] is True
             socket.send_json({"type": "goto", "url": "example.com"})
             assert socket.receive_json() == {"type": "frame", "data": "Zm9v"}
-            assert socket.receive_json()["url"] == "https://example.com"
+            shown = socket.receive_json()
+            assert shown["url"] == "https://example.com"
+            assert (shown["can_back"], shown["can_forward"]) == (True, False)
+            for kind in ("back", "forward", "reload"):
+                socket.send_json({"type": kind})
+                socket.receive_json()
+            assert driver.done == [("back", None), ("forward", None), ("reload", None)]
+            driver.goto = refuse
+            socket.send_json({"type": "goto", "url": "no such place"})
+            assert socket.receive_json()["problem"]
+            socket.send_json({"type": "reload"})
+            assert socket.receive_json()["problem"] == ""
         assert client.delete("/api/v1/browser").json()["open"] is False
         assert browser.state()["controlled"] is False
 
@@ -449,3 +474,32 @@ def test_a_side_that_already_hung_up_ends_the_pipe_quietly() -> None:
         server.close()
 
     uvloop.run(run())
+
+
+def test_what_the_agent_does_is_said_with_the_names_on_the_page(tmp_path: Path) -> None:
+    async def go() -> None:
+        browser = make(tmp_path, FakeDriver())
+        said: list[str] = []
+        use = browser.use
+
+        async def note(run_id: Any, action: str, *args: Any, **kwargs: Any) -> Any:
+            said.append(action)
+            return await use(run_id, action, *args, **kwargs)
+
+        browser.use = note  # type: ignore[method-assign]
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        script = Script(
+            ToolCall("0", "browser_open", {"url": "example.com/a?b=c"}),
+            ToolCall("1", "browser_find", {"words": "EPS"}),
+            ToolCall("2", "browser_click", {"ref": "e1"}),
+            ToolCall("3", "browser_type", {"ref": "e1", "text": "secret"}),
+        )
+        await run_loop(script, [], core_tools(), ctx, "full_auto", Hooks())  # type: ignore[arg-type]
+        assert said == [
+            "example.com 여는 중",
+            "페이지에서 'EPS' 찾는 중",
+            "'자세히 보기' 누르는 중",
+            "'자세히 보기'에 입력하는 중",
+        ]
+
+    asyncio.run(go())

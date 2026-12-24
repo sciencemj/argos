@@ -1,6 +1,11 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { connectBrowser, handleBrowser, sendBrowser } from "./browserStore";
+import {
+  connectBrowser,
+  handleBrowser,
+  sendBrowser,
+  showBrowser,
+} from "./browserStore";
 import { spaces } from "./fixtures";
 import { renderApp, stubApi } from "./test-utils";
 
@@ -20,6 +25,10 @@ const state = {
   run_id: "r1",
   space_id: "s-algo",
   height: 700,
+  can_back: true,
+  can_forward: false,
+  loading: false,
+  problem: "",
 };
 
 test("shows the agent's browser when it opens, and stops it", async () => {
@@ -42,7 +51,10 @@ test("shows the agent's browser when it opens, and stops it", async () => {
   fireEvent.click(
     await screen.findByRole("button", { name: "에이전트 브라우저 크게 보기" }),
   );
-  expect(panel()).toHaveTextContent("https://example.com/");
+  expect(screen.getByRole("textbox", { name: "주소" })).toHaveValue(
+    "https://example.com/",
+  );
+  expect(panel()).toHaveTextContent("누르는 중");
   expect(screen.getByRole("button", { name: "내가 하기" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "중지하고 닫기" }));
   await vi.waitFor(() => {
@@ -52,8 +64,8 @@ test("shows the agent's browser when it opens, and stops it", async () => {
   });
   act(() => handleBrowser({ ...state, controlled: true, action: "" }));
   expect(screen.getByRole("button", { name: "이어서 해" })).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "주소" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "접기" }));
+  expect(panel()).toHaveTextContent("내가 조작하는 중");
+  fireEvent.click(screen.getByRole("button", { name: "브라우저 접기" }));
   expect(panel()).not.toBeInTheDocument();
 });
 
@@ -89,6 +101,62 @@ test("a press on a taller page lands where it was made", async () => {
   expect(pointer.parentElement).toHaveStyle({ translate: "0 -50%" });
   act(() => handleBrowser({ ...state, height: 900 }));
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+});
+
+test("the toolbar takes the browser first; an empty one starts with an address", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  const stop = connectBrowser();
+  const kinds = () => sent.splice(0).map((m) => m.on ?? m.url ?? m.type);
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser(state);
+    showBrowser(true);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "뒤로" }));
+  expect(kinds()).toEqual([true, "back"]);
+  expect(screen.getByRole("button", { name: "앞으로" })).toBeDisabled();
+
+  act(() => handleBrowser({ ...state, controlled: true, action: "" }));
+  fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  expect(kinds()).toEqual(["reload"]); // already the user's
+  fireEvent.keyDown(screen.getByLabelText(/브라우저에 입력/), { key: "F6" });
+  expect(screen.getByRole("button", { name: "이어서 해" })).toHaveFocus();
+
+  act(() => handleBrowser({ ...state, open: false, url: "", action: "" }));
+  expect(screen.queryByRole("button", { name: "뒤로" })).toBeNull();
+  const address = screen.getByRole("textbox", { name: "주소" });
+  fireEvent.change(address, { target: { value: "naver.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "열기" }));
+  expect(kinds()).toEqual([true, "naver.com"]);
+  act(() => showBrowser(false));
+  stop();
+});
+
+test("the panel's width is remembered and a double click resets it", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser(state);
+    showBrowser(true);
+  });
+  const edge = await screen.findByRole("separator");
+  fireEvent.keyDown(edge, { key: "ArrowLeft" }); // no layout here: the narrowest
+  expect(localStorage.getItem("argos.browserWidth")).toBe("360");
+  fireEvent.doubleClick(edge);
+  expect(localStorage.getItem("argos.browserWidth")).toBeNull();
+  act(() => showBrowser(false));
 });
 
 test("what the user does in the browser says which space they are in", () => {
