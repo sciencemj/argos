@@ -1,7 +1,19 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { CloseIcon } from "./icons";
 
 type Toast = {
   text: string;
+  /** A line under the text that wraps instead of being cut (a link's address). */
+  detail?: ReactNode;
+  /** Choices: the toast then waits for one (or 닫기, Esc) and takes the focus meanwhile. */
+  actions?: { label: string; run: () => void }[];
   /** Shows 되돌리기; it runs instead of `commit`. */
   undo?: () => void;
   /** Runs once when the toast leaves without 되돌리기: time is up, another toast takes
@@ -44,8 +56,26 @@ export function Toaster() {
   // The last text stays while the toast fades out.
   const last = useRef<Toast | null>(null);
   if (toast) last.current = toast;
+  const box = useRef<HTMLDivElement>(null);
+  const before = useRef<HTMLElement | null>(null); // where the focus goes back to
+  const textId = useId();
+  const detailId = useId();
+  const waits = Boolean(toast?.actions?.length);
   useEffect(() => {
-    if (!toast || held) return;
+    if (!toast?.actions?.length) return;
+    if (!box.current?.contains(document.activeElement))
+      before.current = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>("[data-choice]")?.focus();
+  }, [toast]);
+  const close = (run?: () => void) => {
+    setHeld(false);
+    set(null);
+    before.current?.focus();
+    before.current = null;
+    run?.();
+  };
+  useEffect(() => {
+    if (!toast || held || toast.actions?.length) return;
     const timer = setTimeout(
       () => settle(toast),
       toast.undo ? UNDO_MS : NOTE_MS,
@@ -60,15 +90,68 @@ export function Toaster() {
   const shown = toast ?? last.current;
   return (
     <div
+      ref={box}
       role="status"
+      aria-live={waits ? "off" : undefined} // the dialog inside is read when it takes focus
       hidden={!toast}
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)}
       onBlur={() => setHeld(false)}
-      className="toast-motion fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 rounded-xl bg-step-5 px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift"
+      className={`toast-motion fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 ${shown?.actions?.length ? "w-[32rem]" : ""} rounded-xl bg-step-5 px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift`}
     >
-      <span className="min-w-0 truncate">{shown?.text}</span>
+      {shown?.actions?.length ? (
+        <div
+          role="dialog"
+          aria-labelledby={textId}
+          aria-describedby={shown.detail ? detailId : undefined}
+          className="flex min-w-0 flex-1 flex-col gap-2"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              close();
+            }
+          }}
+        >
+          <div className="flex items-start gap-3">
+            <span id={textId} className="min-w-0 flex-1">
+              {shown.text}
+            </span>
+            <button
+              type="button"
+              aria-label="닫기"
+              title="닫기"
+              className="-m-1 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-on-dark/75 hover:text-on-dark"
+              onClick={() => close()}
+            >
+              <CloseIcon size={14} />
+            </button>
+          </div>
+          {shown.detail && (
+            <div
+              id={detailId}
+              className="max-h-32 overflow-y-auto font-mono text-[12px] break-all select-text"
+            >
+              {shown.detail}
+            </div>
+          )}
+          <div className="flex flex-wrap justify-end gap-3">
+            {shown.actions.map((a) => (
+              <button
+                key={a.label}
+                data-choice
+                type="button"
+                className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
+                onClick={() => close(a.run)}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <span className="min-w-0 truncate">{shown?.text}</span>
+      )}
       {shown?.undo && (
         <button
           type="button"

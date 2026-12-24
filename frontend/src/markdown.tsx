@@ -2,6 +2,7 @@ import { memo, type ReactNode, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CheckIcon, CopyIcon } from "./icons";
+import { confirmLink } from "./links";
 
 /** Plain text of a rendered node tree (the code block's copy source). */
 function textOf(node: ReactNode): string {
@@ -66,9 +67,21 @@ const components: Components = {
     <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">{children}</ol>
   ),
   // react-markdown empties unsafe URLs (javascript: and the like): plain text then.
+  // A click never opens the link itself; the toast shows the address first.
   a: ({ href, children }) =>
     href ? (
-      <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+      <a
+        href={href}
+        rel="noopener noreferrer nofollow"
+        onClick={(e) => {
+          e.preventDefault();
+          confirmLink(href);
+        }}
+        onAuxClick={(e) => {
+          e.preventDefault();
+          confirmLink(href);
+        }}
+      >
         {children}
       </a>
     ) : (

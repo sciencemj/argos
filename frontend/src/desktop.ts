@@ -113,3 +113,6 @@ export function watchTitleBar(change: (height: number) => void) {
     window.removeEventListener("keydown", keydown, true);
   };
 }
+
+/** Opens an http(s) or mailto link in the default browser; the app checks it again. */
+export const openExternal = (url: string) => invoke("open_external", { url });

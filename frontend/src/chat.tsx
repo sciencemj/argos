@@ -37,6 +37,7 @@ import {
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { BrowserMini, useBrowserMini } from "./browserPanel";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
+import { inDesktopApp, openExternal } from "./desktop";
 import {
   ArrowUpIcon,
   CloseIcon,
@@ -1383,6 +1384,14 @@ export function SpaceChat({
                             href={imageUrl(id)}
                             target="_blank"
                             rel="noreferrer"
+                            onClick={(e) => {
+                              if (!inDesktopApp()) return; // the app's webview opens no new windows
+                              e.preventDefault();
+                              void openExternal(
+                                new URL(imageUrl(id), window.location.href)
+                                  .href,
+                              );
+                            }}
                           >
                             <img
                               src={imageUrl(id)}

@@ -400,6 +400,29 @@ fn open_main(app: AppHandle, path: String) {
     show_main(&app, Some(&path));
 }
 
+/// A link the user chose to open (from model output or web content, so not trusted): only
+/// http(s) with a host and mailto with an address, as the parsed (normalized) URL.
+fn external_link(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw.trim()).ok()?;
+    let ok = match url.scheme() {
+        "http" | "https" => url.host_str().is_some_and(|h| !h.is_empty()),
+        "mailto" => !url.path().is_empty(),
+        _ => false,
+    };
+    ok.then_some(url)
+}
+
+/// Opens a link in the default browser (or mail app), never in an Argos window.
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let url = external_link(&url).ok_or("이 주소는 열 수 없어요.")?;
+    std::process::Command::new("/usr/bin/open")
+        .arg(url.as_str())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// The last step of "Argos 완전 삭제" (settings), after the server has removed what it
 /// installed elsewhere (agent MCP entries and skills, start at login, Keychain items):
 /// stops the server and moves the app, its caches and — when asked — the data to the
@@ -465,6 +488,7 @@ pub fn run() {
             notify,
             hide_quick,
             open_main,
+            open_external,
             update::update_status,
             update::check_update,
             update::restart_to_update,
@@ -611,6 +635,40 @@ mod tests {
             Duration::from_millis(5)
         ));
         assert!(started.elapsed() >= Duration::from_millis(30));
+    }
+
+    #[test]
+    fn only_web_and_mail_links_open_outside() {
+        for good in [
+            "https://example.com/a?b=c#d",
+            "http://127.0.0.1:8000/api/v1/images/x",
+            " https://example.com ",
+            "mailto:someone@example.com",
+        ] {
+            assert!(external_link(good).is_some(), "{good}");
+        }
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "argos://open",
+            "x-apple.systempreferences:com.apple.preference.security",
+            "/Users/me/secret.txt",
+            "~/secret",
+            "-a Calculator",
+            "https://",
+            "mailto:",
+            "data:text/html,hi",
+            "",
+        ] {
+            assert!(external_link(bad).is_none(), "{bad}");
+        }
+        // What is handed on is the parsed URL: spaces and quotes come out encoded.
+        assert_eq!(
+            external_link("https://example.com/a b\"c")
+                .unwrap()
+                .as_str(),
+            "https://example.com/a%20b%22c"
+        );
     }
 
     #[test]
