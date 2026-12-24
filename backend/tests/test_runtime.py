@@ -1318,8 +1318,8 @@ async def test_prose_that_names_the_models_own_tags_is_not_cut(kind: str) -> Non
         ("title='say \"hi'", 'say "hi'),
         ('title="it\'s (ok"', "it's (ok"),
         ("title='it\\'s [ok'", "it's [ok"),
-        ("title=내일 회의", "내일 회의"),
-        ('title="한 줄\n(두 줄"', "한 줄\n(두 줄"),
+        ("title='끝 (draft]'", "끝 (draft]"),
+        ('title="한 줄\\n(두 줄"', "한 줄\n(두 줄"),
     ],
 )
 def test_strings_the_pythonic_parser_reads_run(args: str, title: str) -> None:
@@ -1328,10 +1328,28 @@ def test_strings_the_pythonic_parser_reads_run(args: str, title: str) -> None:
     assert problem is None and [c.arguments for c in calls] == [{"title": title}]
 
 
+def test_json_names_and_nested_values_in_a_pythonic_call_run() -> None:
+    text = "<|tool_call_start|>[a(x=true, y=[1, {'k': null}], z=-1), b()]<|tool_call_end|>"
+    _, calls, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
+    assert problem is None
+    assert [c.arguments for c in calls] == [{"x": True, "y": [1, {"k": None}], "z": -1}, {}]
+
+
 @pytest.mark.parametrize(
-    "calls", ['create_task(title="A", due_at=)', 'create_task(title="A"), create_task(title=)']
+    "calls",
+    [
+        'create_task(title="A", due_at=)',
+        'create_task(title="A"), create_task(title=)',
+        'create_task(title="A", due_at)',  # the parser drops due_at
+        'create_task(due_at, title="A")',
+        'create_task(title="A)',  # the parser keeps the open quote in the value
+        "create_task(title='A)",
+        'create_task(title="A", due_at="2026)',
+        "create_task(title=A)",
+        'create_task(title="A"), create_ta',
+    ],
 )
-def test_a_pythonic_call_with_a_missing_value_does_not_run(calls: str) -> None:
+def test_a_pythonic_block_that_is_not_whole_python_calls_does_not_run(calls: str) -> None:
     text = f"<|tool_call_start|>[{calls}]<|tool_call_end|>"
     _, read, problem = read_tool_calls(text, mlx_syntax("pythonic"), [TASK_SPEC])
     assert read == [] and problem is not None
@@ -1341,3 +1359,51 @@ def test_a_fence_in_a_calls_value_does_not_hide_the_next_call() -> None:
     call = OWN_CALLS["qwen3_coder"].replace("\nA\n", "\n```\nA\n")
     calls = read_tool_calls(f"{call}\n{call}", mlx_syntax("qwen3_coder"), [TASK_SPEC])[1]
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "old", "new"),
+    [
+        # A cut-off argument or call the parser would drop, or an open string.
+        ("qwen3_coder", "\n</function>", "\n<param\n</function>"),
+        ("qwen3_coder", "\n</function>", "\n<parameter=due_at\n</function>"),
+        ("qwen3_coder", "\n</function>", "\ndue_at\n</function>"),
+        ("qwen3_coder", "\n</parameter>", ""),
+        ("gemma4", "}<tool_call|>", "}ca<tool_call|>"),
+        ("gemma4", "}<tool_call|>", ",due_at}<tool_call|>"),
+        ("gemma4", 'A<|"|>', "A"),
+        ("json_tools", '"A"}', '"A", "due_at"}'),
+        ("json_tools", '"A"}', '"A}'),
+    ],
+)
+def test_a_cut_off_argument_in_a_closed_block_does_not_run(kind: str, old: str, new: str) -> None:
+    text = OWN_CALLS[kind].replace(old, new)
+    assert text != OWN_CALLS[kind]
+    _, calls, problem = read_tool_calls(text, mlx_syntax(kind), [TASK_SPEC])
+    assert calls == [] and problem is not None
+
+
+BEGUN = {
+    "json_tools": ["{"],
+    "qwen3_coder": ["<", "<function", "<function="],
+    "gemma4": ["c", "ca", "call:"],
+    "pythonic": ["["],
+}
+
+
+@pytest.mark.parametrize("kind", [*OWN_CALLS])
+async def test_a_call_cut_off_at_its_start_stops_the_whole_one_before_it(kind: str) -> None:
+    start, end, _ = syntax = mlx_syntax(kind)
+    ends = [start[:1], start[:-1], start, f"{start}\n", *(start + b for b in BEGUN[kind])]
+    ends += [start + b + end for b in BEGUN[kind]]
+    for cut in ends:
+        for gap in ("", "\n", "\n그리고 "):
+            text = f"볼게요.\n{OWN_CALLS[kind]}{gap}{cut}"
+            answer, calls, problem = read_tool_calls(text, syntax, [TASK_SPEC])
+            assert (answer, calls) == ("볼게요.", []) and problem is not None, text
+    # Through the stream: no part of either is shown, and the call written again runs once.
+    model = Replies(list(f"볼게요.\n{OWN_CALLS[kind]}{start}"), [OWN_CALLS[kind]], syntax=syntax)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    text, final = await collect(llm.stream([Msg("user", "추가")], [CREATE_TASK]))
+    assert text.strip() == final.text == "볼게요."
+    assert [c.arguments for c in final.tool_calls] == [{"title": "A"}] and len(model.seen) == 2

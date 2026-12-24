@@ -985,6 +985,14 @@ Problem = tuple[str, str | None]
 _OPEN_TAG = re.compile(r"<([A-Za-z_]\w*)=[^>]*>")
 _ANY_TAG = re.compile(r"<(/?)([A-Za-z_]\w*)(=[^>]*)?>")
 _GEMMA_STRING = re.compile(r'<\|"\|>.*?<\|"\|>', re.S)
+# One whole Qwen argument; its value may hold any text but the start of another one.
+_QWEN_VALUE = re.compile(
+    r"<parameter=[^\s<>]+>(?:(?!<(?:parameter|function)=).)*?</parameter>", re.S
+)
+_LITERAL_NODES = (
+    *(ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set),
+    *(ast.UnaryOp, ast.USub, ast.UAdd, ast.Load),
+)
 _TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
 
 
@@ -1025,23 +1033,45 @@ def _code(text: str) -> list[tuple[int, int]]:
 
 def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) -> int:
     """Where the next tool call in `text` starts, or -1: the model's own start tag, not in
-    code, with a call after it. `writing`: more is coming, so a tag that may still get its
-    call counts. `at`: the end of the last call (its values must not open a code block)."""
-    start, _, parser = syntax
+    code, with a call after it, whole or cut off. `writing`: more is coming, so a tag that
+    may still get its call counts. `at`: the end of the last call (its values must not open
+    a code block)."""
+    start, end, parser = syntax
     code: list[tuple[int, int]] | None = None
+
+    def in_code(i: int) -> bool:
+        nonlocal code
+        if code is None:
+            code = [(a + at, b + at) for a, b in _code(text[at:])]
+        return any(a <= i < b for a, b in code)
+
+    def cut_here(i: int) -> bool:
+        # A reply that ends with a tag was cut off there: after another call, or when the
+        # tag is alone on its line. Elsewhere it is prose that names the tag.
+        return at > 0 or not text[text.rfind("\n", 0, i) + 1 : i].strip()
+
     i = at
     while (i := text.find(start, i)) >= 0:
         after = text[i + len(start) :].lstrip()
-        # A reply that ends with the tag alone on its line was cut off there.
-        alone = not after and not text[text.rfind("\n", 0, i) + 1 : i].strip()
-        begins = _kind(parser) not in _KNOWN or after.startswith(_BEGINS) or alone
-        if begins or (writing and any(b.startswith(after) for b in _BEGINS)):
-            if code is None:
-                code = [(a + at, b + at) for a, b in _code(text[at:])]
-            if not any(a <= i < b for a, b in code):
-                return i
+        begun = after.partition(end)[0].strip()  # may be only the first letters of a call
+        if (
+            _kind(parser) not in _KNOWN
+            or after.startswith(_BEGINS)
+            or (begun and any(b.startswith(begun) for b in _BEGINS))
+            or (not after and (writing or cut_here(i)))
+        ) and not in_code(i):
+            return i
         i += len(start)
+    if not writing and (part := _tag_begun(text[at:], start)):  # cut off inside the tag
+        i = len(text) - part
+        if cut_here(i) and not in_code(i):
+            return i
     return -1
+
+
+def _tag_begun(text: str, start: str) -> int:
+    """How many characters at the end of `text` may be the beginning of a start tag."""
+    return next((k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])), 0)
 
 
 def _shown_length(text: str, syntax: ToolSyntax) -> int:
@@ -1049,10 +1079,7 @@ def _shown_length(text: str, syntax: ToolSyntax) -> int:
     start of one."""
     if (call := _next_call(text, 0, syntax, writing=True)) >= 0:
         return call
-    start = syntax[0]
-    return len(text) - next(
-        (k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])), 0
-    )
+    return len(text) - _tag_begun(text, syntax[0])
 
 
 def read_tool_calls(
@@ -1086,22 +1113,41 @@ def read_tool_calls(
     return (rest + text[at:]).strip(), calls, None
 
 
-def _skipped(body: str, read: int, kind: str) -> bool:
-    """Whether the parser left out part of a block it accepted: mlx-lm's Qwen, Gemma 4 and
-    Python-like parsers take what they can read and drop the rest."""
+def _whole(body: str, kind: str) -> bool:
+    """Whether all of a block its parser accepted is calls: mlx-lm's Qwen, Gemma 4 and
+    Python-like parsers take what they can read and drop or guess at the rest."""
     if kind == "qwen3_coder":
         return (
-            body.count("<parameter=") != body.count("</parameter>")
-            or body.count("<function=") != read
+            re.fullmatch(r"<function=[^\s<>]+>\s*</function>", _QWEN_VALUE.sub("", body))
+            is not None
         )
     if kind == "gemma4":
-        return len(re.findall(r"call:[\w-]+", _GEMMA_STRING.sub("", body))) > read
+        rest, nested = _GEMMA_STRING.sub("", body), 1
+        while nested:  # innermost braces first
+            rest, nested = re.subn(r"\{[^{}]*\}", "\0", rest)
+        return re.fullmatch(r"(call:[\w-]+\0\s*)+", rest) is not None
     if kind == "pythonic":
         try:
-            ast.parse(body, mode="eval")
-        except (SyntaxError, ValueError):  # read by its pattern: one call, no empty value
-            return re.search(r"\)\s*,\s*[\w.]+\(|=\s*[,)]", body) is not None
-    return False
+            block = ast.parse(body, mode="eval").body
+        except (SyntaxError, ValueError):
+            return False
+        return isinstance(block, ast.List) and all(
+            isinstance(call, ast.Call)
+            and not call.args
+            and all(k.arg and _is_literal(k.value) for k in call.keywords)
+            for call in block.elts
+        )
+    return True
+
+
+def _is_literal(value: ast.expr) -> bool:
+    """A written-out Python value; the JSON names are ones the parser reads too."""
+    return all(
+        n.id in ("true", "false", "null")
+        if isinstance(n, ast.Name)
+        else isinstance(n, _LITERAL_NODES)
+        for n in ast.walk(value)
+    )
 
 
 def _broken(
@@ -1109,7 +1155,7 @@ def _broken(
 ) -> Problem | None:
     """What is wrong with one closed call block, or None when it was read whole."""
     bad = next((c for c in found if c.error or not c.name), None)
-    if bad is None and not _skipped(body, len(found), _kind(parser)):
+    if bad is None and _whole(body, _kind(parser)):
         return None
     tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
     missing, stray = _unbalanced(body)
@@ -1119,6 +1165,8 @@ def _broken(
         why = f"it has {', '.join(stray)} that nothing opened"
     elif bad is None:
         why = "part of it could not be read"
+        if _kind(parser) == "pythonic":
+            why += " (every argument needs name=value, text in quotes, a line break as \\n)"
     elif not tool:
         why = "it has no tool name"
     else:
