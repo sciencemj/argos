@@ -51,8 +51,10 @@ const KEYS = new Set([
 ]);
 
 /** Asks for a page as tall as `area` has room for. With several windows open, the one in
- * use decides: only a focused window asks, also when it gets the focus back. */
-function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
+ * use decides: only a focused window asks, also when it gets the focus back. It never asks
+ * because the page got another height: a panel on another device is in use too, and the two
+ * would change it in turn for ever. */
+function usePageHeight(area: RefObject<HTMLElement | null>) {
   const [wanted, setWanted] = useState(0);
   useEffect(() => {
     const el = area.current;
@@ -72,12 +74,12 @@ function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
     };
   }, [area]);
   useEffect(() => {
-    if (!wanted || wanted === height) return;
+    if (!wanted) return;
     const ask = () => sendBrowser({ type: "size", height: wanted });
     if (document.hasFocus()) ask();
     window.addEventListener("focus", ask);
     return () => window.removeEventListener("focus", ask);
-  }, [wanted, height]);
+  }, [wanted]);
 }
 
 /** The agent's mouse: it glides from its last place to where the agent pressed, and a
@@ -479,7 +481,7 @@ export function BrowserPanel() {
 
 function Panel({ state }: { state: BrowserState }) {
   const area = useRef<HTMLDivElement>(null);
-  usePageHeight(area, state.height);
+  usePageHeight(area);
   const { controlled } = state;
   return (
     <div className="flex h-full flex-col max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">

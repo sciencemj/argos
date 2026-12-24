@@ -147,6 +147,63 @@ test("a click says which picture it was made on", async () => {
   stop();
 });
 
+test("the panel asks for its height when it changes, never because another did", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  const observers: (() => void)[] = [];
+  const laidOut = () => {
+    for (const tell of observers) tell();
+  };
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        observers.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let tall = 900;
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1000);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
+    () => tall,
+  );
+  const heights = () =>
+    sent.splice(0).flatMap((m) => (m.type === "size" ? [m.height] : []));
+  const stop = connectBrowser();
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser(state);
+    showBrowser(true);
+  });
+  act(() => laidOut());
+  await vi.waitFor(() => expect(heights()).toEqual([900]));
+  // Another device's panel has its own height: this one leaves it alone until it is used.
+  act(() => handleBrowser({ ...state, height: 900 }));
+  act(() => handleBrowser({ ...state, height: 1700 }));
+  expect(heights()).toEqual([]);
+  fireEvent.focus(window);
+  expect(heights()).toEqual([900]);
+  tall = 1200;
+  act(() => laidOut());
+  await vi.waitFor(() => expect(heights()).toEqual([1200]));
+  act(() => showBrowser(false));
+  stop();
+  vi.restoreAllMocks();
+});
+
 test("the toolbar takes the browser first; an empty one starts with an address", async () => {
   stubApi({ "GET /api/v1/spaces": spaces });
   const sent: Record<string, unknown>[] = [];
