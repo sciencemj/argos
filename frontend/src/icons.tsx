@@ -167,6 +167,14 @@ export const PaperclipIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
+export const ImageIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m20.5 16-4.5-4.5-9 8" />
+  </Stroke>
+);
+
 export const PencilIcon = ({ size = 14 }: P) => (
   <Stroke size={size}>
     <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />

@@ -481,3 +481,65 @@ test("a bot with its own model offers only what that model takes", async () => {
   // A pinned model takes it for sure: no "받는 모델에만" hint.
   expect(screen.queryByText("받는 모델에만 적용")).toBeNull();
 });
+
+test("pictures go with the message only to a model that reads them, never silently dropped", async () => {
+  const picture = new File(["png"], "a.png", { type: "image/png" });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:a" }));
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/providers": [localProvider],
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+  });
+  renderApp("/s/s-algo");
+  const box = await screen.findByRole("textbox", { name: "메시지" });
+  expect(screen.queryByRole("button", { name: "사진 붙이기" })).toBeNull();
+  fireEvent.paste(box, { clipboardData: { files: [picture] } });
+  expect(
+    await screen.findByText(/지금 고른 모델은 사진을 볼 수 없어요/),
+  ).toBeInTheDocument();
+  expect(requests.some((r) => r.url.endsWith("/images"))).toBe(false);
+});
+
+test("a picture is uploaded, shown and sent with the message", async () => {
+  const picture = new File(["png"], "a.png", { type: "image/png" });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:a" }));
+  const reader = {
+    ...localProvider,
+    id: "p-mlx",
+    kind: "mlx_local" as const,
+    images: true,
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/providers": [reader],
+    "GET /api/v1/spaces/s-algo/messages": [],
+    "GET /api/v1/runs": [],
+    "POST /api/v1/images": Response.json({ id: "img1" }, { status: 201 }),
+    "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByRole("button", { name: "사진 붙이기" }),
+  ).toBeInTheDocument();
+  fireEvent.change(screen.getByTestId("composer-pictures"), {
+    target: { files: [picture] },
+  });
+  expect(
+    await screen.findByRole("img", { name: "붙인 사진 1" }),
+  ).toBeInTheDocument();
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "이거 뭐야?" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await vi.waitFor(async () => {
+    const sent = requests.find(
+      (r) => r.url.endsWith("/messages") && r.method === "POST",
+    );
+    expect(await sent?.clone().json()).toEqual({
+      body: "이거 뭐야?",
+      bot_id: null,
+      images: ["img1"],
+    });
+  });
+  expect(screen.queryByRole("img", { name: "붙인 사진 1" })).toBeNull();
+});

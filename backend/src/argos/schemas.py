@@ -6,6 +6,7 @@ from pydantic import (
     AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     model_validator,
@@ -242,6 +243,7 @@ class ProviderOut(Out):
     config_json: dict[str, Any]
     has_key: bool = False
     efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
+    images: bool = False  # an in-app model that reads the pictures attached to a message
     created_at: datetime
     updated_at: datetime
 
@@ -301,6 +303,12 @@ class MessageIn(BaseModel):
     new_thread: bool = False
     # The composer's thinking choice; applied only where the chosen model takes it.
     effort: Effort | None = None
+    # Pictures uploaded with POST /images; only an in-app model that reads them answers.
+    images: list[str] = Field(default_factory=list[str], max_length=4)
+
+
+class ImageOut(BaseModel):
+    id: str
 
 
 class ThreadOut(BaseModel):
@@ -315,6 +323,9 @@ class MessageOut(Out):
     thread_id: str | None
     role: Literal["user", "assistant", "system"]
     body: str
+    images: Annotated[list[str], BeforeValidator(lambda v: v or [])] = Field(
+        default_factory=list[str], validation_alias="images_json"
+    )
     run_id: str | None
     created_at: datetime
 
@@ -415,6 +426,7 @@ class BotOut(Out):
     updated_at: datetime
     # What the composer may ask of its own connection and model; None: routed.
     efforts: list[Effort] | None = None
+    images: bool | None = None  # its model reads attached pictures; None: routed
 
 
 class MemoryIn(BaseModel):

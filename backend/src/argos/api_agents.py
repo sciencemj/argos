@@ -9,10 +9,11 @@ from urllib.parse import urlsplit
 
 import httpx2
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, knowledge, mlx_voice, model_move, services, today
+from argos import budgets, images, knowledge, mlx_voice, model_move, services, today
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
@@ -40,9 +41,16 @@ from argos.models import (
     new_id,
 )
 from argos.providers import DEFAULT_URLS, locality
-from argos.router import RouterConfig, TierTarget, load_config, route, save_config
+from argos.router import (
+    RouteDecision,
+    RouterConfig,
+    TierTarget,
+    load_config,
+    route,
+    save_config,
+)
 from argos.runner import Runner
-from argos.runtime import MlxLocalRuntime, efforts_for
+from argos.runtime import MlxLocalRuntime, efforts_for, images_for
 from argos.schemas import (
     AntStatus,
     ApprovalOut,
@@ -54,6 +62,7 @@ from argos.schemas import (
     BudgetUsage,
     DeleteModelsIn,
     DownloadedModelOut,
+    ImageOut,
     MessageIn,
     MessageOut,
     MlxModelOut,
@@ -105,6 +114,7 @@ async def _provider_out(
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
     out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
+    out.images = images_for(provider.kind, provider.model_id, mlx)
     return out
 
 
@@ -580,6 +590,55 @@ async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
     return [ThreadOut(id=i, title=" ".join(body.split())[:60], last_at=at) for i, body, at in rows]
 
 
+_IMAGE_BODY: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+@router.post("/images", status_code=201, openapi_extra=_IMAGE_BODY)
+async def upload_image(request: Request) -> ImageOut:
+    """A picture to attach to a message (the body is the file). Checked, re-encoded as
+    JPEG without its metadata and kept under data_dir/images (images.py)."""
+    body = bytearray()
+    async for piece in request.stream():
+        body += piece
+        if len(body) > images.MAX_UPLOAD:
+            raise services.InvalidError("the picture is too large", "image_too_large")
+    data_dir = request.app.state.settings.data_dir
+    return ImageOut(id=await asyncio.to_thread(images.save, data_dir, bytes(body)))
+
+
+@router.get("/images/{image_id}", response_class=FileResponse)
+async def get_image(image_id: str, request: Request) -> FileResponse:
+    path = images.path(request.app.state.settings.data_dir, image_id)
+    if not path.is_file():
+        raise services.NotFoundError("no such image", "no_image")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private"})
+
+
+async def _picture_reader(
+    session: AsyncSession, state: Any, decision: RouteDecision, pinned: bool
+) -> None:
+    """A turn with pictures goes to an in-app model that reads them: the routed one, else
+    (not pinned) the first enabled in-app connection that does. Never a cloud model."""
+    chosen = await session.get(ModelProvider, decision.provider_id)
+    if chosen is not None and images_for(chosen.kind, decision.model_id, state.mlx):
+        return
+    if not pinned:
+        for provider in await _mlx_providers(session):
+            if provider.enabled and images_for(provider.kind, provider.model_id, state.mlx):
+                decision.provider_id = provider.id
+                decision.provider_name = provider.name
+                decision.model_id = provider.model_id
+                decision.locality = provider.locality
+                decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
+                return
+    raise services.ConflictError("no in-app model that reads pictures", "images_unsupported")
+
+
 @router.post("/spaces/{space_id}/messages", status_code=201)
 async def post_message(
     space_id: str,
@@ -648,6 +707,9 @@ async def begin_turn(
         if root is None or root.space_id != space_id or root.thread_id != root.id:
             raise services.NotFoundError("conversation not found", "no_thread")
     settings = state.settings
+    missing = [i for i in body.images if not images.exists(settings.data_dir, i)]
+    if missing:
+        raise services.NotFoundError("a picture was not uploaded", "no_image")
     decision = await route(
         session,
         hub,
@@ -661,11 +723,15 @@ async def begin_turn(
         where=state.locality,
         sessionmaker=state.sessionmaker,
     )
+    if body.images:
+        await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
         chosen = await session.get(ModelProvider, decision.provider_id)
         if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
             decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
+    if body.images:
+        data["images_json"] = body.images
     data["thread_id"] = body.thread_id
     if body.new_thread:  # a conversation's first message points at itself
         data["id"] = data["thread_id"] = message_id or new_id()

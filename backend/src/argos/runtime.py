@@ -6,6 +6,7 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 import asyncio
 import gc
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -58,6 +59,9 @@ class Msg:
     raw: Any = None
     # Base64 JPEGs a tool result shows the model; kept in memory for this turn only.
     images: list[str] = field(default_factory=list[str])
+    # Files of the pictures the user attached (images.py); only an in-app model that
+    # takes images (`MlxChatLLM.takes_images`) is ever given them.
+    pictures: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -349,6 +353,21 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 }
 
 
+# A chat model loaded with its vision part (through mlx-vlm), for prompts with pictures:
+# its runtime id is the folder plus this, so the text-only load is never mistaken for it.
+VISION = "#vision"
+
+
+def takes_images(folder: str) -> bool:
+    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm."""
+    config = Path(folder) / "config.json"
+    try:
+        has_vision = "vision_config" in json.loads(config.read_text())
+    except (OSError, ValueError):
+        return False
+    return has_vision and importlib.util.find_spec("mlx_vlm") is not None
+
+
 def thinking_switch(folder: str) -> bool:
     """The installed chat template reads `enable_thinking` (Qwen3.5, LFM, Gemma 4)."""
     root = Path(folder)
@@ -399,20 +418,24 @@ def close_reasoning(
     wrap: list[int],
     tail: list[int],
     inside: bool,
-    offset: int,
+    offset: int | None,
     budget: int,
 ) -> Callable[[Any, Any], Any]:
     """An mlx-lm logits processor: reasoning, counted over every block of the generation,
     that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
     `tail` (counted inside the budget); after that, reasoning cannot open again.
-    `offset`: prompt tokens at the head of what it is shown."""
+    `offset`: prompt tokens at the head of what it is shown (None: all it is shown the
+    first time, which comes before any generated token)."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
     closing: list[int] = []
     state = {"depth": int(inside), "used": 0, "forced": False}
+    head = [offset]
 
     def process(tokens: Any, logits: Any) -> Any:
-        new: list[int] = tokens[offset + len(seen) :].tolist()
+        if head[0] is None:
+            head[0] = len(tokens)
+        new: list[int] = tokens[head[0] + len(seen) :].tolist()
         for token in new:
             seen.append(token)
             opened = seen[-len(start) :] == start
@@ -464,37 +487,57 @@ class _TextModel:
         return self.lm.parameters()
 
 
-def _vlm_load(folder: Path) -> tuple[Any, Any]:
-    """A downloaded model mlx-lm cannot read: weights through mlx-vlm, the tokenizer
-    (chat template, reasoning markers, tool format) through mlx-lm as for any model."""
+def _vlm_load(folder: Path) -> tuple[Any, Any, Any, Any]:
+    """Weights through mlx-vlm (a model mlx-lm cannot read, or one wanted with its vision
+    part), the tokenizer (chat template, reasoning markers, tool format) through mlx-lm
+    as for any model. Returns the language part, the tokenizer, the whole model and its
+    image processor."""
     try:
         vlm: Any = importlib.import_module("mlx_vlm")
         utils: Any = importlib.import_module("mlx_lm.utils")
     except ImportError as exc:
         raise LLMError("mlx-vlm is not installed (this model needs it)") from exc
-    model, _processor = vlm.load(str(folder))
+    model, processor = vlm.load(str(folder))
     config: dict[str, Any] = json.loads((folder / "config.json").read_text())
     eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
-    return _TextModel(model.language_model), utils.load_tokenizer(folder, eos_token_ids=eos)
+    tokenizer = utils.load_tokenizer(folder, eos_token_ids=eos)
+    return _TextModel(model.language_model), tokenizer, model, processor
+
+
+def _pictures(messages: list[dict[str, Any]]) -> list[str]:
+    """The files of the picture parts in template messages, in prompt order."""
+    return [
+        str(part["path"])
+        for m in messages
+        if isinstance(m.get("content"), list)
+        for part in cast(list[dict[str, Any]], m["content"])
+        if part.get("type") == "image"
+    ]
 
 
 def _mlx_load(model_id: str) -> MlxModel:
-    """mlx-lm is optional: imported only when a model actually loads."""
+    """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
+    in VISION loads the folder with its vision part, for prompts with pictures."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
         mx: Any = importlib.import_module("mlx.core")
     except ImportError as exc:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
-    if Path(model_id).is_absolute() and not Path(model_id).is_dir():  # else a Hub download
-        raise LLMError(f"the model folder {model_id} is not there (is its drive connected?)")
-    try:
-        loaded: tuple[Any, Any] = mlx_lm.load(model_id)
-    except ValueError as exc:  # an architecture only mlx-vlm has (LFM3, LFM3-VL)
-        if "not supported" not in str(exc) or not Path(model_id).is_dir():
-            raise
-        loaded = _vlm_load(Path(model_id))
-    model, tokenizer = loaded
+    source = model_id.removesuffix(VISION)
+    if Path(source).is_absolute() and not Path(source).is_dir():  # else a Hub download
+        raise LLMError(f"the model folder {source} is not there (is its drive connected?)")
+    vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
+    if model_id.endswith(VISION):
+        model, tokenizer, *rest = _vlm_load(Path(source))
+        vlm = (rest[0], rest[1])
+    else:
+        try:
+            model, tokenizer = mlx_lm.load(source)
+        except ValueError as exc:  # an architecture only mlx-vlm has (LFM3, LFM3-VL)
+            if "not supported" not in str(exc) or not Path(source).is_dir():
+                raise
+            model, tokenizer, *_ = _vlm_load(Path(source))
     # Reasoning markers as mlx-lm reads them from the vocabulary (Gemma: channel tags).
     think: tuple[str, str] | None = (
         (tokenizer.think_start, tokenizer.think_end) if tokenizer.has_thinking else None
@@ -550,6 +593,9 @@ def _mlx_load(model_id: str) -> MlxModel:
                 return tokenizer.encode(text, add_special_tokens=add)
 
             prompt = render(messages)
+            if pictures := _pictures(messages):
+                yield from self.read_pictures(prompt, pictures, thinking)
+                return
             tokens = encode(messages)
             cache: list[Any] = caches.make_prompt_cache(model)
             done = 0
@@ -597,6 +643,43 @@ def _mlx_load(model_id: str) -> MlxModel:
                 prompt_cache=cache,
                 **extra,
             ):
+                text = str(response.text)
+                yield hidden.feed(text) if hidden else text
+            if hidden:
+                yield hidden.flush()
+
+        def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
+            """A prompt with pictures, through mlx-vlm's own generation (it expands each
+            picture into its image tokens and positions). Greedy like the text path."""
+            # shortcut: no kept prompt here: a picture's tokens are the same ids whatever
+            # the picture, so the token-keyed memo could hand back another picture's K/V.
+            # Every call reads its whole prompt; key the memo on picture hashes and feed
+            # embeddings by position if picture conversations need to be faster.
+            if vlm is None:
+                raise LLMError("this model was loaded without its vision part")
+            generate: Any = importlib.import_module("mlx_vlm").stream_generate
+            hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
+            extra: dict[str, Any] = {}
+            limit = ANSWER_TOKENS
+            if hidden and thinking:
+                start = list(tokenizer.think_start_tokens)
+                end = list(tokenizer.think_end_tokens)
+                closer = close_reasoning(
+                    start,
+                    end,
+                    tokenizer.encode(WRAP_UP, add_special_tokens=False),
+                    tokenizer.encode("\n\n", add_special_tokens=False),
+                    bool(hidden.depth),
+                    None,  # the expanded prompt's length: known at the first call
+                    THINK_TOKENS,
+                )
+                extra = {"logits_processors": [closer]}
+                limit += len(start) + THINK_TOKENS + len(end)
+            for response in generate(
+                vlm[0], vlm[1], prompt, image=pictures, max_tokens=limit, temperature=0.0, **extra
+            ):
+                if self.stop is not None and self.stop.is_set():
+                    raise _Skipped
                 text = str(response.text)
                 yield hidden.feed(text) if hidden else text
             if hidden:
@@ -736,11 +819,16 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
 
 
 def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
-    """OpenAI-shaped messages for a chat template, which wants arguments as an object."""
-    out = openai_messages(messages)
-    for message in out:
+    """OpenAI-shaped messages for a chat template, which wants arguments as an object. A
+    user message with pictures becomes picture parts (each with its file) and its text."""
+    # Without tool screenshots (not offered here), one template message per message.
+    out = openai_messages([replace(m, images=[]) for m in messages])
+    for message, m in zip(out, messages, strict=True):
         for call in message.get("tool_calls", []):
             call["function"]["arguments"] = _parse_args(call["function"]["arguments"])[0]
+        if m.pictures:
+            parts = [{"type": "image", "path": f} for f in m.pictures]
+            message["content"] = [*parts, {"type": "text", "text": message["content"]}]
     return out
 
 
@@ -749,11 +837,13 @@ class MlxChatLLM:
     own format (`tool_syntax`), else the Qwen/Hermes way:
     <tool_call>{"name": …, "arguments": …}</tool_call>."""
 
-    vision = False  # text only: screenshot tools are not offered
+    vision = False  # screenshot tools are not offered (their pictures go in tool results)
 
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
+        # Pictures the user attached can be shown to it (`Msg.pictures`).
+        self.takes_images = takes_images(model)
         # Off unless the composer turns it on; its reasoning is never shown or saved.
         self.thinking = False
         # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
@@ -788,7 +878,11 @@ class MlxChatLLM:
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
 
-        worker = asyncio.ensure_future(self.runtime.run(self.model, produce, stop))
+        if any(m.pictures for m in messages) and not self.takes_images:
+            raise LLMError("this model cannot read pictures")
+        # With pictures: the same folder loaded with its vision part (one model in memory).
+        model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
+        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop))
 
         def finished(task: asyncio.Future[None]) -> None:
             queue.put_nowait(None)  # ends the loop below, also when loading failed
@@ -835,6 +929,12 @@ def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
     if kind == "mlx_local" and not thinking_switch(mlx.resolve(model_id)):
         return []
     return list(EFFORTS.get(kind, ()))
+
+
+def images_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> bool:
+    """Whether a connection's model reads the pictures attached to a message: in-app
+    models with a vision part only (pictures never go to a cloud or network model)."""
+    return kind == "mlx_local" and takes_images(mlx.resolve(model_id))
 
 
 def apply_effort(llm: object, effort: str | None) -> None:

@@ -159,6 +159,11 @@ const ERROR_TEXT: Record<string, string> = {
   voice_failed:
     "음성 인식에 실패했어요. 다시 해 보거나 다른 모델을 골라 주세요.",
   disk_full: "디스크 공간이 부족해요.",
+  images_unsupported:
+    "사진을 읽는 앱 안 모델이 없어요. 설정 → 모델 · 라우터에서 Qwen3.5, Gemma 4, LFM3-VL 같은 모델을 받아 연결에 추가해 주세요.",
+  image_type: "사진 파일만 붙일 수 있어요 (PNG, JPEG, WebP, GIF).",
+  image_too_large: "사진이 너무 커요 (20MB까지).",
+  no_image: "붙인 사진을 찾을 수 없어요. 다시 붙여 주세요.",
   models_moving: "모델을 옮기는 중이에요. 끝난 뒤 다시 해 주세요.",
   models_location_missing:
     "모델 저장 위치를 찾을 수 없어요. 외장 드라이브가 연결됐는지 확인하거나 다른 위치를 골라 주세요.",
@@ -653,7 +658,7 @@ export function useSendMessage(spaceId: string) {
   const [thread, setThread] = useThread();
   const key = threadKey(spaceId, thread);
   return useMutation({
-    onMutate: async ({ body }) => {
+    onMutate: async ({ body, images }) => {
       await queryClient.cancelQueries({ queryKey: key });
       unsent += 1;
       const message: ChatMessage = {
@@ -662,6 +667,7 @@ export function useSendMessage(spaceId: string) {
         thread_id: thread === "new" ? null : thread,
         role: "user",
         body,
+        images: images ?? [],
         run_id: null,
         created_at: new Date().toISOString(),
       };
@@ -680,10 +686,13 @@ export function useSendMessage(spaceId: string) {
       botId,
       pin,
       effort,
+      images,
     }: {
       body: string;
       botId?: string;
       effort?: Effort;
+      // Pictures uploaded with useUploadImage, for an in-app model that reads them.
+      images?: string[];
       // A model to answer with, bypassing the router (the escalation button).
       pin?: { provider_id: string; model_id?: string | null };
     }) =>
@@ -694,6 +703,7 @@ export function useSendMessage(spaceId: string) {
             body,
             bot_id: botId ?? null,
             ...(effort ? { effort } : {}),
+            ...(images?.length ? { images } : {}),
             ...pin,
             ...(thread === "new"
               ? { new_thread: true }
@@ -1314,6 +1324,21 @@ export const useSpaceKnowledge = (spaceId: string) =>
   });
 
 /** Uploads files one by one (the raw file is the body, its name a query). */
+/** A picture for the next message (kept as a plain JPEG by the server). */
+export const useUploadImage = () =>
+  useMutation({
+    mutationFn: (file: File) =>
+      data(
+        api.POST("/api/v1/images", {
+          body: file as unknown as string,
+          bodySerializer: (body: unknown) => body as BodyInit,
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+        }),
+      ),
+  });
+
+export const imageUrl = (id: string) => `${basePath}/api/v1/images/${id}`;
+
 export const useUploadFiles = (spaceId: string) =>
   useWrite(
     async (files: File[]) => {

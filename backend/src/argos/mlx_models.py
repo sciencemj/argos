@@ -36,7 +36,7 @@ import httpx2
 
 from argos import services
 from argos.config import Settings
-from argos.runtime import LLMError, MlxLocalRuntime
+from argos.runtime import VISION, LLMError, MlxLocalRuntime
 from argos.supervisor import Job, JobSupervisor
 
 log = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="674aaa7240b91e8012fcad5d791b7dfe5ba90207",
             size=1_749_079_691,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 메모리가 적은 Mac에서 가볍게",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
             role="chat",
             family="Qwen3.5-2B",
             variant="4비트",
@@ -107,7 +107,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="562fb8ea19bbe7565a3ddf5b7d49899ea2c88d2b",
             size=2_689_718_309,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 메모리가 적은 Mac에서 가볍게",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
             role="chat",
             family="Qwen3.5-2B",
             variant="8비트",
@@ -121,7 +121,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="32f3e8ecf65426fc3306969496342d504bfa13f3",
             size=3_061_129_077,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
             role="chat",
             family="Qwen3.5-4B",
             variant="4비트",
@@ -134,7 +134,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="1704583a86670ba531b7f2c92530a2f725cfd45b",
             size=5_163_524_489,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
             role="chat",
             family="Qwen3.5-4B",
             variant="8비트",
@@ -148,7 +148,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="73bcf09092aa277861d5a191b989b666f7f32e8f",
             size=6_773_371_194,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요",
+            note="가장 똑똑하지만 커요. 사진도 읽어요",
             role="chat",
             family="Gemma 4 12B",
             variant="4비트",
@@ -164,7 +164,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
             size=9_036_397_453,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요",
+            note="가장 똑똑하지만 커요. 사진도 읽어요",
             role="chat",
             family="Gemma 4 12B",
             variant="QAT 4비트 (혼합)",
@@ -177,7 +177,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="200bb6db075e137a4deb08838865ac4ddb86292e",
             size=12_748_534_397,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요",
+            note="가장 똑똑하지만 커요. 사진도 읽어요",
             role="chat",
             family="Gemma 4 12B",
             variant="8비트",
@@ -245,7 +245,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="831b59a48ce5185dd1bb3b88bc9ed96df2ec5f7d",
             size=1_608_948_866,
             license="LFM Open License v1.0",
-            note="사진도 읽는 작은 모델이에요. 지금은 글 대화만 써요",
+            note="사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
             role="chat",
             family="LFM3-VL-2B",
             variant="4비트",
@@ -258,7 +258,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="6f87926d335c4f28198685a25df40c88601f0e50",
             size=2_234_057_652,
             license="LFM Open License v1.0",
-            note="사진도 읽는 작은 모델이에요. 지금은 글 대화만 써요",
+            note="사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
             role="chat",
             family="LFM3-VL-2B",
             variant="8비트",
@@ -572,7 +572,8 @@ class MlxDownloads[E: Entry]:
     def _forget(self, target: Path) -> None:
         """Drops the loaded weights and kept prompt cache of the model in `target`, whose
         files are about to go or be replaced (the runtime lock is held)."""
-        if self.runtime.model_id == self.runtime_id(target):
+        held = self.runtime.model_id or ""
+        if held.removesuffix(VISION) == self.runtime_id(target):  # also with its vision part
             self.runtime.unload()
         if self.runtime.memo.model_id == self.runtime_id(target):
             self.runtime.memo.clear()

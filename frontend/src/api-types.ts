@@ -522,6 +522,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Image
+         * @description A picture to attach to a message (the body is the file). Checked, re-encoded as
+         *     JPEG without its metadata and kept under data_dir/images (images.py).
+         */
+        post: operations["upload_image_api_v1_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image */
+        get: operations["get_image_api_v1_images__image_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs": {
         parameters: {
             query?: never;
@@ -2043,6 +2081,8 @@ export interface components {
             updated_at: string;
             /** Efforts */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
+            /** Images */
+            images?: boolean | null;
         };
         /** BotPatch */
         BotPatch: {
@@ -2785,6 +2825,11 @@ export interface components {
              */
             legacy_db?: boolean;
         };
+        /** ImageOut */
+        ImageOut: {
+            /** Id */
+            id: string;
+        };
         /** ImportIn */
         ImportIn: {
             /**
@@ -3116,6 +3161,8 @@ export interface components {
             new_thread?: boolean;
             /** Effort */
             effort?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
+            /** Images */
+            images?: string[];
         };
         /** MessageOut */
         MessageOut: {
@@ -3132,6 +3179,8 @@ export interface components {
             role: "user" | "assistant" | "system";
             /** Body */
             body: string;
+            /** Images */
+            images?: string[];
             /** Run Id */
             run_id: string | null;
             /**
@@ -3456,6 +3505,11 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /**
+             * Images
+             * @default false
+             */
+            images?: boolean;
             /**
              * Created At
              * Format: date-time
@@ -5161,6 +5215,59 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ThreadOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_image_api_v1_images_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/*": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageOut"];
+                };
+            };
+        };
+    };
+    get_image_api_v1_images__image_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
