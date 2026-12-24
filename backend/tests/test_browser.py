@@ -391,6 +391,63 @@ def test_a_click_is_not_made_once_the_user_took_over(tmp_path: Path) -> None:
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("act", ["click", "fill", "enter"])
+def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> None:
+    """The browser waits for a button or a field that can't be used yet; the user takes over
+    meanwhile and uses the page they see."""
+
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        waits, usable = asyncio.Event(), asyncio.Event()
+
+        async def step(d: Any) -> None:
+            waits.set()
+            await usable.wait()
+            await (d.fill("e1", "x") if act == "fill" else getattr(d, act)("e1"))
+
+        def size() -> int:
+            frame = browser._frame  # pyright: ignore[reportPrivateUsage]
+            return frame["size"] if frame else 0
+
+        before = size()
+        late = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        browser.control(True)
+        sent: list[dict[str, Any]] = [
+            {"type": "click", "x": 1, "y": 2, "size": before},
+            {"type": "key", "key": "Enter"},
+            {"type": "back"},
+        ]
+        users = [asyncio.create_task(browser.input(m)) for m in sent]
+        await asyncio.sleep(0.01)
+        usable.set()
+        await asyncio.gather(*users)
+        with pytest.raises(BrowserError, match="took over"):
+            await late
+        # Neither the step nor what the user did on the picture from before it ended.
+        await browser.input({"type": "click", "x": 1, "y": 2, "size": before})
+        await browser.input({"type": "text", "text": "y"})
+        assert driver.done == []
+        await browser.input({"type": "click", "x": 3, "y": 4, "size": size()})
+        await browser.input({"type": "text", "text": "y"})
+        assert driver.done == [("mouse", (3.0, 4.0)), ("text", "y")]
+
+        # A stopped run is still a stopped run, whoever has the browser.
+        browser.control(False)
+        waits.clear()
+        usable.clear()
+        stopped = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        stopped.cancel()
+        browser.control(True)
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+
+    asyncio.run(go())
+
+
 def test_the_page_follows_the_panel_but_never_during_a_step(tmp_path: Path) -> None:
     async def go() -> None:
         driver = FakeDriver()

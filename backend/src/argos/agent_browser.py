@@ -253,7 +253,13 @@ class PlaywrightDriver:
     def _spawn(self, work: Awaitable[Any]) -> None:
         task = asyncio.ensure_future(work)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+
+        def done(task: asyncio.Task[Any]) -> None:
+            self._tasks.discard(task)
+            if not task.cancelled() and (exc := task.exception()):
+                log.debug("the tab was gone", exc_info=exc)
+
+        task.add_done_callback(done)
 
     async def _watch(self, page: Any) -> None:
         if page is self._page:
@@ -458,8 +464,9 @@ class AgentBrowser:
         self._free.set()
         self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._frame: dict[str, Any] | None = None  # the last one, as it was sent
-        # Counts how often a page was laid out at a size. A picture carries its number, and
-        # so does a click on it: made on a picture of another size, it would land elsewhere.
+        # Counts how often a page was laid out at a size, or the user took it over during a
+        # step. A picture carries its number, and so does a click on it: made on a picture
+        # from before, it would land elsewhere.
         self._size = 0
         self._resizing = False
         self._missed = False  # the user's last click was such a one: typing has no place
@@ -475,6 +482,8 @@ class AgentBrowser:
         self.loading = False
         self.problem = ""  # why the address the user gave did not open
         self._looking: asyncio.Task[None] | None = None
+        self._step: asyncio.Future[Any] | None = None  # the agent's, under way
+        self._cut = False  # the user took over during it
         self.run_id: str | None = None
         self.space_id: str | None = None  # whose conversation shows it
         # Where what is open came from (privacy.py): the runs that used it (what they typed
@@ -629,16 +638,33 @@ class AgentBrowser:
                 self.problem = ""
                 self._used = clock()
                 self._changed()
+                self._cut = False
+                self._step = asyncio.ensure_future(work(driver))
                 try:
-                    return await work(driver)
+                    return await self._step
+                except asyncio.CancelledError:
+                    task = asyncio.current_task()
+                    if not self._cut or (task and task.cancelling()):  # the run was stopped
+                        raise
+                    raise BrowserError(
+                        "the user took over the browser during this step, so it may not have "
+                        "been done. End your turn and ask, or read the page again once they "
+                        "handed it back"
+                    ) from None
                 except BrowserError:
                     raise
                 except Exception as exc:
                     raise BrowserError(explain(exc)) from None
                 finally:
-                    await self._refresh(driver)
-                    self.action = ""
-                    self._changed()
+                    try:
+                        await self._refresh(driver)
+                        if self._cut:  # what the user saw may be gone: see `input`
+                            self._missed = True
+                            await self._lay_out(driver)
+                    finally:
+                        self._step = None
+                        self.action = ""
+                        self._changed()
 
     async def describe(self, ref: str, cloud: bool, hidden: Hidden) -> Element | None:
         """What a ref points at, to decide whether to ask first. None: not on a page that
@@ -656,6 +682,9 @@ class AgentBrowser:
         if on:
             self._free.clear()
             self._missed = False
+            if self._step is not None:  # Chromium may still wait for a button to be usable
+                self._cut = True
+                self._step.cancel()
         else:
             self._free.set()
         self._changed()
@@ -669,33 +698,40 @@ class AgentBrowser:
     async def _fit(self) -> None:
         async with self._lock:
             while self.height != self._wanted:
-                self.height = height = self._wanted
+                self.height = self._wanted
                 if self._driver is not None:
-                    self._size += 1
-                    self._resizing, shot = True, None
-                    try:
-                        shot = await self._driver.resize(height)
-                    except Exception:  # a page going away has no size
-                        log.info("the page was not laid out anew", exc_info=True)
-                    finally:
-                        self._resizing = False
-                    # A page that stands still sends no other picture.
-                    if shot := shot or (self._frame or {}).get("data"):
-                        self._on_frame(shot, height)
+                    await self._lay_out(self._driver)
                 self._changed()
+
+    async def _lay_out(self, driver: Driver) -> None:
+        """A new picture with a new number: nothing pressed on one from before counts."""
+        height = self.height
+        self._size += 1
+        self._resizing, shot = True, None
+        try:
+            shot = await driver.resize(height)
+        except Exception:  # a page going away has no size
+            log.info("the page was not laid out anew", exc_info=True)
+        finally:
+            self._resizing = False
+        # A page that stands still sends no other picture.
+        if shot := shot or (self._frame or {}).get("data"):
+            self._on_frame(shot, height)
 
     async def input(self, message: dict[str, Any]) -> None:
         """A click, a key, text or a scroll from the panel. Only while the user has it.
         Where it leads belongs to the space the user was in (`space_id`), like a message
         written there; in no space, nobody knows whose it is. A click or a scroll on a
         picture of another size is dropped, and so is what is typed after such a click: it
-        was meant for what they pressed. They see the new picture and press again."""
+        was meant for what they pressed. They see the new picture and press again. What had
+        to wait for a step of the agent is dropped too: that may have opened another page."""
         if not self.controlled:
             return
+        kind = message.get("type")
+        waited = self._step is not None and kind != "goto"
         async with self._lock:
-            if not self.controlled:  # handed back while this waited
+            if waited or not self.controlled:  # or handed back while this waited
                 return
-            kind = message.get("type")
             if kind in ("click", "scroll") and message.get("size") != self._size:
                 self._missed = self._missed or kind == "click"
                 return
