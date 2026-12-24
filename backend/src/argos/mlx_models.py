@@ -82,7 +82,7 @@ class ChatModel(Entry):
 
 # Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
 # 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
-# Gemma 4 12B 2026-12-24).
+# Gemma 4 12B and Ornith 1.5 9B 2026-12-24).
 # LFM3 (pinned at the revision v0.3 downloaded, so those copies count) and LFM3-VL:
 # no mlx-lm release reads them, so their weights load through mlx-vlm (runtime.py).
 # LFM3-VL-2B 2026-12-24; the other quantizations (`variant`) 2026-12-24.
@@ -139,6 +139,36 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
             role="chat",
             family="Qwen3.5-4B",
+            variant="8비트",
+            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            verified=False,
+        ),
+        # Ornith's own MLX copies (Qwen3.5 architecture, plain affine quantization); its
+        # 6-bit copy is left out like the others'. 9B: not run here (memory limits).
+        ChatModel(
+            key="ornith-1.5-9b",
+            label="Ornith 1.5 9B",
+            repo="ornith-ai/Ornith-1.5-9B-MLX-4bit",
+            revision="a48173b246ac705be75c05bedf1a0666db522d53",
+            size=5_058_243_519,
+            license="원본 MIT · MLX판 별도 표기 없음",
+            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+            role="chat",
+            family="Ornith 1.5 9B",
+            variant="4비트",
+            quality="가볍고 빨라요",
+            verified=False,
+        ),
+        ChatModel(
+            key="ornith-1.5-9b-8bit",
+            label="Ornith 1.5 9B 8비트",
+            repo="ornith-ai/Ornith-1.5-9B-MLX-8bit",
+            revision="b4b70543d60c81e7c418a001b74cd4352212bd44",
+            size=9_534_628_340,
+            license="원본 MIT · MLX판 별도 표기 없음",
+            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+            role="chat",
+            family="Ornith 1.5 9B",
             variant="8비트",
             quality="원본에 가까운 품질, 그만큼 크고 느려요",
             verified=False,
