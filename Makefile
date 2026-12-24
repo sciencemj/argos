@@ -1,4 +1,4 @@
-.PHONY: install dev migrate test lint format api-types app release
+.PHONY: install dev migrate test lint format api-types app bump release
 
 install:
 	cd backend && uv sync
@@ -58,6 +58,17 @@ app:
 	hdiutil create -volname Argos -srcfolder desktop/build/dmg -ov -format UDZO desktop/build/Argos.dmg
 	rm -rf desktop/build/dmg
 
+# Writes VERSION everywhere it is kept (the app, its server and both lockfiles), then
+# checks that they agree.
+bump:
+	@test -n "$(VERSION)" || { echo "usage: make bump VERSION=x.y.z"; exit 1; }
+	uv run --project backend python -c "import json; p='desktop/src-tauri/tauri.conf.json'; d=json.load(open(p)); d['version']='$(VERSION)'; open(p,'w').write(json.dumps(d, indent=2, ensure_ascii=False)+'\\n')"
+	sed -i '' 's/^version = ".*"/version = "$(VERSION)"/' desktop/src-tauri/Cargo.toml
+	cd desktop/src-tauri && cargo update -p argos-desktop --offline -q
+	sed -i '' 's/^version = ".*"/version = "$(VERSION)"/' backend/pyproject.toml
+	sed -i '' 's/^__version__ = ".*"/__version__ = "$(VERSION)"/' backend/src/argos/__init__.py
+	cd backend && uv lock -q && uv run pytest -q tests/test_version.py
+
 # Publishes a new app version: bumps the version, commits, tags and pushes; the Release
 # workflow builds, signs and uploads it, and installed apps update themselves.
 # Usage: make release VERSION=x.y.z
@@ -65,9 +76,7 @@ release:
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z"; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "commit or stash your changes first"; exit 1; }
 	@grep -q "^## $(VERSION) · " CHANGELOG.md || { echo "CHANGELOG.md has no '## $(VERSION) · YYYY-MM-DD' section"; exit 1; }
-	uv run --project backend python -c "import json; p='desktop/src-tauri/tauri.conf.json'; d=json.load(open(p)); d['version']='$(VERSION)'; open(p,'w').write(json.dumps(d, indent=2, ensure_ascii=False)+'\\n')"
-	sed -i '' 's/^version = ".*"/version = "$(VERSION)"/' desktop/src-tauri/Cargo.toml
-	cd desktop/src-tauri && cargo update -p argos-desktop --offline -q
+	$(MAKE) bump
 	git commit -am "chore: release v$(VERSION)"
 	git tag "v$(VERSION)"
 	git push && git push origin "v$(VERSION)"
