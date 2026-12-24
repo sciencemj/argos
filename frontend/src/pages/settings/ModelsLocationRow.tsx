@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useJobs, useModelsLocation, useSetModelsLocation } from "../../api";
 import { btn, Chip, Dialog, ErrorText, field, label } from "../../ui";
+import { DownloadedModels } from "./DownloadedModels";
 import { JobProgress, bytes as size } from "./JobProgress";
 
 /** Where every in-app model (chat, router, search, speech) lives: change it, go back to
@@ -13,6 +14,7 @@ export function ModelsLocationRow() {
   const [path, setPath] = useState("");
   // The folder asked about (null: the default); undefined: no question open.
   const [asking, setAsking] = useState<string | null | undefined>(undefined);
+  const [tidying, setTidying] = useState(false);
   if (!data) return null;
   const moving = jobs.find((j) => j.id === data.job_id);
   const last = jobs.find((j) => j.kind === "move");
@@ -42,6 +44,16 @@ export function ModelsLocationRow() {
         </span>
         {!editing && (
           <span className="flex items-center gap-2">
+            {data.size > 0 && !data.missing && (
+              <button
+                type="button"
+                className={btn.ghost}
+                disabled={busy}
+                onClick={() => setTidying(true)}
+              >
+                받은 모델 정리
+              </button>
+            )}
             {!data.is_default && (
               <button
                 type="button"
@@ -128,6 +140,7 @@ export function ModelsLocationRow() {
         {data.size > 0 ? ` (지금 ${size(data.size)})` : ""}.
       </span>
       <ErrorText error={set.error} />
+      <DownloadedModels open={tidying} onClose={() => setTidying(false)} />
       <Dialog
         open={asking !== undefined}
         onClose={() => setAsking(undefined)}

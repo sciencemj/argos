@@ -310,3 +310,37 @@ def test_v03_chat_models_move_into_this_versions_folder(tmp_path: Path) -> None:
     assert (models / "qwen3.5-4b").is_dir() and (models / "retired-model").is_dir()
     assert (stale / MANIFEST).exists()
     assert adopt_v03(models) == []  # already moved: nothing to do
+
+
+def test_several_downloaded_models_go_in_one_delete_unless_one_is_in_use(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    install_all(app)
+    eight = QWEN + "-8bit"
+    write_model(app.state.mlx_models.model_dir(eight), CHAT_CATALOG[eight])
+    assert client.put(f"{API}/voice/settings", json={"model": WHISPER}).status_code == 200
+    assert client.post(f"{API}/mlx/models/{QWEN}/use").status_code == 200
+    listed = {m["key"]: m for m in client.get(f"{API}/mlx/downloaded").json()}
+    assert {k: (m["kind"], m["used_by"]) for k, m in listed.items()} == {
+        QWEN: ("chat", "connection"),
+        eight: ("chat", None),
+        E5: ("embeddings", None),
+        WHISPER: ("voice", "voice"),
+    }
+    assert listed[E5]["size"] == len(WEIGHTS) + 2 + len(
+        (app.state.mlx_embeddings.model_dir(E5) / MANIFEST).read_bytes()
+    )
+
+    def delete(*refs: tuple[str, str]) -> Any:
+        body = {"models": [{"store": s, "key": k} for s, k in refs]}
+        return client.post(f"{API}/mlx/downloaded/delete", json=body)
+
+    refused = delete(("mlx", eight), ("mlx-voice", WHISPER))
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_in_use"
+    assert app.state.mlx_models.downloaded(eight)  # nothing went
+    assert delete(("mlx", "nope")).status_code == 404
+    left = delete(("mlx", eight), ("mlx-embeddings", E5)).json()
+    assert {m["key"] for m in left} == {QWEN, WHISPER}
+    assert ready(app) == [True, False, True]
+    assert not app.state.mlx_models.model_dir(eight).exists()

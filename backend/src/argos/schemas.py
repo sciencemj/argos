@@ -814,6 +814,31 @@ class ModelsLocationIn(BaseModel):
     move: bool = False  # move the downloaded models there first, else only switch
 
 
+ModelStore = Literal["mlx", "mlx-embeddings", "mlx-voice"]
+
+
+class DownloadedModelOut(BaseModel):
+    """A model downloaded into the models folder, of any in-app catalog."""
+
+    store: ModelStore
+    key: str
+    label: str
+    kind: Literal["chat", "router", "embeddings", "voice"]
+    size: int  # bytes on disk
+    # What keeps it from being deleted: an enabled connection runs it, the router or a
+    # tier points at it, or it is the chosen search or speech model.
+    used_by: Literal["connection", "router", "embeddings", "voice"] | None
+
+
+class ModelRef(BaseModel):
+    store: ModelStore
+    key: str = Field(max_length=200)
+
+
+class DeleteModelsIn(BaseModel):
+    models: list[ModelRef] = Field(min_length=1, max_length=64)
+
+
 # Voice: in-app speech recognition and dictation cleanup ----------------------------------
 
 

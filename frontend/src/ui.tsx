@@ -515,7 +515,9 @@ export function ConfirmDialog({
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={title}>
-      <p className="m-0 text-[13.5px] text-text-2">{message}</p>
+      <p className="m-0 whitespace-pre-line text-[13.5px] text-text-2">
+        {message}
+      </p>
       <div className="mt-6 flex justify-end gap-2">
         <button type="button" className={btn.ghost} onClick={onClose}>
           취소

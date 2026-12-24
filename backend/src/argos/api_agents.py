@@ -1,9 +1,10 @@
 """Runtime API: model connections, the router, budgets, chat turns, runs and approvals."""
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
 import httpx2
@@ -11,12 +12,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, model_move, services, today
+from argos import budgets, knowledge, mlx_voice, model_move, services, today
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
 from argos.mlx_models import (
+    ChatModel,
     MlxChatModels,
     MlxDownloads,
     ModelsLocation,
@@ -50,12 +52,15 @@ from argos.schemas import (
     BudgetOut,
     BudgetPatch,
     BudgetUsage,
+    DeleteModelsIn,
+    DownloadedModelOut,
     MessageIn,
     MessageOut,
     MlxModelOut,
     MlxModelsOut,
     ModelsLocationIn,
     ModelsLocationOut,
+    ModelStore,
     PostedOut,
     ProviderIn,
     ProviderOut,
@@ -64,6 +69,7 @@ from argos.schemas import (
     StepOut,
     StrataModels,
     ThreadOut,
+    VoiceConfig,
 )
 from argos.tools import MAX_ARTIFACT_STATE, ToolRegistry
 from argos.ws import Hub
@@ -328,6 +334,78 @@ async def set_models_location(body: ModelsLocationIn, request: Request) -> Model
         state.models_location, _stores(request), state.mlx, state.supervisor, body.path, body.move
     )
     return _location_out(request)
+
+
+async def _downloaded(
+    session: AsyncSession, stores: list[MlxDownloads[Any]]
+) -> list[DownloadedModelOut]:
+    providers = await _mlx_providers(session)
+    config = await load_config(session)
+    search = await knowledge.config(session)
+    voice = VoiceConfig.model_validate(await services.get_setting(session, mlx_voice.SETTING) or {})
+    out: list[DownloadedModelOut] = []
+    for store in stores:
+        for key, model in store.catalog.items():
+            if not store.downloaded(key):
+                continue
+            used_by: Any = None
+            if isinstance(model, ChatModel):
+                kind: Any = model.role
+                mine = [p for p in providers if p.model_id == model.repo]
+                if any(p.enabled for p in mine):
+                    used_by = "connection"
+                elif _in_use(model.repo, mine, config):
+                    used_by = "router"
+            elif store.folder == "mlx-embeddings":
+                kind = "embeddings"
+                used_by = (
+                    "embeddings" if search.source == "mlx" and search.mlx_model == key else None
+                )
+            else:
+                kind = "voice"
+                used_by = "voice" if voice.model == key else None
+            out.append(
+                DownloadedModelOut(
+                    store=cast(ModelStore, store.folder),
+                    key=key,
+                    label=model.label,
+                    kind=kind,
+                    size=model_move.downloaded_bytes(store.root() / key),
+                    used_by=used_by,
+                )
+            )
+    return out
+
+
+@router.get("/mlx/downloaded")
+async def list_downloaded_models(request: Request, session: Session) -> list[DownloadedModelOut]:
+    """Every downloaded in-app model (chat, router, search, speech) with its size."""
+    return await _downloaded(session, _stores(request))
+
+
+@router.post("/mlx/downloaded/delete")
+async def delete_downloaded_models(
+    body: DeleteModelsIn, request: Request, session: Session
+) -> list[DownloadedModelOut]:
+    """Deletes the chosen models in one go, under the per-model rules: none may be in use,
+    downloading or being moved, else nothing is deleted."""
+    stores = {s.folder: s for s in _stores(request)}
+    async with contextlib.AsyncExitStack() as held:
+        for store in stores.values():  # every store's lock, always in the same order
+            await held.enter_async_context(store.lock)
+        for ref in body.models:
+            store = stores[ref.store]
+            store.entry(ref.key)
+            store.refuse_while_moving()
+            if store.job(ref.key) is not None:
+                raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        listed = {(m.store, m.key): m for m in await _downloaded(session, list(stores.values()))}
+        used = [m.label for r in body.models if (m := listed.get((r.store, r.key))) and m.used_by]
+        if used:
+            raise services.ConflictError(f"in use: {', '.join(used)}", "mlx_in_use")
+        for ref in body.models:
+            await stores[ref.store].delete(ref.key)
+    return await _downloaded(session, list(stores.values()))
 
 
 @router.get("/mlx/models")

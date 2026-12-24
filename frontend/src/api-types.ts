@@ -326,6 +326,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/downloaded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Downloaded Models
+         * @description Every downloaded in-app model (chat, router, search, speech) with its size.
+         */
+        get: operations["list_downloaded_models_api_v1_mlx_downloaded_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/downloaded/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Downloaded Models
+         * @description Deletes the chosen models in one go, under the per-model rules: none may be in use,
+         *     downloading or being moved, else nothing is deleted.
+         */
+        post: operations["delete_downloaded_models_api_v1_mlx_downloaded_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mlx/models": {
         parameters: {
             query?: never;
@@ -2306,6 +2347,35 @@ export interface components {
             /** Calendar */
             calendar: string;
         };
+        /** DeleteModelsIn */
+        DeleteModelsIn: {
+            /** Models */
+            models: components["schemas"]["ModelRef"][];
+        };
+        /**
+         * DownloadedModelOut
+         * @description A model downloaded into the models folder, of any in-app catalog.
+         */
+        DownloadedModelOut: {
+            /**
+             * Store
+             * @enum {string}
+             */
+            store: "mlx" | "mlx-embeddings" | "mlx-voice";
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "chat" | "router" | "embeddings" | "voice";
+            /** Size */
+            size: number;
+            /** Used By */
+            used_by: ("connection" | "router" | "embeddings" | "voice") | null;
+        };
         /** DraftCommentIn */
         DraftCommentIn: {
             /** Revision */
@@ -3156,6 +3226,16 @@ export interface components {
             unavailable: ("mlx_platform" | "mlx_missing") | null;
             /** Models */
             models: components["schemas"]["MlxModelOut"][];
+        };
+        /** ModelRef */
+        ModelRef: {
+            /**
+             * Store
+             * @enum {string}
+             */
+            store: "mlx" | "mlx-embeddings" | "mlx-voice";
+            /** Key */
+            key: string;
         };
         /** ModelsLocationIn */
         ModelsLocationIn: {
@@ -4729,6 +4809,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsLocationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_downloaded_models_api_v1_mlx_downloaded_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadedModelOut"][];
+                };
+            };
+        };
+    };
+    delete_downloaded_models_api_v1_mlx_downloaded_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteModelsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadedModelOut"][];
                 };
             };
             /** @description Validation Error */

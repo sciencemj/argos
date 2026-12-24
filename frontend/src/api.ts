@@ -259,6 +259,7 @@ export const keys = {
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
   modelsLocation: ["mlx", "location"] as const,
+  downloadedModels: ["mlx", "downloaded"] as const,
   voice: ["voice"] as const,
   knowledgeSearch: (q: string, spaceId?: string) =>
     ["knowledge", "search", q, spaceId ?? ""] as const,
@@ -1497,9 +1498,32 @@ export function useSetModelsLocation() {
   });
 }
 
+export type DownloadedModel = components["schemas"]["DownloadedModelOut"];
+
+export const useDownloadedModels = (enabled = true) =>
+  useQuery({
+    queryKey: keys.downloadedModels,
+    queryFn: () => data(api.GET("/api/v1/mlx/downloaded")),
+    enabled,
+  });
+
+/** Deletes several downloaded models at once (none if one of them is in use). */
+export function useDeleteModels() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (models: Pick<DownloadedModel, "store" | "key">[]) =>
+      data(api.POST("/api/v1/mlx/downloaded/delete", { body: { models } })),
+    onSuccess: () =>
+      modelQueries.forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
 // Every list that shows whether an in-app model is downloaded, and where they live.
 export const modelQueries = [
   keys.modelsLocation,
+  keys.downloadedModels,
   keys.mlxModels,
   keys.knowledgeSettings,
   keys.voice,
