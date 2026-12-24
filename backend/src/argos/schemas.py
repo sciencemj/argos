@@ -1018,10 +1018,22 @@ class CalendarConflictOut(BaseModel):
     app_title: str
     calendar_title: str
     gone: bool  # missing from the calendar: "app" keeps it here, "calendar" deletes it
+    version: str  # of both sides as shown: sent back with the choice
+
+
+class ConflictRow(BaseModel):
+    id: str
+    version: str
 
 
 class ConflictResolve(BaseModel):
     keep: Literal["app", "calendar"]
+    rows: list[ConflictRow] = Field(min_length=1)
+
+
+class ConflictsResolved(BaseModel):
+    done: int
+    kept: int  # changed since they were shown, or there after all: left as they are
 
 
 class EventFilter(BaseModel):
@@ -1246,6 +1258,7 @@ class DeadlineDelete(BaseModel):
 
 class DeadlineDeleted(BaseModel):
     deleted: int
+    kept: int  # changed since, or not in a calendar of Argos's: left in the calendar
 
 
 # The agent's browser -------------------------------------------------------------------

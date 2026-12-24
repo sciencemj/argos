@@ -4,7 +4,7 @@ in-memory server over HTTP that can also answer wrongly."""
 
 import itertools
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -14,7 +14,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from test_caldav import API, HOME, NOW, FakeCalDAV, connect, events, space, sync, vevent
+from test_caldav import API, HOME, NOW, FakeCalDAV, connect, events, resolve, space, sync, vevent
 
 from argos import caldav_sync, services
 from argos.caldav_sync import CalDAVClient, PreconditionFailed, parse, too_many
@@ -47,11 +47,17 @@ class DavServer(FakeCalDAV):
         self.wrong: Answer | None = None
         self.when: Callable[[httpx2.Request], bool] = lambda _r: True
         self.empty_lists = False
+        self.login = 404  # what the login page answers
+        self.etags = True  # whether a PUT is answered with one
+        self.before: Callable[[httpx2.Request], Awaitable[None]] | None = None
 
     async def handle(self, request: httpx2.Request) -> httpx2.Response:
         method, url, path = request.method, str(request.url), request.url.path
+        if self.before is not None:
+            await self.before(request)
         if path == "/login":
-            return httpx2.Response(404, text="<html>no such page</html>")
+            page = "<html>sign in</html>"
+            return httpx2.Response(self.login, text=page, headers={"ETag": '"page"'})
         if self.wrong is not None and self.when(request):
             return self.wrong(request)
         kind = "<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
@@ -103,14 +109,17 @@ class DavServer(FakeCalDAV):
                     f"{url.rpartition('/')[0]}/",
                     "",
                     request.content,
-                    None if new and url in self.resources else url,
-                    request.headers.get("If-Match"),
+                    url,
+                    None if new else request.headers.get("If-Match"),
                 )
             except PreconditionFailed:
                 return httpx2.Response(412)
-            return httpx2.Response(201, headers={"ETag": etag or ""})
+            return httpx2.Response(201, headers={"ETag": etag or ""} if self.etags else {})
         assert method == "DELETE", method
-        await self.delete(url, request.headers.get("If-Match"))
+        try:
+            await self.delete(url, request.headers["If-Match"])
+        except PreconditionFailed:
+            return httpx2.Response(412)
         return httpx2.Response(204)
 
 
@@ -277,9 +286,8 @@ def test_the_brake(app: tuple[Any, TestClient], server: DavServer) -> None:
     sync(client)
     first, second, *_ = waiting = conflicts(client)
     assert len(waiting) == 11 and all(c["gone"] for c in waiting)
-    path = f"{API}/connectors/caldav/conflicts"
-    assert client.post(f"{path}/{first['id']}", json={"keep": "calendar"}).status_code == 200
-    assert client.post(f"{path}/{second['id']}", json={"keep": "app"}).status_code == 200
+    assert resolve(client, "calendar", [first]) == {"done": 1, "kept": 0}
+    assert resolve(client, "app", [second]) == {"done": 1, "kept": 0}
     sync(client)
     assert first["app_title"] not in titles(client) and second["app_title"] in titles(client)
     # What the user kept is Argos's own now, in the calendar Argos writes to.
@@ -322,10 +330,8 @@ def test_an_unsent_change_is_kept_when_the_event_is_gone(
     assert {f"고침 {i[:4]}" for i in mine} <= set(titles(client))
     waiting = {c["app_title"]: c for c in conflicts(client)}
     assert len(waiting) == 2 and all(c["gone"] for c in waiting.values())
-    path = f"{API}/connectors/caldav/conflicts"
     for event_id, keep in zip(mine, ("app", "calendar"), strict=True):
-        row = waiting[f"고침 {event_id[:4]}"]
-        client.post(f"{path}/{row['id']}", json={"keep": keep})
+        assert resolve(client, keep, [waiting[f"고침 {event_id[:4]}"]])["done"] == 1
     sync(client)
     [sent] = server.in_calendar("Argos · Work").values()
     assert f"고침 {mine[0][:4]}" in sent.decode()

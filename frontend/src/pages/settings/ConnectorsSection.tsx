@@ -61,6 +61,7 @@ const COUNT: Record<string, string> = {
   deleted: "지움",
   conflicts: "충돌",
   kept: "지우지 않고 둠",
+  returned: "캘린더에 둠",
   courses: "과목",
   notices: "공지·알림",
   closed: "닫힘",
@@ -146,11 +147,14 @@ function SpaceMap({
 function Conflicts() {
   const { data: conflicts = [] } = useCalendarConflicts(true);
   const resolve = useResolveConflict();
-  if (conflicts.length === 0) return null;
+  const left = resolve.data?.kept ?? 0;
+  if (conflicts.length === 0 && left === 0) return null;
   const gone = conflicts.filter((c) => c.gone);
-  const all = (keep: "app" | "calendar") =>
-    gone.forEach((c) => {
-      resolve.mutate({ id: c.id, keep });
+  // Exactly the rows on screen, as they are on screen.
+  const choose = (keep: "app" | "calendar", rows: typeof conflicts) =>
+    resolve.mutate({
+      keep,
+      rows: rows.map(({ id, version }) => ({ id, version })),
     });
   return (
     <div className="flex flex-col gap-1">
@@ -168,7 +172,7 @@ function Conflicts() {
                 type="button"
                 className={btn.ghost}
                 disabled={resolve.isPending}
-                onClick={() => all("app")}
+                onClick={() => choose("app", gone)}
               >
                 모두 남기기
               </button>
@@ -176,7 +180,7 @@ function Conflicts() {
                 type="button"
                 className={btn.ghost}
                 disabled={resolve.isPending}
-                onClick={() => all("calendar")}
+                onClick={() => choose("calendar", gone)}
               >
                 모두 지우기
               </button>
@@ -199,7 +203,7 @@ function Conflicts() {
               type="button"
               className={btn.ghost}
               disabled={resolve.isPending}
-              onClick={() => resolve.mutate({ id: c.id, keep: "app" })}
+              onClick={() => choose("app", [c])}
             >
               {c.gone ? "남기기" : "앱 쪽 남기기"}
             </button>
@@ -207,13 +211,19 @@ function Conflicts() {
               type="button"
               className={btn.ghost}
               disabled={resolve.isPending}
-              onClick={() => resolve.mutate({ id: c.id, keep: "calendar" })}
+              onClick={() => choose("calendar", [c])}
             >
               {c.gone ? "지우기" : "캘린더 쪽 남기기"}
             </button>
           </li>
         ))}
       </ul>
+      {left > 0 && (
+        <p role="status" className="m-0 text-[12px] text-meta">
+          {left}개는 그대로 뒀어요. 그사이 내용이 바뀌었거나, 캘린더에 다시
+          있거나, 캘린더가 답하지 않았어요. 다음 동기화 뒤에 다시 확인해 주세요.
+        </p>
+      )}
       <ErrorText error={resolve.error} />
     </div>
   );

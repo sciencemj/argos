@@ -1384,24 +1384,8 @@ export interface paths {
         /** Calendar Conflicts */
         get: operations["calendar_conflicts_api_v1_connectors_caldav_conflicts_get"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/connectors/caldav/conflicts/{link_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resolve Conflict */
-        post: operations["resolve_conflict_api_v1_connectors_caldav_conflicts__link_id__post"];
+        /** Resolve Conflicts */
+        post: operations["resolve_conflicts_api_v1_connectors_caldav_conflicts_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1840,7 +1824,8 @@ export interface paths {
         put?: never;
         /**
          * Delete Duplicates
-         * @description Deletes from the calendar, only entries the list above would show.
+         * @description Deletes from the calendar, only entries the list above would show, in a calendar that
+         *     is still v0.3's or Argos's own.
          */
         post: operations["delete_duplicates_api_v1_setup_duplicates_delete_post"];
         delete?: never;
@@ -2268,6 +2253,8 @@ export interface components {
             calendar_title: string;
             /** Gone */
             gone: boolean;
+            /** Version */
+            version: string;
         };
         /** CalendarRef */
         CalendarRef: {
@@ -2347,6 +2334,22 @@ export interface components {
              * @enum {string}
              */
             keep: "app" | "calendar";
+            /** Rows */
+            rows: components["schemas"]["ConflictRow"][];
+        };
+        /** ConflictRow */
+        ConflictRow: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+        };
+        /** ConflictsResolved */
+        ConflictsResolved: {
+            /** Done */
+            done: number;
+            /** Kept */
+            kept: number;
         };
         /** ConnectorOut */
         ConnectorOut: {
@@ -2449,6 +2452,8 @@ export interface components {
         DeadlineDeleted: {
             /** Deleted */
             deleted: number;
+            /** Kept */
+            kept: number;
         };
         /** DeadlineOut */
         DeadlineOut: {
@@ -7082,13 +7087,11 @@ export interface operations {
             };
         };
     };
-    resolve_conflict_api_v1_connectors_caldav_conflicts__link_id__post: {
+    resolve_conflicts_api_v1_connectors_caldav_conflicts_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                link_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -7103,7 +7106,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventOut"];
+                    "application/json": components["schemas"]["ConflictsResolved"];
                 };
             };
             /** @description Validation Error */

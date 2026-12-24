@@ -113,16 +113,18 @@ class FakeCalDAV:
     ) -> tuple[str, str | None]:
         target = href or f"{calendar_url}{uid}.ics"
         self.requests.append(("PUT", target, etag))
-        if etag is not None and self.resources[target][1] != etag:
+        if etag is not None and (target not in self.resources or self.resources[target][1] != etag):
             raise PreconditionFailed("changed")
-        if href is None and target in self.resources:
+        if etag is None and target in self.resources:
             raise PreconditionFailed("exists")  # If-None-Match: *
         new = f'"{next(self._etags)}"'
         self.resources[target] = (calendar_url, new, ics)
         return target, new
 
-    async def delete(self, href: str, etag: str | None) -> None:
+    async def delete(self, href: str, etag: str) -> None:
         self.requests.append(("DELETE", href, etag))
+        if href in self.resources and self.resources[href][1] != etag:
+            raise PreconditionFailed("changed")
         self.resources.pop(href, None)
 
     async def rename(self, url: str, name: str) -> None:
@@ -192,6 +194,14 @@ def space(client: TestClient, name: str) -> dict[str, Any]:
 
 def events(client: TestClient) -> list[dict[str, Any]]:
     return client.get(f"{API}/events").json()
+
+
+def resolve(client: TestClient, keep: str, rows: list[dict[str, Any]]) -> dict[str, int]:
+    """The user's choice for the conflicts, as they were shown."""
+    body = {"keep": keep, "rows": [{"id": r["id"], "version": r["version"]} for r in rows]}
+    response = client.post(f"{API}/connectors/caldav/conflicts", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def test_password_lives_only_in_the_keychain(app: tuple[Any, TestClient]) -> None:
@@ -506,10 +516,8 @@ def test_both_sides_changed_waits_for_the_user(
     assert status["conflicts"] == 1
     conflicts = client.get(f"{API}/connectors/caldav/conflicts").json()
     assert [(c["app_title"], c["calendar_title"]) for c in conflicts] == [("앱에서", "폰에서")]
-    kept = client.post(
-        f"{API}/connectors/caldav/conflicts/{conflicts[0]['id']}", json={"keep": "calendar"}
-    )
-    assert kept.status_code == 200 and kept.json()["title"] == "폰에서"
+    assert resolve(client, "calendar", conflicts) == {"done": 1, "kept": 0}
+    assert [e["title"] for e in events(client)] == ["폰에서"]
     assert client.get(f"{API}/connectors/caldav/conflicts").json() == []
     server.requests.clear()
     sync(client)
@@ -747,7 +755,7 @@ async def test_client_sends_the_password_only_to_its_own_hosts() -> None:
     )
     sent.clear()
     with pytest.raises(ConnectorError):
-        await dav.delete("https://evil.example.net/x.ics", None)
+        await dav.delete("https://evil.example.net/x.ics", '"1"')
     with pytest.raises(ConnectorError):
         await dav.put("https://evil.example.net/cal/", "u", b"ics", None, None)
     assert sent == []

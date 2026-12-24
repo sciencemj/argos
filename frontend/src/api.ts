@@ -1822,13 +1822,8 @@ export const useCalendarConflicts = (enabled: boolean) =>
 
 export const useResolveConflict = () =>
   useWrite(
-    ({ id, keep }: { id: string; keep: "app" | "calendar" }) =>
-      data(
-        api.POST("/api/v1/connectors/caldav/conflicts/{link_id}", {
-          params: { path: { link_id: id } },
-          body: { keep },
-        }),
-      ),
+    (body: Schemas["ConflictResolve"]) =>
+      data(api.POST("/api/v1/connectors/caldav/conflicts", { body })),
     keys.connectors,
   );
 

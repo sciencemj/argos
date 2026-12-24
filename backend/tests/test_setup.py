@@ -11,12 +11,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from test_caldav import HOME, FakeCalDAV, vevent
 
 from argos import legacy
+from argos.caldav_sync import RemoteCalendar
 from argos.config import Settings
 from argos.main import create_app
-from argos.models import utcnow
+from argos.models import SourceLink, utcnow
 
 API = "/api/v1"
 
@@ -191,8 +193,32 @@ def test_only_deadlines_that_were_pushed_again_are_removed(
     removed = client.post(
         f"{API}/setup/duplicates/delete", json={"hrefs": [found[0]["href"], other]}
     )
-    assert removed.json() == {"deleted": 1}
+    assert removed.json() == {"deleted": 1, "kept": 0}
     assert f"{cal.url}old1.ics" not in server.resources and other in server.resources
+
+
+def test_an_old_deadline_in_a_calendar_that_is_not_argoss_any_more_stays(
+    app: tuple[Any, TestClient], settings: Settings, server: FakeCalDAV
+) -> None:
+    application, client = app
+    make_legacy(settings, [("old1", "과제 1", "10", "100")])
+    client.post(f"{API}/setup/import", json={"calendar": True})
+    cal = server.add_calendar("Argos")
+    due = utcnow() + timedelta(days=3)
+    ics = vevent("task-old1@argos", "old1", due - timedelta(minutes=30), due)
+    href = server.store(cal, "old1", ics)
+    _twin(application, client, "100", course="10")
+    server.calendars_[cal.url] = RemoteCalendar(cal.url, "가족")
+
+    async def unlink() -> None:  # nor did this version ever write there
+        async with application.state.sessionmaker() as session:
+            for link in await session.scalars(select(SourceLink)):
+                link.read_only = True
+            await session.commit()
+
+    client.portal.call(unlink)  # pyright: ignore[reportOptionalMemberAccess]
+    removed = client.post(f"{API}/setup/duplicates/delete", json={"hrefs": [href]})
+    assert removed.json() == {"deleted": 0, "kept": 1} and href in server.resources
 
 
 def test_a_twin_not_yet_in_the_calendar_keeps_the_old_deadline(
@@ -212,7 +238,6 @@ def _twin(
     application: Any, client: TestClient, assignment: str, *, course: str, pushed: bool = True
 ) -> None:
     """The task this version's LMS sync made for the same assignment."""
-    from argos.models import SourceLink
 
     async def add() -> None:
         async with application.state.sessionmaker() as session:

@@ -13,12 +13,11 @@ changed since the last one:
 - both → nothing is merged; the remote version waits on the link until the user picks
 - gone remotely → the Argos event is deleted; deleted in Argos → the resource is deleted
 
-An event missing from a calendar's list is not gone: the list covers a window of time, and
-the calendar's copy may lie outside it. It is deleted here only when that is certain
-(`_settle_unseen`): the server itself answered 404 or 410 for its address, without a
-redirect, inside a calendar it listed and that still answers in the same sync; nothing
-changed in Argos was left unsent; and not many events are gone at once (`too_many`).
-Otherwise it is kept and the user decides (a conflict with `gone`).
+Every deletion, on either side, and every write that counts as sent goes through `Gate`,
+which proves its target right before acting; what it can't prove stays as it is and is
+reported. An event missing from a calendar's list is not gone: the list covers a window of
+time, and the calendar's copy may lie outside it. Nor is it when many are gone at once
+(`too_many`): then it is kept and the user decides (a conflict with `gone`).
 
 An event is known by its UID, whatever address it comes back under. The link of a deleted
 event stays (object_type GONE), so what is imported again keeps the sources it had.
@@ -82,7 +81,11 @@ class Unreachable(ConnectorError):
     """No answer at all: a time-out or no connection."""
 
 
-class PreconditionFailed(ConnectorError):
+class Unproven(ConnectorError):
+    """The target of a write or a deletion is not certainly the one meant: it was left."""
+
+
+class PreconditionFailed(Unproven):
     """The resource changed since its ETag was read."""
 
 
@@ -107,10 +110,14 @@ class CalendarServer(Protocol):
     ) -> list[RemoteItem]: ...
     async def read(self, href: str) -> RemoteItem | None: ...  # None: it is not there
     async def prove(self, calendar_url: str) -> None: ...  # raises unless it answers
+
+    # Only `Gate` calls these two. No ETag to match: only where there is nothing yet. No
+    # ETag in return: the answer does not prove that it was written.
     async def put(
         self, calendar_url: str, uid: str, ics: bytes, href: str | None, etag: str | None
     ) -> tuple[str, str | None]: ...
-    async def delete(self, href: str, etag: str | None) -> None: ...
+    async def delete(self, href: str, etag: str) -> None: ...
+
     async def rename(self, url: str, name: str) -> None: ...
     async def aclose(self) -> None: ...
 
@@ -131,6 +138,14 @@ def _multistatus(response: httpx2.Response) -> ET.Element:
     if root is None or root.tag != "{DAV:}multistatus":
         raise ConnectorError("캘린더 서버가 아닌 곳에서 답이 왔어요")
     return root
+
+
+def _expect(response: httpx2.Response, *codes: int) -> None:
+    if response.status_code not in codes:
+        raise ConnectorError(
+            f"캘린더 서버가 알 수 없는 답을 했어요 "
+            f"({response.request.method} {response.status_code})"
+        )
 
 
 def _inside(href: str, collection: str) -> bool:
@@ -165,6 +180,7 @@ class CalDAVClient:
     Redirects are followed by hand, at most MAX_REDIRECTS, with the same check."""
 
     MAX_REDIRECTS = 5
+    READS = ("PROPFIND", "REPORT", "GET")  # no write follows a redirect
 
     def __init__(
         self,
@@ -217,7 +233,7 @@ class CalDAVClient:
                     raise ConnectorError("캘린더 서버가 https가 아닌 곳으로 보냈어요")
                 self._check(str(follow.url))
                 # A login page asked with GET says nothing about what was to be done.
-                if not follow_redirects or follow.method != method:
+                if not follow_redirects or method not in self.READS or follow.method != method:
                     raise ConnectorError(
                         "캘린더 서버가 다른 주소로 보냈어요 (로그인 화면일 수 있어요)"
                     )
@@ -309,9 +325,8 @@ class CalDAVClient:
             '<c:supported-calendar-component-set><c:comp name="VEVENT"/>'
             "</c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"
         )
-        await self._send(
-            "MKCALENDAR", url, body, {"Content-Type": "application/xml; charset=utf-8"}
-        )
+        headers = {"Content-Type": "application/xml; charset=utf-8"}
+        _expect(await self._send("MKCALENDAR", url, body, headers), 201)
         return RemoteCalendar(url, name)
 
     async def items(self, calendar_url: str, start: datetime, end: datetime) -> list[RemoteItem]:
@@ -341,6 +356,7 @@ class CalDAVClient:
         response = await self._send("GET", href, follow_redirects=False)
         if response.status_code in (404, 410):
             return None
+        _expect(response, 200)
         return RemoteItem(href, response.headers.get("ETag"), response.content)
 
     async def prove(self, calendar_url: str) -> None:
@@ -358,13 +374,18 @@ class CalDAVClient:
         headers = {"Content-Type": "text/calendar; charset=utf-8"}
         if etag:
             headers["If-Match"] = etag
-        elif href is None:
-            headers["If-None-Match"] = "*"  # never overwrite something we did not make
+        else:
+            headers["If-None-Match"] = "*"  # never overwrite something not seen
         response = await self._send("PUT", target, ics, headers)
-        return target, response.headers.get("ETag")
+        _expect(response, 200, 201, 204)
+        # A page in the server's place answers 200, maybe with an ETag of its own.
+        return target, response.headers.get("ETag") if response.status_code != 200 else None
 
-    async def delete(self, href: str, etag: str | None) -> None:
-        await self._send("DELETE", href, None, {"If-Match": etag} if etag else None)
+    async def delete(self, href: str, etag: str) -> None:
+        response = await self._send("DELETE", href, None, {"If-Match": etag})
+        _expect(response, 200, 204, 404, 410)
+        if response.status_code == 200 and await self.read(href) is not None:
+            raise ConnectorError("캘린더 서버가 지우지 않았어요")
 
     async def rename(self, url: str, name: str) -> None:
         body = _xml(
@@ -372,7 +393,8 @@ class CalDAVClient:
             f"<d:displayname>{_escape(name)}</d:displayname>"
             "</d:prop></d:set></d:propertyupdate>"
         )
-        await self._send("PROPPATCH", url, body, {"Content-Type": "application/xml; charset=utf-8"})
+        headers = {"Content-Type": "application/xml; charset=utf-8"}
+        _multistatus(await self._send("PROPPATCH", url, body, headers))
 
 
 # --- iCalendar <-> event fields --------------------------------------------------------
@@ -506,6 +528,16 @@ def parse(ics: bytes, tz: ZoneInfo) -> tuple[str, Fields] | None:
     return None
 
 
+def uid_of(item: RemoteItem) -> str | None:
+    """Whose resource this is, also when the rest of it can't be read; None: can't tell."""
+    parsed = parse(item.ics, ZoneInfo("UTC"))
+    if parsed is not None:
+        return parsed[0] or None
+    unfolded = re.sub(rb"\r?\n[ \t]", b"", item.ics)
+    found = re.search(rb"^UID[^:\r\n]*:(.+?)\r?$", unfolded, re.MULTILINE)
+    return found[1].decode(errors="replace") if found else None
+
+
 def _calendar(item: VEvent) -> bytes:
     cal = Calendar()
     cal.add("prodid", "-//Argos//Argos//KO")
@@ -592,6 +624,7 @@ class SyncResult:
     conflicts: int = 0
     failed: int = 0
     kept: int = 0  # gone from the calendar, but not certainly: left to the user
+    returned: int = 0  # deleted in Argos, but not certainly the calendar's: left there
 
     def counts(self) -> dict[str, int]:
         return {
@@ -602,6 +635,7 @@ class SyncResult:
             "conflicts": self.conflicts,
             "failed": self.failed,
             "kept": self.kept,
+            "returned": self.returned,
         }
 
 
@@ -716,6 +750,11 @@ def _unsent(event: Event, link: SourceLink) -> bool:
     return link.local_updated_at is None or event.updated_at > link.local_updated_at
 
 
+def _address(link: SourceLink) -> str:
+    """Where a link's event is, or was before another one took the address (`_unseat`)."""
+    return link.external_id.partition("#")[0]
+
+
 def _is_gone(link: SourceLink) -> bool:
     """Missing from the calendar, waiting for the user to say what to do here."""
     return link.conflict is not None and bool(link.conflict.get("gone"))
@@ -742,6 +781,148 @@ async def _sources_of(session: AsyncSession, event_id: str) -> set[str]:
     return {*(was.get("sources") or [UNKNOWN]), *privacy.place(was)}
 
 
+async def may_write(session: AsyncSession, calendars: list[RemoteCalendar], name: str) -> set[str]:
+    """The listed calendars that are Argos's to write: the base and the remembered ones, any
+    named like a space's (the remembered ones can be lost, e.g. a restored backup) and any
+    it wrote to."""
+    remembered: dict[str, str] = dict(await get_state(session, CALENDARS_STATE) or {})
+    names = {name, *(f"{name} · {n}" for n in await session.scalars(select(Space.name)))}
+    written = await session.scalars(
+        select(SourceLink.container).where(
+            SourceLink.source == SOURCE, SourceLink.read_only.is_(False)
+        )
+    )
+    urls = {*remembered.values(), *written}
+    return {c.url for c in calendars if c.name in names or c.url in urls}
+
+
+class Gate:
+    """The only way to delete a synced event or deadline, there or here, and to write one
+    to a calendar. Each call asks the server about its target right before acting and
+    raises, having changed nothing here, unless the answer proves it."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        hub: Hub,
+        server: CalendarServer,
+        *,
+        now: datetime,
+        tz: ZoneInfo,
+    ) -> None:
+        self.session = session
+        self.hub = hub
+        self.server = server
+        self.now = now
+        self.tz = tz
+        self.calendars: list[RemoteCalendar] = []  # those the server listed
+        self.owned: set[str] = set()  # those of them Argos may write to
+        self.present: set[str | None] | None = None  # the UIDs in them, at the last `look`
+
+    def writable(self, calendar_url: str) -> bool:
+        return calendar_url in self.owned and any(c.url == calendar_url for c in self.calendars)
+
+    async def look(self) -> None:
+        """What the calendars hold now: an event may be back, or in another one."""
+        calendars = await self.server.calendars()
+        if not calendars:
+            raise ConnectorError("캘린더 목록이 비어 있어요. 아무것도 바꾸지 않았어요")
+        start, end = self.now - PAST, self.now + FUTURE
+        self.present = {
+            uid_of(item)
+            for cal in calendars
+            for item in await self.server.items(cal.url, start, end)
+        }
+        self.calendars[:] = calendars
+
+    async def delete_there(self, calendar_url: str, href: str, uid: str, etag: str | None) -> None:
+        """Deletes from a calendar: this UID, in a calendar Argos may write to now, as it was
+        when last seen (`etag`). Nothing at the address: nothing to do."""
+        item = await self.server.read(href)
+        if item is None:
+            return
+        if not self.writable(calendar_url) or not _inside(href, calendar_url):
+            raise Unproven("Argos가 쓰는 캘린더가 아니라서 지우지 않았어요")
+        if not uid or uid_of(item) != uid:
+            raise Unproven("그 주소에 다른 일정이 있어 지우지 않았어요")
+        if not etag:
+            raise Unproven("캘린더의 어느 내용을 지울지 몰라서 지우지 않았어요")
+        await self.server.delete(href, etag)
+
+    async def delete_here(self, link: SourceLink, actor: str, version: str | None = None) -> None:
+        """Deletes a link's event from Argos: no calendar holds its UID, the server says its
+        address is empty and its calendar still answers (needs a `look` first), and nothing
+        in Argos is unsent. The user, who was shown the event as `version`, may also delete
+        what has an unsent change, another event at its address, or no calendar any more."""
+        session, asked = self.session, version is not None
+        known = bool(link.uid and link.etag)  # the calendar had it once
+        if self.present is None or link.uid in self.present or not (asked or known):
+            raise Unproven("캘린더에 있는 일정일 수 있어 지우지 않았어요")
+        item = await self.server.read(_address(link))
+        other = uid_of(item) if item is not None else None
+        if item is not None and (not asked or other in (None, link.uid)):
+            raise Unproven("캘린더에 있는 일정이라 지우지 않았어요")
+        if any(c.url == link.container for c in self.calendars):
+            await self.server.prove(link.container)
+        elif not asked:
+            raise Unproven("일정의 캘린더가 보이지 않아 지우지 않았어요")
+        if not asked and not _inside(_address(link), link.container):
+            raise Unproven("일정의 캘린더를 알 수 없어 지우지 않았어요")
+        async with services.write_lock(session):
+            link = await session.get_one(SourceLink, link.id, populate_existing=True)
+            event = await session.get(Event, link.object_id, populate_existing=True)
+            if event is None or link.object_type != "event":
+                raise Unproven("이미 정리된 일정이에요")
+            if asked:
+                newer = version_of(event, link) != version
+            else:
+                newer = link.conflict is not None or _unsent(event, link)
+            if newer:
+                raise Unproven("Argos에서 바뀐 일정이라 지우지 않았어요")
+            link.object_type, link.conflict = GONE, None
+            await services.delete(session, self.hub, Event, event.id, actor)
+
+    async def send(
+        self,
+        calendar_url: str,
+        uid: str,
+        ics: bytes,
+        href: str | None = None,
+        etag: str | None = None,
+        *,
+        latest: bool = False,
+    ) -> tuple[str, str | None]:
+        """Writes a resource: a new one, or over this UID's at `href` as it was when last
+        seen (`latest`: as it is now, or again if it is gone). Returns its address and ETag
+        only once it is certainly there."""
+        if not self.writable(calendar_url):
+            raise Unproven("Argos가 쓰는 캘린더가 아니라서 올리지 않았어요")
+        before = None
+        if href is not None:
+            if not _inside(href, calendar_url):
+                raise Unproven("일정의 캘린더를 알 수 없어 올리지 않았어요")
+            before = await self.server.read(href)
+            if before is not None and uid_of(before) != uid:
+                raise Unproven("그 주소에 다른 일정이 있어 올리지 않았어요")
+            if latest:
+                etag = before.etag if before is not None else None
+            elif before is None:
+                raise Unproven("캘린더에서 그사이 사라졌어요")
+        href, written = await self.server.put(calendar_url, uid, ics, href, etag)
+        if written is None:  # no proof in the answer: see what is there
+            there = await self.server.read(href)
+            ours, found = parse(ics, self.tz), there and parse(there.ics, self.tz)
+            if (
+                there is None
+                or not (ours and found)
+                or (ours[0], ours[1].digest()) != (found[0], found[1].digest())
+                or (before is not None and there.etag == before.etag)
+            ):
+                raise ConnectorError("캘린더에 올라갔는지 확인하지 못했어요")
+            written = there.etag
+        return href, written
+
+
 class Syncer:
     """One sync run: the session, the server, the hub and the clock."""
 
@@ -762,7 +943,8 @@ class Syncer:
         self.now = now
         self.tz = tz
         self.result = SyncResult()
-        self.seen: set[str] = set()  # every address the calendars listed
+        self.gate = Gate(session, hub, server, now=now, tz=tz)
+        self.seen: dict[str, str | None] = {}  # every address listed, and whose it is
 
     async def space_for(self, calendar_url: str) -> str:
         mapped = self.options.calendar_spaces.get(calendar_url)
@@ -792,32 +974,22 @@ class Syncer:
             split=self.options.split_spaces,
             remembered=remembered,
         )
-        # Ours to write: the base and remembered calendars, any named like a space's (the
-        # remembered ones can be lost, e.g. a restored backup) and any we wrote to.
-        space_names = {
-            f"{target.name} · {n}" for n in (await session.scalars(select(Space.name))).all()
-        }
-        written = await session.scalars(
-            select(SourceLink.container).where(
-                SourceLink.source == SOURCE, SourceLink.read_only.is_(False)
-            )
-        )
-        owned = (
-            targets.owned
-            | {c.url for c in calendars if c.name in space_names}
-            | {url for url in written.all() if url}
-        )
+        gate = self.gate
+        gate.calendars, gate.owned = calendars, await may_write(session, calendars, name)
         start, end = self.now - PAST, self.now + FUTURE
         deadlines: dict[str, str | None] = {}  # href → ETag of the pushed deadlines listed
-        orphans: list[tuple[str, str | None]] = []  # our deadlines whose link is gone
+        orphans: list[tuple[str, RemoteItem, str]] = []  # ours, but their link is gone
 
         # All of them first: an address missing here is what tells a moved event from a copy.
         listed = [(cal, await server.items(cal.url, start, end)) for cal in list(calendars)]
-        self.seen = {item.href for _, items in listed for item in items}
+        self.seen = {item.href: uid_of(item) for _, items in listed for item in items}
         for cal, items in listed:
-            writable = cal.url in owned
+            writable = gate.writable(cal.url)
             for item in items:
                 link = await _link_for(session, item.href)
+                if link is not None and link.uid and self.seen[item.href] not in (None, link.uid):
+                    await self._unseat(link)
+                    link = None
                 if link is not None and link.object_type == "task":
                     deadlines[item.href] = item.etag  # even if unreadable: rewritten below
                     continue
@@ -829,18 +1001,39 @@ class Syncer:
                     # A deadline is never an event. One of this database's tasks whose link
                     # was lost is replaced below; another Argos's is left alone.
                     if writable and await session.get(Task, task_id) is not None:
-                        orphans.append((item.href, item.etag))
+                        orphans.append((cal.url, item, uid))
                     continue
-                if link is None:
-                    await self._import(cal, item, uid, remote, writable)
-                else:
-                    await self._reconcile(cal, item, link, remote)
+                try:
+                    if link is None:
+                        await self._import(cal, item, uid, remote, writable)
+                    else:
+                        await self._reconcile(cal, item, link, remote)
+                except Unproven:  # changed since it was listed: the next sync sees it
+                    result.failed += 1
 
         await self._settle_unseen({cal.url for cal, _ in listed}, start, end)
         await self._push_new(targets, start, end)
         await self._push_tasks(targets, deadlines, orphans, start, end)
-        result.owned = sorted(owned | targets.owned)
+        result.owned = sorted(gate.owned)
         return result
+
+    async def _target(self, targets: Targets, space_id: str) -> RemoteCalendar:
+        cal = await targets.for_space(space_id)
+        self.gate.owned.add(cal.url)  # it may be new
+        return cal
+
+    def _listed(self, link: SourceLink) -> bool:
+        """Whether a calendar showed this link's event at its address."""
+        href = link.external_id
+        return href in self.seen and self.seen[href] in (None, link.uid or self.seen[href])
+
+    async def _unseat(self, link: SourceLink) -> None:
+        """Another event has the address of this one now, which is somewhere else or gone."""
+        async with services.write_lock(self.session):
+            if link.object_type == "task":
+                await self.session.delete(link)  # its deadline is written again
+            else:
+                link.external_id = f"{link.external_id}#{link.id}"
 
     async def _import(
         self, cal: RemoteCalendar, item: RemoteItem, uid: str, remote: Fields, writable: bool
@@ -849,7 +1042,8 @@ class Syncer:
         # event that the next sync would import again.
         match, before = await self._known(uid)
         if match is not None:
-            if match.external_id not in self.seen:  # it only has another address now
+            # It only has another address now, or its link was lost.
+            if match.external_id == item.href or not self._listed(match):
                 await self._reconcile(cal, item, match, remote, read_only=not writable)
             return  # else a copy of an event that is here already
         space_id = await self.space_for(cal.url)
@@ -894,7 +1088,7 @@ class Syncer:
         ).all()
         live = [link for link in links if link.object_type == "event"] if uid else []
         if live:
-            return next((x for x in live if x.external_id not in self.seen), live[0]), None
+            return next((x for x in live if not self._listed(x)), live[0]), None
         before = links[0].object_id if uid and links else is_event_uid(uid)
         if before is None or await session.get(Event, before, populate_existing=True) is None:
             return None, before
@@ -926,12 +1120,12 @@ class Syncer:
         session, result = self.session, self.result
         event = await session.get(Event, link.object_id, populate_existing=True)
         if event is None:  # deleted in Argos
-            if not link.read_only:
-                await self.server.delete(item.href, item.etag)
-                result.deleted += 1
-            async with services.write_lock(session):
-                link.object_type = GONE
+            if not await self._delete_there(link, cal.url, item.href):
+                writable = self.gate.writable(cal.url)
+                await self._import(cal, item, link.uid, remote, writable)
             return
+        # A change made while it was in a calendar of ours is not lost by moving it.
+        local_changed = not link.read_only and _unsent(event, link)
         if read_only is not None:
             async with services.write_lock(session):
                 await _free(session, item.href)
@@ -942,14 +1136,20 @@ class Syncer:
         if link.conflict is not None and not back:
             return  # waiting for the user
         remote_changed = item.etag != link.etag and remote.digest() != link.content_hash
-        local_changed = not link.read_only and _unsent(event, link)
         pushed: tuple[str, str | None] | None = None
-        ours = Fields.of(event)
-        if local_changed and not remote_changed:
-            pushed = await self.server.put(
+        ours, sent = Fields.of(event), event.updated_at
+        if local_changed and not remote_changed and not link.read_only:
+            pushed = await self.gate.send(
                 cal.url, link.uid, render(link.uid, ours, self.now), item.href, item.etag
             )
         async with services.write_lock(session):
+            event = await session.get(Event, link.object_id, populate_existing=True)
+            if event is None:  # deleted here meanwhile: the next sync settles it
+                if pushed is not None:
+                    link.external_id, link.etag = pushed
+                return
+            if pushed is None and event.updated_at != sent:  # edited here meanwhile
+                ours, local_changed = Fields.of(event), not link.read_only
             link.container_name = cal.name
             if back:
                 link.conflict = None
@@ -971,11 +1171,26 @@ class Syncer:
             elif pushed is not None:
                 link.external_id, link.etag = pushed
                 link.content_hash = ours.digest()
-                link.local_updated_at = event.updated_at
+                link.local_updated_at = sent
                 result.pushed += 1
             else:
                 link.etag = item.etag  # e.g. re-saved without changes
             link.last_synced_at = self.now
+
+    async def _delete_there(self, link: SourceLink, calendar_url: str, href: str) -> bool:
+        """The calendar's copy of an event deleted in Argos. False: it stays there, and so
+        belongs in Argos too."""
+        try:
+            await self.gate.delete_there(calendar_url, href, link.uid, link.etag)
+        except Unproven:
+            deleted = False
+            self.result.returned += 1
+        else:
+            deleted = True
+            self.result.deleted += 1
+        async with services.write_lock(self.session):
+            link.object_type = GONE
+        return deleted
 
     def _same(self, ours: Fields, remote: Fields) -> bool:
         """Whether the calendar's version is what Argos's looks like once it was there (an
@@ -1010,23 +1225,21 @@ class Syncer:
         gone: list[SourceLink] = []
         unsure: list[SourceLink] = []  # its calendar is missing too
         for link in links:
-            if link.external_id in self.seen or _is_gone(link):
+            if self._listed(link):
                 continue
             event = await session.get(Event, link.object_id, populate_existing=True)
             try:
                 if event is None:  # deleted in Argos while outside the window
-                    if not link.read_only:
-                        await self.server.delete(link.external_id, None)
-                    async with services.write_lock(session):
-                        link.object_type = GONE
-                    result.deleted += 1
-                elif not _in_window(event, start, end):
+                    await self._delete_there(link, link.container, _address(link))
+                elif _is_gone(link) or not _in_window(event, start, end):
                     continue
                 elif link.container not in listed:
                     unsure.append(link)
-                elif (item := await self.server.read(link.external_id)) is None:
-                    inside = _inside(link.external_id, link.container)
+                elif (item := await self.server.read(_address(link))) is None:
+                    inside = _inside(_address(link), link.container)
                     (gone if inside else unsure).append(link)
+                elif link.uid and uid_of(item) not in (None, link.uid):
+                    unsure.append(link)  # another event has its address
                 elif (parsed := parse(item.ics, self.tz)) is not None:
                     cal = RemoteCalendar(link.container, link.container_name)
                     await self._reconcile(cal, item, link, parsed[1])
@@ -1037,27 +1250,32 @@ class Syncer:
                 break
             except ConnectorError:  # no answer about this one: it stays
                 result.failed += 1
-        for calendar in {link.container for link in gone}:
+        brake = too_many(len(gone), len(links))
+        if gone and not brake:
             try:
-                await self.server.prove(calendar)
+                await self.gate.look()
             except AuthError:
                 raise
             except ConnectorError:
-                result.failed += 1
-                gone = [link for link in gone if link.container != calendar]
-        brake = too_many(len(gone), len(links))
+                result.failed += len(gone)
+                gone = []
         for link in [*gone, *unsure]:
             async with services.write_lock(session):
                 event = await session.get(Event, link.object_id, populate_existing=True)
                 if event is None:
                     continue  # deleted here meanwhile: the next sync settles it
-                if brake or link in unsure or link.conflict or _unsent(event, link):
+                sure = link in gone and not brake and link.uid and link.etag
+                if not sure or link.conflict or _unsent(event, link):
                     link.conflict = {"gone": True}
                     result.kept += 1
-                else:
-                    link.object_type = GONE
-                    await services.delete(session, self.hub, Event, event.id, ACTOR)
-                    result.deleted += 1
+                    continue
+            try:
+                await self.gate.delete_here(link, ACTOR)
+                result.deleted += 1
+            except AuthError:
+                raise
+            except ConnectorError:  # there after all, or no answer: it stays
+                result.failed += 1
 
     async def _push_new(self, targets: Targets, start: datetime, end: datetime) -> None:
         """Events made in Argos (no link) go to their space's Argos calendar."""
@@ -1069,12 +1287,14 @@ class Syncer:
         for event in events:
             if not _in_window(event, start, end):
                 continue
-            cal = await targets.for_space(event.space_id)
+            cal = await self._target(targets, event.space_id)
             uid = f"event-{event.id}@argos"
-            ours = Fields.of(event)
-            href, etag = await self.server.put(
-                cal.url, uid, render(uid, ours, self.now), None, None
-            )
+            ours, sent = Fields.of(event), event.updated_at
+            try:
+                href, etag = await self.gate.send(cal.url, uid, render(uid, ours, self.now))
+            except Unproven:  # something is there already
+                self.result.failed += 1
+                continue
             async with services.write_lock(session):
                 await _free(session, href)
                 session.add(
@@ -1089,7 +1309,7 @@ class Syncer:
                         etag=etag,
                         content_hash=ours.digest(),
                         read_only=False,
-                        local_updated_at=event.updated_at,
+                        local_updated_at=sent,
                         last_synced_at=self.now,
                     )
                 )
@@ -1099,7 +1319,7 @@ class Syncer:
         self,
         targets: Targets,
         deadlines: dict[str, str | None],
-        orphans: list[tuple[str, str | None]],
+        orphans: list[tuple[str, RemoteItem, str]],
         start: datetime,
         end: datetime,
     ) -> None:
@@ -1107,8 +1327,11 @@ class Syncer:
         on the phone is written again, and one whose task is done, undated, deleted or
         out of the window is removed."""
         session, result = self.session, self.result
-        for href, etag in orphans:
-            await self.server.delete(href, etag)
+        for calendar_url, item, uid in orphans:
+            try:
+                await self.gate.delete_there(calendar_url, item.href, uid, item.etag)
+            except Unproven:
+                result.failed += 1
         wanted: dict[str, Task] = {}
         if self.options.push_tasks:
             tasks = await session.scalars(
@@ -1134,16 +1357,24 @@ class Syncer:
         for task_id, link in links.items():
             if task_id in wanted:
                 continue
+            href = link.external_id
             try:
-                await self.server.delete(link.external_id, deadlines.get(link.external_id))
+                await self.gate.delete_there(
+                    link.container, href, link.uid, deadlines.get(href, link.etag)
+                )
             except AuthError:
                 raise
+            except Unproven:  # tried again while it is listed; else it is the calendar's now
+                result.failed += 1
+                if href in deadlines:
+                    continue
             except ConnectorError:
                 result.failed += 1
                 continue
+            else:
+                result.deleted += 1
             async with services.write_lock(session):
                 await session.delete(link)
-            result.deleted += 1
         for task in wanted.values():
             try:
                 written = await self._push_task(targets, task, links.get(task.id), deadlines, names)
@@ -1166,14 +1397,14 @@ class Syncer:
         names: dict[str, str],
     ) -> bool:
         """Writes one deadline if the calendar does not show it as it is; True if it did."""
-        server, now = self.server, self.now
-        cal = await targets.for_space(task.space_id)
+        gate, now = self.gate, self.now
+        cal = await self._target(targets, task.space_id)
         space = names.get(task.space_id)
         digest = deadline_digest(task, space)
         uid = f"task-{task.id}@argos"
         body = render_deadline(task, space, now)
         if link is None:
-            href, etag = await server.put(cal.url, uid, body, None, None)
+            href, etag = await gate.send(cal.url, uid, body)
             self.session.add(
                 SourceLink(
                     object_type="task",
@@ -1193,18 +1424,18 @@ class Syncer:
             return True
         listed = link.external_id in deadlines
         if link.container != cal.url:  # the task moved to another space's calendar
-            href, etag = await server.put(cal.url, uid, body, None, None)
+            href, etag = await gate.send(cal.url, uid, body)
             if listed:
-                await server.delete(link.external_id, deadlines[link.external_id])
-        elif not listed:  # deleted, moved away or out of the window on the phone
-            href, etag = await server.put(cal.url, uid, body, link.external_id, None)
-        elif digest != link.content_hash or deadlines[link.external_id] != link.etag:
-            try:
-                href, etag = await server.put(
-                    cal.url, uid, body, link.external_id, deadlines[link.external_id]
-                )
-            except PreconditionFailed:  # changed again since it was listed: ours wins
-                href, etag = await server.put(cal.url, uid, body, link.external_id, None)
+                try:
+                    await gate.delete_there(
+                        link.container, link.external_id, uid, deadlines[link.external_id]
+                    )
+                except Unproven:  # without a link the next sync finds it again
+                    self.result.failed += 1
+        elif (  # not listed: deleted, moved away or out of the window on the phone
+            not listed or digest != link.content_hash or deadlines[link.external_id] != link.etag
+        ):  # ours wins, whatever the phone made of it
+            href, etag = await gate.send(cal.url, uid, body, link.external_id, latest=True)
         else:
             return False
         link.external_id, link.etag = href, etag
@@ -1215,45 +1446,93 @@ class Syncer:
         return True
 
 
+def version_of(event: Event, link: SourceLink) -> str:
+    """What the list of conflicts showed of an event: its last edit here and the calendar's
+    side of it."""
+    shown = json.dumps([event.updated_at.isoformat(), link.conflict], sort_keys=True)
+    return hashlib.sha256(shown.encode()).hexdigest()[:16]
+
+
 async def resolve(
-    session: AsyncSession, hub: Hub, server: CalendarServer, link_id: str, keep: str, now: datetime
-) -> Event:
-    """Ends a conflict: keep="app" writes the Argos version over the calendar's,
-    keep="calendar" takes the calendar's version."""
-    link = await session.get(SourceLink, link_id, populate_existing=True)
-    if link is None or link.conflict is None:
-        raise services.NotFoundError("conflict not found", "conflict_gone")
-    event = await session.get(Event, link.object_id, populate_existing=True)
-    if event is None:
-        raise services.NotFoundError("event not found")
-    if _is_gone(link):
+    session: AsyncSession,
+    hub: Hub,
+    server: CalendarServer,
+    rows: dict[str, str],
+    keep: str,
+    *,
+    calendar_name: str,
+    now: datetime,
+    tz: ZoneInfo,
+) -> tuple[int, int]:
+    """Ends conflicts, each only as it was shown ({link id: version}): keep="app" writes the
+    Argos version over the calendar's, keep="calendar" takes the calendar's version, or
+    deletes what is gone there. Returns how many were ended and how many left as they are."""
+    gate = Gate(session, hub, server, now=now, tz=tz)
+    done = 0
+    for link_id, version in rows.items():
+        try:
+            await _resolve(gate, link_id, version, keep, calendar_name)
+            done += 1
+        except Unreachable:
+            if not done:
+                raise
+            break  # the others would only wait for it too
+        except Unproven:
+            pass
+        except ConnectorError:
+            if gate.present is None:  # nothing can be asked of this server
+                raise
+    return done, len(rows) - done
+
+
+async def _resolve(gate: Gate, link_id: str, version: str, keep: str, calendar_name: str) -> None:
+    session = gate.session
+
+    async def shown() -> tuple[SourceLink, Event]:
+        link = await session.get(SourceLink, link_id, populate_existing=True)
+        event = link and await session.get(Event, link.object_id, populate_existing=True)
+        if not link or not event or not link.conflict or version_of(event, link) != version:
+            raise Unproven("그사이 바뀐 일정이에요")
+        return link, event
+
+    link, event = await shown()
+    gone = _is_gone(link)
+    if gone != (keep == "app") and gate.present is None:  # the server has a part in it
+        await gate.look()
+        gate.owned = await may_write(session, gate.calendars, calendar_name)
+    if gone and keep == "calendar":
+        return await gate.delete_here(link, "user", version)
+    if gone:
         async with services.write_lock(session):
+            link, _ = await shown()
+            # Without a link it goes to the Argos calendar as a new one.
             link.object_type, link.conflict = GONE, None
-            if keep == "calendar":
-                await services.delete(session, hub, Event, event.id, "user")
-        return event  # kept: without a link it goes to the Argos calendar as a new one
-    remote = Fields.from_json(link.conflict["fields"])
-    remote_etag = link.conflict.get("etag")
-    ours = Fields.of(event)
-    pushed: tuple[str, str | None] | None = None
-    if keep != "calendar":
-        pushed = await server.put(
-            link.container, link.uid, render(link.uid, ours, now), link.external_id, remote_etag
-        )
-    async with services.write_lock(session):
-        if pushed is None:
+        return None
+    conflict = link.conflict or {}
+    if keep == "calendar":
+        remote = Fields.from_json(conflict["fields"])
+        async with services.write_lock(session):
+            link, event = await shown()
             changes = {k: v for k, v in asdict(remote).items() if getattr(event, k) != v}
             if changes:
-                event = await services.update(session, hub, Event, event.id, changes, "user")
-            link.content_hash = remote.digest()
-            link.etag = remote_etag
-        else:
-            link.external_id, link.etag = pushed
-            link.content_hash = ours.digest()
-        link.local_updated_at = event.updated_at
-        link.conflict = None
-        link.last_synced_at = now
-    return event
+                event = await services.update(session, gate.hub, Event, event.id, changes, "user")
+            link.content_hash, link.etag = remote.digest(), conflict.get("etag")
+            link.local_updated_at, link.conflict = event.updated_at, None
+            link.last_synced_at = gate.now
+        return None
+    ours, sent = Fields.of(event), event.updated_at
+    href, etag = await gate.send(
+        link.container,
+        link.uid,
+        render(link.uid, ours, gate.now),
+        link.external_id,
+        conflict.get("etag"),
+    )
+    async with services.write_lock(session):
+        link.external_id, link.etag = href, etag
+        link.content_hash, link.local_updated_at = ours.digest(), sent
+        link.conflict, link.last_synced_at = None, gate.now
+    return None
 
 
 async def conflicts(session: AsyncSession) -> list[dict[str, Any]]:
@@ -1271,6 +1550,7 @@ async def conflicts(session: AsyncSession) -> list[dict[str, Any]]:
                     "app_title": event.title,
                     "calendar_title": link.conflict.get("fields", {}).get("title", ""),
                     "gone": _is_gone(link),
+                    "version": version_of(event, link),
                 }
             )
     return found
@@ -1352,14 +1632,20 @@ class CalDAVConnector:
             f"가져옴 {result.created} · 바뀜 {result.updated} · 올림 {result.pushed} · "
             f"지움 {result.deleted} · 충돌 {result.conflicts} · 남겨 둠 {result.kept}"
         )
+        notices: list[str] = []
         if result.kept:
+            notices.append(
+                f"캘린더에서 사라진 일정 {result.kept}개를 지우지 않고 남겨 뒀어요. "
+                "설정에서 지울지 남길지 골라 주세요."
+            )
+        if result.returned:
+            notices.append(
+                f"Argos에서 지운 일정 {result.returned}개는 캘린더에 그대로 뒀어요. "
+                "Argos가 쓰지 않는 캘린더에 있거나 그사이 캘린더에서 바뀐 일정이에요."
+            )
+        if notices:
             try:
-                await ctx.notify(
-                    "캘린더 동기화",
-                    f"캘린더에서 사라진 일정 {result.kept}개를 지우지 않고 남겨 뒀어요. "
-                    "설정에서 지울지 남길지 골라 주세요.",
-                    "/settings?tab=knowledge",
-                )
+                await ctx.notify("캘린더 동기화", " ".join(notices), "/settings?tab=knowledge")
             except Exception:
                 log.exception("calendar notice failed")
         return result.counts()
