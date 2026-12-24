@@ -19,6 +19,7 @@ from argos import browser_proxy
 from argos.agent_browser import (
     _DESCRIBE,  # pyright: ignore[reportPrivateUsage]
     HEIGHT,
+    RISKY,
     WIDTH,
     AgentBrowser,
     BrowserError,
@@ -820,6 +821,19 @@ def test_only_a_page_that_opens_starts_the_count_again(
     assert [i for i, e in enumerate(errors) if "not opened" in e] == refused
 
 
+def test_a_front_page_that_refuses_starts_the_count_again(tmp_path: Path) -> None:
+    class Site(FakeDriver):
+        async def goto(self, url: str) -> int | None:
+            await super().goto(url)
+            return 404 if "dead" in url else 403
+
+    dead = [f"https://a.example/dead{i}" for i in range(4)]
+    driver = Site()
+    hooks, _ = opened(driver, tmp_path, *dead[:3], "https://a.example/", dead[3])
+    assert driver.loads == 5 and hooks.results[-1]["status"] == 404
+    assert "warning" in hooks.results[3]
+
+
 @pytest.mark.parametrize(
     "urls",
     [
@@ -992,24 +1006,56 @@ OTHERS = {
         "<div role=search><div id=x role=searchbox contenteditable>검색</div></div>"
     ),
 }
+# Buttons in a search form that do something else, or may: they speak of a search, and more.
+NO_SEARCH_BUTTONS = [
+    "<button id=y>검색 기록 삭제</button>",
+    "<button id=y>최근 검색어 전체 삭제</button>",
+    "<button id=y>Delete search history</button>",
+    "<button id=y>Save search</button>",
+    "<button id=y>이 검색 알림 신청</button>",
+    "<button id=y>검색 광고 결제</button>",
+    "<button id=y aria-label='검색 결과 추가'>+</button>",
+    "<button id=y aria-label='검색 결과 삭제'>검색</button>",
+    "<button id=y aria-label=검색>검색 저장</button>",
+    "<button id=y><img alt='검색 기록 삭제'></button>",
+    "<button id=y><svg><title>Delete</title></svg></button>",
+    "<input id=y type=submit value='검색어 저장'>",
+    "<button id=y>검색어</button>",
+    "<button id=y>주문검색</button>",  # one word, but a risky one
+]
 
 
 @pytest.mark.skipif(
     not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
 )
 def test_what_counts_as_a_search_on_a_real_page() -> None:
+    async def empty(route: Any) -> None:
+        await route.fulfill(body="")
+
     async def go() -> None:
         driver = PlaywrightDriver(CHROMIUM)
         await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
         try:
             page = driver._page  # pyright: ignore[reportPrivateUsage]
+            # A button may have the site's name before the word.
+            await page.route("**/*", empty)
+            await page.goto("https://www.google.com/")
+            pages = [(name, html, "xy") for name, html in SEARCHES.items()]
+            pages += [(name, html, "") for name, html in OTHERS.items()]
+            for button in NO_SEARCH_BUTTONS:
+                # Enter presses the form's first button.
+                pages.append((button, f"<form role=search>{FIELD}{button}</form>", ""))
+                after = f"<form role=search>{FIELD}<button>검색</button>{button}</form>"
+                pages.append((f"second {button}", after, "x"))
             wrong: list[str] = []
-            for pages, wanted in ((SEARCHES, True), (OTHERS, False)):
-                for name, html in pages.items():
-                    await page.set_content(html)
-                    for box in await page.query_selector_all("#x, #y"):
-                        if (await box.evaluate(_DESCRIBE))["search"] is not wanted:
-                            wrong.append(f"{name} {await box.get_attribute('id')}")
+            for name, html, searches in pages:
+                await page.set_content(html)
+                for box in await page.query_selector_all("#x, #y"):
+                    which = await box.get_attribute("id")
+                    if (await box.evaluate(_DESCRIBE, RISKY.pattern))["search"] is not (
+                        which in searches
+                    ):
+                        wrong.append(f"{name} {which}")
             assert not wrong
         finally:
             await driver.close()

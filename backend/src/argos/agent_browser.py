@@ -117,10 +117,11 @@ def explain(exc: Exception) -> str:
 # `search`: whether Enter in a field, or a form's button, only searches. The answer is no
 # unless all of it says search where the user can see it: the field, and the button or, when
 # that says nothing, a search landmark around them. Never from what only the page's code says
-# (names, addresses): "query" and "research" are in many forms. No list of other actions
-# either: it would always miss some. The form's own properties are read past the fields named
-# like them (a field called "method" hides `form.method`).
-_DESCRIBE = r"""node => {
+# (names, addresses): "query" and "research" are in many forms. A field may say what it
+# searches, but a button must say nothing more: "검색 기록 삭제" deletes. RISKY words in it
+# always ask; no longer list decides, it would always miss some. The form's own properties
+# are read past the fields named like them (a field called "method" hides `form.method`).
+_DESCRIBE = r"""(node, risky) => {
   const el = node.closest('button, a, input, select, textarea, [role=button]') || node;
   const type = (el.type || '').toLowerCase();
   const button = el.tagName === 'BUTTON' || type === 'submit' || type === 'button'
@@ -138,8 +139,22 @@ _DESCRIBE = r"""node => {
     const line = e => ['INPUT', 'TEXTAREA'].includes(e.tagName)
       && is(e, '', 'text', 'search', 'textarea');
     const shown = e => e.getClientRects().length > 0;
-    const told = e => ['aria-label', 'title', 'alt'].map(k => e.getAttribute(k) || '').join(' ');
-    const pressed = e => `${e.innerText || ''} ${e.tagName === 'INPUT' ? e.value : ''} ${told(e)}`;
+    // All a button says: its text and label, or else its tooltip and what its icon says.
+    const told = (e, ...keys) => keys.map(k => e.getAttribute(k));
+    const texts = e => {
+      const clean = all => all.map(t => (t || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const own = clean([e.innerText, is(e, 'submit') && e.value, ...told(e, 'aria-label')]);
+      return own.length ? own : clean([...told(e, 'title', 'alt'),
+        ...[...e.querySelectorAll('*')].flatMap(i => [...told(i, 'aria-label', 'title', 'alt'),
+          i.tagName === 'title' && i.textContent])]);
+    };
+    // 검색, 통합검색, Search, or after the site's own name: "Google 검색" on google.com.
+    const only = text => {
+      if (new RegExp(risky, 'i').test(text)) return false;
+      const [, site] = /^(\S+) (?:검색|search)$/i.exec(text) || [];
+      return /^(\p{L}*검색|검색하기|찾기|search)$/iu.test(text)
+        || !!site && location.hostname.split('.').includes(site.toLowerCase());
+    };
     const form = el.form;
     const parts = form ? [...get(form, 'elements')].filter(e => e.tagName !== 'FIELDSET') : [];
     const sends = is(el, 'submit', 'image');
@@ -163,8 +178,8 @@ _DESCRIBE = r"""node => {
       || (button?.getAttribute('formmethod') || 'get').toLowerCase() !== 'get'
       || others.some(e => shown(e) || e.required || is(e, 'password', 'email', 'tel', 'file')
         || !place && e.value)) return false;
-    const text = button ? pressed(button).trim() : '';
-    return text ? says(text) : place;
+    const said = button ? texts(button) : [];
+    return said.length ? said.every(only) : place;
   };
   return {
     name: String(name).replace(/\s+/g, ' ').trim().slice(0, 120),
@@ -375,7 +390,7 @@ class PlaywrightDriver:
 
     async def describe(self, ref: str) -> Element:
         node = await self._ref(ref).element_handle(timeout=5_000)
-        about = await node.evaluate(_DESCRIBE)
+        about = await node.evaluate(_DESCRIBE, RISKY.pattern)
         return Element(**about, url=self._page.url, node=node)
 
     async def same(self, ref: str, asked: Element) -> bool:

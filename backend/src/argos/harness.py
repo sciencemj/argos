@@ -226,6 +226,10 @@ def _host(url: Any) -> str:
         return ""
 
 
+def _is_front(url: str) -> bool:
+    return urlsplit(url).path in ("", "/") and not urlsplit(url).query
+
+
 class Guesses:
     """Addresses that do not exist (400, 404 or 410), in a row and by host. After three the
     next one is refused, and the run goes on. The front page may always be opened, and any
@@ -240,7 +244,7 @@ class Guesses:
         host = _host(url)
         if call.name != "browser_open" or self.missing.get(host, 0) < 3:
             return None
-        if urlsplit(url).path in ("", "/") and not urlsplit(url).query:
+        if _is_front(url):
             return None
         return {
             "error": f"not opened: the last {self.missing[host]} addresses of {host} did not "
@@ -253,11 +257,13 @@ class Guesses:
             return
         result = cast(dict[str, Any], output)
         before, self.url = self.url, str(result.get("url") or self.url)
-        host = _host(call.arguments.get("url", ""))
+        url = web_address(str(call.arguments.get("url", "")))
+        host = _host(url)
         if call.name == "browser_open":
             if result.get("status") in MISSING:
                 self.missing[host] = self.missing.get(host, 0) + 1
-            elif "error" not in result and "status" not in result:
+            # A front page that refuses (403) is there, all the same.
+            elif "error" not in result and ("status" not in result or _is_front(url)):
                 self.missing.pop(host, None)
                 self.missing.pop(_host(self.url), None)  # it may have led to another host
         # Reading the page of a missing address, or going back from it, opens nothing new.
