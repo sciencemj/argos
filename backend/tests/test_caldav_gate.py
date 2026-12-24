@@ -370,6 +370,7 @@ PLACES = {
     ("Syncer._push_new", "sent"),
     ("Syncer._push_task", "sent"),
     ("_resolve", "sent"),
+    ("_resolve.take", "sent"),
 }
 
 
@@ -409,3 +410,56 @@ def test_nothing_is_deleted_or_marked_as_sent_around_the_gate() -> None:
     for path in root.glob("*.py"):  # whoever else has a calendar server at hand
         if path.name != "caldav_sync.py" and "server_factory" in path.read_text():
             assert not {p for p in places(path) if p[1].startswith("server.")}, path.name
+
+
+# Edits --------------------------------------------------------------------------------------
+
+
+def test_an_unsent_edit_survives_a_move_to_a_calendar_that_is_not_ours(
+    desk: Desk, server: DavServer
+) -> None:
+    client = desk.client
+    made = desk.add("회의")
+    connect(client)
+    href, ics = only(server, "Argos · Work")
+    other = server.add_calendar("Other")
+    client.patch(f"{API}/events/{made}", json={"title": "앱에서 고침", "notes": "준비물"})
+    server.resources.pop(href)
+    moved = server.store(other, "x", ics)
+    assert sync(client)["status"]["conflicts"] == 1 and titles(client) == ["앱에서 고침"]
+    # The phone edits it too: the choice shows that version, and nothing is overwritten.
+    server.store(other, "x", ics.replace("회의".encode(), "폰에서 고침".encode()))
+    assert sync(client)["status"]["conflicts"] == 1 and titles(client) == ["앱에서 고침"]
+    [row] = conflicts(client)
+    assert row["read_only"] and row["calendar_title"] == "폰에서 고침"
+    # Argos can't write there: its version goes on as an event of its own.
+    assert resolve(client, "app", [row]) == {"done": 1, "kept": 0}
+    server.requests.clear()
+    sync(client)
+    assert titles(client) == ["앱에서 고침", "폰에서 고침"] and conflicts(client) == []
+    assert writes(server) == ["PUT"] and moved in server.resources
+    assert "앱에서 고침" in only(server, "Argos · Work")[1].decode()
+    [kept] = [e for e in events(client) if e["title"] == "앱에서 고침"]
+    assert kept["notes"] == "준비물" and kept["id"] != made
+    server.requests.clear()
+    sync(client)
+    assert writes(server) == [] and len(events(client)) == 2
+
+
+def test_skipped_days_are_sent_once_and_stay(desk: Desk, server: DavServer) -> None:
+    client = desk.client
+    days = [(AT + timedelta(days=n)).date().isoformat() for n in range(5)]
+    body = {"title": "약 먹기", "start_date": days[0], "end_date": days[1], "rrule": "FREQ=DAILY"}
+    made = client.post(f"{API}/events", json={**body, "space_id": desk.work}).json()["id"]
+    connect(client)
+    for skipped in ([days[1]], [days[3], days[1]], []):  # in the order they were skipped
+        client.patch(f"{API}/events/{made}", json={"exdates": skipped or None})
+        server.requests.clear()
+        sync(client)
+        assert writes(server) == ["PUT"]
+        for _ in range(3):
+            sync(client)
+        assert writes(server) == ["PUT"]
+        there = caldav_sync.parse(only(server, "Argos · Work")[1], caldav_sync.ZoneInfo("UTC"))
+        assert there and (there[1].exdates or []) == sorted(skipped)
+        assert (events(client)[0]["exdates"] or []) == skipped

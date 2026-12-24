@@ -205,7 +205,11 @@ function Conflicts() {
               disabled={resolve.isPending}
               onClick={() => choose("app", [c])}
             >
-              {c.gone ? "남기기" : "앱 쪽 남기기"}
+              {c.gone
+                ? "남기기"
+                : c.read_only
+                  ? "앱 쪽을 새 일정으로"
+                  : "앱 쪽 남기기"}
             </button>
             <button
               type="button"

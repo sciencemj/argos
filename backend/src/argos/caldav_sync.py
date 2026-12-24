@@ -5,12 +5,13 @@ Every calendar is read into Argos events. Argos writes only to its own calendars
 are created, changed and deleted. Task deadlines go one way to the same calendars: the
 half hour before the due time, titled with the task's title alone (no prefix), shown as
 free time. UIDs are v0.3's: `event-<id>@argos`, `task-<id>@argos`. Each synced object has
-a `source_link` (href, ETag, hash of the remote fields), so a sync can tell which side
-changed since the last one:
+a `source_link` (href, ETag, hash of the fields both sides last had), so a sync can tell
+which side changed since (`changed`), whatever else happened to the event meanwhile:
 
 - remote changed only → the Argos event takes the calendar's version
 - Argos changed only (an Argos calendar) → the calendar resource is replaced
-- both → nothing is merged; the remote version waits on the link until the user picks
+- both, or Argos only in a calendar it may not write to → nothing is merged; the remote
+  version waits on the link until the user picks
 - gone remotely → the Argos event is deleted; deleted in Argos → the resource is deleted
 
 Every deletion, on either side, and every write that counts as sent goes through `Gate`,
@@ -35,7 +36,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import unquote, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -750,6 +751,42 @@ def _unsent(event: Event, link: SourceLink) -> bool:
     return link.local_updated_at is None or event.updated_at > link.local_updated_at
 
 
+def _digests(fields: Fields) -> set[str]:
+    """An event's hash as it is, and as it comes back from a calendar (without an end it
+    gets one, its cancelled occurrences are sorted...)."""
+    found = {fields.digest()}
+    try:
+        there = parse(render("", fields, datetime.now(UTC)), ZoneInfo("UTC"))
+    except ValueError:  # a rule of the calendar's that can't be written: only as it is
+        there = None
+    return found | {there[1].digest()} if there is not None else found
+
+
+def _hash_of(ics: bytes) -> str:
+    """The hash of what was sent, as it will be read back."""
+    parsed = parse(ics, ZoneInfo("UTC"))
+    assert parsed is not None
+    return parsed[1].digest()
+
+
+def changed(
+    event: Event, link: SourceLink, item: RemoteItem, remote: Fields
+) -> Literal["neither", "here", "there", "both"]:
+    """Which side differs from what both had when they last agreed. By content: neither a
+    time stamp nor who may write to the calendar says that an edit was sent."""
+    here, there = _digests(Fields.of(event)), remote.digest()
+    if there in here:
+        return "neither"
+    agreed = link.content_hash if link.etag else None  # without an ETag nothing was proved
+    if agreed in here:
+        return "there"
+    # The same ETag is the same version, whatever an older Argos hashed; but it did not
+    # keep cancelled occurrences, so those may be news.
+    if there == agreed or (agreed and item.etag == link.etag and not remote.exdates):
+        return "here"
+    return "both"
+
+
 def _address(link: SourceLink) -> str:
     """Where a link's event is, or was before another one took the address (`_unseat`)."""
     return link.external_id.partition("#")[0]
@@ -1044,7 +1081,7 @@ class Syncer:
         if match is not None:
             # It only has another address now, or its link was lost.
             if match.external_id == item.href or not self._listed(match):
-                await self._reconcile(cal, item, match, remote, read_only=not writable)
+                await self._reconcile(cal, item, match, remote, moved=True)
             return  # else a copy of an event that is here already
         space_id = await self.space_for(cal.url)
         async with services.write_lock(self.session):
@@ -1113,69 +1150,61 @@ class Syncer:
         item: RemoteItem,
         link: SourceLink,
         remote: Fields,
-        read_only: bool | None = None,
+        *,
+        moved: bool = False,
     ) -> None:
         """Network first, then the database under the write lock (never held across a
-        request to the calendar server). `read_only` is given with a new address."""
+        request to the calendar server). `moved`: it has a new address."""
         session, result = self.session, self.result
         event = await session.get(Event, link.object_id, populate_existing=True)
         if event is None:  # deleted in Argos
             if not await self._delete_there(link, cal.url, item.href):
-                writable = self.gate.writable(cal.url)
-                await self._import(cal, item, link.uid, remote, writable)
+                await self._import(cal, item, link.uid, remote, self.gate.writable(cal.url))
             return
-        # A change made while it was in a calendar of ours is not lost by moving it.
-        local_changed = not link.read_only and _unsent(event, link)
-        if read_only is not None:
+        writable = self.gate.writable(cal.url)
+        if moved:
             async with services.write_lock(session):
                 await _free(session, item.href)
-                link.external_id, link.read_only = item.href, read_only
+                link.external_id, link.read_only = item.href, not writable
                 link.container, link.container_name = cal.url, cal.name
                 session.add(link)
-        back = _is_gone(link)  # there after all: nothing to decide
-        if link.conflict is not None and not back:
-            return  # waiting for the user
-        remote_changed = item.etag != link.etag and remote.digest() != link.content_hash
         pushed: tuple[str, str | None] | None = None
-        ours, sent = Fields.of(event), event.updated_at
-        if local_changed and not remote_changed and not link.read_only:
-            pushed = await self.gate.send(
-                cal.url, link.uid, render(link.uid, ours, self.now), item.href, item.etag
-            )
+        ics, sent = b"", event.updated_at
+        if writable and changed(event, link, item, remote) == "here":
+            ics = render(link.uid, Fields.of(event), self.now)
+            pushed = await self.gate.send(cal.url, link.uid, ics, item.href, item.etag)
         async with services.write_lock(session):
             event = await session.get(Event, link.object_id, populate_existing=True)
             if event is None:  # deleted here meanwhile: the next sync settles it
                 if pushed is not None:
                     link.external_id, link.etag = pushed
                 return
-            if pushed is None and event.updated_at != sent:  # edited here meanwhile
-                ours, local_changed = Fields.of(event), not link.read_only
-            link.container_name = cal.name
-            if back:
-                link.conflict = None
-            if not remote_changed and remote.rrule and remote.exdates != (event.exdates or None):
-                # A series linked before its cancelled and moved occurrences were kept:
-                # its ETag has not changed, so the listed version is taken.
-                link.content_hash = remote.digest()
-                await self._apply(
-                    event, {"exdates": remote.exdates}, link, synced=not local_changed
-                )
-            if remote_changed and local_changed and not self._same(ours, remote):
-                # Keep the old ETag: the calendar's change stays pending until resolved.
-                link.conflict = {"etag": item.etag, "fields": remote.to_json()}
-                result.conflicts += 1
-            elif remote_changed:
-                link.etag, link.content_hash = item.etag, remote.digest()
-                await self._apply(event, asdict(remote), link)
-                result.updated += 1
-            elif pushed is not None:
-                link.external_id, link.etag = pushed
-                link.content_hash = ours.digest()
-                link.local_updated_at = sent
-                result.pushed += 1
-            else:
-                link.etag = item.etag  # e.g. re-saved without changes
+            link.container_name, link.read_only = cal.name, not writable
             link.last_synced_at = self.now
+            if pushed is not None:
+                link.external_id, link.etag = pushed
+                link.content_hash = _hash_of(ics)
+                link.local_updated_at, link.conflict = sent, None
+                result.pushed += 1
+                return
+            which = changed(event, link, item, remote)  # it may have been edited meanwhile
+            if which == "here" and writable:
+                return  # the next sync sends it
+            if which in ("here", "both"):
+                # What both sides last had stays: this is decided anew at every sync, until
+                # it is sent, the sides agree or the user picks.
+                if link.conflict is None or _is_gone(link):
+                    result.conflicts += 1
+                link.conflict = {"etag": item.etag, "fields": remote.to_json()}
+                return
+            link.conflict = None
+            link.etag, link.content_hash = item.etag, remote.digest()
+            if which == "there":
+                changes = {k: v for k, v in asdict(remote).items() if getattr(event, k) != v}
+                event = await services.update(session, self.hub, Event, event.id, changes, ACTOR)
+                result.updated += 1
+            if which == "there" or writable:  # else notes added here still hold it back
+                link.local_updated_at = event.updated_at
 
     async def _delete_there(self, link: SourceLink, calendar_url: str, href: str) -> bool:
         """The calendar's copy of an event deleted in Argos. False: it stays there, and so
@@ -1191,24 +1220,6 @@ class Syncer:
         async with services.write_lock(self.session):
             link.object_type = GONE
         return deleted
-
-    def _same(self, ours: Fields, remote: Fields) -> bool:
-        """Whether the calendar's version is what Argos's looks like once it was there (an
-        event without an end comes back with one)."""
-        there = parse(render("", ours, self.now), self.tz)
-        return there is not None and there[1].digest() == remote.digest()
-
-    async def _apply(
-        self, event: Event, fields: dict[str, Any], link: SourceLink, *, synced: bool = True
-    ) -> None:
-        """Takes the calendar's version of `fields`, in the caller's write lock (the link's
-        new state lands in the event's commit). `synced=False` keeps a pending Argos-side
-        change pending."""
-        changes = {k: v for k, v in fields.items() if getattr(event, k) != v}
-        if changes:
-            event = await services.update(self.session, self.hub, Event, event.id, changes, ACTOR)
-        if synced:
-            link.local_updated_at = event.updated_at
 
     async def _settle_unseen(self, listed: set[str], start: datetime, end: datetime) -> None:
         """Links the calendars did not list: gone remotely, deleted in Argos, or just
@@ -1289,9 +1300,9 @@ class Syncer:
                 continue
             cal = await self._target(targets, event.space_id)
             uid = f"event-{event.id}@argos"
-            ours, sent = Fields.of(event), event.updated_at
+            ics, sent = render(uid, Fields.of(event), self.now), event.updated_at
             try:
-                href, etag = await self.gate.send(cal.url, uid, render(uid, ours, self.now))
+                href, etag = await self.gate.send(cal.url, uid, ics)
             except Unproven:  # something is there already
                 self.result.failed += 1
                 continue
@@ -1307,7 +1318,7 @@ class Syncer:
                         container_name=cal.name,
                         uid=uid,
                         etag=etag,
-                        content_hash=ours.digest(),
+                        content_hash=_hash_of(ics),
                         read_only=False,
                         local_updated_at=sent,
                         last_synced_at=self.now,
@@ -1465,7 +1476,8 @@ async def resolve(
     tz: ZoneInfo,
 ) -> tuple[int, int]:
     """Ends conflicts, each only as it was shown ({link id: version}): keep="app" writes the
-    Argos version over the calendar's, keep="calendar" takes the calendar's version, or
+    Argos version over the calendar's (or, in a calendar that is not Argos's, keeps it as a
+    new event next to the calendar's), keep="calendar" takes the calendar's version, or
     deletes what is gone there. Returns how many were ended and how many left as they are."""
     gate = Gate(session, hub, server, now=now, tz=tz)
     done = 0
@@ -1509,28 +1521,41 @@ async def _resolve(gate: Gate, link_id: str, version: str, keep: str, calendar_n
             link.object_type, link.conflict = GONE, None
         return None
     conflict = link.conflict or {}
-    if keep == "calendar":
+
+    async def take(link: SourceLink, event: Event) -> None:
+        """The calendar's version, in the caller's write lock."""
         remote = Fields.from_json(conflict["fields"])
+        changes = {k: v for k, v in asdict(remote).items() if getattr(event, k) != v}
+        if changes:
+            event = await services.update(session, gate.hub, Event, event.id, changes, "user")
+        link.content_hash, link.etag = remote.digest(), conflict.get("etag")
+        link.local_updated_at, link.conflict = event.updated_at, None
+        link.last_synced_at = gate.now
+
+    if keep == "calendar":
+        async with services.write_lock(session):
+            await take(*await shown())
+        return None
+    listed = any(c.url == link.container for c in gate.calendars)
+    if listed and not gate.writable(link.container):
         async with services.write_lock(session):
             link, event = await shown()
-            changes = {k: v for k, v in asdict(remote).items() if getattr(event, k) != v}
-            if changes:
-                event = await services.update(session, gate.hub, Event, event.id, changes, "user")
-            link.content_hash, link.etag = remote.digest(), conflict.get("etag")
-            link.local_updated_at, link.conflict = event.updated_at, None
-            link.last_synced_at = gate.now
+            kept = {
+                **asdict(Fields.of(event)),
+                "space_id": event.space_id,
+                "notes": event.notes,
+                "sources": list(event.sources),
+            }
+            await services.create(session, gate.hub, Event, kept, "user")
+            await take(link, event)
         return None
-    ours, sent = Fields.of(event), event.updated_at
+    ics, sent = render(link.uid, Fields.of(event), gate.now), event.updated_at
     href, etag = await gate.send(
-        link.container,
-        link.uid,
-        render(link.uid, ours, gate.now),
-        link.external_id,
-        conflict.get("etag"),
+        link.container, link.uid, ics, link.external_id, conflict.get("etag")
     )
     async with services.write_lock(session):
         link.external_id, link.etag = href, etag
-        link.content_hash, link.local_updated_at = ours.digest(), sent
+        link.content_hash, link.local_updated_at = _hash_of(ics), sent
         link.conflict, link.last_synced_at = None, gate.now
     return None
 
@@ -1550,6 +1575,7 @@ async def conflicts(session: AsyncSession) -> list[dict[str, Any]]:
                     "app_title": event.title,
                     "calendar_title": link.conflict.get("fields", {}).get("title", ""),
                     "gone": _is_gone(link),
+                    "read_only": link.read_only,
                     "version": version_of(event, link),
                 }
             )

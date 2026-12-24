@@ -1018,6 +1018,8 @@ class CalendarConflictOut(BaseModel):
     app_title: str
     calendar_title: str
     gone: bool  # missing from the calendar: "app" keeps it here, "calendar" deletes it
+    # The calendar is not Argos's: "app" keeps the Argos version as a new event of its own.
+    read_only: bool
     version: str  # of both sides as shown: sent back with the choice
 
 

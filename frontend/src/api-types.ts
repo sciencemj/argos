@@ -2253,6 +2253,8 @@ export interface components {
             calendar_title: string;
             /** Gone */
             gone: boolean;
+            /** Read Only */
+            read_only: boolean;
             /** Version */
             version: string;
         };
