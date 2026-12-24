@@ -26,6 +26,7 @@ import logging
 import os
 import platform
 import shutil
+import stat
 import sys
 import uuid
 from collections.abc import Callable
@@ -446,11 +447,26 @@ def owned_files(folder: Path, repo: str | None = None) -> list[str]:
     return [*names, MANIFEST]
 
 
+APPLE_DOUBLE = b"\x00\x05\x16\x07"  # the magic number every AppleDouble file starts with
+
+
 def os_metadata(path: Path) -> bool:
-    """A file macOS leaves behind on its own (Finder's .DS_Store, AppleDouble `._*` on
-    drives without extended attributes): never the user's data that blocks anything, never
-    proof that Argos owns a folder, removed along with a folder Argos removes."""
-    return (path.name == ".DS_Store" or path.name.startswith("._")) and not path.is_symlink()
+    """A file macOS leaves behind on its own (Finder's .DS_Store by its exact name, an
+    AppleDouble `._*` on drives without extended attributes by its header): never the
+    user's data that blocks anything, never proof that Argos owns a folder, removed along
+    with a folder Argos removes. When unsure (a plain `._notes.txt`), it is the user's."""
+    if path.name != ".DS_Store" and not path.name.startswith("._"):
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:  # a link, gone, unreadable
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        return path.name == ".DS_Store" or os.read(fd, len(APPLE_DOUBLE)) == APPLE_DOUBLE
+    finally:
+        os.close(fd)
 
 
 def extra_files(folder: Path, names: list[str]) -> list[Path]:

@@ -421,9 +421,20 @@ def test_a_link_that_appears_during_a_download_never_gets_its_target_written(
     assert victim.read_text() == "mine"
 
 
-@pytest.mark.parametrize("extra", [".DS_Store", "._Icon", "notes.txt"])
+APPLE_DOUBLE = b"\x00\x05\x16\x07\x00\x02\x00\x00"  # an AppleDouble header
+
+
+@pytest.mark.parametrize(
+    ("extra", "content"),
+    [
+        (".DS_Store", b"x"),
+        ("._Icon", APPLE_DOUBLE),
+        ("notes.txt", b"x"),
+        ("._notes.txt", b"my notes"),  # named like metadata, but the user's text
+    ],
+)
 def test_replacing_an_older_copy_checks_first_and_keeps_it_until_the_new_one_is_in(
-    mlx_app: tuple[Any, TestClient], extra: str
+    mlx_app: tuple[Any, TestClient], extra: str, content: bytes
 ) -> None:
     """macOS metadata in the folder is harmless; a file of the user's stops the
     replacement before anything of the older copy is removed. (macOS's own rmdir drops
@@ -435,13 +446,13 @@ def test_replacing_an_older_copy_checks_first_and_keeps_it_until_the_new_one_is_
     manifest = json.loads((folder / MANIFEST).read_text())
     manifest["revision"] = "0" * 40  # an older revision
     (folder / MANIFEST).write_text(json.dumps(manifest))
-    (folder / extra).write_text("x")
+    (folder / extra).write_bytes(content)
     store.transport, _ = fake_hub(FILES)
     answer = client.post(f"{API}/mlx/models/{QWEN}/download")
-    if extra == "notes.txt":
+    if extra.endswith("notes.txt"):
         assert answer.json()["code"] == "models_folder_taken"
         assert (folder / "model.safetensors").read_bytes() == b"weights"
-        assert (folder / MANIFEST).exists() and (folder / extra).exists()
+        assert (folder / MANIFEST).exists() and (folder / extra).read_bytes() == content
     else:
         assert wait_download(client, QWEN)["state"] == "ready"
         assert (folder / "model.safetensors").read_bytes() == FILES["model.safetensors"]

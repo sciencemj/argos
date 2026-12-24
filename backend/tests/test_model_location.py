@@ -616,24 +616,43 @@ def test_macos_metadata_never_blocks_a_delete_move_or_adoption(
 ) -> None:
     app, client = app_client
     store = app.state.mlx_models
-    metadata = (".DS_Store", "._Icon")
+    metadata = {".DS_Store": b"x", "._Icon": b"\x00\x05\x16\x07\x00\x02\x00\x00"}
     # A delete removes the whole folder, Finder's files with it.
     eight = QWEN + "-8bit"
     write_model(store.model_dir(eight), CHAT_CATALOG[eight])
-    for name in metadata:
-        (store.model_dir(eight) / name).write_text("x")
+    for name, header in metadata.items():
+        (store.model_dir(eight) / name).write_bytes(header)
     client.delete(f"{API}/mlx/models/{eight}")
     assert not store.model_dir(eight).exists()
     # A move leaves no folder behind for them.
     write_model(store.model_dir(QWEN), CHAT_CATALOG[QWEN])
-    for name in metadata:
-        (store.model_dir(QWEN) / name).write_text("x")
+    for name, header in metadata.items():
+        (store.model_dir(QWEN) / name).write_bytes(header)
     job = _move_to(app, client, tmp_path_factory.mktemp("drive"))
     assert job.status == "done" and job.log[-1] == "완료: 새 위치로 옮김"
     assert not (settings.data_dir / "models" / "mlx" / QWEN).exists()
     # A v0.3 folder opened in Finder is still adopted.
     models = tmp_path / "models"
     write_model(models / QWEN, CHAT_CATALOG[QWEN])
-    for name in metadata:
-        (models / QWEN / name).write_text("x")
+    for name, header in metadata.items():
+        (models / QWEN / name).write_bytes(header)
     assert adopt_v03(models) == [QWEN]
+
+
+def test_a_text_file_named_like_macos_metadata_is_the_users(
+    app_client: tuple[Any, TestClient], tmp_path: Path
+) -> None:
+    """Only a real AppleDouble header makes a `._*` file metadata: a plain one stays."""
+    app, client = app_client
+    store = app.state.mlx_models
+    eight = QWEN + "-8bit"
+    write_model(store.model_dir(eight), CHAT_CATALOG[eight])
+    notes = store.model_dir(eight) / "._notes.txt"
+    notes.write_text("my notes")
+    client.delete(f"{API}/mlx/models/{eight}")
+    assert notes.read_text() == "my notes"
+    models = tmp_path / "models"
+    write_model(models / QWEN, CHAT_CATALOG[QWEN])
+    (models / QWEN / "._notes.txt").write_text("my notes")
+    assert adopt_v03(models) == []
+    assert (models / QWEN / "._notes.txt").read_text() == "my notes"
