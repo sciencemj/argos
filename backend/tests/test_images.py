@@ -12,10 +12,12 @@ from fakes import Factory, FakeLLM, answer
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_agents import API, post, provider, set_router, space, wait_run
+from test_model_location import write_model
 
 from argos import runtime
 from argos.config import Settings
 from argos.main import create_app
+from argos.mlx_models import CHAT_CATALOG
 from argos.runtime import VISION, LLMError, MlxChatLLM, MlxLocalRuntime, Msg
 
 
@@ -139,3 +141,34 @@ async def test_the_in_app_runtime_loads_the_vision_part_only_for_pictures(
     with pytest.raises(LLMError):
         async for _ in llm.stream(with_picture, []):
             pass
+
+
+def test_the_one_in_app_connection_sends_pictures_to_a_downloaded_model_that_reads_them(
+    app_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its default model may not read pictures; another downloaded one it runs does: the
+    model picker shows which, and a routed turn with pictures goes there."""
+    app, client = app_client
+    store = app.state.mlx_models
+    for key in ("phi-4-mini", "qwen3.5-2b"):
+        write_model(store.model_dir(key), CHAT_CATALOG[key])
+    seeing = str(store.model_dir("qwen3.5-2b"))
+
+    def reads(path: str) -> bool:
+        return path == seeing
+
+    monkeypatch.setattr(runtime, "takes_images", reads)
+    phi, qwen = CHAT_CATALOG["phi-4-mini"].repo, CHAT_CATALOG["qwen3.5-2b"].repo
+    mlx = provider(client, "mlx_local", phi)
+    listed = client.get(f"{API}/providers/{mlx['id']}/models").json()["models"]
+    assert {m["id"]: m["images"] for m in listed} == {phi: False, qwen: True}
+    set_router(client, adapter="rule")
+    target = space(client, "pics")["id"]
+    picture = upload(client, png()).json()["id"]
+    reader = FakeLLM(answer("빨간 사각형"))
+    reader.takes_images = True  # pyright: ignore[reportAttributeAccessIssue]
+    app.state.llm_factory = Factory(reader)
+    sent = post(client, target, "이거 봐", images=[picture])
+    assert sent.status_code == 201, sent.text
+    run = wait_run(client, sent.json()["run"]["id"])
+    assert run["provider_id"] == mlx["id"] and run["model_id"] == qwen

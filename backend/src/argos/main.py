@@ -46,7 +46,7 @@ from argos.perception import MacReader
 from argos.providers import LocalityProbe, make_llm_factory
 from argos.push import MacNotifier, Notifier, PushSender
 from argos.runner import Runner
-from argos.runtime import MlxLocalRuntime
+from argos.runtime import MlxLocalRuntime, subprocess_runner
 from argos.schemas import JobOut, MessageIn
 from argos.supervisor import Job, JobSupervisor, restarting
 from argos.ws import Hub
@@ -74,6 +74,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         mlx = MlxLocalRuntime()
         llm_factory = make_llm_factory(secrets, mlx)
         app.state.settings = config
+        app.state.cli_runner = subprocess_runner
         app.state.sessionmaker = sessionmaker
         app.state.hub = hub
         app.state.supervisor = supervisor

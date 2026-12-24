@@ -15,8 +15,9 @@ const KIND: Record<DownloadedModel["kind"], string> = {
 };
 
 const USED_BY: Record<NonNullable<DownloadedModel["used_by"]>, string> = {
-  connection: "켜진 연결이 쓰는 중",
+  connection: "켜진 연결의 기본 모델",
   router: "라우터가 쓰는 중",
+  bot: "봇이 쓰는 중",
   embeddings: "자료 검색 모델로 고름",
   voice: "음성 인식 모델로 고름",
 };

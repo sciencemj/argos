@@ -135,7 +135,7 @@ test("several downloaded models go in one delete after a confirm listing them", 
     name: /Qwen3.5-2B\s?대화/,
   });
   expect(inUse).toBeDisabled();
-  expect(screen.getByText(/켜진 연결이 쓰는 중/)).toBeTruthy();
+  expect(screen.getByText(/켜진 연결의 기본 모델/)).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: /8비트/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /Whisper/ }));
   expect(screen.getByText("2개 · 3.1 GB")).toBeTruthy();

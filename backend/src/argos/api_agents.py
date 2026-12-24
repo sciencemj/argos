@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
-import httpx2
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
@@ -27,6 +26,7 @@ from argos.mlx_models import (
     ram_bytes,
     recommended,
 )
+from argos.model_list import PARTIAL_KINDS, list_models
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -40,7 +40,7 @@ from argos.models import (
     Task,
     new_id,
 )
-from argos.providers import DEFAULT_URLS, locality
+from argos.providers import locality
 from argos.router import (
     RouteDecision,
     RouterConfig,
@@ -72,11 +72,13 @@ from argos.schemas import (
     ModelStore,
     PostedOut,
     ProviderIn,
+    ProviderModel,
+    ProviderModels,
     ProviderOut,
     ProviderPatch,
+    ProviderProbe,
     RunOut,
     StepOut,
-    StrataModels,
     ThreadOut,
     VoiceConfig,
 )
@@ -173,6 +175,74 @@ async def delete_provider(
     await secrets.delete(provider_key(provider_id))
 
 
+# Models a connection can run ---------------------------------------------------------------
+
+
+async def _models_out(
+    request: Request, provider: ModelProvider, key: str | None, default: str | None = None
+) -> ProviderModels:
+    """The provider's own list. With a `default` (a saved connection) that model is always
+    first, and a list that fails leaves it alone with the reason instead of an error."""
+    state = request.app.state
+    error: str | None = None
+    try:
+        listed = await list_models(
+            provider,
+            key,
+            transport=state.locality.transport,  # tests give it a fake
+            cli_runner=state.cli_runner,
+            mlx=state.mlx_models,
+        )
+    except services.InvalidError as exc:
+        if default is None:
+            raise
+        listed, error = [], exc.code
+    if default is not None and not state.mlx_models.is_router(default):
+        label = next((text for name, text in listed if name == default), default)
+        listed = [(default, label)] + [row for row in listed if row[0] != default]
+    await state.locality.refresh([provider])
+    return ProviderModels(
+        models=[
+            ProviderModel(
+                id=name,
+                label=label,
+                locality=state.locality(provider, name),
+                efforts=efforts_for(provider.kind, name, state.mlx),
+                images=images_for(provider.kind, name, state.mlx),
+            )
+            for name, label in listed
+        ],
+        complete=error is None and provider.kind not in PARTIAL_KINDS,
+        error=error,
+    )
+
+
+@router.post("/providers/models")
+async def probe_models(body: ProviderProbe, request: Request, secrets: Secrets) -> ProviderModels:
+    """What a connection being typed can run; also shows that its address and key work."""
+    _check_url(body.base_url)
+    key = body.api_key
+    if not key and body.provider_id:
+        key = await secrets.get(provider_key(body.provider_id))
+    provider = ModelProvider(
+        kind=body.kind, base_url=body.base_url, config_json=body.config_json, model_id=""
+    )
+    return await _models_out(request, provider, key)
+
+
+@router.get("/providers/{provider_id}/models")
+async def provider_models(
+    provider_id: str, request: Request, session: Session, secrets: Secrets
+) -> ProviderModels:
+    provider = await session.get(ModelProvider, provider_id)
+    if provider is None:
+        raise services.NotFoundError(f"model_provider {provider_id} not found")
+    session.expunge(provider)
+    await session.rollback()  # no transaction is held while the provider answers
+    key = await secrets.get(provider_key(provider_id))
+    return await _models_out(request, provider, key, provider.model_id)
+
+
 # Claude API sign-in through the `ant` CLI -------------------------------------------------
 
 
@@ -200,27 +270,6 @@ async def ant_login(request: Request) -> AntStatus:
         ant.running, ant.failed = True, False
         request.app.state.supervisor.start("Anthropic 로그인", ant.login())
     return await _ant_out(ant)
-
-
-# Strata -----------------------------------------------------------------------------------
-
-
-@router.get("/strata/models")
-async def strata_models(request: Request, base_url: str | None = None) -> StrataModels:
-    """The model a Strata server has loaded, so a connection needs no typed model name.
-    Only this Mac or my network is asked."""
-    url = (base_url or DEFAULT_URLS["strata"]).rstrip("/")
-    if not url.startswith(("http://", "https://")) or locality("strata", url) == "cloud":
-        raise services.InvalidError("Strata runs on this Mac or my network", "strata_address")
-    transport = request.app.state.locality.transport  # tests give it a fake
-    try:
-        async with httpx2.AsyncClient(transport=transport, timeout=3.0) as http:
-            response = await http.get(f"{url}/models")
-        response.raise_for_status()
-        names = [str(row["id"]) for row in response.json()["data"]]
-    except Exception as exc:
-        raise services.InvalidError("no Strata server answered", "strata_unreachable") from exc
-    return StrataModels(models=names)
 
 
 # Router -----------------------------------------------------------------------------------
@@ -251,18 +300,28 @@ def _mlx(request: Request) -> MlxChatModels:
     return request.app.state.mlx_models
 
 
+MLX_NAME = "이 Mac"
 MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 
 
-def _in_use(repo: str, mine: list[ModelProvider], config: RouterConfig) -> bool:
-    """An enabled connection runs it, or the router or a tier points at it."""
+def _in_use(
+    repo: str, mine: list[ModelProvider], config: RouterConfig, bot_models: set[str]
+) -> bool:
+    """An enabled connection runs it, or the router, a tier or a bot points at it."""
     ids = {p.id for p in mine}
     targets = [(config.provider_id, config.model_id)] + [
         (t.provider_id, t.model_id) for t in config.tiers.values() if t is not None
     ]
-    return any(p.enabled for p in mine) or any(
-        pid in ids or model == repo for pid, model in targets
+    return (
+        repo in bot_models
+        or any(p.enabled for p in mine)
+        # A target with its own model does not run its connection's default.
+        or any(model == repo or (model is None and pid in ids) for pid, model in targets)
     )
+
+
+async def _bot_models(session: AsyncSession) -> set[str]:
+    return {model for model in await session.scalars(select(Bot.model)) if model}
 
 
 async def _mlx_providers(session: AsyncSession) -> list[ModelProvider]:
@@ -277,6 +336,7 @@ async def _mlx_providers(session: AsyncSession) -> list[ModelProvider]:
 async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
     providers = await _mlx_providers(session)
     config = await load_config(session)
+    bot_models = await _bot_models(session)
     models: list[MlxModelOut] = []
     ram = ram_bytes()
     picks = recommended(store.catalog, ram)
@@ -299,7 +359,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 license=m.license,
                 note=m.note,
                 state=store.state(m.key),
-                in_use=_in_use(m.repo, mine, config),
+                in_use=_in_use(m.repo, mine, config, bot_models),
                 provider_id=mine[0].id if mine else None,
                 job_id=job.id if job else None,
             )
@@ -351,6 +411,7 @@ async def _downloaded(
 ) -> list[DownloadedModelOut]:
     providers = await _mlx_providers(session)
     config = await load_config(session)
+    bot_models = await _bot_models(session)
     search = await knowledge.config(session)
     voice = VoiceConfig.model_validate(await services.get_setting(session, mlx_voice.SETTING) or {})
     out: list[DownloadedModelOut] = []
@@ -364,7 +425,9 @@ async def _downloaded(
                 mine = [p for p in providers if p.model_id == model.repo]
                 if any(p.enabled for p in mine):
                     used_by = "connection"
-                elif _in_use(model.repo, mine, config):
+                elif model.repo in bot_models:
+                    used_by = "bot"
+                elif _in_use(model.repo, mine, config, bot_models):
                     used_by = "router"
             elif store.folder == "mlx-embeddings":
                 kind = "embeddings"
@@ -438,7 +501,8 @@ async def delete_mlx_chat_model(key: str, session: Session, store: MlxDep) -> Ml
         if store.job(key) is not None:
             raise services.ConflictError("the model is still downloading", "mlx_downloading")
         mine = [p for p in await _mlx_providers(session) if p.model_id == model.repo]
-        if _in_use(model.repo, mine, await load_config(session)):
+        config = await load_config(session)
+        if _in_use(model.repo, mine, config, await _bot_models(session)):
             raise services.ConflictError(
                 "the model is in use: turn its connection off or pick another router first",
                 "mlx_in_use",
@@ -451,32 +515,40 @@ async def delete_mlx_chat_model(key: str, session: Session, store: MlxDep) -> Ml
 async def use_mlx_chat_model(
     key: str, session: Session, hub: HubDep, store: MlxDep
 ) -> MlxModelsOut:
-    """One click: an in-app connection for the model (made, or turned back on), and for a
-    router model the router set to it."""
+    """One click: the in-app connection (one for all models: made, or turned back on) with
+    this chat model as its default; a router model becomes the router instead."""
     model = store.entry(key)
     async with store.lock:
         if (why := store.check()) is not None:
             raise services.ConflictError("MLX cannot run on this computer", why)
         if not store.downloaded(key):
             raise services.ConflictError("download the model first", "mlx_not_downloaded")
-        mine = [p for p in await _mlx_providers(session) if p.model_id == model.repo]
-        if mine:
-            provider = mine[0]
-            if not provider.enabled:
+        # One that already runs it, else one that chats, else any.
+        found = sorted(
+            await _mlx_providers(session),
+            key=lambda p: (p.model_id != model.repo, store.is_router(p.model_id)),
+        )
+        changes: dict[str, Any] = {"enabled": True}
+        if model.role == "chat" or not found:
+            changes["model_id"] = model.repo
+        if found:
+            provider = found[0]
+            if provider.name.startswith(f"{MLX_NAME} · "):  # named after one model before
+                changes["name"] = MLX_NAME
+            changes = {k: v for k, v in changes.items() if getattr(provider, k) != v}
+            if changes:
                 provider = await services.update(
-                    session, hub, ModelProvider, provider.id, {"enabled": True}, USER
+                    session, hub, ModelProvider, provider.id, changes, USER
                 )
         else:
             data: dict[str, Any] = {
-                "name": f"이 Mac · {model.label}",
+                "name": MLX_NAME,
                 "kind": "mlx_local",
                 "base_url": None,
-                "model_id": model.repo,
-                "enabled": True,
                 "config_json": {},
                 "locality": locality("mlx_local", None),
             }
-            provider = await services.create(session, hub, ModelProvider, data, USER)
+            provider = await services.create(session, hub, ModelProvider, data | changes, USER)
         if model.role == "router":
             config = await load_config(session)
             config.adapter = "tev"
@@ -623,19 +695,25 @@ async def _picture_reader(
     session: AsyncSession, state: Any, decision: RouteDecision, pinned: bool
 ) -> None:
     """A turn with pictures goes to an in-app model that reads them: the routed one, else
-    (not pinned) the first enabled in-app connection that does. Never a cloud model."""
+    (not pinned) an enabled in-app connection's default model or, failing that, another
+    downloaded chat model it runs that does. Never a cloud model."""
     chosen = await session.get(ModelProvider, decision.provider_id)
     if chosen is not None and images_for(chosen.kind, decision.model_id, state.mlx):
         return
     if not pinned:
+        store: MlxChatModels = state.mlx_models
+        downloaded = [
+            m.repo for m in store.catalog.values() if m.role == "chat" and store.downloaded(m.key)
+        ]
         for provider in await _mlx_providers(session):
-            if provider.enabled and images_for(provider.kind, provider.model_id, state.mlx):
-                decision.provider_id = provider.id
-                decision.provider_name = provider.name
-                decision.model_id = provider.model_id
-                decision.locality = provider.locality
-                decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
-                return
+            for name in [provider.model_id, *downloaded] if provider.enabled else []:
+                if images_for(provider.kind, name, state.mlx):
+                    decision.provider_id = provider.id
+                    decision.provider_name = provider.name
+                    decision.model_id = name
+                    decision.locality = provider.locality
+                    decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
+                    return
     raise services.ConflictError("no in-app model that reads pictures", "images_unsupported")
 
 

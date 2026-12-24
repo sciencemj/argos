@@ -2,6 +2,7 @@ import {
   type QueryClient,
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -22,6 +23,11 @@ export type Job = Schemas["JobOut"];
 export type Provider = Schemas["ProviderOut"];
 export type ProviderInput = Schemas["ProviderIn"];
 export type ProviderPatch = Schemas["ProviderPatch"];
+export type ProviderProbe = Schemas["ProviderProbe"];
+export type ProviderModel = Schemas["ProviderModel"];
+export type ProviderModels = Schemas["ProviderModels"];
+/** A model of a connection, chosen instead of the router's pick. */
+export type Pin = { provider_id: string; model_id: string };
 export type RouterConfig = Schemas["RouterConfig"];
 export type Budget = Schemas["BudgetOut"];
 export type BudgetPatch = Schemas["BudgetPatch"];
@@ -144,8 +150,10 @@ const ERROR_TEXT: Record<string, string> = {
     "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
   mlx_model: "카탈로그에 없는 모델이에요.",
   strata_address: "Strata는 이 Mac이나 내 네트워크 주소만 연결할 수 있어요.",
-  strata_unreachable:
-    "Strata 서버가 응답하지 않아요. 모델을 켰는지 확인해 주세요.",
+  models_unreachable:
+    "모델 목록을 불러오지 못했어요. 켜져 있는지, 주소가 맞는지 확인하거나 모델 이름을 직접 적어 주세요.",
+  models_auth:
+    "로그인이나 API 키가 맞지 않아 모델 목록을 불러오지 못했어요. 확인한 뒤 다시 불러와 주세요.",
   mlx_not_downloaded: "먼저 모델을 받아 주세요.",
   mlx_in_use:
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
@@ -255,6 +263,8 @@ export const keys = {
   command: (text: string, spaceId?: string) =>
     ["command", text, spaceId ?? ""] as const,
   providers: ["providers"] as const,
+  // Under "providers": a changed connection asks for its models again.
+  providerModels: (id: string) => ["providers", id, "models"] as const,
   router: ["router"] as const,
   budgets: ["budgets"] as const,
   usage: ["budgets", "usage"] as const,
@@ -510,16 +520,43 @@ export const useAntStatus = (enabled: boolean) =>
     refetchInterval: (query) => (query.state.data?.running ? 2000 : false),
   });
 
-/** The model a running Strata server has loaded; "" asks the default address. */
-export const useStrataModels = () =>
+/** Asks a connection being typed for its models (its address and key work, then). */
+export const useProbeModels = () =>
   useMutation({
-    mutationFn: (url: string) =>
-      data(
-        api.GET("/api/v1/strata/models", {
-          params: { query: url ? { base_url: url } : {} },
-        }),
-      ),
+    mutationFn: (body: ProviderProbe) =>
+      data(api.POST("/api/v1/providers/models", { body })),
   });
+
+const modelsQuery = (id: string, enabled: boolean) => ({
+  queryKey: keys.providerModels(id),
+  queryFn: () =>
+    data(
+      api.GET("/api/v1/providers/{provider_id}/models", {
+        params: { path: { provider_id: id } },
+      }),
+    ),
+  enabled,
+  staleTime: 60_000,
+});
+
+/** What a saved connection can run, its default first. */
+export const useProviderModels = (id?: string) =>
+  useQuery(modelsQuery(id ?? "", Boolean(id)));
+
+/** The same for several; undefined while one is still being asked. */
+export const useProviderLists = (
+  ids: string[],
+  enabled: (id: string) => boolean,
+): (ProviderModels | undefined)[] =>
+  useQueries({
+    queries: ids.map((id) => modelsQuery(id, enabled(id))),
+  }).map(
+    (query) =>
+      query.data ??
+      (query.isError
+        ? { models: [], complete: false, error: "models_unreachable" }
+        : undefined),
+  );
 
 export const useAntLogin = () =>
   useWrite(
@@ -1481,16 +1518,22 @@ export const useDownloadMlxChatModel = () =>
     keys.mlxModels,
   );
 
-export const useDeleteMlxChatModel = () =>
-  useWrite(
-    (key: string) =>
+export function useDeleteMlxChatModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) =>
       data(
         api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } }),
       ),
-    keys.mlxModels,
-  );
+    // The in-app connection can no longer run it either.
+    onSuccess: () =>
+      [keys.mlxModels, keys.providers].forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
 
-/** One click: an in-app connection for the model, and the router for Tev1. */
+/** One click: the in-app connection's default model, or the router for Tev1. */
 export function useUseMlxModel() {
   const qc = useQueryClient();
   return useMutation({

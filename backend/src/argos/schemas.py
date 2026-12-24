@@ -248,8 +248,30 @@ class ProviderOut(Out):
     updated_at: datetime
 
 
-class StrataModels(BaseModel):
-    models: list[str]  # what the server has loaded
+class ProviderProbe(BaseModel):
+    """A connection as typed so far, to ask for its models before it is saved."""
+
+    kind: ProviderKind
+    base_url: str | None = Field(default=None, max_length=500)
+    config_json: dict[str, Any] = {}
+    api_key: str | None = None
+    # A saved connection being edited: its key is used when none is typed.
+    provider_id: str | None = None
+
+
+class ProviderModel(BaseModel):
+    id: str
+    label: str
+    locality: Locality
+    efforts: list[Effort] = []
+    images: bool = False  # an in-app model that reads the pictures attached to a message
+
+
+class ProviderModels(BaseModel):
+    models: list[ProviderModel]
+    # False: other names may work too (the list failed, or the provider has none).
+    complete: bool = True
+    error: str | None = None  # why only the default is here (an error code)
 
 
 class AntStatus(BaseModel):
@@ -839,7 +861,7 @@ class DownloadedModelOut(BaseModel):
     size: int  # bytes on disk
     # What keeps it from being deleted: an enabled connection runs it, the router or a
     # tier points at it, or it is the chosen search or speech model.
-    used_by: Literal["connection", "router", "embeddings", "voice"] | None
+    used_by: Literal["connection", "router", "bot", "embeddings", "voice"] | None
 
 
 class ModelRef(BaseModel):
