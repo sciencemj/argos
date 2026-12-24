@@ -639,6 +639,10 @@ def test_what_may_leave_without_a_model(world: World) -> None:
     assert world.portal(ask, work) == (True, True)
     assert world.portal(ask, diary) == (False, True)  # its own calendar
     assert world.portal(ask, work, diary) == (False, False)
+    for own in (work, diary):  # sensitive words: the user's own, for their own calendar
+        assert world.portal(ask, own, privacy.DELICATE) == (False, True)
+        # OS context wins when a turn had both.
+        assert world.portal(ask, own, privacy.DELICATE, privacy.LOCAL) == (False, False)
     for mark in (privacy.LOCAL, UNKNOWN, "a deleted space"):
         assert world.portal(ask, work, mark) == (False, False)
         assert world.portal(ask, diary, mark) == (False, False)
