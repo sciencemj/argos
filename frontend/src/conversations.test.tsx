@@ -261,3 +261,21 @@ test("새 대화 keeps the unsent text and puts the focus in the composer", asyn
     ]),
   );
 });
+
+test("the message box is outside what scrolls, and the wheel over it still scrolls", async () => {
+  stubApi(algo);
+  renderApp("/s/s-algo", { fresh: true });
+  const box = await screen.findByRole("textbox", { name: "메시지" });
+  const scroller = document.querySelector("[data-scroller]") as HTMLElement;
+  expect(scroller).not.toContainElement(box);
+  const scrollBy = vi.fn();
+  scroller.scrollBy = scrollBy;
+  fireEvent.wheel(box, { deltaY: 40 });
+  expect(scrollBy).toHaveBeenCalledWith(0, 40);
+
+  // A long text scrolls itself.
+  box.style.overflowY = "auto";
+  Object.defineProperty(box, "scrollHeight", { value: 400 });
+  fireEvent.wheel(box, { deltaY: 40 });
+  expect(scrollBy).toHaveBeenCalledTimes(1);
+});

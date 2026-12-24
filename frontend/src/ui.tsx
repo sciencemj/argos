@@ -1,12 +1,15 @@
 import {
+  createContext,
   type KeyboardEvent,
   type ReactNode,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { dragRegion } from "./desktop";
 import { CheckIcon, ChevronDownIcon } from "./icons";
 import { formatWhen } from "./when";
@@ -43,8 +46,17 @@ export function Chip({ children }: { children: ReactNode }) {
 }
 
 /** Every page sits in this one column, so titles never jump between screens. */
-export const page =
-  "mx-auto flex w-full max-w-[840px] flex-col px-10 pt-10 max-md:px-4 max-md:pt-6";
+export const column =
+  "mx-auto flex w-full max-w-[840px] flex-col px-10 max-md:px-4";
+export const page = `${column} pt-10 max-md:pt-6`;
+
+/** The layer over a page's scroller. What must stand still lives there: inside the
+ * scroller, even a sticky element moves with the bounce at either end. */
+export const Overlay = createContext<HTMLElement | null>(null);
+export function Floating({ children }: { children: ReactNode }) {
+  const layer = useContext(Overlay);
+  return layer && createPortal(children, layer);
+}
 
 /** The page's title line; `children` is the quiet slot on its right. */
 export function PageHeader({

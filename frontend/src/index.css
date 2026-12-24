@@ -173,6 +173,12 @@ body,
   height: 100%;
 }
 
+/* A page bounces inside its own scroller; the window itself never does, or the sidebar and
+   the message box would move with it. */
+html {
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   background: var(--page);
