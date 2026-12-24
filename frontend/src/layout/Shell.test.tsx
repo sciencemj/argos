@@ -241,6 +241,11 @@ test("desktop title bar follows native zoom and fullscreen while the sidebar fol
   renderApp("/settings");
   const bar = document.querySelector('[data-tauri-drag-region="true"]');
   await vi.waitFor(() => expect(bar).toHaveStyle({ height: "59px" }));
+  // The sidebar paints itself up to the window's top by the same height.
+  expect(bar?.parentElement?.style.getPropertyValue("--titlebar")).toBe("59px");
+  expect(
+    document.querySelector('[data-testid="sidebar-slot"] > .to-window-top'),
+  ).not.toBeNull();
   const fold = screen.getByRole("button", { name: "사이드바 접기" });
   expect(fold).not.toHaveAttribute("data-tauri-drag-region");
   expect(fold.parentElement).toHaveAttribute("data-tauri-drag-region", "deep");

@@ -112,73 +112,77 @@ export function BrowserPanel() {
   return (
     <aside
       aria-label="에이전트 브라우저"
-      className="panel-in flex min-h-0 w-[clamp(360px,42vw,760px)] flex-col gap-3 overflow-y-auto border-l border-line-soft bg-sidebar p-4 max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full max-md:pt-[calc(16px+env(safe-area-inset-top))]"
+      className="panel-in to-window-top relative min-h-0 w-[clamp(360px,42vw,760px)] border-l border-line-soft bg-sidebar before:-left-px before:border-l max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full"
     >
-      <div className="flex items-center gap-2">
-        <span
-          aria-hidden="true"
-          className={`size-2 rounded-full ${state.action ? "bg-cta motion-safe:animate-pulse" : "bg-line"}`}
-        />
-        <h2 className="m-0 text-[14px] font-medium text-ink">
-          에이전트 브라우저
-        </h2>
-        <button
-          type="button"
-          className={`${btn.ghost} ml-auto`}
-          onClick={() => showBrowser(false)}
-        >
-          접기
-        </button>
-      </div>
-      {controlled ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (address.trim()) {
-              sendBrowser({ type: "goto", url: address.trim() });
-              setAddress("");
-            }
-          }}
-        >
-          <input
-            className={field}
-            aria-label="주소"
-            placeholder={state.url || "주소를 적고 Enter"}
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
+      <div className="flex h-full flex-col gap-3 overflow-y-auto p-4 max-md:pt-[calc(16px+env(safe-area-inset-top))]">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={`size-2 rounded-full ${state.action ? "bg-cta motion-safe:animate-pulse" : "bg-line"}`}
           />
-        </form>
-      ) : (
-        <p className="m-0 truncate text-[12.5px] text-meta" title={state.url}>
-          {state.url || "열린 페이지가 없어요"}
-        </p>
-      )}
-      <Screen controlled={controlled} />
-      <p role="status" className="m-0 min-h-5 text-[13px] text-text-2">
-        {controlled ? "직접 조작 중이에요. 에이전트는 기다려요." : state.action}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className={controlled ? btn.cta : btn.outline}
-          onClick={() => sendBrowser({ type: "control", on: !controlled })}
-        >
-          {controlled ? "이어서 해" : "내가 하기"}
-        </button>
-        {state.open && (
+          <h2 className="m-0 text-[14px] font-medium text-ink">
+            에이전트 브라우저
+          </h2>
           <button
             type="button"
-            className={btn.danger}
-            onClick={() => {
-              if (state.run_id && state.action) cancel.mutate(state.run_id);
-              close.mutate(undefined);
+            className={`${btn.ghost} ml-auto`}
+            onClick={() => showBrowser(false)}
+          >
+            접기
+          </button>
+        </div>
+        {controlled ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (address.trim()) {
+                sendBrowser({ type: "goto", url: address.trim() });
+                setAddress("");
+              }
             }}
           >
-            중지하고 닫기
-          </button>
+            <input
+              className={field}
+              aria-label="주소"
+              placeholder={state.url || "주소를 적고 Enter"}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+            />
+          </form>
+        ) : (
+          <p className="m-0 truncate text-[12.5px] text-meta" title={state.url}>
+            {state.url || "열린 페이지가 없어요"}
+          </p>
         )}
+        <Screen controlled={controlled} />
+        <p role="status" className="m-0 min-h-5 text-[13px] text-text-2">
+          {controlled
+            ? "직접 조작 중이에요. 에이전트는 기다려요."
+            : state.action}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={controlled ? btn.cta : btn.outline}
+            onClick={() => sendBrowser({ type: "control", on: !controlled })}
+          >
+            {controlled ? "이어서 해" : "내가 하기"}
+          </button>
+          {state.open && (
+            <button
+              type="button"
+              className={btn.danger}
+              onClick={() => {
+                if (state.run_id && state.action) cancel.mutate(state.run_id);
+                close.mutate(undefined);
+              }}
+            >
+              중지하고 닫기
+            </button>
+          )}
+        </div>
+        {close.error && <ErrorText error={close.error} />}
       </div>
-      {close.error && <ErrorText error={close.error} />}
     </aside>
   );
 }

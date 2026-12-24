@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { Outlet } from "react-router";
 import { inDesktopApp, watchTitleBar } from "../desktop";
 
@@ -9,7 +9,11 @@ export function WindowFrame() {
   }, []);
   if (!inDesktopApp()) return <Outlet />;
   return (
-    <div className="flex h-full flex-col bg-page">
+    <div
+      // What reaches up beside the window buttons (`.to-window-top`) needs its height.
+      style={{ "--titlebar": `${height}px` } as CSSProperties}
+      className="flex h-full flex-col bg-page"
+    >
       <div
         aria-hidden="true"
         data-tauri-drag-region="true"
