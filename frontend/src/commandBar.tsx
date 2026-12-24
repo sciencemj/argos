@@ -143,7 +143,10 @@ function Bar({ quick }: { quick?: Quick }) {
 
   const finish = (result: CommandResult) => {
     const created = result.created;
-    if (result.kind === "agent") return go(spacePath(result.space_id));
+    if (result.kind === "agent") {
+      const path = spacePath(result.space_id);
+      return go(result.posted ? `${path}?m=${result.posted.message.id}` : path);
+    }
     if (created?.object_type === "space") return go(`/s/${created.id}`);
     if (created?.object_type === "task")
       return go(spacePath(created.space_id, "tasks"));
@@ -309,8 +312,8 @@ function Bar({ quick }: { quick?: Quick }) {
                 label: `Argos에게: ${text.trim()}`,
                 hint:
                   spaceId && spaceId !== todayId
-                    ? "이 스페이스 대화로 보내요"
-                    : "#today 대화로 보내요",
+                    ? "이 스페이스의 새 대화로 보내요"
+                    : "#today의 새 대화로 보내요",
                 tag: "AI",
                 run: () => run(),
               },

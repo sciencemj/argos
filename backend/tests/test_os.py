@@ -47,6 +47,11 @@ def spaces_by_slug(client: TestClient) -> dict[str, dict[str, Any]]:
     return {s["slug"]: s for s in client.get(f"{API}/spaces").json()}
 
 
+def in_thread(client: TestClient, space_id: str, thread: str) -> list[dict[str, Any]]:
+    params = {"thread": thread}
+    return client.get(f"{API}/spaces/{space_id}/messages", params=params).json()
+
+
 # Bots --------------------------------------------------------------------------------------
 
 
@@ -333,6 +338,8 @@ def test_command_bar_searches_creates_and_starts_turns(app_client: tuple[Any, Te
     today_id = spaces_by_slug(client)["today"]["id"]
     assert turn["kind"] == "agent" and turn["space_id"] == today_id
     assert wait_run(client, turn["posted"]["run"]["id"])["status"] == "done"
+    asked = turn["posted"]["message"]
+    assert asked["thread_id"] == asked["id"]  # each command starts a conversation
 
 
 # Process manager & ledger filters ----------------------------------------------------------
@@ -617,7 +624,7 @@ def test_a_refused_turn_leaves_the_suggestion_pending(app_client: tuple[Any, Tes
     refused = client.post(f"{API}/today/dream/{dream_id}/accept")  # no model connection
     assert refused.status_code == 422 and refused.json()["code"] == "no_provider"
     assert [s["id"] for s in client.get(f"{API}/today").json()["suggestions"]] == [dream_id]
-    assert client.get(f"{API}/spaces/{today_id}/messages").json() == []
+    assert client.get(f"{API}/spaces/{today_id}/threads").json() == []
 
     provider(client, "ollama", "qwen3")
     app.state.llm_factory = Factory(FakeLLM(answer("정리했어요")))
@@ -677,12 +684,14 @@ def test_retrying_accept_after_a_failed_run_start_posts_one_message(
     failed = client.post(f"{API}/today/dream/{dream_id}/accept")
     assert failed.status_code == 409
     today_id = spaces_by_slug(client)["today"]["id"]
-    assert client.get(f"{API}/spaces/{today_id}/messages").json() == []
+    assert client.get(f"{API}/spaces/{today_id}/threads").json() == []
 
     monkeypatch.setattr(runner, "start", real_start)
     accepted = client.post(f"{API}/today/dream/{dream_id}/accept").json()
     wait_run(client, accepted["posted"]["run"]["id"])
-    messages = client.get(f"{API}/spaces/{today_id}/messages").json()
+    [thread] = client.get(f"{API}/spaces/{today_id}/threads").json()
+    assert thread["id"] == accepted["posted"]["message"]["id"]  # a conversation of its own
+    messages = in_thread(client, today_id, thread["id"])
     assert [m["body"] for m in messages if m["role"] == "user"] == ["할 일을 정리해 줘"]
 
 
@@ -755,13 +764,15 @@ def test_a_cancelled_accept_reopens_the_suggestion_and_takes_the_message_back(
     with pytest.raises(BaseException):  # noqa: B017 - the cancellation reaches the client
         client.post(f"{API}/today/dream/{dream_id}/accept")
     today_id = spaces_by_slug(client)["today"]["id"]
-    assert client.get(f"{API}/spaces/{today_id}/messages").json() == []
+    assert client.get(f"{API}/spaces/{today_id}/threads").json() == []
     assert [s["id"] for s in client.get(f"{API}/today").json()["suggestions"]] == [dream_id]
 
     monkeypatch.setattr(runner, "start", real_start)
     accepted = client.post(f"{API}/today/dream/{dream_id}/accept").json()
     wait_run(client, accepted["posted"]["run"]["id"])
-    messages = client.get(f"{API}/spaces/{today_id}/messages").json()
+    [thread] = client.get(f"{API}/spaces/{today_id}/threads").json()
+    assert thread["id"] == accepted["posted"]["message"]["id"]  # a conversation of its own
+    messages = in_thread(client, today_id, thread["id"])
     assert [m["body"] for m in messages if m["role"] == "user"] == ["할 일을 정리해 줘"]
 
 
@@ -1336,15 +1347,18 @@ def test_a_follow_up_is_asked_once_then_answered_snoozed_or_dismissed(
     assert sent == [("후속 질문", "답할 후속 질문이 1개 있어요.", "/today")]
     asked = client.get(f"{API}/today").json()["follow_ups"]
     assert len(asked) == 1 and asked[0]["status"] == "asked"
-    follow_id = asked[0]["id"]
-    bodies = [m["body"] for m in client.get(f"{API}/spaces/{work['id']}/messages").json()]
-    assert bodies.count("후속 질문: 발표는 어땠어?") == 1
+    follow_id, thread = asked[0]["id"], asked[0]["asked_message_id"]
+    assert [m["body"] for m in in_thread(client, work["id"], thread)] == [
+        "후속 질문: 발표는 어땠어?"
+    ]
 
     # 내일로 미루기: asked again a day later.
     snoozed = client.patch(f"{API}/follow-ups/{follow_id}", json={"status": "snoozed"}).json()
     assert snoozed["status"] == "snoozed"
     assert datetime.fromisoformat(snoozed["due_at"]) > datetime.now(UTC) + timedelta(hours=23)
     assert client.get(f"{API}/today").json()["follow_ups"] == []
+    assert portal(client).call(timer.tick, later + timedelta(days=3)) == 1
+    assert len(in_thread(client, work["id"], thread)) == 2  # in the same conversation
 
     url = f"{API}/follow-ups/{follow_id}"
     empty = client.patch(url, json={"status": "answered", "answer": " "})
@@ -1356,8 +1370,22 @@ def test_a_follow_up_is_asked_once_then_answered_snoozed_or_dismissed(
     assert again.status_code == 409 and again.json()["code"] == "follow_up_closed"
     runs = client.get(f"{API}/runs", params={"space_id": work["id"]}).json()
     assert len(runs) == 2 and wait_run(client, runs[0]["id"])["status"] == "done"
-    bodies = [m["body"] for m in client.get(f"{API}/spaces/{work['id']}/messages").json()]
+    bodies = [m["body"] for m in in_thread(client, work["id"], thread)]
     assert bodies.count("[후속 질문] 발표는 어땠어?\n답: 잘 끝났어") == 1
+    assert bodies[-1] == "잘했어요! 다음 할 일을 정리할게요"
+
+    # Answered before it is asked: a conversation of its own.
+    early = client.post(
+        f"{API}/follow-ups",
+        json={"space_id": work["id"], "prompt": "시험은?", "due_at": later.isoformat()},
+    ).json()
+    llm.turns.append(answer("좋아요"))
+    said = {"status": "answered", "answer": "아직"}
+    early = client.patch(f"{API}/follow-ups/{early['id']}", json=said).json()
+    run = client.get(f"{API}/runs", params={"space_id": work["id"]}).json()[0]
+    wait_run(client, run["id"])
+    said_there = in_thread(client, work["id"], early["asked_message_id"])
+    assert [m["body"] for m in said_there] == ["[후속 질문] 시험은?\n답: 아직", "좋아요"]
 
     # 그만 받기: never asked.
     gone = client.post(

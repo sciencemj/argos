@@ -7,9 +7,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 import type { components, paths } from "./api-types";
+import { conversation, setConversation, useConversation } from "./conversation";
 import { showToast } from "./toast";
 
 type Schemas = components["schemas"];
@@ -626,55 +627,112 @@ export const usePatchBudget = () =>
 
 // Chat, runs, approvals ---------------------------------------------------------------
 
-/** The conversation on screen (?c=): its id, "new" before its first message, or null
- * for the space's default one. */
-export function useThread() {
+const threadKey = (spaceId: string, thread: string) => [
+  ...keys.messages(spaceId),
+  thread,
+];
+
+const threadOf = (message: ChatMessage) => message.thread_id ?? "default";
+
+const messageQuery = (id: string) => ({
+  queryKey: ["messages", "one", id],
+  queryFn: () =>
+    data(
+      api.GET("/api/v1/messages/{message_id}", {
+        params: { path: { message_id: id } },
+      }),
+    ),
+});
+
+/** A link into a chat names a message (?m=<id>): its conversation opens in place of the
+ * one in use. True while it is being looked up. */
+export function useMessageLink(): boolean {
   const [params, setParams] = useSearchParams();
-  const setThread = (id: string | null) =>
+  const id = params.get("m") ?? "";
+  const { data: message, isError } = useQuery({
+    ...messageQuery(id),
+    enabled: id !== "",
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per answer
+  useEffect(() => {
+    if (!id || (!message && !isError)) return;
+    if (message) setConversation(message.space_id, threadOf(message));
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
-        if (id) next.set("c", id);
-        else next.delete("c");
+        next.delete("m");
         return next;
       },
       { replace: true },
     );
-  return [params.get("c"), setThread] as const;
+  }, [id, message, isError]);
+  return id !== "";
 }
 
-const threadKey = (spaceId: string, thread: string | null) => [
-  ...keys.messages(spaceId),
-  thread ?? "default",
-];
+/** Where an answer just went: its conversation opens unless the user has another one
+ * open in that space, which stays (a notice says so). */
+async function showAnswered(queryClient: QueryClient, id?: string | null) {
+  if (!id) return;
+  const message = await queryClient
+    .fetchQuery(messageQuery(id))
+    .catch(() => undefined);
+  if (!message) return;
+  const now = conversation(message.space_id);
+  if (now === "new") setConversation(message.space_id, threadOf(message));
+  else if (now !== threadOf(message))
+    showToast({ text: "답은 물어본 대화로 보냈어요. 대화 목록에 있어요" });
+}
 
 export function useMessages(spaceId: string) {
-  const [thread] = useThread();
+  const thread = useConversation(spaceId);
   return useQuery({
     queryKey: threadKey(spaceId, thread),
     enabled: thread !== "new",
     queryFn: () =>
       data(
         api.GET("/api/v1/spaces/{space_id}/messages", {
-          params: {
-            path: { space_id: spaceId },
-            query: { thread: thread ?? undefined },
-          },
+          params: { path: { space_id: spaceId }, query: { thread } },
         }),
       ),
   });
 }
 
-export const useThreads = (spaceId: string) =>
-  useQuery({
-    queryKey: [...keys.messages(spaceId), "threads"],
-    queryFn: () =>
-      data(
-        api.GET("/api/v1/spaces/{space_id}/threads", {
-          params: { path: { space_id: spaceId } },
-        }),
-      ),
+export const threadsQuery = (spaceId: string) => ({
+  queryKey: [...keys.messages(spaceId), "threads"],
+  queryFn: () =>
+    data(
+      api.GET("/api/v1/spaces/{space_id}/threads", {
+        params: { path: { space_id: spaceId } },
+      }),
+    ),
+});
+
+export const useThreads = (spaceId: string) => useQuery(threadsQuery(spaceId));
+
+const threadRunsKey = (spaceId: string, thread: string) => [
+  ...keys.runs(spaceId),
+  "thread",
+  thread,
+];
+
+export const threadRunsQuery = (spaceId: string, thread: string) => ({
+  queryKey: threadRunsKey(spaceId, thread),
+  queryFn: () =>
+    data(
+      api.GET("/api/v1/runs", {
+        params: { query: { space_id: spaceId, thread } },
+      }),
+    ),
+});
+
+/** The runs of the conversation on screen, tool steps included. */
+export function useThreadRuns(spaceId: string) {
+  const thread = useConversation(spaceId);
+  return useQuery({
+    ...threadRunsQuery(spaceId, thread),
+    enabled: thread !== "new",
   });
+}
 
 /** `steps: false` leaves the tool steps out (the sidebar only needs who is busy). */
 export const useRuns = (spaceId?: string, steps = true) =>
@@ -692,20 +750,22 @@ export const useRuns = (spaceId?: string, steps = true) =>
 export const isUnsent = (message: ChatMessage) =>
   message.id.startsWith("unsent-");
 let unsent = 0;
+// Spaces whose new conversation is being saved: its id, or "new" when that failed.
+const starting = new Map<string, Promise<string>>();
 
 /** Optimistic: the message is in the conversation at once, and leaves it on failure. */
 export function useSendMessage(spaceId: string) {
   const queryClient = useQueryClient();
-  const [thread, setThread] = useThread();
-  const key = threadKey(spaceId, thread);
+  const thread = useConversation(spaceId);
   return useMutation({
     onMutate: async ({ body, images }) => {
+      const key = threadKey(spaceId, thread);
       await queryClient.cancelQueries({ queryKey: key });
       unsent += 1;
       const message: ChatMessage = {
         id: `unsent-${unsent}`,
         space_id: spaceId,
-        thread_id: thread === "new" ? null : thread,
+        thread_id: null,
         role: "user",
         body,
         images: images ?? [],
@@ -716,13 +776,15 @@ export function useSendMessage(spaceId: string) {
         ...(list ?? []),
         message,
       ]);
-      return message.id;
+      return { id: message.id, thread };
     },
-    onError: (_error, _vars, id) =>
-      queryClient.setQueryData<ChatMessage[]>(key, (list) =>
-        list?.filter((m) => m.id !== id),
+    // In every list of the space: its conversation may have got its id meanwhile.
+    onError: (_error, _vars, sent) =>
+      queryClient.setQueriesData<{ id: string }[]>(
+        { queryKey: keys.messages(spaceId) },
+        (list) => list?.filter((m) => m.id !== sent?.id),
       ),
-    mutationFn: ({
+    mutationFn: async ({
       body,
       botId,
       pin,
@@ -736,8 +798,11 @@ export function useSendMessage(spaceId: string) {
       images?: string[];
       // A model to answer with, bypassing the router (the escalation button).
       pin?: { provider_id: string; model_id?: string | null };
-    }) =>
-      data(
+    }) => {
+      // A second message sent before the first is saved joins its conversation.
+      const first = thread === "new" ? starting.get(spaceId) : undefined;
+      const to = first ? await first : thread;
+      const posted = data(
         api.POST("/api/v1/spaces/{space_id}/messages", {
           params: { path: { space_id: spaceId } },
           body: {
@@ -746,21 +811,40 @@ export function useSendMessage(spaceId: string) {
             ...(effort ? { effort } : {}),
             ...(images?.length ? { images } : {}),
             ...pin,
-            ...(thread === "new"
+            ...(to === "new"
               ? { new_thread: true }
-              : thread
-                ? { thread_id: thread }
-                : {}),
+              : to === "default"
+                ? {}
+                : { thread_id: to }),
           },
         }),
-      ),
-    onSuccess: (posted) => {
-      if (thread !== "new") return;
-      queryClient.removeQueries({ queryKey: key });
-      setThread(posted.message.thread_id ?? null);
+      );
+      if (to === "new") {
+        const saved = posted.then(
+          (p) => threadOf(p.message),
+          () => "new",
+        );
+        starting.set(spaceId, saved);
+        void saved.then(() => starting.delete(spaceId));
+      }
+      return posted;
+    },
+    onSuccess: ({ message, run }, _vars, sent) => {
+      const fresh = threadKey(spaceId, "new");
+      const list = queryClient.getQueryData<ChatMessage[]>(fresh);
+      // Only the message that started the conversation finds itself there.
+      if (sent.thread !== "new" || !list?.some((m) => m.id === sent.id)) return;
+      const id = threadOf(message);
+      queryClient.setQueryData<ChatMessage[]>(
+        threadKey(spaceId, id),
+        list.map((m) => (m.id === sent.id ? message : m)),
+      );
+      queryClient.setQueryData(threadRunsKey(spaceId, id), [run]);
+      queryClient.removeQueries({ queryKey: fresh });
+      if (conversation(spaceId) === "new") setConversation(spaceId, id);
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: key });
+      queryClient.invalidateQueries({ queryKey: keys.messages(spaceId) });
       queryClient.invalidateQueries({ queryKey: ["runs"] });
     },
   });
@@ -826,12 +910,15 @@ export const useResolveApproval = () => {
           keepalive: true, // a choice sent as the page closes still arrives
         }),
       ),
-    onSuccess: () =>
-      Promise.all(
+    onSuccess: (approval, { approve }) => {
+      if (approve && approval.action === "decision")
+        void showAnswered(queryClient, approval.message_id);
+      return Promise.all(
         [keys.approvals, keys.today, ["tasks"]].map((queryKey) =>
           queryClient.invalidateQueries({ queryKey }),
         ),
-      ),
+      );
+    },
   });
 };
 
@@ -1131,16 +1218,22 @@ export const useCreateFollowUp = () =>
   );
 
 /** answered posts the answer in its space (a new turn); snoozed asks again later. */
-export const useUpdateFollowUp = () =>
-  useFollowUpWrite(
-    ({ id, ...body }: Schemas["FollowUpPatch"] & { id: string }) =>
-      data(
+export const useUpdateFollowUp = () => {
+  const queryClient = useQueryClient();
+  return useFollowUpWrite(
+    async ({ id, ...body }: Schemas["FollowUpPatch"] & { id: string }) => {
+      const followUp = await data(
         api.PATCH("/api/v1/follow-ups/{follow_up_id}", {
           params: { path: { follow_up_id: id } },
           body,
         }),
-      ),
+      );
+      if (body.status === "answered")
+        void showAnswered(queryClient, followUp.asked_message_id);
+      return followUp;
+    },
   );
+};
 
 export const useDeleteFollowUp = () =>
   useFollowUpWrite((id: string) =>
@@ -1249,7 +1342,8 @@ export const useHandoffDraft = () => {
           body,
         }),
       ),
-    onSuccess: () => {
+    onSuccess: ({ message }) => {
+      setConversation(message.space_id, threadOf(message));
       for (const queryKey of [["messages"], ["runs"], ["tasks"]])
         queryClient.invalidateQueries({ queryKey });
     },
@@ -1274,8 +1368,6 @@ export const useDreamNow = () =>
   useWrite(() => data(api.POST("/api/v1/today/dream")), keys.today);
 
 export function useAcceptDream() {
-  // Its turn is answered in the default conversation: show that one.
-  const [, setThread] = useThread();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
@@ -1284,7 +1376,9 @@ export function useAcceptDream() {
           params: { path: { dream_id: id } },
         }),
       ),
-    onSuccess: () => setThread(null),
+    // Its turn is a conversation of its own: show that one.
+    onSuccess: ({ space_id, posted }) =>
+      setConversation(space_id, threadOf(posted.message)),
     // The new #today message and run arrive over the socket.
     onSettled: () => queryClient.invalidateQueries({ queryKey: keys.today }),
   });

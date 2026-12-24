@@ -55,3 +55,21 @@ test("shows the agent's browser when it opens, and stops it", async () => {
   fireEvent.click(screen.getByRole("button", { name: "접기" }));
   expect(panel()).not.toBeInTheDocument();
 });
+
+test("the agent's pointer moves to each press and hides while the user drives", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser(state);
+    handleBrowser({ type: "pointer", x: 100, y: 70 });
+  });
+  const pointer = await screen.findByTestId("agent-pointer"); // on the small laptop
+  expect(pointer).toHaveStyle({ left: "10%", top: "10%" });
+  act(() => handleBrowser({ type: "pointer", x: 500, y: 350 }));
+  // The same element, so it moves there instead of appearing.
+  expect(screen.getByTestId("agent-pointer")).toBe(pointer);
+  expect(pointer).toHaveStyle({ left: "50%", top: "50%" });
+  act(() => handleBrowser({ ...state, controlled: true, action: "" }));
+  expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+});

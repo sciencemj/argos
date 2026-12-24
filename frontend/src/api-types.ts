@@ -520,6 +520,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Message
+         * @description One message, so a link to it can open its conversation.
+         */
+        get: operations["get_message_api_v1_messages__message_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spaces/{space_id}/messages": {
         parameters: {
             query?: never;
@@ -529,8 +549,8 @@ export interface paths {
         };
         /**
          * List Messages
-         * @description The latest `limit` messages of one conversation (`thread`, else the default one),
-         *     oldest first.
+         * @description The latest `limit` messages of one conversation (`thread`; left out or "default":
+         *     the one of messages without a thread), oldest first.
          */
         get: operations["list_messages_api_v1_spaces__space_id__messages_get"];
         put?: never;
@@ -551,7 +571,8 @@ export interface paths {
         };
         /**
          * List Threads
-         * @description The space's conversations, the one written in last first.
+         * @description The space's conversations, the one written in last first. Messages without a
+         *     thread are one conversation, "default".
          */
         get: operations["list_threads_api_v1_spaces__space_id__threads_get"];
         put?: never;
@@ -607,7 +628,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Runs */
+        /**
+         * List Runs
+         * @description The latest runs; `thread` keeps those asked in one conversation (with space_id).
+         */
         get: operations["list_runs_api_v1_runs_get"];
         put?: never;
         post?: never;
@@ -1030,7 +1054,7 @@ export interface paths {
         put?: never;
         /**
          * Accept Dream
-         * @description Sends its prompt as a #today turn. Claimed first (so two clicks start one turn),
+         * @description Sends its prompt as a new #today conversation. Claimed first (so two clicks start one turn),
          *     back to pending if the turn is refused (budget, no model, ...).
          */
         post: operations["accept_dream_api_v1_today_dream__dream_id__accept_post"];
@@ -1069,7 +1093,7 @@ export interface paths {
         /**
          * Run Command
          * @description run=false: search hits and what Enter would do (no writes). run=true: a slash command
-         *     creates its item; any other text starts an agent turn in the given space or #today.
+         *     creates its item; any other text starts a conversation in the given space or #today.
          */
         post: operations["run_command_api_v1_command_post"];
         delete?: never;
@@ -1639,7 +1663,7 @@ export interface paths {
         /**
          * Shortcut
          * @description From a macOS Shortcut: the text (redacted like any capture) becomes a task, a note,
-         *     or a turn in #today or the given space.
+         *     or a new conversation in #today or the given space.
          */
         post: operations["shortcut_api_v1_perception_shortcut_post"];
         delete?: never;
@@ -1902,6 +1926,8 @@ export interface components {
             resolved_at: string | null;
             /** Task Title */
             task_title?: string | null;
+            /** Message Id */
+            message_id?: string | null;
         };
         /** ApprovalResolve */
         ApprovalResolve: {
@@ -5318,6 +5344,37 @@ export interface operations {
             };
         };
     };
+    get_message_api_v1_messages__message_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_messages_api_v1_spaces__space_id__messages_get: {
         parameters: {
             query?: {
@@ -5477,6 +5534,7 @@ export interface operations {
                 space_id?: string | null;
                 limit?: number;
                 steps?: boolean;
+                thread?: string | null;
             };
             header?: never;
             path?: never;

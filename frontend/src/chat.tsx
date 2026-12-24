@@ -1,7 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
   type KeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -18,17 +20,19 @@ import {
   type Run,
   type RunStep,
   type Space,
+  threadRunsQuery,
+  threadsQuery,
   useApprovals,
   useBots,
   useCancelRun,
+  useMessageLink,
   useMessages,
   usePickOption,
   useProviders,
   useResolveApproval,
   useRouterConfig,
-  useRuns,
   useSendMessage,
-  useThread,
+  useThreadRuns,
   useThreads,
   useUpdateSpace,
   useUploadFiles,
@@ -36,6 +40,12 @@ import {
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { BrowserMini, useBrowserMini } from "./browserPanel";
+import {
+  conversation,
+  openedAt,
+  setConversation,
+  useConversation,
+} from "./conversation";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import {
@@ -63,6 +73,7 @@ import {
   Chip,
   ErrorText,
   field,
+  formatTime,
   localityLabel,
   SelectMenu,
   Skeleton,
@@ -669,6 +680,7 @@ function Composer({
   send,
   answering,
   onAnswering,
+  onHolding,
 }: {
   space: Space;
   active?: Run;
@@ -682,6 +694,8 @@ function Composer({
   }) => Promise<unknown>;
   answering: Answering | null;
   onAnswering: (answering: Answering | null) => void;
+  /** Whether it holds something unsent: text, a picture, a file or voice on its way. */
+  onHolding: (holding: boolean) => void;
 }) {
   const cancel = useCancelRun();
   const updateSpace = useUpdateSpace();
@@ -775,6 +789,16 @@ function Composer({
   useEffect(() => {
     if (answering) textareaRef.current?.focus();
   }, [answering]);
+  const holding =
+    body.trim() !== "" ||
+    pictures.length > 0 ||
+    answering !== null ||
+    uploadImage.isPending ||
+    upload.isPending ||
+    voice.listening ||
+    voice.phase !== "idle";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the callback only sets a ref
+  useLayoutEffect(() => onHolding(holding), [holding]);
   const swapSpoken = () => {
     if (!spoken) return;
     const showRaw = !spoken.showRaw;
@@ -1198,43 +1222,116 @@ function Composer({
   );
 }
 
+/** A conversation unused for this long gives way to a new one when the user comes back. */
+const IDLE_MS = 6 * 60 * 60 * 1000;
+
+/** Starts a new conversation in place of an idle one, only at the moments the user comes
+ * to the space: it opens, or the window is shown or focused again. Never while `busy`
+ * (something unsent, voice, a link being opened) or while its run is not finished. */
+function useFreshAfterIdle(spaceId: string, busy: () => boolean) {
+  const queryClient = useQueryClient();
+  const isBusy = useRef(busy);
+  isBusy.current = busy;
+  useEffect(() => {
+    let left = false; // the page lost the focus to another window
+    let gone = false;
+    const check = async () => {
+      const id = conversation(spaceId);
+      const keep = () =>
+        gone ||
+        isBusy.current() ||
+        conversation(spaceId) !== id ||
+        Date.now() - openedAt(spaceId) <= IDLE_MS;
+      if (id === "new" || keep()) return;
+      try {
+        // Asked now: what is cached may be from before the window was hidden.
+        const [threads, runs] = await Promise.all([
+          queryClient.fetchQuery(threadsQuery(spaceId)),
+          queryClient.fetchQuery(threadRunsQuery(spaceId, id)),
+        ]);
+        const last = threads.find((t) => t.id === id)?.last_at;
+        if (keep() || runs.some((r) => ACTIVE.has(r.status))) return;
+        if (last && Date.now() - new Date(last).getTime() <= IDLE_MS) return;
+        setConversation(spaceId, "new");
+      } catch {
+        // The server did not answer: the conversation stays until the next look.
+      }
+    };
+    const onShow = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const onBlur = () => {
+      // Into an artifact's frame is still this page.
+      left = !(document.activeElement instanceof HTMLIFrameElement);
+    };
+    const onFocus = () => {
+      if (left) void check();
+      left = false;
+    };
+    void check();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [spaceId, queryClient]);
+}
+
+/** Conversations listed under an empty new one; the menu has all of them. */
+const RECENT = 3;
+
 /** The space's conversation: messages, streaming replies, tool steps and approvals. */
 export function SpaceChat({
   space,
   placeholder = `#${space.name}에서 Argos에게 물어보거나 부탁해 보세요`,
   empty = "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
   asks,
-  since,
+  fromTop = false,
 }: {
   space: Space;
   placeholder?: string;
   empty?: string;
   /** What waits for the user above the composer; the space's own decisions if left out. */
   asks?: Ask[];
-  /** Folds the messages before this time away and starts at the top of the page. */
-  since?: number;
+  /** Starts at the top of the page, not at the last message. */
+  fromTop?: boolean;
 }) {
-  const { data: all = [], isLoading } = useMessages(space.id);
-  const [thread, setThread] = useThread();
+  const linked = useMessageLink();
+  const { data: messages = [], isLoading } = useMessages(space.id);
+  const thread = useConversation(space.id);
+  const setThread = (id: string) => setConversation(space.id, id);
   const { data: threads = [] } = useThreads(space.id);
-  const [showAll, setShowAll] = useState(false);
-  const messages =
-    since === undefined || thread !== null || showAll
-      ? all
-      : all.filter((m) => new Date(m.created_at).getTime() >= since);
-  const earlier = all.length - messages.length;
-  const { data: runs = [] } = useRuns(space.id);
+  const { data: runs = [] } = useThreadRuns(space.id);
   const { data: approvals = [] } = useApprovals();
   const { data: providers } = useProviders();
   const { data: router } = useRouterConfig();
   const send = useSendMessage(space.id);
   const [answering, setAnswering] = useState<Answering | null>(null);
-  const follow = useFollowEnd(since === undefined);
+  const holding = useRef(false);
+  useFreshAfterIdle(
+    space.id,
+    () => linked || send.isPending || holding.current,
+  );
+  const follow = useFollowEnd(!fromTop);
+  // Another conversation (the menu, a link, an answer sent) opens at its last message.
+  const seen = useRef(linked ? "" : thread);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it changes
+  useEffect(() => {
+    if (linked) seen.current = "";
+    else if (seen.current !== thread) {
+      seen.current = thread;
+      follow.end();
+    }
+  }, [thread, linked]);
   const laptop = useBrowserMini(space.id);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
-  const replied = new Set(all.map((m) => m.run_id).filter(Boolean));
-  const here = new Set(all.map((m) => m.id));
+  const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
+  const here = new Set(messages.map((m) => m.id));
   const active = runs.find(
     (r) =>
       !replied.has(r.id) &&
@@ -1281,7 +1378,7 @@ export function SpaceChat({
       return undefined;
     if (strongProvider.locality === "cloud" && (space.private || d.private))
       return undefined;
-    const question = all.find((m) => m.id === run.message_id)?.body;
+    const question = messages.find((m) => m.id === run.message_id)?.body;
     if (!question) return undefined;
     return {
       label: `${strongProvider.name} · ${model}`,
@@ -1318,23 +1415,25 @@ export function SpaceChat({
             </Link>
           </div>
         )}
-        {(threads.length > 0 || thread !== null || all.length > 0) && (
+        {threads.length > 0 && (
           <div className="flex items-center justify-end gap-2">
-            {(threads.length > 0 || thread !== null) && (
-              <SelectMenu
-                pill
-                label="대화"
-                value={thread ?? ""}
-                options={[
-                  { value: "", label: "기본 대화" },
-                  ...(thread === "new"
-                    ? [{ value: "new", label: "새 대화" }]
-                    : []),
-                  ...threads.map((t) => ({ value: t.id, label: t.title })),
-                ]}
-                onChange={(id) => setThread(id || null)}
-              />
-            )}
+            <SelectMenu
+              pill
+              label="대화"
+              placeholder="새 대화"
+              value={thread}
+              options={[
+                ...(thread === "new"
+                  ? [{ value: "new", label: "새 대화" }]
+                  : []),
+                ...threads.map((t) => ({
+                  value: t.id,
+                  label: t.title,
+                  hint: formatTime(t.last_at),
+                })),
+              ]}
+              onChange={setThread}
+            />
             {thread !== "new" && (
               <button
                 type="button"
@@ -1346,21 +1445,35 @@ export function SpaceChat({
             )}
           </div>
         )}
-        {earlier > 0 && (
-          <button
-            type="button"
-            className={`${btn.ghost} self-center`}
-            onClick={() => setShowAll(true)}
-          >
-            지난 대화 {earlier}개 보기
-          </button>
-        )}
-        {isLoading ? (
+        {isLoading || linked ? (
           <Skeleton />
         ) : messages.length === 0 ? (
-          <p className="content-in m-0 py-6 text-center text-[13.5px] text-meta">
-            {empty}
-          </p>
+          <div className="content-in flex flex-col items-center gap-4 py-6">
+            <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
+            {thread === "new" && threads.length > 0 && (
+              <section
+                aria-label="지난 대화"
+                className="flex w-full max-w-[420px] flex-col"
+              >
+                <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
+                  지난 대화
+                </h2>
+                {threads.slice(0, RECENT).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+                    onClick={() => setThread(t.id)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                    <span className="shrink-0 text-[12px] text-meta">
+                      {formatTime(t.last_at)}
+                    </span>
+                  </button>
+                ))}
+              </section>
+            )}
+          </div>
         ) : (
           <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
             {messages.map((message) => {
@@ -1474,6 +1587,9 @@ export function SpaceChat({
             send={post}
             answering={answering}
             onAnswering={setAnswering}
+            onHolding={(now) => {
+              holding.current = now;
+            }}
           />
         </div>
         {elsewhere > 0 && (

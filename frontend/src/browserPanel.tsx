@@ -18,8 +18,39 @@ const KEYS = new Set([
   "ArrowRight",
 ]);
 
+/** The agent's mouse: it glides from its last place to where the agent pressed, and a
+ * ring marks the press once it is there. */
+function AgentPointer({ small = false }: { small?: boolean }) {
+  const { pointer } = useBrowser();
+  if (!pointer) return null;
+  const at = {
+    left: `${(pointer.x / WIDTH) * 100}%`,
+    top: `${(pointer.y / HEIGHT) * 100}%`,
+  };
+  return (
+    <>
+      <span
+        key={pointer.n}
+        aria-hidden="true"
+        className={`browser-ping pointer-events-none absolute rounded-full border-2 border-cta opacity-0 ${small ? "size-3" : "size-6"}`}
+        style={at}
+      />
+      {/* The arrow's tip is the drawing's top left corner. */}
+      <svg
+        aria-hidden="true"
+        data-testid="agent-pointer"
+        viewBox="0 0 16 22"
+        className={`browser-pointer pointer-events-none absolute fill-ink stroke-card stroke-[1.5] ${small ? "w-2.5" : "w-4"}`}
+        style={at}
+      >
+        <path strokeLinejoin="round" d="M1 1v16l4.4-4 3 7 3.2-1.4-3-6.8H15z" />
+      </svg>
+    </>
+  );
+}
+
 function Screen({ controlled }: { controlled: boolean }) {
-  const { frame, pointer } = useBrowser();
+  const { frame } = useBrowser();
   const typing = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   // Whatever the field holds (typed, pasted or a finished Hangul syllable) goes over.
@@ -69,17 +100,7 @@ function Screen({ controlled }: { controlled: boolean }) {
           />
         )}
       </button>
-      {pointer && (
-        <span
-          key={pointer.n}
-          aria-hidden="true"
-          className="browser-ping pointer-events-none absolute size-6 rounded-full border-2 border-cta opacity-0"
-          style={{
-            left: `${(pointer.x / WIDTH) * 100}%`,
-            top: `${(pointer.y / HEIGHT) * 100}%`,
-          }}
-        />
-      )}
+      {!controlled && <AgentPointer />}
       <textarea
         ref={typing}
         aria-label="브라우저에 입력"
@@ -205,7 +226,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
       onClick={() => showBrowser(true)}
     >
       <span
-        className="laptop-lid block w-[88%] rounded-t-xl border-[5px] border-b-[7px] border-ink bg-card transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none"
+        className="laptop-lid relative block w-[88%] overflow-hidden rounded-t-xl border-[5px] border-b-[7px] border-ink bg-card transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none"
         style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }}
       >
         {frame && (
@@ -216,6 +237,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
             src={`data:image/jpeg;base64,${frame}`}
           />
         )}
+        {!state.controlled && <AgentPointer small />}
       </span>
       <span
         aria-hidden="true"

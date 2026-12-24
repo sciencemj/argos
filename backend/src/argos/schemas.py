@@ -336,6 +336,7 @@ class ImageOut(BaseModel):
 
 
 class ThreadOut(BaseModel):
+    # The first message's id, or "default" (messages without a thread).
     id: str
     title: str
     last_at: datetime
@@ -403,6 +404,8 @@ class ApprovalOut(Out):
     resolved_at: datetime | None
     # A decision's linked task, read when listed (the title may have changed since).
     task_title: str | None = None
+    # The message whose turn asked: a decision's answer goes to its conversation.
+    message_id: str | None = None
 
 
 class ApprovalResolve(BaseModel):
@@ -552,6 +555,7 @@ class FollowUpOut(Out):
     due_at: datetime
     status: FollowUpStatus
     target_ref: str | None
+    # The question as posted, or the answer given before it was due.
     asked_message_id: str | None
     created_at: datetime
 
