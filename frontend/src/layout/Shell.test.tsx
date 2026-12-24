@@ -219,3 +219,72 @@ test("the phone drawer slides in and out and is inert while closed", () => {
   expect(panel).toHaveClass("-translate-x-full");
   expect(drawer).toHaveAttribute("inert");
 });
+
+test("browser pages leave dragging and zoom to the browser", () => {
+  stubApi(base);
+  renderApp("/settings");
+  expect(document.querySelector("[data-tauri-drag-region]")).toBeNull();
+  expect(fireEvent.keyDown(window, { key: "-", metaKey: true })).toBe(true);
+});
+
+test("desktop title bar follows native zoom and fullscreen while the sidebar folds", async () => {
+  let fullscreen = false;
+  const setZoom = vi.fn(async () => {});
+  vi.stubGlobal("__TAURI__", {
+    window: {
+      getCurrentWindow: () => ({ isFullscreen: async () => fullscreen }),
+    },
+    webview: { getCurrentWebview: () => ({ setZoom }) },
+  });
+  stubApi(base);
+  localStorage.setItem("argos.zoom", "0.75");
+  renderApp("/settings");
+  const bar = document.querySelector('[data-tauri-drag-region="true"]');
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "59px" }));
+  const fold = screen.getByRole("button", { name: "사이드바 접기" });
+  expect(fold).not.toHaveAttribute("data-tauri-drag-region");
+  expect(fold.parentElement).toHaveAttribute("data-tauri-drag-region", "deep");
+  expect(
+    screen.getByRole("button", { name: "메뉴 열기" }).parentElement,
+  ).toHaveAttribute("data-tauri-drag-region", "deep");
+  fireEvent.click(fold);
+  expect(screen.getByRole("main")).toHaveAttribute("data-folded");
+  expect(
+    screen.getByRole("heading", { level: 1 }).parentElement,
+  ).toHaveAttribute("data-tauri-drag-region", "deep");
+  fireEvent.keyDown(window, { key: "0", metaKey: true });
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "44px" }));
+  for (let i = 0; i < 6; i++)
+    fireEvent.keyDown(window, { key: "+", metaKey: true });
+  expect(setZoom).toHaveBeenLastCalledWith(1.5);
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "30px" }));
+  fullscreen = true;
+  fireEvent.resize(window);
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "0px" }));
+  fullscreen = false;
+  fireEvent.resize(window);
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "30px" }));
+});
+
+test("desktop setup has a draggable header", async () => {
+  vi.stubGlobal("__TAURI__", {});
+  stubApi({ ...base, "GET /api/v1/setup": { done: false, legacy: null } });
+  renderApp("/setup");
+  expect(
+    (await screen.findByRole("progressbar")).parentElement,
+  ).toHaveAttribute("data-tauri-drag-region", "deep");
+});
+
+test("quick window has its own grip outside the input and no traffic light inset", () => {
+  vi.stubGlobal("__TAURI__", {});
+  stubApi(base);
+  renderApp("/quick");
+  expect(screen.getByTitle("창 이동")).toHaveAttribute(
+    "data-tauri-drag-region",
+    "deep",
+  );
+  expect(
+    screen.getByRole("combobox").closest("[data-tauri-drag-region]"),
+  ).toBeNull();
+  expect(document.querySelector('[data-tauri-drag-region="true"]')).toBeNull();
+});
