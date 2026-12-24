@@ -148,6 +148,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
                     caller(ctx),
                     app.state.knowledge.embed_query,
                 )
+                tool_ctx.timezone = app.state.settings.timezone
                 if tool.kind == "destructive":
                     result = await ask(tool, tool_ctx, args)
                 else:

@@ -6,8 +6,9 @@ one is refused."""
 import json
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import ColumnElement, and_, func, literal, or_, select
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import drafts, follow_ups, knowledge, page_text, perception, services
 from argos.agent_browser import AgentBrowser, BrowserError, Driver
+from argos.config import Settings
 from argos.models import Approval, Draft, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import ToolSpec
 from argos.schemas import (
@@ -50,6 +52,7 @@ class ToolContext:
     # Embeds a search query with the local embedding model (None: lexical search only).
     embed_query: knowledge.QueryEmbed | None = None
     browser: AgentBrowser | None = None  # Argos's own chat only
+    timezone: str = Settings.model_fields["timezone"].default  # whose days a date means
 
 
 @dataclass
@@ -159,8 +162,12 @@ class IdArgs(BaseModel):
 
 class ListEventsArgs(BaseModel):
     space_id: str | None = None
-    start: date | None = Field(default=None, description="First day (inclusive)")
-    end: date | None = Field(default=None, description="Last day (inclusive)")
+    start: date | None = Field(
+        default=None, description="First day (inclusive), in the user's time zone"
+    )
+    end: date | None = Field(
+        default=None, description="Last day (inclusive), in the user's time zone"
+    )
 
 
 class CreateEventArgs(EventIn):
@@ -628,24 +635,31 @@ async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     return {"deleted": args.id}
 
 
+def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
+    """The local day as a UTC [start, end) range."""
+    start = datetime.combine(day, time(), ZoneInfo(timezone))
+    return start.astimezone(UTC), (start + timedelta(days=1)).astimezone(UTC)
+
+
 async def list_events(ctx: ToolContext, args: ListEventsArgs) -> list[dict[str, Any]]:
-    # shortcut: the first day is the UTC day for timed events, recurring series are not
-    # expanded; both go away with the calendar view.
+    # shortcut: recurring series are not expanded; goes away with the calendar view.
     first = func.coalesce(Event.start_date, Event.starts_at)
     # Without a start day the limit keeps the latest events, so upcoming ones are not cut.
     query = select(Event).order_by(first if args.start else first.desc()).limit(200)
     if args.start:
-        midnight = datetime.combine(args.start, time.min, UTC)
+        midnight, _ = day_bounds(args.start, ctx.timezone)
         query = query.where(
             or_(
                 Event.rrule.is_not(None),
                 Event.start_date >= args.start,
+                Event.end_date > args.start,  # still running; the end day is exclusive
                 Event.starts_at >= midnight,
+                Event.ends_at > midnight,
             )
         )
     if args.end:
-        last = datetime.combine(args.end, time.max, UTC)
-        query = query.where(or_(Event.start_date <= args.end, Event.starts_at <= last))
+        _, after = day_bounds(args.end, ctx.timezone)
+        query = query.where(or_(Event.start_date <= args.end, Event.starts_at < after))
     if args.space_id:
         query = query.where(Event.space_id == args.space_id)
     if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks

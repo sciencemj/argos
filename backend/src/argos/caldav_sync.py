@@ -606,9 +606,11 @@ def _in_window(event: Event, start: datetime, end: datetime) -> bool:
     if event.rrule:
         return True
     if event.start_date is not None:
-        return (
-            event.start_date <= end.date() and (event.end_date or event.start_date) >= start.date()
-        )
+        # A day's hours depend on the time zone: only days inside the window in every zone
+        # count, or one at its edge the server leaves out would be taken for deleted.
+        day = timedelta(days=1)
+        last = event.end_date or event.start_date + day  # exclusive
+        return event.start_date < end.date() and last > start.date() + day
     begin = event.starts_at
     finish = event.ends_at or begin
     return begin is not None and finish is not None and begin < end and finish >= start
