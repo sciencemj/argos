@@ -646,18 +646,13 @@ def _mlx_load(model_id: str) -> MlxModel:
                 # All reasoning with its forced close, and slack for a block opened just as
                 # the close begins (its opening and one more end marker).
                 limit += len(start) + THINK_TOKENS + len(end)
-            for response in mlx_lm.stream_generate(
-                model,
-                tokenizer,
-                tokens[done:],
-                max_tokens=limit,
-                prompt_cache=cache,
-                **extra,
-            ):
-                text = str(response.text)
-                yield hidden.feed(text) if hidden else text
-            if hidden:
-                yield hidden.flush()
+            yield from _answer(
+                mlx_lm.stream_generate(
+                    model, tokenizer, tokens[done:], max_tokens=limit, prompt_cache=cache, **extra
+                ),
+                hidden,
+                self.answer_tokens,
+            )
 
         def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
             """A prompt with pictures, through mlx-vlm's own generation (it expands each
@@ -686,17 +681,41 @@ def _mlx_load(model_id: str) -> MlxModel:
                 )
                 extra = {"logits_processors": [closer]}
                 limit += len(start) + THINK_TOKENS + len(end)
-            for response in generate(
-                vlm[0], vlm[1], prompt, image=pictures, max_tokens=limit, temperature=0.0, **extra
-            ):
-                if self.stop is not None and self.stop.is_set():
-                    raise _Skipped
-                text = str(response.text)
-                yield hidden.feed(text) if hidden else text
-            if hidden:
-                yield hidden.flush()
+
+            vision_model, processor = vlm
+
+            def responses() -> Iterator[Any]:
+                for response in generate(
+                    vision_model,
+                    processor,
+                    prompt,
+                    image=pictures,
+                    max_tokens=limit,
+                    temperature=0.0,
+                    **extra,
+                ):
+                    if self.stop is not None and self.stop.is_set():
+                        raise _Skipped
+                    yield response
+
+            yield from _answer(responses(), hidden, self.answer_tokens)
 
     return _Loaded()
+
+
+def _answer(responses: Iterator[Any], hidden: Reasoning | None, limit: int) -> Iterator[str]:
+    """The streamed text without reasoning, ended once the answer itself (one token per
+    response, outside reasoning) reaches `limit`: thinking it did not use is not added to
+    the answer's own limit."""
+    answered = 0
+    for response in responses:
+        text = str(response.text)
+        yield hidden.feed(text) if hidden else text
+        answered += not (hidden and hidden.depth)
+        if answered >= limit:
+            break
+    if hidden:
+        yield hidden.flush()
 
 
 class _Skipped(Exception):

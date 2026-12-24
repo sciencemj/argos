@@ -67,23 +67,26 @@ const components: Components = {
     <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">{children}</ol>
   ),
   // react-markdown empties unsafe URLs (javascript: and the like): plain text then.
-  // A click never opens the link itself; the toast shows the address first.
+  // Never a real href: no click, middle click or context menu can open it or move the
+  // app window. The toast shows the address first and opens it from there.
   a: ({ href, children }) =>
     href ? (
-      <a
-        href={href}
-        rel="noopener noreferrer nofollow"
-        onClick={(e) => {
-          e.preventDefault();
-          confirmLink(href);
-        }}
-        onAuxClick={(e) => {
-          e.preventDefault();
-          confirmLink(href);
+      // biome-ignore lint/a11y/useSemanticElements: an <a> would need the real href
+      <span
+        role="link"
+        tabIndex={0}
+        title={href}
+        className="cursor-pointer underline decoration-line underline-offset-[3px] hover:decoration-text-3"
+        onClick={() => confirmLink(href)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            confirmLink(href);
+          }
         }}
       >
         {children}
-      </a>
+      </span>
     ) : (
       <span>{children}</span>
     ),

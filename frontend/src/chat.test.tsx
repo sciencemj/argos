@@ -272,10 +272,10 @@ test("replies render as Markdown without raw HTML; code blocks copy", async () =
   // An unsafe URL is dropped and the text stays plain.
   expect(screen.queryByRole("link", { name: "나쁜 링크" })).toBeNull();
   expect(screen.getByText("나쁜 링크")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "좋은 링크" })).toHaveAttribute(
-    "rel",
-    expect.stringContaining("noopener"),
-  );
+  // No real href: nothing (context menu included) can navigate from it.
+  const good = screen.getByRole("link", { name: "좋은 링크" });
+  expect(good).not.toHaveAttribute("href");
+  expect(good).toHaveAttribute("title", expect.stringMatching(/^https:/));
   fireEvent.click(screen.getByRole("button", { name: "코드 복사" }));
   expect(writeText).toHaveBeenCalledWith("print(1)");
   expect(

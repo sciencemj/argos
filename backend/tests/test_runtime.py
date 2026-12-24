@@ -1099,8 +1099,8 @@ def test_without_a_known_format_the_example_is_json_in_the_models_own_tags() -> 
         (
             "gemma4",
             '<|tool_call>call:browser_type{text:<|"|>QZX',
-            'Your last reply ended in the middle of a call to browser_type: it is missing <|"|>, }, '
-            "<tool_call|>.",
+            "Your last reply ended in the middle of a call to browser_type: it is missing "
+            '<|"|>, }, <tool_call|>.',
         ),
         (
             "gemma4",
@@ -1240,3 +1240,26 @@ def test_any_unbalanced_call_markup_means_nothing_runs(kind: str, text: str) -> 
 def test_brackets_and_tags_inside_values_are_not_markup(kind: str, text: str, title: str) -> None:
     calls = read_tool_calls(text, mlx_syntax(kind), [TASK_SPEC])[1]
     assert [(c.name, c.arguments) for c in calls] == [("create_task", {"title": title})]
+
+
+async def test_thinking_it_did_not_use_does_not_lengthen_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stream_generate(_m: Any, _t: Any, _tokens: list[int], **kw: Any) -> Iterator[Any]:
+        # A short reasoning, then an answer that would run on to the whole budget.
+        pieces = ["짧게", "</think>", *("가" * kw["max_tokens"])]
+        yield from (SimpleNamespace(text=t) for t in pieces[: kw["max_tokens"]])
+
+    think = {"think_start": "<think>", "think_end": "</think>"}
+    ids = {"think_start_tokens": (1,), "think_end_tokens": (2,)}
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(monkeypatch, stream_generate, has_thinking=True, **think, **ids)
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: loaded), "m")
+    apply_effort(llm, "on")
+    llm.answer_tokens = 10
+    text, final = await collect(llm.stream([Msg("user", "길게 써줘")], []))
+    assert "짧게" not in text and final.text.count("가") <= 10

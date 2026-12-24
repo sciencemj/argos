@@ -40,6 +40,7 @@ test("a link click shows its address and waits for copy or open", async () => {
   const long = `https://docs.example.com/${"very-long-path/".repeat(12)}?q=1`;
   page(`[문서](${long}) 보기`);
   const link = screen.getByRole("link", { name: "문서" });
+  expect(link).not.toHaveAttribute("href");
   link.focus();
   fireEvent.click(link);
   expect(opened).not.toHaveBeenCalled(); // never opened by the click itself
@@ -54,7 +55,7 @@ test("a link click shows its address and waits for copy or open", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(link).toHaveFocus();
 
-  fireEvent.click(link);
+  fireEvent.keyDown(link, { key: "Enter" }); // the keyboard opens it too
   fireEvent.click(screen.getByRole("button", { name: "주소 복사" }));
   expect(copied).toHaveBeenCalledWith(long);
   expect(await screen.findByText("주소를 복사했어요.")).toBeInTheDocument();
