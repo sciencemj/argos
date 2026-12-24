@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ACTIVE,
   useCancelRun,
@@ -263,11 +264,18 @@ function Address({ state }: { state: BrowserState }) {
   );
 }
 
+/** Folded with the keyboard, the panel gives the focus to the button that opens it. */
+function fold(event: MouseEvent) {
+  flushSync(() => showBrowser(false));
+  if (event.detail === 0)
+    document.querySelector<HTMLElement>("[data-opens-browser]")?.focus();
+}
+
 function Toolbar({ state }: { state: BrowserState }) {
   const button = (
     name: string,
     icon: ReactNode,
-    onClick: () => void,
+    onClick: (event: MouseEvent) => void,
     disabled = false,
   ) => (
     <button
@@ -319,7 +327,7 @@ function Toolbar({ state }: { state: BrowserState }) {
           에이전트 브라우저
         </h2>
       )}
-      {button("브라우저 접기", <PanelRightIcon />, () => showBrowser(false))}
+      {button("브라우저 접기", <PanelRightIcon />, fold)}
     </div>
   );
 }
@@ -599,6 +607,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
     <button
       type="button"
       aria-label="에이전트 브라우저 크게 보기"
+      data-opens-browser
       className="laptop group absolute bottom-full left-2 flex w-[min(220px,55%)] cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left"
       onClick={() => showBrowser(true)}
     >
@@ -654,6 +663,7 @@ export function BrowserSection() {
         <button
           type="button"
           className={btn.outline}
+          data-opens-browser
           onClick={() => showBrowser(true)}
         >
           브라우저 패널 열기

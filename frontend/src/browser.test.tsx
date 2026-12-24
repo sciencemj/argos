@@ -109,6 +109,22 @@ test("a press on a taller page lands where it was made", async () => {
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
 });
 
+test("folding the panel with the keyboard leaves the focus on what opens it", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser(state);
+    showBrowser(true);
+  });
+  const fold = await screen.findByRole("button", { name: "브라우저 접기" });
+  fold.focus();
+  fireEvent.click(fold); // no pointer: `detail` is 0
+  expect(
+    screen.getByRole("button", { name: "에이전트 브라우저 크게 보기" }),
+  ).toHaveFocus();
+});
+
 test("a click says which picture it was made on", async () => {
   stubApi({ "GET /api/v1/spaces": spaces });
   const sent: Record<string, unknown>[] = [];
