@@ -8,12 +8,15 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast
 
 from pydantic import ValidationError
+from sqlalchemy import select
 
 from argos import services
 from argos.context_window import NOTE, TooLongError, bound, size, spec_tokens
+from argos.models import EventLog
 from argos.router import SENSITIVE
 from argos.runtime import (
     LLM,
@@ -269,27 +272,32 @@ class Repeats:
 class Finished:
     """The writes a run completed. The same one is not run again in that run, whether or not
     the model still sees its result: it would leave a second item. The user's next message
-    is a new run, so a second one asked for then is made."""
+    is a new run, so a second one asked for then is made. One whose result is no longer
+    there (undone or deleted since) may be made again."""
 
     def __init__(self) -> None:
-        self.done: dict[str, tuple[str, Any]] = {}  # slot -> (arguments, result)
+        self.done: dict[str, tuple[str, Any, int]] = {}  # slot -> (arguments, result, entry)
 
     @staticmethod
-    def _key(call: ToolCall, tool: ToolDef) -> tuple[str, str]:
-        """The arguments as the tool reads them, however they were written. For an update
+    def _key(call: ToolCall, tool: ToolDef, ctx: ToolContext) -> tuple[str, str]:
+        """The arguments as the tool uses them, however they were written. For an update
         the slot is its item: setting it back after another change is no repeat."""
         given = tool.params.model_validate(call.arguments)
-        update = tool.name.startswith("update_")
-        args = given.model_dump_json(exclude_unset=update, exclude_none=not update)
+        if tool.name.startswith("update_"):
+            used = given.model_dump(exclude_unset=True)
+        else:
+            used = tool.settle(ctx, given) if tool.settle else given.model_dump()
+            used = {k: v for k, v in used.items() if v is not None}
+        args = json.dumps(used, sort_keys=True, default=_plain)
         item = call.arguments.get("task_id") or call.arguments.get("event_id")
-        return f"{tool.name} {item if update else args}", args
+        return f"{tool.name} {item if tool.name.startswith('update_') else args}", args
 
-    def find(self, call: ToolCall, tool: ToolDef) -> dict[str, Any] | None:
+    async def find(self, call: ToolCall, tool: ToolDef, ctx: ToolContext) -> dict[str, Any] | None:
         if not tool.once:
             return None
-        slot, args = self._key(call, tool)
+        slot, args = self._key(call, tool, ctx)
         before = self.done.get(slot)
-        if before is None or before[0] != args:
+        if before is None or before[0] != args or not await self._stands(tool, ctx, *before[1:]):
             return None
         return {
             "already_done": "This exact call already ran in this turn, so it was not run "
@@ -298,18 +306,49 @@ class Finished:
             "result": before[1],
         }
 
-    def add(self, call: ToolCall, tool: ToolDef, output: Any) -> None:
+    async def add(self, call: ToolCall, tool: ToolDef, ctx: ToolContext, output: Any) -> None:
         if not tool.once or (isinstance(output, dict) and "error" in output):
             return
-        if tool.kind == "destructive":  # what is gone may be made again
-            gone = call.arguments.get("id")
-            self.done = {
-                k: v
-                for k, v in self.done.items()
-                if not (isinstance(v[1], dict) and cast(dict[str, Any], v[1]).get("id") == gone)
-            }
-        slot, args = self._key(call, tool)
-        self.done[slot] = (args, output)
+        slot, args = self._key(call, tool, ctx)
+        entry = await self._last_entry(ctx, output)
+        self.done[slot] = (args, output, entry.seq if entry else 0)
+
+    @staticmethod
+    async def _last_entry(ctx: ToolContext, output: Any) -> EventLog | None:
+        """The latest logged change of the item a result is about."""
+        if not isinstance(output, dict):
+            return None
+        result = cast(dict[str, Any], output)
+        names = ("id", "deleted", "approval_id", "comment_id")
+        item = next((result[n] for n in names if result.get(n)), None)
+        if item is None:
+            return None
+        query = select(EventLog).where(EventLog.object_id == str(item))
+        async with ctx.sessionmaker() as session:
+            return await session.scalar(query.order_by(EventLog.seq.desc()).limit(1))
+
+    async def _stands(self, tool: ToolDef, ctx: ToolContext, output: Any, seq: int) -> bool:
+        """Whether what the call did is still so."""
+        last = await self._last_entry(ctx, output)
+        if last is None:
+            return True
+        # A memory the user stopped using stays as a row.
+        retracted = (last.after_json or {}).get("status") == "retracted"
+        gone = last.kind == "object.deleted" or retracted
+        if tool.kind == "destructive":
+            return gone
+        if gone:
+            return False
+        if not tool.name.startswith("update_"):
+            return True
+        async with ctx.sessionmaker() as session:
+            ours = await session.get(EventLog, seq)
+        return ours is None or ours.undone_at is None
+
+
+def _plain(value: Any) -> str:
+    """One text for one moment, whatever offset it was given with."""
+    return str(value.astimezone(UTC) if isinstance(value, datetime) else value)
 
 
 def _outcome(call: ToolCall, output: Any) -> str:
@@ -397,14 +436,14 @@ async def run_loop(
                 }
             elif (wrong := check_call(tool, call)) is not None:
                 output = wrong  # before asking the user to approve what cannot run
-            elif (before := finished.find(call, tool)) is not None:
+            elif (before := await finished.find(call, tool, ctx)) is not None:
                 output = before
             elif gate == "ask" and not await hooks.approve(call, tool):
                 output = {"error": "the user did not approve this action"}
             else:
                 await hooks.state("tool", tool.name)
                 output = await run_tool(tool, call, ctx)
-                finished.add(call, tool, output)
+                await finished.add(call, tool, ctx, output)
                 wrote = tool.kind != "read"
             # A picture goes to the model only: never into the stored step.
             image = (

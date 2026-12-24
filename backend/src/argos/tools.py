@@ -74,6 +74,9 @@ class ToolDef:
     confirm: Callable[[ToolContext, dict[str, Any]], Awaitable[str | None]] | None = None
     # Whether the same call may run twice in one turn (None: a read may, a write may not).
     repeat: bool | None = None
+    # The arguments as they are used, with what the tool fills in when they are left out
+    # (None: only the schema's own defaults).
+    settle: Callable[[ToolContext, Any], dict[str, Any]] | None = None
     # Returns a picture (`_image`): only offered to a model adapter that sends pictures.
     needs_vision: bool = False
 
@@ -372,9 +375,12 @@ async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, An
     return [TaskOut.model_validate(r).model_dump(mode="json") for r in rows]
 
 
+def _in_space(ctx: ToolContext, args: CreateTaskArgs | CreateEventArgs) -> dict[str, Any]:
+    return {**args.model_dump(), "space_id": args.space_id or ctx.space_id}
+
+
 async def create_task(ctx: ToolContext, args: CreateTaskArgs) -> dict[str, Any]:
-    data = args.model_dump()
-    data["space_id"] = data["space_id"] or ctx.space_id
+    data = _in_space(ctx, args)
     data |= {"source_message_id": ctx.message_id, "run_id": ctx.run_id, "bot_id": ctx.bot_id}
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard(session, ctx, data["space_id"])
@@ -721,8 +727,7 @@ async def list_events(ctx: ToolContext, args: ListEventsArgs) -> list[dict[str, 
 
 
 async def create_event(ctx: ToolContext, args: CreateEventArgs) -> dict[str, Any]:
-    data = args.model_dump()
-    data["space_id"] = data["space_id"] or ctx.space_id
+    data = _in_space(ctx, args)
     async with ctx.sessionmaker() as session, services.write_lock(session):
         await _guard(session, ctx, data["space_id"])
         event = await services.create(session, ctx.hub, Event, data, ctx.actor)
@@ -832,6 +837,7 @@ def core_tools() -> ToolRegistry:
                 "write",
                 CreateTaskArgs,
                 create_task,
+                settle=_in_space,
             ),
             ToolDef(
                 "update_task",
@@ -861,6 +867,7 @@ def core_tools() -> ToolRegistry:
                 "write",
                 CreateEventArgs,
                 create_event,
+                settle=_in_space,
             ),
             ToolDef(
                 "update_event", "Change an event's fields.", "write", UpdateEventArgs, update_event
