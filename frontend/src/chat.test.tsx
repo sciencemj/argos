@@ -724,6 +724,31 @@ test.each([
   },
 );
 
+test.each([
+  ["cancelled", "중지함"],
+  ["error", "답이 여기서 끊겼어요. 모델 연결을 확인해 주세요."],
+] as const)(
+  "an answer that ended early (%s) stays with a mark",
+  async (status, mark) => {
+    stubApi({
+      ...base,
+      "GET /api/v1/spaces/s-algo/messages": chat,
+      "GET /api/v1/runs": [
+        {
+          ...doneRun,
+          status,
+          error_text: status === "error" ? "timeout" : null,
+        },
+      ],
+    });
+    renderApp("/s/s-algo");
+    expect(await screen.findByText(mark)).toBeInTheDocument();
+    expect(screen.getByText("한 일: 할 일 추가")).toBeInTheDocument();
+    expect(screen.queryByText("중지했어요.")).toBeNull();
+    expect(screen.queryByText(/답을 만들지 못했어요/)).toBeNull();
+  },
+);
+
 test("a turn whose tool call stayed cut off says so, not a connection problem", async () => {
   stubApi({
     ...base,

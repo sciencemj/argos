@@ -1,6 +1,7 @@
+import asyncio
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,16 @@ from test_runtime import fixture_runner
 from argos.config import Settings
 from argos.main import create_app
 from argos.router import DECISION_SYSTEM
-from argos.runtime import CodexAdapter, Completion
+from argos.runtime import (
+    CodexAdapter,
+    Completion,
+    Event,
+    LLMError,
+    Msg,
+    TextDelta,
+    ToolCall,
+    ToolSpec,
+)
 
 API = "/api/v1"
 
@@ -388,6 +398,97 @@ def test_cancel_stops_a_run_and_expires_its_approval(app_client: tuple[Any, Test
     assert statuses == ["expired"]
     again = client.post(f"{API}/runs/{run['id']}/cancel")
     assert again.status_code == 409 and again.json()["code"] == "run_inactive"
+
+
+class CutLLM(FakeLLM):
+    """Like FakeLLM; the turn with `cut` in it goes no further: it waits, or fails."""
+
+    def __init__(self, *turns: Completion, cut: str, fails: bool = False) -> None:
+        super().__init__(*turns)
+        self.cut, self.fails = cut, fails
+
+    async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
+        async for event in super().stream(messages, tools):
+            if isinstance(event, TextDelta) and self.cut in event.text:
+                if self.fails:
+                    raise LLMError("model request failed: APITimeoutError")
+                await asyncio.Event().wait()
+            yield event
+
+
+def stop_after(client: TestClient, run_id: str, text: str) -> dict[str, Any]:
+    """Presses stop once `text` was streamed."""
+    app: Any = client.app
+    for _ in range(300):
+        hooks = app.state.runner.writing.get(run_id)
+        if hooks and text in "".join(hooks.written):
+            break
+        time.sleep(0.01)
+    assert client.post(f"{API}/runs/{run_id}/cancel").status_code == 202
+    return wait_run(client, run_id)
+
+
+def test_a_stopped_answer_keeps_what_was_written(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+    first = Completion("찾아볼게요.", [ToolCall("c1", "list_tasks", {})])
+    # The rest is a call the server handed over as text, stopped in the middle.
+    second = answer('할 일은 셋이에요. <tool_call>\n{"name": "create_task", "arguments": {"ti END')
+    llm = CutLLM(first, second, answer("이어서 쓸게요"), answer("네"), cut="END")
+    app.state.llm_factory = Factory(llm)
+    run = post(client, target["id"], "할 일 알려줘", new_thread=True).json()["run"]
+    assert stop_after(client, run["id"], '{"ti')["status"] == "cancelled"
+
+    thread = run["message_id"]  # the first message names its conversation
+    path = f"{API}/spaces/{target['id']}/messages"
+    question, reply = client.get(path, params={"thread": thread}).json()
+    assert reply["body"] == "찾아볼게요. \n\n할 일은 셋이에요."
+    assert (reply["role"], reply["run_id"]) == ("assistant", run["id"])
+    assert reply["thread_id"] == question["thread_id"] == thread
+    assert client.get(f"{API}/tasks").json() == []  # never run
+    steps = wait_run(client, run["id"])["steps"]
+    assert [s["tool_name"] for s in steps] == ["list_tasks", "list_tasks"]
+
+    # The next model reads the answer as far as it came, and that the user stopped it.
+    later = post(client, target["id"], "계속해줘", thread_id=thread).json()["run"]
+    assert wait_run(client, later["id"])["status"] == "done"
+    sent = llm.calls[-1]
+    assert [m.role for m in sent] == ["system", "user", "assistant", "user"]
+    assert sent[2].content == reply["body"]
+    note = "[Note by Argos: the user stopped your last answer here, before it was finished.]"
+    assert sent[3].content.index(note) < sent[3].content.index("계속해줘")
+    # Said once: the next answer ended by itself.
+    wait_run(client, post(client, target["id"], "고마워", thread_id=thread).json()["run"]["id"])
+    assert note not in llm.calls[-1][-1].content
+
+
+def test_an_answer_that_breaks_off_is_kept_too_and_no_text_leaves_none(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+
+    def bodies() -> list[str]:
+        found = client.get(f"{API}/spaces/{target['id']}/messages").json()
+        return [m["body"] for m in found if m["role"] == "assistant"]
+
+    app.state.llm_factory = Factory(CutLLM(answer("END"), cut="END"))
+    run = post(client, target["id"], "하나").json()["run"]
+    wait_run(client, run["id"], "running")
+    client.post(f"{API}/runs/{run['id']}/cancel")
+    assert wait_run(client, run["id"])["status"] == "cancelled" and bodies() == []
+
+    llm = CutLLM(answer("반쯤 썼는데 END"), answer("네"), cut="END", fails=True)
+    app.state.llm_factory = Factory(llm)
+    run = wait_run(client, post(client, target["id"], "둘").json()["run"]["id"])
+    assert run["status"] == "error" and "APITimeoutError" in run["error_text"]
+    assert bodies() == ["반쯤 썼는데"]
+    wait_run(client, post(client, target["id"], "셋").json()["run"]["id"])
+    assert "[Note by Argos: your last answer broke off" in llm.calls[-1][-1].content
 
 
 def test_restart_fails_runs_left_active(settings: Settings) -> None:
