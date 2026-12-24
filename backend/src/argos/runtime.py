@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from argos import call_markup
 from argos.call_markup import code_spans, tool_named
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
+from argos.repetition import looped
 
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
@@ -514,6 +515,15 @@ class Reasoning:
         return rest
 
 
+class RepeatedError(LLMError):
+    """An in-app model got stuck in a loop. `text` is what it wrote with the repeated part
+    once; the last `extra` characters it had shown are repeats."""
+
+    def __init__(self, text: str = "", extra: int = 0) -> None:
+        super().__init__("answer_repeated: the model kept writing the same text")
+        self.text, self.extra = text, extra
+
+
 def close_reasoning(
     start: list[int],
     end: list[int],
@@ -522,12 +532,13 @@ def close_reasoning(
     inside: bool,
     offset: int | None,
     budget: int,
+    enough: threading.Event | None = None,
 ) -> Callable[[Any, Any], Any]:
     """An mlx-lm logits processor: reasoning, counted over every block of the generation,
     that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
     `tail` (counted inside the budget); after that, reasoning cannot open again.
     `offset`: prompt tokens at the head of what it is shown (None: all it is shown the
-    first time, which comes before any generated token)."""
+    first time, which comes before any generated token). `enough`: set to end it now."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
     closing: list[int] = []
@@ -554,7 +565,8 @@ def close_reasoning(
             close = [*wrap, *end * depth, *tail]
             if state["forced"]:  # the budget is spent: no new reasoning
                 return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
-            if not depth or state["used"] + len(close) < budget:
+            stuck = enough is not None and enough.is_set()
+            if not depth or (state["used"] + len(close) < budget and not stuck):
                 return logits
             state["forced"] = True
             closing.extend(close)
@@ -721,6 +733,7 @@ def _mlx_load(model_id: str) -> MlxModel:
         stop: threading.Event | None = None  # set: the caller went away
         answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
         sampling = GREEDY  # set per call (MlxChatLLM)
+        stop_repeats = False  # set per call from the setting (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
@@ -785,6 +798,7 @@ def _mlx_load(model_id: str) -> MlxModel:
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra, processors = sampling_options(self.sampling, len(tokens) - done)
             limit = self.answer_tokens
+            enough = threading.Event() if hidden and thinking else None
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -796,6 +810,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                     bool(hidden.depth),
                     len(tokens) - done,
                     THINK_TOKENS,
+                    enough,
                 )
                 processors.append(closer)  # last: what it forces is not penalised
                 # All reasoning with its forced close, and slack for a block opened just as
@@ -810,6 +825,8 @@ def _mlx_load(model_id: str) -> MlxModel:
                 hidden,
                 self.answer_tokens,
                 self.say,
+                self.stop_repeats,
+                enough,
             )
 
         def read_pictures(
@@ -829,6 +846,7 @@ def _mlx_load(model_id: str) -> MlxModel:
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra, processors = sampling_options(self.sampling, None)
             limit = self.answer_tokens
+            enough = threading.Event() if hidden and thinking else None
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -840,6 +858,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                     bool(hidden.depth),
                     None,  # the expanded prompt's length: known at the first call
                     THINK_TOKENS,
+                    enough,
                 )
                 processors.append(closer)
                 limit += len(start) + THINK_TOKENS + len(end)
@@ -867,7 +886,9 @@ def _mlx_load(model_id: str) -> MlxModel:
                         raise _Skipped
                     yield response
 
-            yield from _answer(responses(), hidden, self.answer_tokens, self.say)
+            yield from _answer(
+                responses(), hidden, self.answer_tokens, self.say, self.stop_repeats, enough
+            )
 
     return _Loaded()
 
@@ -910,11 +931,15 @@ def _answer(
     hidden: Reasoning | None,
     limit: int,
     say: Callable[[RunState], None] | None = None,
+    stop_repeats: bool = False,
+    enough: threading.Event | None = None,
 ) -> Iterator[str]:
     """The streamed text without reasoning, ended once the answer itself (one token per
     response, outside reasoning) reaches `limit`: thinking it did not use is not added to
-    the answer's own limit."""
+    the answer's own limit. Reasoning stuck in a loop is ended by setting `enough`, and
+    without it the answer is; a loop in the answer itself is the caller's to see."""
     answered = 0
+    thought = ""
     thinking = False
     for response in responses:
         text = str(response.text)
@@ -922,6 +947,12 @@ def _answer(
         if say and hidden and bool(hidden.depth) != thinking:
             thinking = not thinking
             say("thinking" if thinking else "preparing")
+        if stop_repeats and hidden and hidden.depth:
+            thought += text
+            if looped(thought) is not None:
+                if enough is None:
+                    raise RepeatedError
+                enough.set()
         answered += not (hidden and hidden.depth)
         if answered >= limit:
             break
@@ -1138,6 +1169,7 @@ class MlxChatLLM:
         # and they always take the most likely token.
         self.keep_prompt = True
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
+        self.stop_repeats = False  # likewise: a loop ends the answer (RepeatedError)
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -1219,6 +1251,8 @@ class MlxChatLLM:
                 setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
+            if hasattr(loaded, "stop_repeats"):
+                setattr(loaded, "stop_repeats", self.stop_repeats)  # noqa: B010
             if hasattr(loaded, "sampling"):
                 pick = self.runtime.sampling(self.model, self.thinking, pictures)
                 setattr(loaded, "sampling", pick if self.keep_prompt else GREEDY)  # noqa: B010
@@ -1253,6 +1287,9 @@ class MlxChatLLM:
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
+                if self.stop_repeats and (end := looped(text)) is not None:
+                    log.info("in-app model %s was stopped: it repeated itself", self.model)
+                    raise RepeatedError(text[:end], max(shown - end, 0))
                 held = text[safe:]
                 if held.startswith((syntax[0][0], *call_markup.CLOSER)):
                     tool = tool_named(held)

@@ -646,6 +646,7 @@ function Reply({
 const FAILURES: Record<string, string> = {
   tool_call_cut:
     "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요.",
+  answer_repeated: "같은 말이 반복되어 멈췄어요.",
   context_too_small:
     "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. 메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
   became_private:

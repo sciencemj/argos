@@ -895,11 +895,13 @@ class DeleteModelsIn(BaseModel):
 
 class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
-    thinking budget comes on top). Other connection kinds keep their own limits."""
+    thinking budget comes on top), and whether one that repeats itself endlessly is
+    stopped. Other connection kinds keep their own limits."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
     )
+    stop_repeats: bool = True
 
 
 class VoiceConfig(BaseModel):

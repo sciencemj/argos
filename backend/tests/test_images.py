@@ -326,11 +326,14 @@ def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
     app.state.llm_factory = Factory(MlxChatLLM(MlxLocalRuntime(loader=lambda _id: Model()), folder))
     target = space(client, "limit")["id"]
 
-    assert client.get(f"{API}/mlx/settings").json() == {"answer_tokens": 8192}
+    assert client.get(f"{API}/mlx/settings").json() == {
+        "answer_tokens": 8192,
+        "stop_repeats": True,
+    }
     for wrong in (1023, 32769, "lots"):
         assert client.put(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422
     wait_run(client, post(client, target, "a", provider_id=mlx["id"]).json()["run"]["id"])
     assert client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048}).status_code == 200
-    assert client.get(f"{API}/mlx/settings").json() == {"answer_tokens": 2048}
+    assert client.get(f"{API}/mlx/settings").json()["answer_tokens"] == 2048
     wait_run(client, post(client, target, "b", provider_id=mlx["id"]).json()["run"]["id"])
     assert limits == [8192, 2048]  # the next turn, no restart

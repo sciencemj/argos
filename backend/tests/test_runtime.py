@@ -828,6 +828,9 @@ class Logits(list[float]):
     shape = (1, 5)
 
 
+STUCK = 1000
+
+
 class Ids(list[int]):
     def tolist(self) -> list[int]:
         return list(self)
@@ -846,9 +849,11 @@ class Ids(list[int]):
         ([1] + [0] * 6, 6, [1, 0, 3, 2, 2, 4, 0]),
         # Closed by itself, then opened again: the budget counts both blocks.
         ([0, 2, 1, 0, 0, 0, 0], 6, [0, 2, 1, 3, 2, 4, 0]),
+        # In a loop: at once, with most of the budget left.
+        ([0, 0, 0, 1], STUCK, [3, 2, 4, 0]),
     ],
 )
-def test_reasoning_past_its_budget_is_closed_by_force_within_it(
+def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
     monkeypatch: pytest.MonkeyPatch, wants: list[int], budget: int, picked: list[int]
 ) -> None:
     """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line, 4 the blank line."""
@@ -867,7 +872,12 @@ def test_reasoning_past_its_budget_is_closed_by_force_within_it(
 
     mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
     monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)
-    process = close_reasoning([1], [2], [3], [4], inside=True, offset=2, budget=budget)
+    stuck = threading.Event()
+    if budget == STUCK:
+        stuck.set()
+    process = close_reasoning(
+        [1], [2], [3], [4], inside=True, offset=2, budget=budget, enough=stuck
+    )
     tokens, got = Ids([9, 9]), list[int]()
     for want in wants:  # the model's own pick at each step
         logits = process(tokens, Logits([1.0 if i == want else 0.0 for i in range(5)]))

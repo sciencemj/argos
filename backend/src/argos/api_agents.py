@@ -526,7 +526,8 @@ async def delete_downloaded_models(
 
 @router.get("/mlx/settings")
 async def get_mlx_settings(session: Session) -> MlxChatConfig:
-    """In-app models' answer length limit (tokens; thinking comes on top)."""
+    """In-app models' answer length limit (tokens; thinking comes on top) and whether an
+    answer that repeats itself is stopped."""
     return MlxChatConfig.model_validate(await services.get_setting(session, MLX_CHAT_SETTING) or {})
 
 

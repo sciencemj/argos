@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import {
   type Job,
   type MlxModel,
+  type MlxSettings,
   useBudgets,
   useDeleteMlxChatModel,
   useDownloadMlxChatModel,
@@ -189,12 +190,12 @@ function Row({
 const LIMIT = { min: 1024, max: 32768 }; // the server checks the same range
 
 /** How long an in-app model's answer may get; the next turn uses it. */
-function AnswerLimit({ saved }: { saved: number }) {
+function AnswerLimit({ settings }: { settings: MlxSettings }) {
   const put = usePutMlxSettings();
-  const [value, setValue] = useState(String(saved));
+  const [value, setValue] = useState(String(settings.answer_tokens ?? 8192));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    put.mutate({ answer_tokens: Number(value) });
+    put.mutate({ ...settings, answer_tokens: Number(value) });
   };
   return (
     <form
@@ -229,6 +230,32 @@ function AnswerLimit({ saved }: { saved: number }) {
       </p>
       <ErrorText error={put.error} />
     </form>
+  );
+}
+
+/** Whether an in-app answer that repeats itself endlessly is stopped. */
+function StopRepeats({ settings }: { settings: MlxSettings }) {
+  const put = usePutMlxSettings();
+  return (
+    <div className="flex flex-col gap-1 border-t border-line-soft pt-3">
+      <label className="flex items-center gap-2 text-[13.5px] text-text-2">
+        <input
+          type="checkbox"
+          className="size-4 shrink-0 accent-[var(--cta)]"
+          checked={settings.stop_repeats ?? true}
+          disabled={put.isPending}
+          onChange={(e) =>
+            put.mutate({ ...settings, stop_repeats: e.target.checked })
+          }
+        />
+        같은 말을 반복하면 멈추기
+      </label>
+      <p className="m-0 pl-6 text-[12px] text-meta">
+        앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은
+        한 번만 남겨요.
+      </p>
+      <ErrorText error={put.error} />
+    </div>
   );
 }
 
@@ -348,7 +375,8 @@ export function MlxModelsSection() {
           />
         ))}
       </ul>
-      {settings && <AnswerLimit saved={settings.answer_tokens ?? 8192} />}
+      {settings && <AnswerLimit settings={settings} />}
+      {settings && <StopRepeats settings={settings} />}
       <Unload />
     </section>
   );

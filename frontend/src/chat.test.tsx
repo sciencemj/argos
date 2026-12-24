@@ -784,3 +784,22 @@ test("a turn whose tool call stayed cut off says so, not a connection problem", 
   ).toBeInTheDocument();
   expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
 });
+
+test("an answer stopped for repeating itself says so under what it wrote", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        status: "error",
+        error_text: "answer_repeated: the model kept writing the same text",
+      },
+    ],
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByText("같은 말이 반복되어 멈췄어요."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
+});
