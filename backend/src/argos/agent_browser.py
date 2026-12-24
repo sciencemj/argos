@@ -53,13 +53,14 @@ class Element:
     name: str
     password: bool = False
     submits: bool = False  # sends a form
+    search: bool = False  # a search field, or the button of one: using it only looks
     url: str = ""  # the page it is on
     # The driver's own hold on this very element of this load of the page (`Driver.same`).
     node: Any = field(default=None, compare=False, repr=False)
 
     @property
     def risky(self) -> bool:
-        return self.submits or bool(RISKY.search(self.name))
+        return not self.search and (self.submits or bool(RISKY.search(self.name)))
 
 
 class Driver(Protocol):
@@ -70,7 +71,7 @@ class Driver(Protocol):
         on_load: Callable[[bool], None],  # it began to load, got its address, or finished
     ) -> None: ...
     async def resize(self, height: int) -> str | None: ...  # a picture of it laid out anew
-    async def goto(self, url: str) -> None: ...
+    async def goto(self, url: str) -> int | None: ...  # the HTTP status it answered with
     async def back(self) -> None: ...
     async def forward(self) -> None: ...
     async def reload(self) -> None: ...
@@ -81,6 +82,7 @@ class Driver(Protocol):
     async def same(self, ref: str, asked: Element) -> bool: ...  # still that very element
     async def click(self, ref: str) -> tuple[float, float] | None: ...  # where
     async def fill(self, ref: str, text: str) -> None: ...
+    async def enter(self, ref: str) -> None: ...  # the Enter key, in that field
     async def mouse(self, x: float, y: float) -> None: ...
     async def key(self, key: str) -> None: ...
     async def insert(self, text: str) -> None: ...
@@ -113,7 +115,18 @@ def explain(exc: Exception) -> str:
     return message
 
 
-_DESCRIBE = """node => {
+# What a form that only searches does not say anywhere.
+_NO_SEARCH = RISKY.pattern + (
+    r"|로그인|가입|예약|등록|게시|댓글|답글|구독|저장|작성|초대|log[-_ ]?in|sign[-_ ]?(in|up|on)|"
+    r"register|subscribe|\bbook(ing)?\b|reserv|\bpost\b|publish|comment|reply|invite|save|"
+    r"upload|create|\badd\b"
+)
+
+# `search`: whether Enter in a field, or a button, only searches. Scripts handle many forms,
+# so a GET form proves nothing: it takes two signs of a search and none of anything else.
+# When unsure it is no search, and the user is asked. The form's own properties are read past
+# the fields named like them (a field called "action" hides `form.action`).
+_DESCRIBE = r"""(node, noSearch) => {
   const el = node.closest('button, a, input, select, textarea, [role=button]') || node;
   const type = (el.type || '').toLowerCase();
   const button = el.tagName === 'BUTTON' || type === 'submit' || type === 'button'
@@ -121,10 +134,48 @@ _DESCRIBE = """node => {
   const name = el.getAttribute('aria-label') || el.innerText
     || (button ? el.value : '') || el.getAttribute('title') || el.getAttribute('alt')
     || el.getAttribute('placeholder') || el.getAttribute('name') || el.tagName;
+  const searches = () => {
+    const words = /검색|찾기|search|query|keyword/i;
+    const other = new RegExp(noSearch, 'i');
+    const get = (form, key) =>
+      Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, key).get.call(form);
+    const is = (e, ...types) => types.includes((e.type || '').toLowerCase());
+    const line = e => ['INPUT', 'TEXTAREA'].includes(e.tagName)
+      && is(e, '', 'text', 'search', 'textarea');
+    const shown = e => e.getClientRects().length > 0;
+    const said = e => [e.name, ...['aria-label', 'placeholder', 'title', 'alt']
+      .map(k => e.getAttribute(k)), ...[...(e.labels || [])].map(l => l.innerText)].join(' ');
+    const path = to => {
+      try { return to && decodeURI(new URL(to, document.baseURI).pathname); }
+      catch { return to; }
+    };
+    const form = el.form;
+    const parts = form ? [...get(form, 'elements')] : [];
+    const field = form && is(el, 'submit', 'image') ? parts.find(e => line(e) && shown(e)) : el;
+    if (!field || !line(field) || other.test(said(field))) return false;
+    const to = form ? path(form.getAttribute('action')) || '' : '';
+    if (form) {
+      const buttons = parts.filter(e => is(e, 'submit', 'image'));
+      const none = parts.some(e => e !== field && (is(e, 'password', 'file')
+        || shown(e) && (line(e) || is(e, 'email', 'tel'))));
+      // A button may send the form its own way, and Enter presses the first of them.
+      if (none || get(form, 'method') !== 'get' || other.test(to) || buttons.some(b =>
+        !['', 'get'].includes((b.getAttribute('formmethod') || '').toLowerCase())
+        || other.test(path(b.getAttribute('formaction')) || '')
+        || other.test(`${said(b)} ${b.innerText} ${b.value}`))) return false;
+    }
+    return [
+      is(field, 'search') || field.getAttribute('role') === 'searchbox',
+      words.test(said(field)) || field.name === 'q',
+      !!field.closest('[role=search], search'),
+      words.test(to),
+    ].filter(Boolean).length >= 2;
+  };
   return {
-    name: String(name).replace(/\\s+/g, ' ').trim().slice(0, 120),
+    name: String(name).replace(/\s+/g, ' ').trim().slice(0, 120),
     password: type === 'password',
     submits: !!el.form && (type === 'submit' || type === 'image'),
+    search: searches(),
   };
 }"""
 
@@ -212,7 +263,13 @@ class PlaywrightDriver:
     def _spawn(self, work: Awaitable[Any]) -> None:
         task = asyncio.ensure_future(work)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+
+        def done(task: asyncio.Task[Any]) -> None:
+            self._tasks.discard(task)
+            if not task.cancelled() and (exc := task.exception()):
+                log.debug("the tab was gone", exc_info=exc)
+
+        task.add_done_callback(done)
 
     async def _watch(self, page: Any) -> None:
         if page is self._page:
@@ -274,9 +331,10 @@ class PlaywrightDriver:
         with contextlib.suppress(Exception):
             await self._page.wait_for_load_state("load", timeout=5_000)
 
-    async def goto(self, url: str) -> None:
-        await self._page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+    async def goto(self, url: str) -> int | None:
+        answer = await self._page.goto(url, wait_until="domcontentloaded", timeout=30_000)
         await self._settle()
+        return answer.status if answer else None
 
     async def back(self) -> None:
         page, url = self._page, self._page.url
@@ -315,7 +373,8 @@ class PlaywrightDriver:
 
     async def describe(self, ref: str) -> Element:
         node = await self._ref(ref).element_handle(timeout=5_000)
-        return Element(**await node.evaluate(_DESCRIBE), url=self._page.url, node=node)
+        about = await node.evaluate(_DESCRIBE, _NO_SEARCH)
+        return Element(**about, url=self._page.url, node=node)
 
     async def same(self, ref: str, asked: Element) -> bool:
         # A node of a page that was left can't be compared any more: an error, not a match.
@@ -339,6 +398,10 @@ class PlaywrightDriver:
 
     async def fill(self, ref: str, text: str) -> None:
         await self._ref(ref).fill(text, timeout=10_000)
+
+    async def enter(self, ref: str) -> None:
+        await self._ref(ref).press("Enter", timeout=10_000)
+        await self._settle()
 
     async def mouse(self, x: float, y: float) -> None:
         await self._page.mouse.click(x, y)
@@ -414,8 +477,9 @@ class AgentBrowser:
         self._free.set()
         self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._frame: dict[str, Any] | None = None  # the last one, as it was sent
-        # Counts how often a page was laid out at a size. A picture carries its number, and
-        # so does a click on it: made on a picture of another size, it would land elsewhere.
+        # Counts how often a page was laid out at a size, or the user took it over during a
+        # step. A picture carries its number, and so does a click on it: made on a picture
+        # from before, it would land elsewhere.
         self._size = 0
         self._resizing = False
         self._missed = False  # the user's last click was such a one: typing has no place
@@ -431,6 +495,8 @@ class AgentBrowser:
         self.loading = False
         self.problem = ""  # why the address the user gave did not open
         self._looking: asyncio.Task[None] | None = None
+        self._step: asyncio.Future[Any] | None = None  # the agent's, under way
+        self._cut = False  # the user took over during it
         self.run_id: str | None = None
         self.space_id: str | None = None  # whose conversation shows it
         # Where what is open came from (privacy.py): the runs that used it (what they typed
@@ -585,16 +651,33 @@ class AgentBrowser:
                 self.problem = ""
                 self._used = clock()
                 self._changed()
+                self._cut = False
+                self._step = asyncio.ensure_future(work(driver))
                 try:
-                    return await work(driver)
+                    return await self._step
+                except asyncio.CancelledError:
+                    task = asyncio.current_task()
+                    if not self._cut or (task and task.cancelling()):  # the run was stopped
+                        raise
+                    raise BrowserError(
+                        "the user took over the browser during this step, so it may not have "
+                        "been done. End your turn and ask, or read the page again once they "
+                        "handed it back"
+                    ) from None
                 except BrowserError:
                     raise
                 except Exception as exc:
                     raise BrowserError(explain(exc)) from None
                 finally:
-                    await self._refresh(driver)
-                    self.action = ""
-                    self._changed()
+                    try:
+                        await self._refresh(driver)
+                        if self._cut:  # what the user saw may be gone: see `input`
+                            self._missed = True
+                            await self._lay_out(driver)
+                    finally:
+                        self._step = None
+                        self.action = ""
+                        self._changed()
 
     async def describe(self, ref: str, cloud: bool, hidden: Hidden) -> Element | None:
         """What a ref points at, to decide whether to ask first. None: not on a page that
@@ -612,6 +695,9 @@ class AgentBrowser:
         if on:
             self._free.clear()
             self._missed = False
+            if self._step is not None:  # Chromium may still wait for a button to be usable
+                self._cut = True
+                self._step.cancel()
         else:
             self._free.set()
         self._changed()
@@ -625,33 +711,40 @@ class AgentBrowser:
     async def _fit(self) -> None:
         async with self._lock:
             while self.height != self._wanted:
-                self.height = height = self._wanted
+                self.height = self._wanted
                 if self._driver is not None:
-                    self._size += 1
-                    self._resizing, shot = True, None
-                    try:
-                        shot = await self._driver.resize(height)
-                    except Exception:  # a page going away has no size
-                        log.info("the page was not laid out anew", exc_info=True)
-                    finally:
-                        self._resizing = False
-                    # A page that stands still sends no other picture.
-                    if shot := shot or (self._frame or {}).get("data"):
-                        self._on_frame(shot, height)
+                    await self._lay_out(self._driver)
                 self._changed()
+
+    async def _lay_out(self, driver: Driver) -> None:
+        """A new picture with a new number: nothing pressed on one from before counts."""
+        height = self.height
+        self._size += 1
+        self._resizing, shot = True, None
+        try:
+            shot = await driver.resize(height)
+        except Exception:  # a page going away has no size
+            log.info("the page was not laid out anew", exc_info=True)
+        finally:
+            self._resizing = False
+        # A page that stands still sends no other picture.
+        if shot := shot or (self._frame or {}).get("data"):
+            self._on_frame(shot, height)
 
     async def input(self, message: dict[str, Any]) -> None:
         """A click, a key, text or a scroll from the panel. Only while the user has it.
         Where it leads belongs to the space the user was in (`space_id`), like a message
         written there; in no space, nobody knows whose it is. A click or a scroll on a
         picture of another size is dropped, and so is what is typed after such a click: it
-        was meant for what they pressed. They see the new picture and press again."""
+        was meant for what they pressed. They see the new picture and press again. What had
+        to wait for a step of the agent is dropped too: that may have opened another page."""
         if not self.controlled:
             return
+        kind = message.get("type")
+        waited = self._step is not None and kind != "goto"
         async with self._lock:
-            if not self.controlled:  # handed back while this waited
+            if waited or not self.controlled:  # or handed back while this waited
                 return
-            kind = message.get("type")
             if kind in ("click", "scroll") and message.get("size") != self._size:
                 self._missed = self._missed or kind == "click"
                 return

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ACTIVE,
   useCancelRun,
@@ -30,7 +31,7 @@ import {
   ReloadIcon,
 } from "./icons";
 import { confirmLink, openable } from "./links";
-import { btn, card, ErrorText, field, label } from "./ui";
+import { btn, card, ErrorText, field, SectionTitle } from "./ui";
 
 /** The page's own width; its height (`state.height`) follows the panel, within these.
  * Clicks are sent in these pixels. */
@@ -51,8 +52,10 @@ const KEYS = new Set([
 ]);
 
 /** Asks for a page as tall as `area` has room for. With several windows open, the one in
- * use decides: only a focused window asks, also when it gets the focus back. */
-function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
+ * use decides: only a focused window asks, also when it gets the focus back. It never asks
+ * because the page got another height: a panel on another device is in use too, and the two
+ * would change it in turn for ever. */
+function usePageHeight(area: RefObject<HTMLElement | null>) {
   const [wanted, setWanted] = useState(0);
   useEffect(() => {
     const el = area.current;
@@ -72,12 +75,12 @@ function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
     };
   }, [area]);
   useEffect(() => {
-    if (!wanted || wanted === height) return;
+    if (!wanted) return;
     const ask = () => sendBrowser({ type: "size", height: wanted });
     if (document.hasFocus()) ask();
     window.addEventListener("focus", ask);
     return () => window.removeEventListener("focus", ask);
-  }, [wanted, height]);
+  }, [wanted]);
 }
 
 /** The agent's mouse: it glides from its last place to where the agent pressed, and a
@@ -261,11 +264,18 @@ function Address({ state }: { state: BrowserState }) {
   );
 }
 
+/** Folded with the keyboard, the panel gives the focus to the button that opens it. */
+function fold(event: MouseEvent) {
+  flushSync(() => showBrowser(false));
+  if (event.detail === 0)
+    document.querySelector<HTMLElement>("[data-opens-browser]")?.focus();
+}
+
 function Toolbar({ state }: { state: BrowserState }) {
   const button = (
     name: string,
     icon: ReactNode,
-    onClick: () => void,
+    onClick: (event: MouseEvent) => void,
     disabled = false,
   ) => (
     <button
@@ -317,7 +327,7 @@ function Toolbar({ state }: { state: BrowserState }) {
           에이전트 브라우저
         </h2>
       )}
-      {button("브라우저 접기", <PanelRightIcon />, () => showBrowser(false))}
+      {button("브라우저 접기", <PanelRightIcon />, fold)}
     </div>
   );
 }
@@ -479,7 +489,7 @@ export function BrowserPanel() {
 
 function Panel({ state }: { state: BrowserState }) {
   const area = useRef<HTMLDivElement>(null);
-  usePageHeight(area, state.height);
+  usePageHeight(area);
   const { controlled } = state;
   return (
     <div className="flex h-full flex-col max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">
@@ -597,6 +607,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
     <button
       type="button"
       aria-label="에이전트 브라우저 크게 보기"
+      data-opens-browser
       className="laptop group absolute bottom-full left-2 flex w-[min(220px,55%)] cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left"
       onClick={() => showBrowser(true)}
     >
@@ -642,16 +653,20 @@ export function BrowserSection() {
   const install = useInstallBrowser();
   if (!state) return null;
   return (
-    <section className={`${card} flex flex-col items-start gap-2 p-5`}>
-      <span className={label}>에이전트 브라우저</span>
-      <p className="m-0 break-keep text-[13.5px] text-text-2">
-        에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인
-        정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요.
-      </p>
+    <section
+      className={`${card} flex flex-col items-start gap-3 p-5`}
+      aria-labelledby="browser"
+    >
+      <SectionTitle
+        id="browser"
+        title="에이전트 브라우저"
+        hint="에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인 정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요."
+      />
       {state.installed ? (
         <button
           type="button"
           className={btn.outline}
+          data-opens-browser
           onClick={() => showBrowser(true)}
         >
           브라우저 패널 열기

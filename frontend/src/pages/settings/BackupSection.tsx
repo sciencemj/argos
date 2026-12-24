@@ -6,6 +6,7 @@ import {
   ErrorText,
   formatTime,
   label,
+  SectionTitle,
   SelectMenu,
 } from "../../ui";
 
@@ -27,26 +28,26 @@ export function BackupSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="backups"
     >
-      <div className="flex items-center gap-2">
-        <h2
-          id="backups"
-          className="m-0 flex-1 text-[15px] font-medium text-ink"
-        >
-          백업
-        </h2>
-        <button
-          type="button"
-          className={btn.outline}
-          disabled={now.isPending}
-          onClick={() => now.mutate()}
-        >
-          {now.isPending ? "백업하는 중…" : "지금 백업"}
-        </button>
-      </div>
-      <p className="m-0 text-[12px] text-meta">
-        {data?.interval_hours ?? 24}시간마다 데이터 폴더의 backups에
-        데이터베이스를 복사해요.
-      </p>
+      <SectionTitle
+        id="backups"
+        title="백업"
+        action={
+          <button
+            type="button"
+            className={btn.outline}
+            disabled={now.isPending}
+            onClick={() => now.mutate()}
+          >
+            {now.isPending ? "백업하는 중…" : "지금 백업"}
+          </button>
+        }
+        hint={
+          <>
+            {data?.interval_hours ?? 24}시간마다 데이터 폴더의 backups에
+            데이터베이스를 복사해요.
+          </>
+        }
+      />
       <div className="flex max-w-[260px] flex-col gap-1">
         <span className={label}>남길 백업 수</span>
         <SelectMenu

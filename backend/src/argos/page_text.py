@@ -35,6 +35,9 @@ _CELLS = frozenset("cell gridcell columnheader rowheader".split())
 _BLOCKS = _LANDMARKS | {"table", "grid", "list", "heading", "row", "paragraph", "listitem"}
 # Outside the main content, but needed to use the page.
 _ALSO = frozenset(("alert", "alertdialog", "dialog", "search", "searchbox"))
+_FIELDS = frozenset(("searchbox", "textbox", "combobox"))
+_SEARCH = re.compile(r"검색|\bsearch\b", re.IGNORECASE)
+_SKIP = re.compile(r"바로 ?가기|건너뛰기|\bskip\b", re.IGNORECASE)  # links down the same page
 
 
 @dataclass
@@ -260,21 +263,59 @@ def _mains(node: Node) -> Iterable[Node]:
             yield from _mains(child)
 
 
+def _searches(node: Node, inside: bool = False) -> Iterable[Node]:
+    """What the page is searched with: a field, or a link or button that opens one."""
+    for child in node.children:
+        role, name = child.role, child.name or _said(child)
+        if role == "iframe":
+            continue
+        if child.ref and (
+            role == "searchbox"
+            or (role in _FIELDS and (inside or _SEARCH.search(name)))
+            or (
+                role in ("link", "button")
+                and len(name) <= 30  # not a headline
+                and _SEARCH.search(name)
+                and not _SKIP.search(name)
+            )
+        ):
+            yield child
+        yield from _searches(child, inside or role == "search")
+
+
+def _search(root: Node, main: Node | None) -> Node | None:
+    """The page's own search: what is outside its main content first, a field before what
+    opens one."""
+    within = {id(n) for n in _walk(main)} if main else set[int]()
+    found = sorted(_searches(root), key=lambda n: (id(n) in within, n.role not in _FIELDS))
+    return found[0] if found else None
+
+
 def _size(page: Page) -> int:
     return sum(len(line.text) for line in page.lines)
 
 
 def read(snapshot: str, whole: bool = False) -> tuple[Page, bool]:
     """The page's lines, and whether they are the whole page: its main content (with any
-    dialog and search box) unless `whole` is asked for or it has no usable main region."""
+    dialog and search box) unless `whole` is asked for or it has no usable main region.
+    Unless `whole` is asked for, the page's own search comes first."""
     root = parse(snapshot)
-    if not whole:
-        pages = [(_written([m]), m) for m in _mains(root)]
-        if pages:
-            page, main = max(pages, key=lambda p: _size(p[0]))
-            if _size(page) >= MIN_MAIN:
-                return _written([*_outside(root, main), main]), False
-    return _written(root.children), True
+    if whole:
+        return _written(root.children), True
+    page, main = _view(root)
+    if search := _search(root, main):
+        page.lines.insert(0, Line(f"This page's search: {_label(search)}", 0))
+    return page, main is None
+
+
+def _view(root: Node) -> tuple[Page, Node | None]:
+    """The main content and what it is the content of. None: the whole page."""
+    pages = [(_written([m]), m) for m in _mains(root)]
+    if pages:
+        page, main = max(pages, key=lambda p: _size(p[0]))
+        if _size(page) >= MIN_MAIN:
+            return _written([*_outside(root, main), main]), main
+    return _written(root.children), None
 
 
 def sent(text: str) -> int:

@@ -8,7 +8,7 @@ import {
   useUnsubscribePush,
 } from "../../api";
 import { currentSubscription, pushSupported, subscribe } from "../../push";
-import { btn, card, ErrorText, field, label } from "../../ui";
+import { btn, card, ErrorText, field, label, SectionTitle } from "../../ui";
 
 /** This browser's push subscription: subscribe, or drop it here and on the server. */
 function ThisDevice({ vapidKey }: { vapidKey: string }) {
@@ -104,13 +104,16 @@ export function NotificationsSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="notifications"
     >
-      <h2 id="notifications" className="m-0 text-[15px] font-medium text-ink">
-        알림
-      </h2>
-      <p className="m-0 text-[12px] text-meta">
-        승인이 필요할 때와 하루 브리핑을 알려요. 알림에는 개수만 담고 제목이나
-        내용은 넣지 않아요.
-      </p>
+      <SectionTitle
+        id="notifications"
+        title="알림"
+        hint={
+          <>
+            승인이 필요할 때와 하루 브리핑을 알려요. 알림에는 개수만 담고
+            제목이나 내용은 넣지 않아요.
+          </>
+        }
+      />
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         {check("push", `웹 푸시 (구독한 기기 ${data.subscriptions}대)`)}
         {check(

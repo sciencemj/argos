@@ -933,7 +933,9 @@ def _drop_traceback(exc: BaseException | None) -> None:
     """An ended job is kept with its error, and the frames in an error's traceback hold the
     model and its prompt cache: gigabytes that an unload would not give back. (Clearing the
     frames is not enough: each keeps its function, and that what it closes over.)"""
-    while exc is not None:
+    seen: set[int] = set()  # causes can go round in a circle
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
         exc.__traceback__ = None
         exc = exc.__cause__ or exc.__context__
 

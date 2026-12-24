@@ -17,11 +17,14 @@ from PIL import Image
 
 from argos import browser_proxy
 from argos.agent_browser import (
+    _DESCRIBE,  # pyright: ignore[reportPrivateUsage]
+    _NO_SEARCH,  # pyright: ignore[reportPrivateUsage]
     HEIGHT,
     WIDTH,
     AgentBrowser,
     BrowserError,
     Element,
+    PlaywrightDriver,
     explain,
     shrink,
 )
@@ -55,6 +58,7 @@ class FakeDriver:
         self.url = "about:blank"
         self.page = "- button [ref=e1]"
         self.shows = 0  # pictures in view
+        self.gone: set[str] = set()  # addresses that answer with 404
         self.loads = 0
 
     async def start(
@@ -68,9 +72,10 @@ class FakeDriver:
         self.sizes.append(height)
         return "bmV3"
 
-    async def goto(self, url: str) -> None:
+    async def goto(self, url: str) -> int | None:
         self.url = url
         self.loads += 1
+        return 404 if url in self.gone else 200
 
     async def back(self) -> None:
         self.done.append(("back", None))
@@ -105,6 +110,9 @@ class FakeDriver:
 
     async def fill(self, ref: str, text: str) -> None:
         self.done.append(("fill", text))
+
+    async def enter(self, ref: str) -> None:
+        self.done.append(("enter", ref))
 
     async def mouse(self, x: float, y: float) -> None:
         self.done.append(("mouse", (x, y)))
@@ -437,6 +445,63 @@ def test_a_click_is_not_made_once_the_user_took_over(tmp_path: Path) -> None:
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("act", ["click", "fill", "enter"])
+def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> None:
+    """The browser waits for a button or a field that can't be used yet; the user takes over
+    meanwhile and uses the page they see."""
+
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        waits, usable = asyncio.Event(), asyncio.Event()
+
+        async def step(d: Any) -> None:
+            waits.set()
+            await usable.wait()
+            await (d.fill("e1", "x") if act == "fill" else getattr(d, act)("e1"))
+
+        def size() -> int:
+            frame = browser._frame  # pyright: ignore[reportPrivateUsage]
+            return frame["size"] if frame else 0
+
+        before = size()
+        late = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        browser.control(True)
+        sent: list[dict[str, Any]] = [
+            {"type": "click", "x": 1, "y": 2, "size": before},
+            {"type": "key", "key": "Enter"},
+            {"type": "back"},
+        ]
+        users = [asyncio.create_task(browser.input(m)) for m in sent]
+        await asyncio.sleep(0.01)
+        usable.set()
+        await asyncio.gather(*users)
+        with pytest.raises(BrowserError, match="took over"):
+            await late
+        # Neither the step nor what the user did on the picture from before it ended.
+        await browser.input({"type": "click", "x": 1, "y": 2, "size": before})
+        await browser.input({"type": "text", "text": "y"})
+        assert driver.done == []
+        await browser.input({"type": "click", "x": 3, "y": 4, "size": size()})
+        await browser.input({"type": "text", "text": "y"})
+        assert driver.done == [("mouse", (3.0, 4.0)), ("text", "y")]
+
+        # A stopped run is still a stopped run, whoever has the browser.
+        browser.control(False)
+        waits.clear()
+        usable.clear()
+        stopped = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        stopped.cancel()
+        browser.control(True)
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+
+    asyncio.run(go())
+
+
 def test_the_page_follows_the_panel_but_never_during_a_step(tmp_path: Path) -> None:
     async def go() -> None:
         driver = FakeDriver()
@@ -694,5 +759,133 @@ def test_what_the_agent_does_is_said_with_the_names_on_the_page(tmp_path: Path) 
             "'자세히 보기' 누르는 중",
             "'자세히 보기'에 입력하는 중",
         ]
+
+    asyncio.run(go())
+
+
+SEARCH = Element("검색어 입력", search=True)
+
+
+def run_calls(
+    browser: AgentBrowser, *calls: tuple[str, dict[str, Any]], hooks: Hooks | None = None
+) -> tuple[Hooks, str]:
+    async def go() -> tuple[Hooks, str]:
+        told = hooks or Hooks()
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        made = [ToolCall(str(i), name, args) for i, (name, args) in enumerate(calls)]
+        result = await run_loop(Script(*made), [], core_tools(), ctx, "auto_edit", told)  # type: ignore[arg-type]
+        return told, result.text
+
+    return asyncio.run(go())
+
+
+OPEN = ("browser_open", {"url": "https://a.example/"})
+
+
+def test_a_search_is_not_asked_and_other_enters_are(tmp_path: Path) -> None:
+    driver = FakeDriver()
+    driver.elements |= {
+        "e4": SEARCH,
+        "e5": Element("댓글"),
+        "e6": Element("검색", submits=True, search=True),
+    }
+    hooks, _ = run_calls(
+        make(tmp_path, driver),
+        OPEN,
+        ("browser_type", {"ref": "e4", "text": "헤럴드", "submit": True}),
+        ("browser_click", {"ref": "e6"}),
+        ("browser_type", {"ref": "e5", "text": "안녕"}),
+        ("browser_type", {"ref": "e5", "text": "안녕", "submit": True}),
+        ("browser_type", {"ref": "e3", "text": "secret", "submit": True}),
+    )
+    assert driver.done == [("fill", "헤럴드"), ("enter", "e4"), ("click", "e6"), ("fill", "안녕")]
+    assert hooks.asked == [{"ref": "e5", "text": "안녕", "submit": True, "target": "댓글"}]
+    assert "password" in hooks.results[-1]["error"]
+
+
+def test_enter_is_not_pressed_in_a_field_that_typing_changed(tmp_path: Path) -> None:
+    class Turns(FakeDriver):
+        async def fill(self, ref: str, text: str) -> None:
+            await super().fill(ref, text)
+            self.elements[ref] = Element("검색어 입력")  # not a search any more
+
+    driver = Turns()
+    driver.elements["e4"] = SEARCH
+    typed = ("browser_type", {"ref": "e4", "text": "헤럴드", "submit": True})
+    hooks, _ = run_calls(make(tmp_path, driver), OPEN, typed)
+    assert driver.done == [("fill", "헤럴드")]
+    assert "Enter was not pressed" in hooks.results[-1]["error"]
+
+
+def test_an_address_that_does_not_exist_is_said_and_guessing_stops(tmp_path: Path) -> None:
+    driver = FakeDriver()
+    guesses = [f"https://search.a.example/search?query={i}" for i in range(5)]
+    driver.gone = set(guesses)
+    opens = [("browser_open", {"url": url}) for url in guesses]
+    hooks, text = run_calls(make(tmp_path, driver), opens[0], OPEN, *opens[1:])
+    first = hooks.results[0]
+    assert first["status"] == 404 and "does not exist" in first["error"]
+    assert "https://search.a.example/)" in first["error"] and "page" in first
+    assert "error" not in hooks.results[1]
+    assert driver.loads == 4 and "browser_open" in text  # the front page is not a guess
+
+
+def test_using_a_page_forgives_its_dead_links(tmp_path: Path) -> None:
+    driver = FakeDriver()
+    dead = [f"https://a.example/{i}" for i in range(4)]
+    driver.gone = set(dead)
+    opens = [("browser_open", {"url": url}) for url in dead]
+    press = ("browser_click", {"ref": "e1"})
+    _, text = run_calls(make(tmp_path, driver), *opens[:2], press, *opens[2:], OPEN)
+    assert driver.loads == 5 and not text
+
+
+CHROMIUM = Path.home() / "Library/Caches/ms-playwright"
+FIELD = "<input id=x type=search name=q placeholder=검색>"
+
+
+@pytest.mark.skipif(
+    not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
+)
+def test_what_counts_as_a_search_on_a_real_page() -> None:
+    searches = [
+        f"<form action=/find>{FIELD}<button id=y>검색</button></form>",
+        "<form role=search><input id=x name=query><button id=y aria-label=Go></button></form>",
+        "<form action=/search><textarea id=x name=q></textarea><input id=y type=submit></form>",
+        "<div role=search><input id=x placeholder='검색어 입력'></div>",
+        f"<form action=/search>{FIELD}<select name=sort></select>"
+        "<input type=hidden name=action value=x></form>",
+        # A field named like a property of the form does not hide it.
+        f"<form action=/search>{FIELD}<input type=hidden name=method value=post></form>",
+    ]
+    others = [
+        "<form><input id=x name=title><button id=y>확인</button></form>",
+        "<form><input id=x placeholder=검색><button id=y>Go</button></form>",  # one sign
+        f"<form method=post action=/search>{FIELD}<button id=y>검색</button></form>",
+        f"<form action=/search>{FIELD}<button id=y formmethod=post>검색</button></form>",
+        f"<form action=/search>{FIELD}<button id=y formaction=/pay>검색</button></form>",
+        f"<form action=/search>{FIELD}<button id=y>결제</button></form>",
+        f"<form action=/login>{FIELD}<button id=y>검색</button></form>",
+        f"<form role=search>{FIELD}<input type=password><button id=y>검색</button></form>",
+        f"<form role=search>{FIELD}<textarea></textarea><button id=y>검색</button></form>",
+        f"<form role=search>{FIELD}<input type=email><button id=y>검색</button></form>",
+        "<form role=search><input id=x type=search name=q placeholder='댓글 검색'></form>",
+        "<div role=search><div id=x role=searchbox contenteditable>검색</div></div>",
+        "<form role=search method=post><input name=method value=get type=hidden>"
+        "<input id=x type=search name=q></form>",
+    ]
+
+    async def go() -> None:
+        driver = PlaywrightDriver(CHROMIUM)
+        await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
+        try:
+            page = driver._page  # pyright: ignore[reportPrivateUsage]
+            for html, wanted in [(h, True) for h in searches] + [(h, False) for h in others]:
+                await page.set_content(html)
+                for box in await page.query_selector_all("#x, #y"):
+                    found = await box.evaluate(_DESCRIBE, _NO_SEARCH)
+                    assert found["search"] is wanted, (html, found)
+        finally:
+            await driver.close()
 
     asyncio.run(go())
