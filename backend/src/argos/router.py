@@ -31,6 +31,15 @@ AdapterName = Literal["tev", "custom_model", "rule"]
 TEV_DEFAULT_MODEL = "Tev1-0.8B"
 
 
+def local_only(decision: dict[str, Any] | None) -> bool:
+    """A turn routed as private or sensitive (older decisions lack the flag)."""
+    d = decision or {}
+    classification: dict[str, Any] = d.get("classification") or {}
+    return bool(
+        d.get("local_only") or d.get("private") or classification.get("privacy") == "sensitive"
+    )
+
+
 class Classification(BaseModel):
     intent: str = "chat"
     complexity: Literal["low", "medium", "high"] = "medium"

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, images, perception, services
+from argos import budgets, images, perception, services, turn_record
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
@@ -32,7 +32,7 @@ from argos.models import (
     utcnow,
 )
 from argos.providers import LLMFactory, LocalityProbe, price
-from argos.router import SENSITIVE, RouteDecision
+from argos.router import SENSITIVE, RouteDecision, local_only
 from argos.runtime import MLX_CHAT_SETTING, Completion, MlxChatLLM, Msg, ToolCall, apply_effort
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
@@ -416,12 +416,19 @@ class Runner:
             history = list(rows)[::-1]
             if cloud:
                 history = await shareable(session, history)
+            # With the question that followed, so it never changes afterwards: what an in-app
+            # model has already read of the system prompt and tools stays valid.
+            done = await turn_record.records(session, history, cloud)
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
         llm = await self.llm_factory(provider, model_id)
         messages = [Msg("system", system_prompt(space, bot))]
         see = bool(getattr(llm, "takes_images", False)) and not cloud
-        messages += [self._history_msg(m, see) for m in history]
+        for m in history:
+            message = self._history_msg(m, see)
+            if m.id in done:
+                message.content = f"{done[m.id]}\n\n{message.content}"
+            messages.append(message)
         for message in reversed(messages):
             if message.role == "user":
                 message.content += f"\n\n{now_note(self.settings.timezone)}"
@@ -451,9 +458,9 @@ class Runner:
         )
         async with self.sessionmaker() as session, services.write_lock(session):
             # Its OS context was cleared while it ran: the reply may quote it.
-            done = await session.get(AgentRun, run_id, populate_existing=True)
-            cleared = done is not None and await perception.read_then_cleared(
-                session, done.router_decision_json
+            ran = await session.get(AgentRun, run_id, populate_existing=True)
+            cleared = ran is not None and await perception.read_then_cleared(
+                session, ran.router_decision_json
             )
             reply = await services.create(
                 session,
@@ -475,15 +482,6 @@ class Runner:
         self.hub.publish(
             {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
         )
-
-
-def local_only(decision: dict[str, Any] | None) -> bool:
-    """A turn routed as private or sensitive (older decisions lack the flag)."""
-    d = decision or {}
-    classification: dict[str, Any] = d.get("classification") or {}
-    return bool(
-        d.get("local_only") or d.get("private") or classification.get("privacy") == "sensitive"
-    )
 
 
 async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
