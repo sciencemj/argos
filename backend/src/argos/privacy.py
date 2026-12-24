@@ -79,3 +79,13 @@ def of(item: Any) -> set[str]:
 def typed(text: str) -> set[str]:
     """What the user's own words add to the space they wrote them in."""
     return {LOCAL} if SENSITIVE.search(text) else set()
+
+
+async def may_leave(session: AsyncSession, item: Any, *, own_space: bool = False) -> bool:
+    """Whether an item's text may leave this Mac by another way than a model: iCloud, GitHub,
+    Web Push, a notice, an export. The same rule, from its sources and the spaces as they are
+    now. `own_space`: the place it goes to is one the user connected for the items of that
+    very space (their calendar), so the item's own space may be private. What it took from
+    another private space, or is local-only, still stays."""
+    came = set(item.sources) if own_space else of(item)
+    return not await hidden(session, came - place(item) if own_space else came)
