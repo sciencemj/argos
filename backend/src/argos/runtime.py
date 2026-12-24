@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
+from argos.call_markup import safe_length, spans, tool_named
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
 
 if TYPE_CHECKING:
@@ -965,15 +966,7 @@ class MlxChatLLM:
                 got.append(piece)
                 text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
-                start = syntax[0][0]
-                cut = text.find(start)
-                safe = len(text) if cut < 0 else cut
-                if cut < 0:
-                    tail = next(
-                        (k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])),
-                        0,
-                    )
-                    safe -= tail
+                safe = safe_length(text, syntax[0][:2])
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
@@ -988,7 +981,6 @@ Problem = tuple[str, str | None]
 _OPEN_TAG = re.compile(r"<([A-Za-z_]\w*)=[^>]*>")
 _ANY_TAG = re.compile(r"<(/?)([A-Za-z_]\w*)(=[^>]*)?>")
 _GEMMA_STRING = re.compile(r'<\|"\|>.*?<\|"\|>', re.S)
-_TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
 # How a format starts each call: more starts than calls read means one was dropped.
 _CALL_MARKS = {"qwen3_coder": re.compile(r"<function="), "gemma4": re.compile(r"call:[\w-]+")}
 
@@ -997,31 +989,40 @@ def read_tool_calls(
     text: str, syntax: ToolSyntax, specs: list[dict[str, Any]]
 ) -> tuple[str, list[ToolCall], Problem | None]:
     """The answer text and the tool calls in `text`, or, when any call markup in it is
-    left open, unbalanced or cannot be read, what was wrong: then none of the calls may
-    run, and the answer is only the text before the first call."""
+    left open, unbalanced, cannot be read or is another model's, what was wrong: then none
+    of the calls may run, and the answer is only the text before the first call. Markup
+    shown in a code block is text."""
     start, end, parser = syntax
-    tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
     calls: list[ToolCall] = []
-    problem: Problem | None = None
-    for m in tagged.finditer(text):
-        found = _mlx_calls(m.group(1), parser, specs)
-        problem = _broken(m.group(1).replace(start, ""), found, parser, end, specs)
+    rest, at = "", 0
+    found = spans(text, (start, end))
+    for span in found:
+        body = text[span.body : span.end]
+        problem: Problem | None = None
+        if span.tag == end:
+            problem = f"Your last reply has a closing {end} without its opening {start}.", None
+        elif span.tag != start:
+            tool = tool_named(text[span.start : span.end])
+            problem = (
+                f"Your last tool call ({_call(tool)}) was not written in this model's tool "
+                f"call format{_unknown(tool, specs)}.",
+                tool,
+            )
+        elif span.closed:
+            body = body.removesuffix(end).strip()
+            read = _mlx_calls(body, parser, specs)
+            problem = _broken(body.replace(start, ""), read, parser, end, specs)
+            calls += read
+        else:  # opened and never closed
+            tool = tool_named(body)
+            missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
+            why = f"it is missing {missing}" + _unknown(tool, specs)
+            problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
         if problem is not None:
-            break
-        calls += found
-    rest = tagged.sub("", text)
-    if problem is None and start in rest:  # opened and never closed
-        body = rest[rest.index(start) + len(start) :]
-        tool = _tool_named(body)
-        missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
-        why = f"it is missing {missing}" + _unknown(tool, specs)
-        problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
-    elif problem is None and end in rest:
-        problem = f"Your last reply has a closing {end} without its opening {start}.", None
-    if problem is not None:
-        first = min(i for i in (text.find(start), text.find(end)) if i >= 0)
-        return text[:first].strip(), [], problem
-    return rest.strip(), calls, None
+            return text[: found[0].start].strip(), [], problem
+        rest += text[at : span.start]
+        at = span.end
+    return (rest + text[at:]).strip(), calls, None
 
 
 def _broken(
@@ -1030,7 +1031,7 @@ def _broken(
     """What is wrong with one closed call block, or None when every call in it was read
     whole (a parser may skip what it cannot read: the markup is checked on its own)."""
     bad = next((c for c in found if c.error or not c.name), None)
-    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
+    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or tool_named(body)
     missing, stray = _unbalanced(body)
     marks = _CALL_MARKS.get(getattr(parser, "__module__", "").rsplit(".", 1)[-1])
     dropped = len(marks.findall(_GEMMA_STRING.sub("", body))) - len(found) if marks else 0
@@ -1060,11 +1061,6 @@ def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
 
 def _call(tool: str | None) -> str:
     return f"a call to {tool}" if tool else "a tool call"
-
-
-def _tool_named(body: str) -> str | None:
-    m = _TOOL_NAME.search(body)
-    return next((g for g in m.groups() if g), None) if m else None
 
 
 def _unbalanced(body: str) -> tuple[list[str], list[str]]:
