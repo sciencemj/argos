@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
@@ -532,10 +532,23 @@ class Automations:
         )
 
     async def prune(self, keep_days: int = 30) -> None:
+        """Drops old run records, except the last one of each rule that posted a message:
+        it holds the rule's conversation (`last_message`), however rarely the rule runs."""
         cutoff = utcnow() - timedelta(days=keep_days)
+        last = (
+            select(AutomationRun.rule_id, func.max(AutomationRun.created_at))
+            .where(
+                AutomationRun.message_id.is_not(None),
+                AutomationRun.rule_id.in_(select(AutomationRule.id)),
+            )
+            .group_by(AutomationRun.rule_id)
+        )
         async with self.sessionmaker() as session, services.write_lock(session):
             old = await session.scalars(
-                select(AutomationRun).where(AutomationRun.created_at < cutoff)
+                select(AutomationRun).where(
+                    AutomationRun.created_at < cutoff,
+                    tuple_(AutomationRun.rule_id, AutomationRun.created_at).not_in(last),
+                )
             )
             for row in old:
                 await session.delete(row)
