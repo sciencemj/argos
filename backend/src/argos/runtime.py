@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -856,6 +857,15 @@ def _answer(
         yield hidden.flush()
 
 
+def _drop_traceback(exc: BaseException | None) -> None:
+    """An ended job is kept with its error, and the frames in an error's traceback hold the
+    model and its prompt cache: gigabytes that an unload would not give back. (Clearing the
+    frames is not enough: each keeps its function, and that what it closes over.)"""
+    while exc is not None:
+        exc.__traceback__ = None
+        exc = exc.__cause__ or exc.__context__
+
+
 class _Skipped(Exception):
     """A queued MLX call whose caller went away before its turn."""
 
@@ -929,7 +939,14 @@ class MlxLocalRuntime:
                 self.unload(keep_prompts=True)
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
-            return work(self._model)
+            try:
+                return work(self._model)
+            except BaseException as exc:
+                if not isinstance(exc, _Skipped):
+                    # As text: a kept log record would hold the traceback too.
+                    log.warning("an in-app MLX call failed\n%s", traceback.format_exc())
+                _drop_traceback(exc)
+                raise
 
         task = asyncio.ensure_future(asyncio.to_thread(job))
 

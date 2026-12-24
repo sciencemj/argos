@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import threading
+import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,7 @@ from argos.runtime import (
     read_tool_calls,
     sampling_options,
 )
+from argos.supervisor import JobSupervisor
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TOOL = ToolSpec("list_tasks", "List tasks", {"type": "object", "properties": {}})
@@ -1053,6 +1055,52 @@ async def test_the_answer_limit_reaches_the_in_app_model() -> None:
     llm.answer_tokens = 2048
     await collect(llm.stream([Msg("user", "hi")], []))
     assert model.limits == [2048]
+
+
+@pytest.mark.parametrize("ends", ["stopped while it reads", "stopped while it writes", "failed"])
+async def test_nothing_holds_a_model_after_its_unload(ends: str) -> None:
+    """The process list keeps ended jobs, and a job its error with every frame below it."""
+    begun = threading.Event()
+
+    class Model:
+        stop: threading.Event | None = None
+        memo: Any = None
+
+        def generate(self, *_: Any, **__: Any) -> Iterator[str]:
+            begun.set()
+            if ends == "failed":
+                raise ValueError("no memory left")
+            if ends == "stopped while it writes":
+                while True:
+                    yield "음 "
+            stop = self.stop
+            assert stop is not None and stop.wait(5)
+
+            def read() -> None:  # a frame keeps its function, and that what it closes over
+                assert self.stop is stop
+                runtime_module.prefill([1], lambda _chunk: None, stop)
+
+            read()
+
+    alive: list[weakref.ref[Model]] = []
+
+    def load(_model_id: str) -> Model:
+        model = Model()
+        alive.append(weakref.ref(model))
+        return model
+
+    runtime = MlxLocalRuntime(load)
+    jobs = JobSupervisor()
+    job = jobs.start("Argos", collect(MlxChatLLM(runtime, "m").stream([Msg("user", "hi")], [])))
+    assert await asyncio.to_thread(begun.wait, 5)
+    if ends != "failed":
+        jobs.cancel(job.id)
+    await asyncio.wait([job.task])
+    async with runtime.lock:  # the thread ended too
+        pass
+    assert job.status == ("failed" if ends == "failed" else "cancelled")
+    runtime.unload()
+    assert [ref() for ref in alive] == [None]
 
 
 async def test_a_chat_is_sampled_and_a_side_call_is_not() -> None:
