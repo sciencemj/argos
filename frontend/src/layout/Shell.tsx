@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useSetup, useSpaces } from "../api";
 import { BrowserPanel } from "../browserPanel";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
-import { onMainNavigate } from "../desktop";
+import { dragRegion, inDesktopApp, onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
 import { Toaster } from "../toast";
@@ -124,7 +124,10 @@ export function Shell() {
           <Sidebar onCollapse={toggleCollapsed} />
         </div>
       </div>
-      <header className="hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]">
+      <header
+        data-tauri-drag-region={dragRegion()}
+        className="hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
+      >
         <button
           type="button"
           className={btn.icon}
@@ -144,7 +147,10 @@ export function Shell() {
           검색·명령
         </button>
       </header>
-      <main className="relative min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+      <main
+        data-folded={(collapsed && inDesktopApp()) || undefined}
+        className="relative min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+      >
         {collapsed && (
           <button
             type="button"

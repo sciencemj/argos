@@ -15,6 +15,7 @@ import {
   useSetup,
   useSpaces,
 } from "./api";
+import { dragRegion } from "./desktop";
 import { CheckIcon, DogIcon } from "./icons";
 import { ConnectorsSection } from "./pages/settings/ConnectorsSection";
 import { MlxModelsSection } from "./pages/settings/MlxModelsSection";
@@ -373,7 +374,10 @@ export function SetupPage() {
   const hero = step === "welcome" || step === "done";
   return (
     <div className="flex h-full flex-col bg-page">
-      <header className="flex items-center gap-4 px-6 pt-[calc(16px+env(safe-area-inset-top))] pb-2">
+      <header
+        data-tauri-drag-region={dragRegion()}
+        className="flex items-center gap-4 px-6 pt-[calc(16px+env(safe-area-inset-top))] pb-2"
+      >
         <div
           role="progressbar"
           aria-label="설정 진행"
