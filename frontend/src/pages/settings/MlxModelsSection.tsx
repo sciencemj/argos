@@ -25,6 +25,7 @@ import {
   type Option,
   SectionTitle,
   SelectMenu,
+  VisionChip,
 } from "../../ui";
 import { JobProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
@@ -99,6 +100,7 @@ function Row({
           {model.family || model.label}
         </span>
         <Chip>{role}</Chip>
+        {model.vision && <VisionChip />}
         {variants.length > 1 ? (
           <SelectMenu
             label={`${model.family} 양자화`}

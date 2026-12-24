@@ -70,13 +70,27 @@ export function SectionTitle({
   );
 }
 
-export function Chip({ children }: { children: ReactNode }) {
+export function Chip({
+  children,
+  title,
+}: {
+  children: ReactNode;
+  title?: string;
+}) {
   return (
-    <span className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2">
+    <span
+      title={title}
+      className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2"
+    >
       {children}
     </span>
   );
 }
+
+/** On a model that takes pictures. */
+export const VisionChip = () => (
+  <Chip title="사진과 화면을 볼 수 있어요">비전</Chip>
+);
 
 /** Every page sits in this one column, so titles never jump between screens. */
 export const column =

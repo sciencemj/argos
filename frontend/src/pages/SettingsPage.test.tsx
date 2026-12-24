@@ -259,6 +259,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     quality: "",
     verified: true,
     recommended: false,
+    vision: false,
     license: "Apache-2.0",
     note: "한국어 대화",
     state: "ready",
@@ -352,6 +353,7 @@ test("a model's quantizations share a row: the picker shows the recommended one 
     variant: "4비트",
     quality: "가장 작은 판",
     verified: true,
+    vision: false,
     recommended: false,
     license: "Apache-2.0",
     note: "가장 똑똑하지만 커요",
@@ -371,6 +373,7 @@ test("a model's quantizations share a row: the picker shows the recommended one 
           variant: "QAT 4비트",
           size: 9e9,
           recommended: true,
+          vision: true,
         }),
         variant("g8", {
           variant: "8비트",
@@ -390,7 +393,12 @@ test("a model's quantizations share a row: the picker shows the recommended one 
   const row = rows[0].closest("li") as HTMLElement;
   expect(within(row).getByText("추천")).toBeInTheDocument();
   expect(within(row).getByText(/QAT 4비트: 가장 작은 판/)).toBeInTheDocument();
+  expect(within(row).getByText("비전")).toHaveAttribute(
+    "title",
+    "사진과 화면을 볼 수 있어요",
+  );
   await pickOption("Gemma 4 12B 양자화", "8비트");
+  expect(within(row).queryByText("비전")).toBeNull(); // each variant's own files
   expect(
     within(row).getByText(/아직 직접 돌려 보지 않았어요/),
   ).toBeInTheDocument();

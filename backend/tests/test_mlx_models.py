@@ -315,16 +315,16 @@ def test_a_downloaded_repo_runs_from_its_folder(mlx_app: tuple[Any, TestClient])
     assert isinstance(llm, MlxChatLLM) and llm.model == folder
 
 
-def test_each_model_is_sampled_as_its_maker_advises(
+def test_each_model_is_sampled_as_its_maker_advises_or_as_measured(
     mlx_app: tuple[Any, TestClient], tmp_path: Path
 ) -> None:
     app, _ = mlx_app
     assert {m.family for m in CHAT_CATALOG.values() if m.role == "chat"} == set(ADVICE)
     pick = app.state.mlx.sampling
     qwen = app.state.mlx.resolve(CHAT_CATALOG[QWEN].repo)
-    assert pick(qwen, False, False) == Sampling(1.0, 1.0, 20, presence_penalty=2.0)
+    assert pick(qwen, False, False) == Sampling(0.6, 1.0, 20)  # measured, not the card's
     assert pick(qwen, True, False) == Sampling(1.0, 0.95, 20, presence_penalty=1.5)
-    assert pick(qwen, False, True) == Sampling(0.7, 0.8, 20, presence_penalty=1.5)
+    assert pick(qwen, False, True) == Sampling(0.7, 0.8, 20)
     assert pick(qwen, True, True) == Sampling(0.6, 0.95, 20)
     # Values the maker does not tell apart are the same with thinking and with pictures.
     gemma = CHAT_CATALOG["gemma-4-12b"].repo
@@ -444,6 +444,16 @@ def test_variants_download_and_delete_on_their_own(mlx_app: tuple[Any, TestClien
     assert client.delete(f"{API}/mlx/models/{QWEN}-8bit").status_code == 200
     assert model_state(client, QWEN)["state"] == "ready"
     assert model_state(client, QWEN + "-8bit")["state"] == "absent"
+
+
+def test_the_catalog_says_which_models_see(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    listed = client.get(f"{API}/mlx/models").json()["models"]
+    assert {m["family"] for m in listed if m["vision"]} == {
+        *("Qwen3.5-2B", "Qwen3.5-4B", "Gemma 4 12B", "LFM3-VL-2B")
+    }
+    install(app, QWEN)  # once downloaded its files decide: these hold no vision part
+    assert not model_state(client, QWEN)["vision"]
 
 
 def test_new_weights_at_the_same_path_drop_the_loaded_model_and_kept_prompts(

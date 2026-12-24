@@ -244,8 +244,8 @@ async def _models_out(
             raise
         listed, error = [], exc.code
     if default is not None and not state.mlx_models.is_router(default):
-        label = next((text for name, text in listed if name == default), default)
-        listed = [(default, label)] + [row for row in listed if row[0] != default]
+        first = next((row for row in listed if row[0] == default), (default, default, False))
+        listed = [first] + [row for row in listed if row[0] != default]
     await state.locality.refresh([provider])
     return ProviderModels(
         models=[
@@ -255,8 +255,9 @@ async def _models_out(
                 locality=state.locality(provider, name),
                 efforts=efforts_for(provider.kind, name, state.mlx),
                 images=images_for(provider.kind, name, state.mlx),
+                vision=vision,
             )
-            for name, label in listed
+            for name, label, vision in listed
         ],
         complete=error is None and provider.kind not in PARTIAL_KINDS,
         error=error,
@@ -399,6 +400,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 recommended=m.key in picks,
                 license=m.license,
                 note=m.note,
+                vision=store.sees(m),
                 state=store.state(m.key),
                 in_use=_in_use(m.repo, mine, config, bot_models),
                 provider_id=mine[0].id if mine else None,

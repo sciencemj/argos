@@ -57,6 +57,7 @@ class FakeDriver:
         self.sizes: list[int] = []  # opened with, then resized to
         self.url = "about:blank"
         self.page = "- button [ref=e1]"
+        self.shows = 0  # pictures in view
         self.gone: set[str] = set()  # addresses that answer with 404
         self.loads = 0
 
@@ -90,6 +91,9 @@ class FakeDriver:
 
     async def snapshot(self) -> str:
         return self.page
+
+    async def pictures(self) -> int:
+        return self.shows
 
     async def screenshot(self) -> str:
         return "anBn"
@@ -293,6 +297,56 @@ def test_a_screenshot_reaches_the_model_and_is_not_stored(tmp_path: Path) -> Non
         assert sent[-1]["content"][1]["image_url"]["url"] == "data:image/jpeg;base64,anBn"
         names = {t.name for t in core_tools().specs(vision=False)}
         assert "browser_screenshot" not in names and "browser_read" in names
+
+    asyncio.run(go())
+
+
+def test_a_page_says_that_its_text_leaves_pictures_out(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        driver.shows = 2
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=make(tmp_path, driver))  # type: ignore[arg-type]
+        for vision, told in ((True, True), (False, False)):
+            hooks = Hooks()
+            script = Script(ToolCall("0", "browser_open", {"url": "example.com"}))
+            script.vision = vision  # pyright: ignore[reportAttributeAccessIssue]
+            await run_loop(script, [], core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+            note = hooks.results[0]["note"]
+            assert "2 picture(s) in view" in note
+            assert ("browser_screenshot" in note) is told  # never named to one without it
+
+    asyncio.run(go())
+
+
+def test_an_in_app_model_is_shown_a_screenshot_for_one_step(tmp_path: Path) -> None:
+    async def go() -> None:
+        browser = make(tmp_path, FakeDriver())
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        prompts: list[list[Msg]] = []
+
+        class Looks:
+            looks_once = True
+
+            async def stream(self, messages: list[Msg], tools: Any) -> Any:
+                prompts.append(list(messages))
+                yield Completion(text="", tool_calls=steps.pop(0) if steps else [])
+
+        look = ToolCall("1", "browser_screenshot", {})
+        opened = ToolCall("0", "browser_open", {"url": "example.com"})
+        read = ToolCall("3", "browser_read", {})
+        steps = [[opened], [look, replace(look, id="2")], [read]]
+        await run_loop(Looks(), [], core_tools(), ctx, "ask", Hooks())  # type: ignore[arg-type]
+        assert [[len(m.images) for m in p if m.role == "tool"] for p in prompts] == [
+            [],
+            [0],
+            [0, 0, 1],  # two in one step: the newer one
+            [0, 0, 0, 0],
+        ]
+        shown, later = prompts[2][-1], prompts[3][-3]
+        assert "browser_find" in shown.content and '"taken_at": "' in shown.content
+        assert "no longer shown" not in shown.content
+        # What was read of the result stays the start of the prompt: only a line follows.
+        assert later.content.startswith(shown.content) and "no longer shown" in later.content
 
     asyncio.run(go())
 
