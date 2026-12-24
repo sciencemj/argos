@@ -16,10 +16,11 @@ from test_agents import API, post, provider, set_router, space, wait_run
 from test_browser import FakeDriver, Hooks, Script, make
 from test_runtime import OWN_CALLS, TOOL, collect, mlx_syntax, sse
 
-from argos import context_window, runtime
+from argos import context_window, runtime, services
 from argos.config import Settings
-from argos.harness import Finished, check_call, run_loop
+from argos.harness import Finished, check_call, run_loop, run_tool
 from argos.main import create_app
+from argos.models import Task
 from argos.runtime import Msg, ToolCall
 from argos.tools import NoArgs, ToolContext, ToolDef, ToolRegistry, core_tools
 
@@ -207,6 +208,16 @@ class AnyArgs(NoArgs, extra="allow"):
     pass
 
 
+class NoLedger:
+    """A database without a log: what these made-up tools give is in none."""
+
+    async def __aenter__(self) -> "NoLedger":
+        return self
+
+    async def __aexit__(self, *_: object) -> None: ...
+    async def scalar(self, _query: Any) -> None: ...
+
+
 def play(
     script: str, results: dict[str, Any], room: int | None = None
 ) -> tuple[int, str, list[str]]:
@@ -232,6 +243,7 @@ def play(
         name = {"open": "browser_open"}.get(name, name)
         calls.append(ToolCall(str(i), name, {"a": arg} if arg else {}))
     ctx = ToolContext(None, None, "agent:argos", "s")  # type: ignore[arg-type]
+    ctx.sessionmaker = NoLedger  # type: ignore[assignment]
     messages: list[Msg] = []
     model: Any = Script(*calls)
     result = asyncio.run(
@@ -345,7 +357,10 @@ def test_the_same_task_twice_in_one_turn_is_one_row(desk: tuple[Any, TestClient]
     work = space(client, "work")["id"]
     first = call("create_task", {"title": "우유", "due_at": "2027-01-02T09:00:00+09:00"})
     # Written another way, the same call.
-    same = call("create_task", {"title": "우유", "due_at": "2027-01-02 09:00+09:00", "notes": None})
+    same = call(
+        "create_task",
+        {"title": "우유", "due_at": "2027-01-02 00:00Z", "notes": None, "space_id": work},
+    )
     card = call("ask_decision", {"question": "어디서?", "options": ["마트", "시장"]})
     llm = FakeLLM(first, same, card, card, answer("했어요"), first, answer("또 했어요"))
     app.state.llm_factory = Factory(llm)
@@ -360,24 +375,99 @@ def test_the_same_task_twice_in_one_turn_is_one_row(desk: tuple[Any, TestClient]
     assert len(client.get(f"{API}/approvals").json()) == 1
 
 
-def test_an_update_may_be_set_back_and_what_was_deleted_made_again() -> None:
-    finished = Finished()
-    tools = core_tools()
+def test_what_the_user_took_back_during_the_turn_is_made_again(
+    desk: tuple[Any, TestClient],
+) -> None:
+    app, client = desk
+    ctx = ToolContext(
+        app.state.sessionmaker, app.state.hub, "agent:argos", space(client, "work")["id"]
+    )
+    hooks = Hooks()
 
-    def do(name: str, output: Any, **args: Any) -> bool:
+    class Model(Script):
+        async def stream(self, messages: list[Msg], tools: Any) -> Any:
+            if len(self.calls) == 1:  # the user deletes the first while the model thinks
+                async with ctx.sessionmaker() as session:
+                    await services.delete(session, ctx.hub, Task, hooks.results[0]["id"], "user")
+            turn: Any = super().stream(messages, tools)
+            async for event in turn:
+                yield event
+
+    model: Any = Model(*(ToolCall(n, "create_task", {"title": "우유"}) for n in "12"))
+
+    async def work() -> None:
+        await run_loop(model, [], core_tools(), ctx, "full_auto", hooks)
+
+    assert client.portal is not None
+    client.portal.call(work)
+    assert "already_done" not in hooks.results[1]
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["우유"]
+
+
+def test_a_repeat_is_told_by_what_the_call_did_and_whether_it_still_stands(
+    desk: tuple[Any, TestClient],
+) -> None:
+    app, client = desk
+    here, other = space(client, "work")["id"], space(client, "home")["id"]
+    ctx = ToolContext(app.state.sessionmaker, app.state.hub, "agent:argos", here)
+    finished, tools = Finished(), core_tools()
+
+    def do(name: str, **args: Any) -> str | None:
+        """The item it ran on, or None when it was held back as a repeat."""
         tool, made = tools.get(name), ToolCall("1", name, args)
         assert tool is not None
-        if finished.find(made, tool) is not None:
-            return False
-        finished.add(made, tool, output)
-        return True
 
-    assert do("update_task", {}, task_id="t", status="done")
-    assert not do("update_task", {}, task_id="t", status="done")
-    assert do("update_task", {}, task_id="t", status="todo")
-    assert do("update_task", {}, task_id="t", status="done")
-    assert do("create_task", {"id": "x"}, title="A") and not do("create_task", {}, title="A")
-    assert do("delete_task", {"deleted": "x"}, id="x") and do("create_task", {}, title="A")
+        async def work() -> Any:
+            if await finished.find(made, tool, ctx) is not None:
+                return None
+            output = await run_tool(tool, made, ctx)
+            await finished.add(made, tool, ctx, output)
+            assert "error" not in output, output
+            return output.get("id") or output["deleted"]
+
+        assert client.portal is not None
+        return client.portal.call(work)
+
+    def undo(item: str) -> None:
+        log = client.get(f"{API}/events-log").json()
+        entry = max((e for e in log if e["object_id"] == item), key=lambda e: e["seq"])
+        assert client.post(f"{API}/events-log/{entry['id']}/undo").status_code == 200
+
+    # The space left out is the current one; a time is a moment, not its text.
+    nine = {"title": "회의", "starts_at": "2027-01-02T09:00:00+09:00"}
+    meeting = do("create_event", **nine)
+    assert meeting
+    assert do("create_event", **nine, space_id=here) is None
+    assert do("create_event", title="회의", starts_at="2027-01-02T00:00:00Z") is None
+    assert do("create_event", **nine, space_id=other)
+    task = do("create_task", title="우유", space_id=here)
+    assert task and do("create_task", title="우유", status="todo", priority=None) is None
+    # For a memory, no space means everywhere: not the same.
+    assert do("remember", content="커피를 좋아한다") and do(
+        "remember", content="커피를 좋아한다", space_id=here
+    )
+
+    # Undone or deleted since, by anyone: it is not "already done".
+    undo(meeting)
+    again = do("create_event", **nine)
+    assert again and do("create_event", **nine, space_id=here) is None
+    assert client.delete(f"{API}/events/{again}").status_code == 204
+    assert do("create_event", **nine)
+    # One the user only changed is still there.
+    client.patch(f"{API}/tasks/{task}", json={"title": "두유"})
+    assert do("create_task", title="우유") is None
+
+    # An update set back after another one, and one the user undid.
+    done = {"task_id": task, "status": "done"}
+    assert do("update_task", **done) and do("update_task", **done) is None
+    assert do("update_task", task_id=task, status="todo") and do("update_task", **done)
+    undo(task)
+    assert do("update_task", **done) and do("update_task", **done) is None
+
+    # A delete the user undid, and what was deleted made again.
+    assert do("delete_task", id=task) and do("delete_task", id=task) is None
+    undo(task)
+    assert do("delete_task", id=task) and do("create_task", title="우유")
 
 
 def test_a_corrected_call_runs_and_the_same_wrong_one_is_stopped(tmp_path: Path) -> None:

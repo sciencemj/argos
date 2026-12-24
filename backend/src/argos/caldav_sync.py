@@ -13,9 +13,13 @@ changed since the last one:
 - both → nothing is merged; the remote version waits on the link until the user picks
 - gone remotely → the Argos event is deleted; deleted in Argos → the resource is deleted
 
+An event missing from a calendar's list is not gone: the list covers a window of time, and
+the calendar's copy may lie outside it. The server is asked for that event by its address,
+and only its answer "no such thing" deletes the Argos event.
+
 Recurring events are read with their cancelled and moved occurrences (EXDATE,
 RECURRENCE-ID) as `Event.exdates`. Syncing twice with no change in between writes nothing.
-The client speaks only PROPFIND, REPORT, PUT, DELETE, MKCALENDAR and PROPPATCH; the app
+The client speaks only PROPFIND, REPORT, GET, PUT, DELETE, MKCALENDAR and PROPPATCH; the app
 password lives in the keychain and never reaches logs, errors or WebSocket events."""
 
 # icalendar types its property values as Unknown; the rest of this module is strict.
@@ -90,6 +94,7 @@ class CalendarServer(Protocol):
     async def items(
         self, calendar_url: str, start: datetime, end: datetime
     ) -> list[RemoteItem]: ...
+    async def read(self, href: str) -> RemoteItem | None: ...  # None: it is not there
     async def put(
         self, calendar_url: str, uid: str, ics: bytes, href: str | None, etag: str | None
     ) -> tuple[str, str | None]: ...
@@ -185,7 +190,8 @@ class CalDAVClient:
             raise AuthError("애플 ID나 앱 전용 암호가 맞지 않아요")
         if response.status_code == 412:
             raise PreconditionFailed("캘린더에서 그사이 바뀌었어요")
-        if response.status_code >= 400 and not (method == "DELETE" and response.status_code == 404):
+        gone = response.status_code in (404, 410) and method in ("GET", "DELETE")
+        if response.status_code >= 400 and not gone:
             raise ConnectorError(
                 f"캘린더 서버가 요청을 거절했어요 ({method} {response.status_code})"
             )
@@ -286,6 +292,12 @@ class CalDAVClient:
             if self.allowed(url):
                 found.append(RemoteItem(url, etag, data.encode()))
         return found
+
+    async def read(self, href: str) -> RemoteItem | None:
+        response = await self._send("GET", href)
+        if response.status_code in (404, 410):
+            return None
+        return RemoteItem(href, response.headers.get("ETag"), response.content)
 
     async def put(
         self, calendar_url: str, uid: str, ics: bytes, href: str | None, etag: str | None
@@ -603,11 +615,12 @@ class Targets:
 
 
 def _in_window(event: Event, start: datetime, end: datetime) -> bool:
+    """Whether to send an event to the calendar, or to ask after one it did not list. Never
+    enough to call that one deleted: this is Argos's copy, not the calendar's."""
     if event.rrule:
         return True
     if event.start_date is not None:
-        # A day's hours depend on the time zone: only days inside the window in every zone
-        # count, or one at its edge the server leaves out would be taken for deleted.
+        # A day's hours depend on the time zone: only days inside the window in every zone.
         day = timedelta(days=1)
         last = event.end_date or event.start_date + day  # exclusive
         return event.start_date < end.date() and last > start.date() + day
@@ -816,7 +829,7 @@ class Syncer:
 
     async def _settle_unseen(self, seen: set[str], start: datetime, end: datetime) -> None:
         """Links the calendars did not list: gone remotely, deleted in Argos, or just
-        outside the sync window."""
+        outside the sync window (there, or in Argos: either side may have moved it)."""
         session = self.session
         links = (
             await session.scalars(
@@ -835,7 +848,19 @@ class Syncer:
                 async with services.write_lock(session):
                     await session.delete(link)
                 self.result.deleted += 1
-            elif _in_window(event, start, end):  # deleted in the calendar
+            elif _in_window(event, start, end):
+                try:
+                    item = await self.server.read(link.external_id)
+                except AuthError:
+                    raise
+                except ConnectorError:  # no answer about this one: it stays
+                    self.result.failed += 1
+                    continue
+                if item is not None:
+                    if (parsed := parse(item.ics, self.tz)) is not None:
+                        cal = RemoteCalendar(link.container, link.container_name)
+                        await self._reconcile(cal, item, link, parsed[1])
+                    continue
                 async with services.write_lock(session):
                     await session.delete(link)
                     await services.delete(session, self.hub, Event, event.id, ACTOR)

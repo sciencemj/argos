@@ -8,7 +8,7 @@ import contextlib
 import os
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -45,6 +45,9 @@ class Element:
     name: str
     password: bool = False
     submits: bool = False  # sends a form
+    url: str = ""  # the page it is on
+    # The driver's own hold on this very element of this load of the page (`Driver.same`).
+    node: Any = field(default=None, compare=False, repr=False)
 
     @property
     def risky(self) -> bool:
@@ -58,6 +61,7 @@ class Driver(Protocol):
     async def snapshot(self) -> str: ...
     async def screenshot(self) -> str: ...  # base64 JPEG of what is in view
     async def describe(self, ref: str) -> Element: ...
+    async def same(self, ref: str, asked: Element) -> bool: ...  # still that very element
     async def click(self, ref: str) -> tuple[float, float] | None: ...  # where
     async def fill(self, ref: str, text: str) -> None: ...
     async def mouse(self, x: float, y: float) -> None: ...
@@ -224,7 +228,14 @@ class PlaywrightDriver:
         return self._page.locator(f"aria-ref={ref}")
 
     async def describe(self, ref: str) -> Element:
-        return Element(**await self._ref(ref).evaluate(_DESCRIBE, timeout=5_000))
+        node = await self._ref(ref).element_handle(timeout=5_000)
+        return Element(**await node.evaluate(_DESCRIBE), url=self._page.url, node=node)
+
+    async def same(self, ref: str, asked: Element) -> bool:
+        # A node of a page that was left can't be compared any more: an error, not a match.
+        with contextlib.suppress(Exception):
+            return await self._ref(ref).evaluate("(e, o) => e === o", asked.node, timeout=5_000)
+        return False
 
     async def click(self, ref: str) -> tuple[float, float] | None:
         target = self._ref(ref)
