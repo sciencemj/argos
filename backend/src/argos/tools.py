@@ -600,8 +600,9 @@ def _answered(status: int | None, url: str) -> dict[str, Any]:
         return {
             "status": status,
             "error": f"HTTP {status}: this address does not exist. Do not try variations of it "
-            f"or make up another. Open the site's front page ({front}) and use its search box "
-            "or links. The page below is only what the site shows instead.",
+            "or make up another. If the page the site shows instead has a search, use it now: "
+            "browser_type with its ref and submit=true. If not, open the site's front page "
+            f"({front}) and use its search box or links.",
         }
     if status and status >= 400:
         return {
