@@ -418,7 +418,18 @@ body {
 }
 .browser-ping {
   translate: -50% -50%;
-  animation: browser-ping 900ms ease-out forwards;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .browser-pointer {
+    animation: fade-in 180ms ease-out;
+    transition:
+      left 360ms cubic-bezier(0.3, 0.7, 0.2, 1),
+      top 360ms cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+  /* Once the pointer has arrived. */
+  .browser-ping {
+    animation: browser-ping 900ms 320ms ease-out forwards;
+  }
 }
 @keyframes setup-next {
   from {
