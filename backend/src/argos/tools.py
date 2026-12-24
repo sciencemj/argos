@@ -683,6 +683,10 @@ async def _asked_for(ctx: ToolContext, driver: Driver, ref: str) -> Element:
             "for, so an approval of it no longer counts. Read the page again and, if it is "
             "still right, ask again"
         )
+    if _browser(ctx).controlled:  # taken over while this looked
+        raise BrowserError(
+            "nothing was done: the user took over the browser; end your turn and ask"
+        )
     return element
 
 

@@ -421,6 +421,11 @@ class AgentBrowser:
     def installed(self) -> bool:
         return any(self.browsers.glob("chromium_headless_shell-*"))
 
+    @property
+    def controlled(self) -> bool:
+        """The user has it."""
+        return not self._free.is_set()
+
     def state(self) -> dict[str, Any]:
         return {
             "installed": self.installed,
@@ -429,7 +434,7 @@ class AgentBrowser:
             "url": self.url,
             "title": self.title,
             "action": self.action,
-            "controlled": not self._free.is_set(),
+            "controlled": self.controlled,
             "run_id": self.run_id,
             "space_id": self.space_id,
             "height": self.height,
@@ -524,34 +529,45 @@ class AgentBrowser:
         browser: no page, history or login of the old one is left. So does a local run,
         rather than take on a private space it has nothing to do with."""
         told: set[str] = sources if sources is not None else set()
-        try:
-            await asyncio.wait_for(self._free.wait(), wait)
-        except TimeoutError:
-            raise BrowserError("the user is using the browser; end your turn and ask") from None
-        async with self._lock:
-            private = await hidden(self.sources) if self.sources else set[str]()
-            if opens:
-                if private if cloud else private - told - MARKS:
-                    await self.close()
-            elif self._driver is None or (cloud and private):
-                raise BrowserError("no page you may see is open: open one with browser_open")
-            driver = await self._open()
-            self.sources |= told
-            told |= self.sources
-            self.run_id, self.space_id, self.action = run_id, space_id, action
-            self.problem = ""
-            self._used = asyncio.get_running_loop().time()
-            self._changed()
+        clock = asyncio.get_running_loop().time
+        until = clock() + wait
+        while True:
             try:
-                return await work(driver)
-            except BrowserError:
-                raise
-            except Exception as exc:
-                raise BrowserError(explain(exc)) from None
-            finally:
-                await self._refresh(driver)
-                self.action = ""
+                await asyncio.wait_for(self._free.wait(), until - clock())
+            except TimeoutError:
+                message = "the user is using the browser; end your turn and ask"
+                raise BrowserError(message) from None
+            async with self._lock:
+                # They may have taken over at any wait: for the lock, or the ones below.
+                if self.controlled:
+                    continue
+                private = await hidden(self.sources) if self.sources else set[str]()
+                if self.controlled:
+                    continue
+                if opens:
+                    if private if cloud else private - told - MARKS:
+                        await self.close()
+                elif self._driver is None or (cloud and private):
+                    raise BrowserError("no page you may see is open: open one with browser_open")
+                driver = await self._open()
+                if self.controlled:
+                    continue
+                self.sources |= told
+                told |= self.sources
+                self.run_id, self.space_id, self.action = run_id, space_id, action
+                self.problem = ""
+                self._used = clock()
                 self._changed()
+                try:
+                    return await work(driver)
+                except BrowserError:
+                    raise
+                except Exception as exc:
+                    raise BrowserError(explain(exc)) from None
+                finally:
+                    await self._refresh(driver)
+                    self.action = ""
+                    self._changed()
 
     async def describe(self, ref: str, cloud: bool, hidden: Hidden) -> Element | None:
         """What a ref points at, to decide whether to ask first. None: not on a page that
@@ -592,9 +608,11 @@ class AgentBrowser:
         """A click, a key, text or a scroll from the panel. Only while the user has it.
         Where it leads belongs to the space the user was in (`space_id`), like a message
         written there; in no space, nobody knows whose it is."""
-        if self._free.is_set():
+        if not self.controlled:
             return
         async with self._lock:
+            if not self.controlled:  # handed back while this waited
+                return
             kind = message.get("type")
             if kind != "scroll" and (kind == "goto" or self._driver is not None):
                 self.sources.add(str(message.get("space_id") or UNKNOWN))

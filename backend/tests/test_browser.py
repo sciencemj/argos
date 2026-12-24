@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import openai
@@ -40,7 +40,7 @@ from argos.runtime import (
     openai_messages,
 )
 from argos.supervisor import JobSupervisor
-from argos.tools import ToolContext, ToolDef, core_tools
+from argos.tools import ToolContext, ToolDef, _asked_for, core_tools  # pyright: ignore[reportPrivateUsage]
 
 
 class FakeDriver:
@@ -305,6 +305,77 @@ def test_the_agent_waits_while_the_user_has_it(tmp_path: Path) -> None:
         assert driver.done == [("mouse", (3.0, 4.0)), ("back", None)]
         await browser.close()
         assert browser.state()["open"] is False
+
+    asyncio.run(go())
+
+
+def test_a_step_that_waited_looks_again_whose_browser_it_is(tmp_path: Path) -> None:
+    """An approved click waits for the page to be laid out at a new size, and the user takes
+    over (or stops the run) meanwhile."""
+
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        laid_out = asyncio.Event()
+
+        async def resize(height: int) -> None:
+            await laid_out.wait()
+
+        driver.resize = resize
+        acts: list[Callable[[Any], Any]] = [
+            lambda d: d.click("e1"),
+            lambda d: d.fill("e1", "x"),
+            lambda d: d.back(),
+        ]
+        for act in acts:
+            laid_out.clear()
+            browser.resize(1800 if browser.height == 700 else 700)
+            await asyncio.sleep(0)
+            step = asyncio.create_task(browser.use("r", "step", act))
+            stopped = asyncio.create_task(browser.use("r", "step", act))
+            await asyncio.sleep(0)
+            browser.control(True)
+            stopped.cancel()
+            laid_out.set()
+            await asyncio.sleep(0.01)
+            assert driver.done == [] and not step.done()
+            assert stopped.cancelled()
+            browser.control(False)
+            await step
+            assert len(driver.done) == 1  # once, after they handed it back
+            driver.done.clear()
+
+        # The user's own click waits the same way: not after they handed it back.
+        browser.control(True)
+        laid_out.clear()
+        browser.resize(1000)
+        await asyncio.sleep(0)
+        late = asyncio.create_task(browser.input({"type": "key", "key": "Enter"}))
+        await asyncio.sleep(0)
+        browser.control(False)
+        laid_out.set()
+        await late
+        assert driver.done == []
+
+    asyncio.run(go())
+
+
+def test_a_click_is_not_made_once_the_user_took_over(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        asked = await driver.describe("e1")
+
+        async def same(ref: str, asked: Element) -> bool:
+            browser.control(True)  # while the step looks whether the button is still there
+            return True
+
+        driver.same = same
+        ctx = cast(Any, SimpleNamespace(browser=browser, asked=asked))
+        with pytest.raises(BrowserError, match="took over"):
+            await _asked_for(ctx, driver, "e1")
 
     asyncio.run(go())
 
