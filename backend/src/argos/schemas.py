@@ -790,6 +790,22 @@ class MlxModelsOut(BaseModel):
     models: list[MlxModelOut]
 
 
+class ModelsLocationOut(BaseModel):
+    """Where every in-app model (chat, router, embeddings, speech) lives."""
+
+    path: str
+    default_path: str
+    is_default: bool
+    missing: bool  # a picked folder that is not there (a drive unplugged)
+    size: int  # bytes of the complete downloads there
+    job_id: str | None  # a running "모델 옮기기" (progress in its log)
+
+
+class ModelsLocationIn(BaseModel):
+    path: str | None = Field(default=None, max_length=1024)  # None: the default
+    move: bool = False  # move the downloaded models there first, else only switch
+
+
 # Voice: in-app speech recognition and dictation cleanup ----------------------------------
 
 

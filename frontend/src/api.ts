@@ -159,6 +159,18 @@ const ERROR_TEXT: Record<string, string> = {
   voice_failed:
     "음성 인식에 실패했어요. 다시 해 보거나 다른 모델을 골라 주세요.",
   disk_full: "디스크 공간이 부족해요.",
+  models_moving: "모델을 옮기는 중이에요. 끝난 뒤 다시 해 주세요.",
+  models_location_missing:
+    "모델 저장 위치를 찾을 수 없어요. 외장 드라이브가 연결됐는지 확인하거나 다른 위치를 골라 주세요.",
+  models_path_relative: "/로 시작하는 전체 경로를 적어 주세요.",
+  models_path_missing: "그 경로에 폴더가 없어요.",
+  models_path_unwritable: "그 폴더에 쓸 수 없어요. 권한을 확인해 주세요.",
+  models_path_same: "이미 그 위치를 쓰고 있어요.",
+  models_path_nested:
+    "지금 모델 폴더의 안쪽이나 바깥쪽 폴더는 고를 수 없어요. 다른 폴더를 골라 주세요.",
+  models_target_exists:
+    "새 위치에 같은 이름의 모델 폴더가 이미 있어요. 다른 폴더를 고르거나 위치만 바꿔 주세요.",
+  mlx_busy: "모델이 실행 중이에요. 답이 끝난 뒤 다시 해 주세요.",
   file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
   not_upload:
     "연결한 폴더의 파일은 여기서 지울 수 없어요. 폴더 연결을 해제해 주세요.",
@@ -246,6 +258,7 @@ export const keys = {
   knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
+  modelsLocation: ["mlx", "location"] as const,
   voice: ["voice"] as const,
   knowledgeSearch: (q: string, spaceId?: string) =>
     ["knowledge", "search", q, spaceId ?? ""] as const,
@@ -1462,6 +1475,35 @@ export function useUseMlxModel() {
       }),
   });
 }
+
+export type ModelsLocation = components["schemas"]["ModelsLocationOut"];
+
+export const useModelsLocation = () =>
+  useQuery({
+    queryKey: keys.modelsLocation,
+    queryFn: () => data(api.GET("/api/v1/mlx/location")),
+  });
+
+/** Switches where every in-app model lives, or starts moving them there (a job). */
+export function useSetModelsLocation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { path: string | null; move: boolean }) =>
+      data(api.PUT("/api/v1/mlx/location", { body })),
+    onSuccess: () =>
+      modelQueries.forEach((queryKey) => {
+        qc.invalidateQueries({ queryKey });
+      }),
+  });
+}
+
+// Every list that shows whether an in-app model is downloaded, and where they live.
+export const modelQueries = [
+  keys.modelsLocation,
+  keys.mlxModels,
+  keys.knowledgeSettings,
+  keys.voice,
+] as const;
 
 export const useVoiceSettings = () =>
   useQuery({

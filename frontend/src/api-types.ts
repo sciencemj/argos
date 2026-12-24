@@ -304,6 +304,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Models Location */
+        get: operations["get_models_location_api_v1_mlx_location_get"];
+        /**
+         * Set Models Location
+         * @description Switches where the in-app models live, or starts moving them there (a job). The
+         *     user's own setting: no agent tool or MCP call reaches it.
+         */
+        put: operations["set_models_location_api_v1_mlx_location_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mlx/models": {
         parameters: {
             query?: never;
@@ -3121,6 +3143,34 @@ export interface components {
             /** Models */
             models: components["schemas"]["MlxModelOut"][];
         };
+        /** ModelsLocationIn */
+        ModelsLocationIn: {
+            /** Path */
+            path?: string | null;
+            /**
+             * Move
+             * @default false
+             */
+            move?: boolean;
+        };
+        /**
+         * ModelsLocationOut
+         * @description Where every in-app model (chat, router, embeddings, speech) lives.
+         */
+        ModelsLocationOut: {
+            /** Path */
+            path: string;
+            /** Default Path */
+            default_path: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Missing */
+            missing: boolean;
+            /** Size */
+            size: number;
+            /** Job Id */
+            job_id: string | null;
+        };
         /** NamedRef */
         NamedRef: {
             /** Id */
@@ -4612,6 +4662,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RouterConfig"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_models_location_api_v1_mlx_location_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsLocationOut"];
+                };
+            };
+        };
+    };
+    set_models_location_api_v1_mlx_location_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelsLocationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsLocationOut"];
                 };
             };
             /** @description Validation Error */

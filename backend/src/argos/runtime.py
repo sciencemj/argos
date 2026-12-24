@@ -453,6 +453,8 @@ def _mlx_load(model_id: str) -> MlxModel:
         mx: Any = importlib.import_module("mlx.core")
     except ImportError as exc:
         raise LLMError("mlx-lm is not installed (in-app MLX needs it)") from exc
+    if Path(model_id).is_absolute() and not Path(model_id).is_dir():  # else a Hub download
+        raise LLMError(f"the model folder {model_id} is not there (is its drive connected?)")
     loaded: tuple[Any, Any] = mlx_lm.load(model_id)
     model, tokenizer = loaded
     # Reasoning markers as mlx-lm reads them from the vocabulary (Gemma: channel tags).

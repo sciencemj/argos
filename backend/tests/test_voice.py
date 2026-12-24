@@ -116,7 +116,7 @@ def test_catalog_is_pinned_and_keeps_sensevoice_features() -> None:
     for model in CATALOG.values():
         assert re.fullmatch(r"[0-9a-f]{40}", model.revision), model.key
         assert model.repo.startswith("mlx-community/") and model.size > 0 and model.license
-    assert mlx_models._wanted("am.mvn")  # pyright: ignore[reportPrivateUsage]
+    assert mlx_models.wanted("am.mvn")
 
 
 def test_wav_is_decoded_in_memory_and_other_audio_refused() -> None:

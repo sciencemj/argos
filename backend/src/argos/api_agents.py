@@ -11,12 +11,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, services, today
+from argos import budgets, model_move, services, today
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
-from argos.mlx_models import MlxChatModels, fit, ram_bytes
+from argos.mlx_models import MlxChatModels, MlxDownloads, ModelsLocation, fit, ram_bytes
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -47,6 +47,8 @@ from argos.schemas import (
     MessageOut,
     MlxModelOut,
     MlxModelsOut,
+    ModelsLocationIn,
+    ModelsLocationOut,
     PostedOut,
     ProviderIn,
     ProviderOut,
@@ -273,6 +275,40 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
             )
         )
     return MlxModelsOut(unavailable=store.check(), models=models)
+
+
+def _location_out(request: Request) -> ModelsLocationOut:
+    location: ModelsLocation = request.app.state.models_location
+    stores = _stores(request)
+    return ModelsLocationOut(
+        path=str(location.path),
+        default_path=str(location.default),
+        is_default=location.custom is None,
+        missing=location.missing(),
+        size=sum(e.size for s in stores for k, e in s.catalog.items() if s.downloaded(k)),
+        job_id=location.moving.id if location.busy() and location.moving else None,
+    )
+
+
+def _stores(request: Request) -> list[MlxDownloads[Any]]:
+    state = request.app.state
+    return [state.mlx_models, state.mlx_embeddings, state.mlx_voice]
+
+
+@router.get("/mlx/location")
+async def get_models_location(request: Request) -> ModelsLocationOut:
+    return _location_out(request)
+
+
+@router.put("/mlx/location")
+async def set_models_location(body: ModelsLocationIn, request: Request) -> ModelsLocationOut:
+    """Switches where the in-app models live, or starts moving them there (a job). The
+    user's own setting: no agent tool or MCP call reaches it."""
+    state = request.app.state
+    model_move.change(
+        state.models_location, _stores(request), state.mlx, state.supervisor, body.path, body.move
+    )
+    return _location_out(request)
 
 
 @router.get("/mlx/models")

@@ -23,7 +23,7 @@ import httpx2
 
 from argos import mlx_models, services
 from argos.config import Settings
-from argos.mlx_models import Entry, MlxDownloads, Unavailable
+from argos.mlx_models import Entry, MlxDownloads, ModelsLocation, Unavailable
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.supervisor import JobSupervisor
 
@@ -32,7 +32,7 @@ SETTING = "voice"
 RATE = 16_000
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # ~13 minutes of 16 kHz mono 16-bit audio
 
-# Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API, 2026-12-13).
+# Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API, 2026-12-13).
 # All four load through mlx-audio's speech-to-text models (model_type in their config).
 CATALOG: dict[str, Entry] = {
     m.key: m
@@ -126,8 +126,11 @@ class MlxVoiceModels(MlxDownloads[Entry]):
         supervisor: JobSupervisor,
         runtime: MlxLocalRuntime,
         transport: httpx2.AsyncBaseTransport | None = None,
+        location: ModelsLocation | None = None,
     ) -> None:
-        super().__init__(settings, supervisor, runtime, CATALOG, FOLDER, unavailable, transport)
+        super().__init__(
+            settings, supervisor, runtime, CATALOG, FOLDER, unavailable, transport, location
+        )
         self.loader: Callable[[str], Any] = _load
 
     def runtime_id(self, path: Path) -> str:

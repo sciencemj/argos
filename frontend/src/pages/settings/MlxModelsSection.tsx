@@ -8,6 +8,7 @@ import {
   useUseMlxModel,
 } from "../../api";
 import { btn, Chip, ConfirmDialog, card, ErrorText } from "../../ui";
+import { ModelsLocationRow } from "./ModelsLocationRow";
 
 const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
@@ -135,6 +136,7 @@ export function MlxModelsSection() {
           누르면 바로 연결에 추가되고, 라우터 모델은 라우터로 쓰여요.
         </p>
       </div>
+      <ModelsLocationRow />
       {data?.unavailable && (
         <p role="note" className="m-0 text-[12px] text-text-2">
           {UNAVAILABLE[data.unavailable]}

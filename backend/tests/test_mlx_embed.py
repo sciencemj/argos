@@ -29,7 +29,7 @@ from test_os import portal
 from argos import mlx_embed, mlx_models
 from argos.config import Settings
 from argos.main import create_app
-from argos.mlx_embed import CATALOG, MlxEmbedder, model_dir
+from argos.mlx_embed import CATALOG, FOLDER, MlxEmbedder
 from argos.mlx_models import MANIFEST
 from argos.parsers import Parsed
 from argos.runtime import LLMError, MlxLocalRuntime
@@ -51,6 +51,10 @@ def mlx_app(
         store.check = lambda: None  # as on an Apple Silicon Mac with mlx-embeddings
         store.make = FakeMlxEmbedder
         yield app, client
+
+
+def model_dir(settings: Settings, key: str) -> Path:
+    return settings.data_dir / "models" / FOLDER / key
 
 
 def install(settings: Settings, key: str) -> None:
@@ -186,7 +190,7 @@ def test_a_download_that_does_not_check_out_leaves_nothing(
     assert wait_download(client, E5)["state"] == "absent"
     job = client.get(f"{API}/jobs", params={"kind": "download"}).json()[0]
     assert job["status"] == "failed" and "checksum" in job["error"]
-    assert list(mlx_embed.models_dir(settings).iterdir()) == []  # no partial, no model
+    assert list(app.state.mlx_embeddings.root().iterdir()) == []  # no partial, no model
 
 
 def test_without_mlx_nothing_downloads_and_search_stays_lexical(
@@ -434,7 +438,7 @@ def test_a_cancelled_download_stays_downloading_until_its_thread_ends(
 
     assert portal(client).call(cancel_mid_install) == "downloading"
     assert job.task.cancelled()
-    assert not [p for p in mlx_embed.models_dir(settings).iterdir() if p.name.startswith(".")]
+    assert not [p for p in app.state.mlx_embeddings.root().iterdir() if p.name.startswith(".")]
 
 
 def test_downloads_are_capped_on_bytes_received_without_listed_sizes(
@@ -448,4 +452,4 @@ def test_downloads_are_capped_on_bytes_received_without_listed_sizes(
     assert wait_download(client, E5)["state"] == "absent"
     job = client.get(f"{API}/jobs", params={"kind": "download"}).json()[0]
     assert job["status"] == "failed" and "larger than the model" in job["error"]
-    assert list(mlx_embed.models_dir(settings).iterdir()) == []
+    assert list(app.state.mlx_embeddings.root().iterdir()) == []

@@ -10,6 +10,9 @@ router models here) and the curated chat/router catalog.
 - Running: chat and router models load through `MlxLocalRuntime` (one model in memory,
   one call at a time). A downloaded catalog repo resolves to its folder (`resolve`), so a
   `mlx_local` connection naming the repo runs the verified local copy.
+- Location: every catalog (chat/router `mlx`, `mlx-embeddings`, `mlx-voice`) lives in one
+  folder, `data_dir/models` unless the user picked another one in Settings
+  (`ModelsLocation`; moving the models there: model_move.py).
 
 `mlx_lm` is installed only on Apple Silicon Macs (a platform marker) and imported only
 when a model loads: elsewhere `chat_unavailable()` says why."""
@@ -19,6 +22,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import platform
 import shutil
@@ -35,6 +39,8 @@ from argos.config import Settings
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.supervisor import Job, JobSupervisor
 
+log = logging.getLogger(__name__)
+
 Unavailable = Literal["mlx_platform", "mlx_missing"]
 State = Literal["absent", "downloading", "ready"]
 Role = Literal["chat", "router"]
@@ -44,6 +50,7 @@ Role = Literal["chat", "router"]
 WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken", ".mvn")
 WEIGHTS_SUFFIX = ".safetensors"
 MANIFEST = "argos-manifest.json"
+LOCATION_FILE = "models-location.json"
 
 
 @dataclass(frozen=True)
@@ -63,7 +70,7 @@ class ChatModel(Entry):
     role: Role
 
 
-# Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API,
+# Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
 # 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
 # Gemma 4 12B 2026-12-24).
 # LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
@@ -193,7 +200,7 @@ class RemoteFile:
     sha256: str | None  # Git LFS files (the weights) publish one
 
 
-def _wanted(name: str) -> bool:
+def wanted(name: str) -> bool:
     parts = Path(name).parts
     return (
         name.endswith(WANTED_SUFFIXES)
@@ -233,6 +240,72 @@ def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile])
     partial.rename(target)
 
 
+class ModelsLocation:
+    """Where the in-app models live: `data_dir/models`, or the folder picked in Settings.
+    The pick is a small file in data_dir, not an app_setting: no row to undo or to bring
+    back with a database backup, and only the settings API writes it (agents and MCP have
+    no tool for it). A picked folder that is gone (a drive unplugged) is `missing`: it is
+    never re-created or swapped for the default behind the user's back."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.default = data_dir / "models"
+        self.file = data_dir / LOCATION_FILE
+        self.custom = self._read()
+        self.moving: Job | None = None  # the "모델 옮기기" job (model_move.py)
+
+    def _read(self) -> Path | None:
+        try:
+            path = Path(str(json.loads(self.file.read_text())["path"]))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning("unreadable %s: models stay in %s", self.file, self.default)
+            return None
+        return path if path.is_absolute() else None
+
+    @property
+    def path(self) -> Path:
+        return self.custom or self.default
+
+    def missing(self) -> bool:
+        return self.custom is not None and not self.custom.is_dir()
+
+    def busy(self) -> bool:
+        return self.moving is not None and not self.moving.task.done()
+
+    def set(self, path: Path) -> None:
+        """Switches to `path` (the default clears the pick), written atomically."""
+        if path == self.default:
+            self.file.unlink(missing_ok=True)
+            self.custom = None
+            return
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        part = self.file.with_name(f".{self.file.name}.part")
+        part.write_text(json.dumps({"path": str(path)}))
+        part.replace(self.file)
+        self.custom = path
+
+
+def adopt_v03(models: Path) -> list[str]:
+    """v0.3 kept chat and router models in `data_dir/models/<key>`, now they are in
+    `data_dir/models/mlx/<key>`. A complete download of a current catalog entry (same
+    revision) moves into place with one rename when that folder is free; anything else
+    (a model no longer in the catalog, a partial folder) is left alone."""
+    moved: list[str] = []
+    for model in CHAT_CATALOG.values():
+        old, new = models / model.key, models / "mlx" / model.key
+        if old.is_symlink() or new.exists() or new.is_symlink() or not is_complete(old, model):
+            continue
+        try:
+            new.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(new)
+        except OSError as exc:
+            log.warning("could not move the v0.3 model %s into place: %s", model.key, exc)
+            continue
+        moved.append(model.key)
+    return moved
+
+
 class MlxDownloads[E: Entry]:
     """A catalog's state on this Mac and its downloads (one job per model). Tests swap
     `check` (MLX availability) and give `transport`."""
@@ -246,8 +319,10 @@ class MlxDownloads[E: Entry]:
         folder: str,
         check: Callable[[], Unavailable | None],
         transport: httpx2.AsyncBaseTransport | None = None,
+        location: ModelsLocation | None = None,
     ) -> None:
         self.settings = settings
+        self.location = location or ModelsLocation(settings.data_dir)
         self.supervisor = supervisor
         self.runtime = runtime
         self.catalog = catalog
@@ -266,7 +341,7 @@ class MlxDownloads[E: Entry]:
         return model
 
     def root(self) -> Path:
-        return self.settings.data_dir / "models" / self.folder
+        return self.location.path / self.folder
 
     def model_dir(self, key: str) -> Path:
         return self.root() / self.entry(key).key
@@ -297,6 +372,7 @@ class MlxDownloads[E: Entry]:
             return None
         if (why := self.check()) is not None:
             raise services.ConflictError("MLX cannot run on this computer", why)
+        self.refuse_while_moving()
         root = self.root()
         root.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(root).free < model.size * 1.1:
@@ -316,10 +392,19 @@ class MlxDownloads[E: Entry]:
         model = self.entry(key)
         if self.job(key) is not None:
             raise services.ConflictError("the model is still downloading", "mlx_downloading")
+        self.refuse_while_moving()
         target = self.model_dir(model.key)
         async with self.runtime.lock:  # never removed under a running call
             self._forget(target)
             await _in_thread(shutil.rmtree, target, True)
+
+    def refuse_while_moving(self) -> None:
+        if self.location.busy():
+            raise services.ConflictError("the models are being moved", "models_moving")
+        if self.location.missing():
+            raise services.ConflictError(
+                f"the models folder {self.location.path} is not there", "models_location_missing"
+            )
 
     def _forget(self, target: Path) -> None:
         """Drops the loaded weights and kept prompt cache of the model in `target`, whose
@@ -396,7 +481,7 @@ class MlxDownloads[E: Entry]:
         files: list[RemoteFile] = []
         for sibling in siblings:
             name = str(sibling.get("rfilename", ""))
-            if not _wanted(name):
+            if not wanted(name):
                 continue
             lfs: dict[str, Any] = sibling.get("lfs") or {}
             sha = lfs.get("sha256")
@@ -412,7 +497,7 @@ class MlxDownloads[E: Entry]:
 
 
 class MlxChatModels(MlxDownloads[ChatModel]):
-    """The chat and router catalog (`data_dir/models/mlx`)."""
+    """The chat and router catalog (`<models>/mlx`)."""
 
     def __init__(
         self,
@@ -420,15 +505,25 @@ class MlxChatModels(MlxDownloads[ChatModel]):
         supervisor: JobSupervisor,
         runtime: MlxLocalRuntime,
         transport: httpx2.AsyncBaseTransport | None = None,
+        location: ModelsLocation | None = None,
     ) -> None:
         super().__init__(
-            settings, supervisor, runtime, CHAT_CATALOG, "mlx", chat_unavailable, transport
+            settings,
+            supervisor,
+            runtime,
+            CHAT_CATALOG,
+            "mlx",
+            chat_unavailable,
+            transport,
+            location,
         )
 
     def resolve(self, model_id: str) -> str:
         """A catalog repo downloaded here runs from its verified folder; anything else
-        (another repo, a path) goes to mlx-lm unchanged."""
+        (another repo, a path) goes to mlx-lm unchanged. With the models folder missing a
+        catalog repo still names its folder there, which fails to load with a clear error
+        instead of mlx-lm fetching the model again somewhere else."""
         for model in self.catalog.values():
-            if model.repo == model_id and self.downloaded(model.key):
+            if model.repo == model_id and (self.location.missing() or self.downloaded(model.key)):
                 return str(self.root() / model.key)
         return model_id

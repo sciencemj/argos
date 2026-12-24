@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { appendToken, clearStream } from "./agentStream";
-import { basePath, invalidateFor, keys } from "./api";
+import { basePath, invalidateFor, keys, modelQueries } from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
@@ -60,12 +60,10 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
   switch (message.type) {
     case "job.updated":
       queryClient.invalidateQueries({ queryKey: keys.jobs });
-      // A model download started, finished or failed: its state in Settings.
-      if (message.job?.kind === "download") {
-        queryClient.invalidateQueries({ queryKey: keys.knowledgeSettings });
-        queryClient.invalidateQueries({ queryKey: keys.mlxModels });
-        queryClient.invalidateQueries({ queryKey: keys.voice });
-      }
+      // A model download or a move of the models folder: what Settings shows.
+      if (message.job?.kind === "download" || message.job?.kind === "move")
+        for (const queryKey of modelQueries)
+          queryClient.invalidateQueries({ queryKey });
       if (message.job?.kind === "sync")
         queryClient.invalidateQueries({ queryKey: keys.connectors });
       if (message.job?.kind === "backup")
