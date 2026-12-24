@@ -33,7 +33,15 @@ from argos.models import (
 )
 from argos.providers import LLMFactory, LocalityProbe, price
 from argos.router import SENSITIVE, RouteDecision, local_only
-from argos.runtime import MLX_CHAT_SETTING, Completion, MlxChatLLM, Msg, ToolCall, apply_effort
+from argos.runtime import (
+    MLX_CHAT_SETTING,
+    Completion,
+    MlxChatLLM,
+    Msg,
+    RunState,
+    ToolCall,
+    apply_effort,
+)
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
@@ -160,6 +168,7 @@ class Runner:
         self.settings = settings
         self.llm_factory = llm_factory
         self.registry = registry or core_tools()
+        self.states: dict[str, tuple[RunState, str | None]] = {}  # last told, by run
         self.where = where or LocalityProbe()
         self.waits = ApprovalWaits()
         self.gate = Gate()
@@ -315,6 +324,22 @@ class Runner:
             }
         )
 
+    def report_state(self, run: AgentRun, name: RunState, tool: str | None = None) -> None:
+        """What a run is doing now, for the status line under its answer. Only told to the
+        open screens, never saved; the same state again is not sent."""
+        if self.states.get(run.id) == (name, tool):
+            return
+        self.states[run.id] = (name, tool)
+        self.hub.publish(
+            {
+                "type": "agent.state",
+                "run_id": run.id,
+                "space_id": run.space_id,
+                "state": name,
+                "tool": tool,
+            }
+        )
+
     def _history_msg(self, message: Message, see: bool, plain: dict[str, str]) -> Msg:
         """A saved message for the model. Its pictures go only to a model that reads them
         (an in-app one); any other model is told they were there, never sent them."""
@@ -354,6 +379,7 @@ class Runner:
             await self._finish_error(run_id, "error", exc)
         finally:
             self.jobs.pop(run_id, None)
+            self.states.pop(run_id, None)
 
     async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
         code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
@@ -520,6 +546,7 @@ class _Hooks:
         guarded: async_sessionmaker[AsyncSession],
     ) -> None:
         self.runner = runner
+        self.run = run
         self.guarded = guarded
         self.run_id = run.id
         self.space_id = run.space_id
@@ -567,6 +594,9 @@ class _Hooks:
                 )
             )
             await session.commit()
+
+    async def state(self, name: RunState, tool: str | None = None) -> None:
+        self.runner.report_state(self.run, name, tool)
 
     async def token(self, text: str) -> None:
         self.runner.hub.publish(

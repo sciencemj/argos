@@ -49,6 +49,7 @@ import {
 import { Markdown } from "./markdown";
 import { ChatModelMenu, useChatModel } from "./modelPicker";
 import { useFollowEnd, useSmoothText } from "./motion";
+import { RunStatus } from "./runStatus";
 import {
   AnswerContext,
   type Answering,
@@ -558,17 +559,9 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
   return (
     <div className="rise-in flex flex-col gap-2">
       <Byline run={run} />
-      {text ? (
-        <Markdown text={text} />
-      ) : (
-        <p
-          className="working-text m-0 self-start text-[13.5px] text-meta"
-          aria-live="polite"
-        >
-          {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
-        </p>
-      )}
+      {text && <Markdown text={text} />}
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
+      <RunStatus run={run} toolLabel={toolLabel} />
       {waiting.map((a) => (
         <div
           key={a.id}

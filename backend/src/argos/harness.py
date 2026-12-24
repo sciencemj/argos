@@ -14,7 +14,16 @@ from pydantic import ValidationError
 
 from argos import services
 from argos.router import SENSITIVE
-from argos.runtime import LLM, Completion, Msg, TextDelta, ToolCall, closest_tool
+from argos.runtime import (
+    LLM,
+    Completion,
+    Msg,
+    RunState,
+    State,
+    TextDelta,
+    ToolCall,
+    closest_tool,
+)
 from argos.tools import ToolContext, ToolDef, ToolKind, ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -77,6 +86,8 @@ class Hooks(Protocol):
     async def usage(self, completion: Completion) -> None: ...  # after every model call
 
     async def token(self, text: str) -> None: ...
+
+    async def state(self, name: RunState, tool: str | None = None) -> None: ...
 
     async def step(
         self,
@@ -252,8 +263,13 @@ async def run_loop(
     for _ in range(max_steps):
         completion: Completion | None = None
         await hooks.before_call()
+        await hooks.state("preparing")
         async for event in llm.stream(messages, specs):
-            if isinstance(event, TextDelta):
+            if isinstance(event, State):
+                await hooks.state(event.name, event.tool)
+            elif isinstance(event, TextDelta):
+                if event.text.strip():
+                    await hooks.state("writing")
                 if event.text:
                     await hooks.token(event.text)
             else:
@@ -299,6 +315,7 @@ async def run_loop(
             elif gate == "ask" and not await hooks.approve(call, tool):
                 output = {"error": "the user did not approve this action"}
             else:
+                await hooks.state("tool", tool.name)
                 output = await run_tool(tool, call, ctx)
             # A picture goes to the model only: never into the stored step.
             image = (

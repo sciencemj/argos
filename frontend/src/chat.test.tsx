@@ -104,7 +104,7 @@ test("streams a running reply and shows its approval inline", async () => {
   });
   const { queryClient } = renderApp("/s/s-algo");
   expect(await screen.findByText("클라우드 · 대체")).toHaveClass("text-warn");
-  expect(screen.getByText("답을 쓰는 중…")).toBeInTheDocument();
+  expect(screen.getByText("승인을 기다리는 중…")).toBeInTheDocument();
   act(() => {
     handleMessage(queryClient, {
       type: "agent.token",

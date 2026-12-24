@@ -73,6 +73,27 @@ class TextDelta:
     text: str
 
 
+# What a run is doing, for the status line. A provider that cannot tell says nothing, and
+# the screen shows "preparing".
+RunState = Literal[
+    "preparing",  # a model call started, nothing heard yet
+    "loading",  # the in-app model, into memory
+    "reading",  # the conversation, before the first token
+    "thinking",
+    "tool_prep",  # writing a tool call
+    "tool",  # running it
+    "redo",  # writing a cut-off or misformatted call again
+    "writing",
+    "summarizing",  # older messages, before the model call
+]
+
+
+@dataclass
+class State:
+    name: RunState
+    tool: str | None = None
+
+
 @dataclass
 class Completion:
     text: str
@@ -84,7 +105,7 @@ class Completion:
     raw: Any = None
 
 
-Event = TextDelta | Completion
+Event = TextDelta | State | Completion
 
 
 class LLM(Protocol):
@@ -255,6 +276,10 @@ class OpenAIChatLLM:
                 for choice in chunk.choices:
                     cut = cut or choice.finish_reason == "length"
                     delta = choice.delta
+                    # Not in OpenAI's own API: how Ollama, vLLM and others send reasoning.
+                    extra = delta.model_extra or {}
+                    if extra.get("reasoning") or extra.get("reasoning_content"):
+                        yield State("thinking")
                     if delta.content:
                         text.append(delta.content)
                         yield TextDelta(delta.content)
@@ -264,6 +289,7 @@ class OpenAIChatLLM:
                             slot["id"] = call.id
                         if call.function is not None:
                             slot["name"] += call.function.name or ""
+                            yield State("tool_prep", slot["name"] or None)
                             slot["args"] += call.function.arguments or ""
         except openai.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
@@ -345,8 +371,14 @@ class AnthropicLLM:
             ]
         try:
             async with self.client.messages.stream(**params) as stream:
-                async for text in stream.text_stream:
-                    yield TextDelta(text)
+                async for event in stream:
+                    if event.type == "text":
+                        yield TextDelta(event.text)
+                    elif event.type == "content_block_start":
+                        if event.content_block.type == "thinking":
+                            yield State("thinking")
+                        elif event.content_block.type == "tool_use":
+                            yield State("tool_prep", event.content_block.name)
                 final = await stream.get_final_message()
         except anthropic.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
@@ -621,6 +653,7 @@ def _mlx_load(model_id: str) -> MlxModel:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
         answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
+        say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -697,6 +730,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                 ),
                 hidden,
                 self.answer_tokens,
+                self.say,
             )
 
         def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
@@ -743,19 +777,28 @@ def _mlx_load(model_id: str) -> MlxModel:
                         raise _Skipped
                     yield response
 
-            yield from _answer(responses(), hidden, self.answer_tokens)
+            yield from _answer(responses(), hidden, self.answer_tokens, self.say)
 
     return _Loaded()
 
 
-def _answer(responses: Iterator[Any], hidden: Reasoning | None, limit: int) -> Iterator[str]:
+def _answer(
+    responses: Iterator[Any],
+    hidden: Reasoning | None,
+    limit: int,
+    say: Callable[[RunState], None] | None = None,
+) -> Iterator[str]:
     """The streamed text without reasoning, ended once the answer itself (one token per
     response, outside reasoning) reaches `limit`: thinking it did not use is not added to
     the answer's own limit."""
     answered = 0
+    thinking = False
     for response in responses:
         text = str(response.text)
         yield hidden.feed(text) if hidden else text
+        if say and hidden and bool(hidden.depth) != thinking:
+            thinking = not thinking
+            say("thinking" if thinking else "preparing")
         answered += not (hidden and hidden.depth)
         if answered >= limit:
             break
@@ -951,13 +994,17 @@ class MlxChatLLM:
             raise LLMError("this model cannot read pictures")
         before = ""  # what earlier tries showed: their text before a cut-off call
         asked = messages
-        for _ in range(TOOL_RETRIES + 1):
+        for attempt in range(TOOL_RETRIES + 1):
             got: list[str] = []
             syntax: list[ToolSyntax] = []
             if before:
                 yield TextDelta("\n\n")
             shown = 0
             async for delta in self._generate(asked, specs, got, syntax):
+                if isinstance(delta, State):
+                    if not attempt:  # a second try is "redo" until it writes text
+                        yield delta
+                    continue
                 shown += len(delta)
                 yield TextDelta(delta)
             answer, calls, problem = read_tool_calls("".join(got), syntax[0], specs)
@@ -972,6 +1019,7 @@ class MlxChatLLM:
             # Nothing of the broken call ran or was shown: the model writes it again, told
             # what was wrong (never its own broken text) and shown the right form.
             log.info("in-app model %s wrote a broken tool call: %s", self.model, problem[0])
+            yield State("redo")
             before = answer
             redo = [Msg("assistant", before)] if before else []
             asked = [*messages, *redo, Msg("user", redo_prompt(problem, syntax[0], specs))]
@@ -983,20 +1031,30 @@ class MlxChatLLM:
         specs: list[dict[str, Any]],
         got: list[str],
         syntax: list[ToolSyntax],
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | State]:
         """One generation: its pieces collected in `got`, the model's tool syntax in
         `syntax`; yields the text before any tool call as it comes, holding back what may
-        be the start of one."""
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        be the start of one, and what the engine is doing."""
+        queue: asyncio.Queue[str | State | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
         syntax.append(HERMES_TOOLS)
 
+        def say(state: RunState) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, State(state))
+
+        def load(model_id: str) -> MlxModel:  # called only when it is not in memory yet
+            say("loading")
+            return self.runtime.loader(model_id)
+
         def produce(loaded: MlxModel) -> None:
+            say("reading")
             syntax[0] = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS  # before any piece
             if hasattr(loaded, "memo"):
                 setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
                 setattr(loaded, "stop", stop)  # noqa: B010
+            if hasattr(loaded, "say"):
+                setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
@@ -1006,7 +1064,7 @@ class MlxChatLLM:
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
         model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
-        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop))
+        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
         def finished(task: asyncio.Future[None]) -> None:
             queue.put_nowait(None)  # ends the loop below, also when loading failed
@@ -1018,6 +1076,9 @@ class MlxChatLLM:
         shown = 0
         try:
             while (piece := await queue.get()) is not None:
+                if isinstance(piece, State):
+                    yield piece
+                    continue
                 got.append(piece)
                 text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
@@ -1025,6 +1086,10 @@ class MlxChatLLM:
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
+                held = text[safe:]
+                if held.startswith((syntax[0][0], *call_markup.CLOSER)):
+                    tool = tool_named(held)
+                    yield State("tool_prep", tool if tool in names else None)
             await worker
         finally:
             stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
@@ -1452,6 +1517,8 @@ class ClaudeCodeAdapter:
             if event.get("type") == "stream_event":
                 inner = _obj(event.get("event"))
                 delta = _obj(inner.get("delta"))
+                if _obj(inner.get("content_block")).get("type") == "thinking":
+                    yield State("thinking")
                 if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
                     text.append(delta.get("text", ""))
                     yield TextDelta(delta.get("text", ""))

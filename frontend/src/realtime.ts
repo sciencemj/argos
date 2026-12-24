@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { appendToken, clearStream } from "./agentStream";
+import { appendToken, clearStream, setRunState } from "./agentStream";
 import { basePath, invalidateFor, type Job, keys, modelQueries } from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
@@ -9,6 +9,7 @@ type Message =
   | { type: `object.${string}`; object_type: string }
   | { type: "job.updated"; job?: Partial<Job> & { kind?: string } }
   | { type: "agent.token"; run_id: string; text: string }
+  | { type: "agent.state"; run_id: string; state: string; tool?: string | null }
   | {
       type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
       run_id: string;
@@ -92,6 +93,9 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       return;
     case "agent.token":
       appendToken(message.run_id, message.text);
+      return;
+    case "agent.state":
+      setRunState(message.run_id, message.state, message.tool);
       return;
     case "agent.done":
     case "agent.error":
