@@ -343,10 +343,6 @@ THINK_TOKENS = 2048
 # this many times (never run, shown or saved), then the turn fails with TOOL_CALL_CUT.
 TOOL_RETRIES = 2
 TOOL_CALL_CUT = "tool_call_cut"
-REDO_TOOL_CALL = (
-    "Your last reply stopped in the middle of a tool call, so nothing ran. Write the "
-    "complete tool call again, with every closing tag, or answer without a tool."
-)
 WRAP_UP = (
     "\n\nConsidering the limited time by the user, I have to give the solution based on "
     "the thinking directly now.\n"
@@ -824,8 +820,10 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
     else:
         try:
             parsed, error = parser(body, specs), None
+        except json.JSONDecodeError as exc:  # its values, never the text itself
+            parsed, error = {}, f"a value is not valid ({exc.msg})"
         except Exception:  # each mlx-lm parser fails in its own way
-            parsed, error = {}, "the tool call could not be read"
+            parsed, error = {}, "it is not in this model's tool call format"
     items = cast(list[Any], parsed) if isinstance(parsed, list) else [parsed]
     return [
         ToolCall("", str(c.get("name", "")), _obj(c.get("arguments", {})), error)
@@ -890,18 +888,19 @@ class MlxChatLLM:
             async for delta in self._generate(asked, specs, got, syntax):
                 shown += len(delta)
                 yield TextDelta(delta)
-            answer, calls, cut = read_tool_calls("".join(got), syntax[0], specs)
+            answer, calls, problem = read_tool_calls("".join(got), syntax[0], specs)
             if shown < len(answer):
                 yield TextDelta(answer[shown:])
             answer = "\n\n".join(t for t in (before, answer) if t)
-            if not cut:
+            if problem is None:
                 yield Completion(answer, [replace(c, id=f"call_{i}") for i, c in enumerate(calls)])
                 return
-            # Nothing of the cut-off call ran or was shown: the model writes it again.
-            log.info("in-app model %s ended inside a tool call: asking again", self.model)
+            # Nothing of the broken call ran or was shown: the model writes it again, told
+            # what was wrong (never its own broken text) and shown the right form.
+            log.info("in-app model %s wrote a broken tool call: %s", self.model, problem[0])
             before = answer
             redo = [Msg("assistant", before)] if before else []
-            asked = [*messages, *redo, Msg("user", REDO_TOOL_CALL)]
+            asked = [*messages, *redo, Msg("user", redo_prompt(problem, syntax[0], specs))]
         raise LLMError(f"{TOOL_CALL_CUT}: the model did not finish a tool call")
 
     async def _generate(
@@ -965,21 +964,150 @@ class MlxChatLLM:
             worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
 
 
+# What a broken call was about: (what was wrong, the tool it tried if it said).
+Problem = tuple[str, str | None]
+_TAG = re.compile(r"<(/?)([A-Za-z_]\w*)(?:=[^>]*)?>")
+_TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
+
+
 def read_tool_calls(
     text: str, syntax: ToolSyntax, specs: list[dict[str, Any]]
-) -> tuple[str, list[ToolCall], bool]:
-    """The answer text, the tool calls in `text`, and whether a call was cut off (opened
-    and never closed) or cannot be read: then none of them may run, and the answer is
-    only the text before the broken call."""
+) -> tuple[str, list[ToolCall], Problem | None]:
+    """The answer text and the tool calls in `text`, or, when a call was left open or
+    cannot be read, what was wrong with it: then none of them may run, and the answer is
+    only the text before the first call."""
     start, end, parser = syntax
     tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
-    calls = [c for m in tagged.finditer(text) for c in _mlx_calls(m.group(1), parser, specs)]
+    calls: list[ToolCall] = []
+    problem: Problem | None = None
+    for m in tagged.finditer(text):
+        found = _mlx_calls(m.group(1), parser, specs)
+        bad = next((c for c in found if c.error or not c.name), None)
+        if bad is not None:
+            problem = _unreadable(m.group(1).replace(start, ""), bad, end, specs)
+            break
+        calls += found
     rest = tagged.sub("", text)
-    cut = start in rest or any(c.error or not c.name for c in calls)
-    if cut:
-        first = min(i for i in (text.find(start), rest.find(start)) if i >= 0)
-        return text[:first].strip(), [], True
-    return rest.strip(), calls, False
+    if problem is None and start in rest:  # opened and never closed
+        body = rest[rest.index(start) + len(start) :]
+        tool = _tool_named(body)
+        missing = ", ".join([*_missing_closings(body.replace(start, "")), end])
+        why = f"it is missing {missing}" + _unknown(tool, specs)
+        problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
+    if problem is not None:
+        return text[: text.find(start)].strip(), [], problem
+    return rest.strip(), calls, None
+
+
+def _unreadable(body: str, bad: ToolCall, end: str, specs: list[dict[str, Any]]) -> Problem:
+    tool = bad.name or _tool_named(body)
+    if missing := _missing_closings(body):
+        why = f"it is missing {', '.join(missing)} before {end}"
+    elif not tool:
+        why = "it has no tool name"
+    else:
+        why = bad.error or "it is not in this model's tool call format"
+    return (
+        f"Your last tool call ({_call(tool)}) could not be read: {why}{_unknown(tool, specs)}.",
+        tool,
+    )
+
+
+def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
+    if tool is None or tool in {s["function"]["name"] for s in specs}:
+        return ""
+    return f", and there is no tool named {tool}"
+
+
+def _call(tool: str | None) -> str:
+    return f"a call to {tool}" if tool else "a tool call"
+
+
+def _tool_named(body: str) -> str | None:
+    m = _TOOL_NAME.search(body)
+    return next((g for g in m.groups() if g), None) if m else None
+
+
+def _missing_closings(body: str) -> list[str]:
+    """What a call body still needs closed: its XML-like tags (Qwen's <function=…>),
+    or, without tags, its quote and brackets (JSON, Gemma 4, Python-like calls)."""
+    tags: list[str] = []
+    for slash, name in _TAG.findall(body):
+        if not slash:
+            tags.append(name)
+        elif name in tags:
+            del tags[len(tags) - 1 - tags[::-1].index(name)]
+    if _TAG.search(body):  # values inside tags are plain text: their quotes mean nothing
+        return [f"</{t}>" for t in reversed(tags)]
+    opened: list[str] = []
+    quoted = escaped = False
+    for ch in body:
+        if quoted:
+            escaped, quoted = (False, True) if escaped else (ch == "\\", ch != '"')
+        elif ch == '"':
+            quoted = True
+        elif ch in "{[(":
+            opened.append({"{": "}", "[": "]", "(": ")"}[ch])
+        elif ch in "}])" and opened:
+            opened.pop()
+    return (['"'] if quoted else []) + opened[::-1]
+
+
+def tool_example(syntax: ToolSyntax, specs: list[dict[str, Any]], tool: str | None) -> str:
+    """One correct call in the model's own syntax: to `tool` if it is offered, else to the
+    first tool, with placeholder values from its schema. Empty without tools."""
+    spec = next((s for s in specs if s["function"]["name"] == tool), specs[0] if specs else None)
+    if spec is None:
+        return ""
+    name = str(spec["function"]["name"])
+    schema = _obj(spec["function"].get("parameters"))
+    props = _obj(schema.get("properties"))
+    wanted = cast(list[str], schema.get("required") or list(props)[:1])
+    args = {k: _placeholder(_obj(props[k])) for k in wanted if k in props}
+    start, end, parser = syntax
+    kind = getattr(parser, "__module__", "").rsplit(".", 1)[-1]
+    if kind == "qwen3_coder":
+        params = "".join(f"<parameter={k}>\n{_plain(v)}\n</parameter>\n" for k, v in args.items())
+        return f"{start}\n<function={name}>\n{params}</function>\n{end}"
+    if kind == "gemma4":
+        q = '<|"|>'
+        body = ",".join(
+            f"{k}:{q}{v}{q}" if isinstance(v, str) else f"{k}:{json.dumps(v)}"
+            for k, v in args.items()
+        )
+        return f"{start}call:{name}{{{body}}}{end}"
+    if kind == "pythonic":
+        return f"{start}[{name}({', '.join(f'{k}={v!r}' for k, v in args.items())})]{end}"
+    # shortcut: other mlx-lm formats get JSON between their own tags; add one when a
+    # catalog model uses it.
+    call = json.dumps({"name": name, "arguments": args}, ensure_ascii=False)
+    return f"{start}\n{call}\n{end}"
+
+
+def _placeholder(prop: dict[str, Any]) -> Any:
+    if prop.get("enum"):
+        return prop["enum"][0]
+    if "default" in prop and prop["default"] is not None:
+        return prop["default"]
+    kind = prop.get("type")
+    blanks: dict[str, Any] = {"integer": 1, "number": 1, "boolean": True, "array": [], "object": {}}
+    return blanks.get(kind if isinstance(kind, str) else "", "...")
+
+
+def _plain(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def redo_prompt(problem: Problem, syntax: ToolSyntax, specs: list[dict[str, Any]]) -> str:
+    """Asks for a broken tool call again: what was wrong, and the right form."""
+    example = tool_example(syntax, specs, problem[1])
+    if not example:
+        return f"{problem[0]} Nothing ran. No tools are offered here: answer without a tool."
+    return (
+        f"{problem[0]} Nothing ran. Write the whole tool call again in exactly this form, "
+        f"with your own values in place of the placeholders, or answer without a tool:\n"
+        f"{example}"
+    )
 
 
 def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:

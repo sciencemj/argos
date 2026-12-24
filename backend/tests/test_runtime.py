@@ -37,6 +37,7 @@ from argos.runtime import (
     complete,
     efforts_for,
     prefill,
+    read_tool_calls,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -928,33 +929,53 @@ GOOD_XML = (
 
 
 @pytest.mark.parametrize(
-    ("syntax", "broken", "good"),
+    ("syntax", "broken", "good", "said"),
     [
         # The case seen on 0.4.2: the turn ended inside the call, no closing tags.
-        (XML_TOOLS, "볼게요.<tool_call><function=browser_type><parameter=text>val", GOOD_XML),
-        # Closed but unreadable.
-        (XML_TOOLS, "볼게요.<tool_call><function=browser_type>val</tool_call>", GOOD_XML),
+        (
+            XML_TOOLS,
+            "볼게요.<tool_call><function=browser_type><parameter=text>QZX",
+            GOOD_XML,
+            "Your last reply ended in the middle of a call to browser_type: it is missing "
+            "</parameter>, </function>, </tool_call>, and there is no tool named browser_type.",
+        ),
+        # Closed but unreadable: not cut off, so it does not say so.
+        (
+            XML_TOOLS,
+            "볼게요.<tool_call><function=list_tasks>QZX</tool_call>",
+            GOOD_XML,
+            "Your last tool call (a call to list_tasks) could not be read: it is missing "
+            "</function> before </tool_call>.",
+        ),
         # The Hermes JSON way, cut off mid-arguments.
         (
             None,
             '볼게요.<tool_call>{"name": "list_tasks", "arguments": {"status": "to',
             '<tool_call>{"name": "list_tasks", "arguments": {"status": "todo"}}</tool_call>',
+            'Your last reply ended in the middle of a call to list_tasks: it is missing ", }, }, '
+            "</tool_call>.",
         ),
     ],
 )
-async def test_a_cut_off_tool_call_is_asked_for_again_never_shown_run_or_saved(
-    syntax: Any, broken: str, good: str
+async def test_a_broken_tool_call_is_asked_for_again_never_shown_run_or_saved(
+    syntax: Any, broken: str, good: str, said: str
 ) -> None:
     model = Replies(list(broken), [good], syntax=syntax)
     text, final = await collect(
         MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m").stream([Msg("user", "할 일?")], [TOOL])
     )
-    assert "<" not in text and "val" not in text and "to" not in text.replace("할", "")
+    assert "<" not in text and "QZX" not in text and "to" not in text.replace("할", "")
     assert final.text == "볼게요."
     assert final.tool_calls == [ToolCall("call_0", "list_tasks", {"status": "todo"})]
     asked = model.seen[1]
     assert asked[-2] == {"role": "assistant", "content": "볼게요."}
-    assert asked[-1]["role"] == "user" and "tool call" in asked[-1]["content"]
+    redo = asked[-1]
+    assert redo["role"] == "user" and redo["content"].startswith(f"{said} Nothing ran.")
+    # One right example (the offered tool), never the model's own broken text.
+    assert redo["content"].endswith(
+        '<tool_call>\n{"name": "list_tasks", "arguments": {}}\n</tool_call>'
+    )
+    assert "QZX" not in redo["content"] and '"to' not in redo["content"]
 
 
 async def test_a_tool_call_cut_off_every_time_ends_the_turn_with_its_code() -> None:
@@ -1009,3 +1030,130 @@ async def test_with_thinking_on_a_cut_off_call_after_the_reasoning_is_asked_agai
     assert [c.name for c in final.tool_calls] == ["list_tasks"]
     # The thinking budget comes on top of the answer's own limit.
     assert limits == [4000 + runtime_module.THINK_TOKENS + 2] * 2
+
+
+TYPE_SPEC: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "browser_type",
+        "description": "Type into the page",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "mode": {"type": "string", "enum": ["append", "replace"]},
+                "submit": {"type": "boolean"},
+            },
+            "required": ["text", "mode"],
+        },
+    },
+}
+LIST_SPEC: dict[str, Any] = {
+    "type": "function",
+    "function": {"name": "list_tasks", "parameters": {}},
+}
+PLACEHOLDERS = {"text": "...", "mode": "append"}
+
+
+def mlx_syntax(kind: str) -> runtime_module.ToolSyntax:
+    """A real mlx-lm tool format (mlx-lm is installed on Apple Silicon only)."""
+    module = pytest.importorskip(f"mlx_lm.tool_parsers.{kind}")
+    return (module.tool_call_start, module.tool_call_end, module.parse_tool_call)
+
+
+@pytest.mark.parametrize("kind", ["json_tools", "qwen3_coder", "gemma4", "pythonic"])
+def test_the_example_is_a_right_call_in_the_models_own_format(kind: str) -> None:
+    syntax = mlx_syntax(kind)
+    example = runtime_module.tool_example(syntax, [LIST_SPEC, TYPE_SPEC], "browser_type")
+    answer, calls, problem = read_tool_calls(example, syntax, [LIST_SPEC, TYPE_SPEC])
+    assert problem is None and answer == ""
+    assert [(c.name, c.arguments) for c in calls] == [("browser_type", PLACEHOLDERS)]
+    # A tool it made up: the example is an offered one.
+    other = runtime_module.tool_example(syntax, [LIST_SPEC, TYPE_SPEC], "made_up")
+    assert [c.name for c in read_tool_calls(other, syntax, [LIST_SPEC])[1]] == ["list_tasks"]
+
+
+def test_without_a_known_format_the_example_is_json_in_the_models_own_tags() -> None:
+    tags = ("<|tool_call>", "<tool_call|>", None)
+    assert runtime_module.tool_example(tags, [TYPE_SPEC], None) == (
+        '<|tool_call>\n{"name": "browser_type", "arguments": {"text": "...", "mode": "append"}}'
+        "\n<tool_call|>"
+    )
+    assert runtime_module.tool_example(tags, [], None) == ""
+
+
+@pytest.mark.parametrize(
+    ("kind", "text", "said"),
+    [
+        (
+            "qwen3_coder",
+            "<tool_call>\n<function=browser_type>\n<parameter=text>\nQZX",
+            "Your last reply ended in the middle of a call to browser_type: it is missing "
+            "</parameter>, </function>, </tool_call>.",
+        ),
+        (
+            "qwen3_coder",
+            "<tool_call>\n<parameter=text>\nQZX\n</parameter>\n</tool_call>",
+            "Your last tool call (a tool call) could not be read: it has no tool name.",
+        ),
+        (
+            "gemma4",
+            '<|tool_call>call:browser_type{text:<|"|>QZX',
+            'Your last reply ended in the middle of a call to browser_type: it is missing ", }, '
+            "<tool_call|>.",
+        ),
+        (
+            "gemma4",
+            "<|tool_call>call:browser_type{text:QZX there}<tool_call|>",
+            "Your last tool call (a call to browser_type) could not be read: a value is not "
+            "valid (Expecting value).",
+        ),
+        (
+            "pythonic",
+            '<|tool_call_start|>[browser_type(text="QZX"',
+            "Your last reply ended in the middle of a call to browser_type: it is missing ), ], "
+            "<|tool_call_end|>.",
+        ),
+        (
+            "json_tools",
+            '<tool_call>{"name": "open_app", "arguments": {}}<tool_call>',
+            "Your last reply ended in the middle of a call to open_app: it is missing "
+            "</tool_call>, and there is no tool named open_app.",
+        ),
+    ],
+)
+def test_the_retry_says_what_was_wrong_in_each_format(kind: str, text: str, said: str) -> None:
+    syntax = mlx_syntax(kind)
+    answer, calls, problem = read_tool_calls(f"볼게요. {text}", syntax, [TYPE_SPEC])
+    assert (answer, calls) == ("볼게요.", [])
+    assert problem is not None and problem[0] == said
+    prompt = runtime_module.redo_prompt(problem, syntax, [TYPE_SPEC])
+    assert prompt.startswith(f"{said} Nothing ran.") and "QZX" not in prompt
+    assert prompt.endswith(runtime_module.tool_example(syntax, [TYPE_SPEC], problem[1]))
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (
+            '<tool_call>{"name": "browser_type", "arguments": {"text": hi}}</tool_call>',
+            "Your last tool call (a call to browser_type) could not be read: invalid JSON "
+            "arguments: Expecting value: line 1 column 48 (char 47).",
+        ),
+        (
+            '<tool_call>{"arguments": {"text": "hi"}}</tool_call>',
+            "Your last tool call (a tool call) could not be read: it has no tool name.",
+        ),
+    ],
+)
+def test_the_retry_names_an_unreadable_value_or_a_missing_name(text: str, said: str) -> None:
+    """The Hermes JSON way (no mlx-lm format): runs everywhere."""
+    problem = read_tool_calls(text, runtime_module.HERMES_TOOLS, [TYPE_SPEC])[2]
+    assert problem is not None and problem[0] == said
+
+
+def test_with_no_tools_offered_the_retry_asks_for_an_answer_without_one() -> None:
+    problem = ("Your last reply ended in the middle of a tool call: it is missing }.", None)
+    assert runtime_module.redo_prompt(problem, runtime_module.HERMES_TOOLS, []) == (
+        f"{problem[0]} Nothing ran. No tools are offered here: answer without a tool."
+    )
