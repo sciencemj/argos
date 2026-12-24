@@ -1,6 +1,7 @@
 """What a cloud model must never be sent although the conversation's space is public."""
 
 import asyncio
+import contextlib
 import json
 import runpy
 import sqlite3
@@ -23,6 +24,7 @@ from argos import context_window, turn_record
 from argos.config import Settings
 from argos.context_window import Room
 from argos.main import create_app
+from argos.models import UNKNOWN
 from argos.runner import _Hooks  # pyright: ignore[reportPrivateUsage]
 from argos.runtime import Event, Msg, ToolSpec
 
@@ -598,6 +600,116 @@ def test_the_migration_goes_on_past_unreadable_records(world: World, settings: S
     world.ask("고마워", answer("네"), cloud=True)
     world.ask("고마워", answer("네"), cloud=True, space_id=fine)
     assert "깨진 기록" not in world.sent() and "멀쩡해요" in world.sent()
+
+
+STEPS: list[tuple[list[tuple[str, Any]], bool]] = [
+    ([("browser_open", {"url": "https://a.example/", "page": "x"})], True),
+    ([("browser_open", {"page": "x"}), ("browser_back", {"error": "x"})], False),
+    ([("browser_open", None)], False),
+    ([("browser_read", {"error": "x"})], False),
+    ([("list_tasks", None)], False),
+    ([("list_tasks", [])], True),
+    ([("list_tasks", ["x"])], False),
+    ([("list_tasks", [{"title": "x"}])], False),
+    ([("list_tasks", {"error": "x"})], True),
+    ([("delete_task", {"deleted": "x"})], True),
+    ([("a tool that is gone", {"ok": True})], False),
+    ([("list_tasks", ...)], False),  # called, and no result kept
+]
+
+
+@pytest.mark.parametrize(("steps", "judged"), STEPS)
+def test_the_migration_says_unknown_when_it_cannot_judge(
+    world: World, settings: Settings, steps: list[tuple[str, Any]], judged: bool
+) -> None:
+    run = world.ask("봐 줘", answer("이렇대요"))["id"]
+    with sqlite3.connect(settings.db_file) as db:
+        for seq, (tool, result) in enumerate(steps):
+            for kind in ("tool_call", "tool_result")[: 1 if result is ... else 2]:
+                raw = json.dumps(result) if kind == "tool_result" and result is not None else None
+                row = (str(uuid.uuid4()), run, seq, kind, tool, raw)
+                db.execute(
+                    "INSERT INTO agent_run_step (id, run_id, seq, kind, tool_name, result_json, "
+                    "created_at) VALUES (?, ?, ?, ?, ?, ?, '2026-01-01 00:00:00')",
+                    row,
+                )
+    migrate(settings)
+    world.ask("고마워", answer("네"), cloud=True)
+    assert ("이렇대요" in world.sent()) == judged
+
+
+SHAPES: list[Any] = [
+    *(None, 7, "x", b"\xff\xfe", "[]", "7", '"x"', "[[1], {}]", '{"id": ["a"]}', "[" * 100_000),
+    *(
+        json.dumps([{"space_id": v, "scope": v, "source_space_id": v, "id": v, "comment_id": v}])
+        for v in (["a"], {"a": 1}, 7, True, "\ud800", [], 1e400)
+    ),
+    '{"classification": ["a"], "private": [], "locality": {}, "question": [1]}',
+]
+
+
+@pytest.mark.parametrize("shape", SHAPES, ids=lambda s: repr(s)[:60])
+def test_no_stored_value_stops_the_migration(
+    world: World, settings: Settings, drivers: list[Pages], shape: Any
+) -> None:
+    later = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    turns = [
+        call("recall", {}),
+        call("remember", {"content": "x"}),
+        call("schedule_follow_up", {"prompt": "x", "due_at": later}),
+        call("create_draft", {"title": "x", "content": "x"}),
+        call("ask_decision", {"question": "q", "options": ["a", "b"]}),
+        call("browser_open", {"url": "https://a.example"}),
+    ]
+    world.ask("다 해 줘", *turns, answer("이렇대요"))
+    values = {
+        "agent_run": ["router_decision_json"],
+        "agent_run_step": ["result_json", "args_json"],
+        "approval": ["payload_json"],
+        "event_log": ["before_json", "after_json"],
+        "message": ["body"],
+        "follow_up": ["prompt"],
+        "memory": ["scope", "source_space_id", "source_message_id"],
+        "draft": ["source_message_id", "source_step_id"],
+    }
+    with sqlite3.connect(settings.db_file) as db:
+        for table, columns in values.items():
+            for column in columns:
+                with contextlib.suppress(sqlite3.IntegrityError):  # NOT NULL
+                    db.execute(f"UPDATE {table} SET {column} = ?", (shape,))
+    migrate(settings)
+    with sqlite3.connect(settings.db_file) as db:  # by itself: it decides what is read
+        db.execute("UPDATE agent_run_step SET tool_name = ?", (shape,))
+    migrate(settings)
+    with sqlite3.connect(settings.db_file) as db:
+        for (raw,) in db.execute("SELECT sources FROM agent_run"):
+            assert UNKNOWN in json.loads(raw)
+
+
+@pytest.mark.unknown_sources
+def test_what_was_logged_before_the_sources_can_be_undone(world: World, settings: Settings) -> None:
+    client, task = world.client, world.task(world.work, "처음")
+    client.patch(f"{API}/tasks/{task}", json={"title": "나중"})
+    gone = world.task(world.work, "지운 것")
+    client.delete(f"{API}/tasks/{gone}")
+    kept = [world.diary, world.work]
+    with sqlite3.connect(settings.db_file) as db:
+        for column in ("before_json", "after_json"):
+            db.execute(f"UPDATE event_log SET {column} = json_remove({column}, '$.sources')")
+        db.execute("UPDATE task SET sources = ? WHERE id = ?", (json.dumps(kept), task))
+
+    def undo(object_id: str) -> int:
+        entries = client.get(f"{API}/events-log", params={"limit": 50}).json()
+        entry = next(e for e in entries if e["object_id"] == object_id and not e["undone_at"])
+        return client.post(f"{API}/events-log/{entry['id']}/undo").status_code
+
+    assert undo(task) == 200
+    row = next(t for t in client.get(f"{API}/tasks").json() if t["id"] == task)
+    assert row["title"] == "처음"
+    with sqlite3.connect(settings.db_file) as db:
+        [(raw,)] = db.execute("SELECT sources FROM task WHERE id = ?", (task,)).fetchall()
+    assert json.loads(raw) == kept
+    assert undo(gone) == 200
 
 
 # The gate -----------------------------------------------------------------------------------------
