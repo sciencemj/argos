@@ -264,3 +264,71 @@ def test_a_long_turn_forgets_its_oldest_results(small: tuple[Any, TestClient]) -
     assert say(client, target, "추가해줘")["status"] == "done"
     assert any(m.content == STUB for m in llm.calls[-1])
     assert tokens("가") == 2
+
+
+def test_each_conversation_has_its_own_summary_and_tool_record(
+    small: tuple[Any, TestClient],
+) -> None:
+    app, client = small
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")["id"]
+    llm = Writer()
+    app.state.llm_factory = Factory(llm)
+
+    def start(body: str) -> str:
+        posted = post(client, target, body, new_thread=True).json()
+        wait_run(client, posted["run"]["id"])
+        return posted["message"]["thread_id"]
+
+    first = start(f"첫째 0 {LONG}")
+    for i in range(1, 6):
+        say(client, target, f"첫째 {i} {LONG}", thread_id=first)
+    asked = len(llm.asked)
+    assert asked and [r[0] for r in rows(app)] == [f"{first}:local"]
+    app.state.llm_factory = Factory(
+        tools := FakeLLM(call("create_task", {"title": "첫째 할 일"}), answer("했어요"))
+    )
+    say(client, target, "할 일 추가해줘", thread_id=first)
+    assert "요약: " in str(tools.calls[0])
+    app.state.llm_factory = Factory(llm)
+
+    # A new conversation, and the one without a thread, start with nothing of the first.
+    second = start("둘째 0")
+    say(client, target, "기본 0")
+    for chat in llm.chats[-2:]:
+        assert len(chat) == 2 and "첫째" not in str(chat) and "요약" not in str(chat)
+        assert "Record by Argos" not in str(chat)
+    # The first goes on with its summary and is told of its own tool use.
+    say(client, target, "이어서", thread_id=first)
+    assert "요약: " in llm.chats[-1][1].content and "첫째 할 일" in llm.chats[-1][-1].content
+    for i in range(6):
+        say(client, target, f"둘째 {i} {LONG}", thread_id=second)
+    assert {r[0] for r in rows(app)} == {f"{first}:local", f"{second}:local"}
+    assert "첫째" not in "".join(llm.asked[asked:]).replace("첫째 할 일", "")
+
+
+def test_the_long_conversation_of_an_automation_is_summarised(
+    small: tuple[Any, TestClient],
+) -> None:
+    app, client = small
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")["id"]
+    llm = Writer()
+    app.state.llm_factory = Factory(llm)
+    body = {
+        "name": "매일",
+        "space_id": target,
+        "prompt_template": f"정리 {LONG}",
+        "trigger_kind": "cron",
+        "cron_expr": "0 8 * * *",
+    }
+    rule = client.post(f"{API}/automations", json=body).json()["id"]
+    for _ in range(8):
+        fired = client.post(f"{API}/automations/{rule}/run").json()
+        assert wait_run(client, fired["run_id"])["status"] == "done"
+    [thread] = client.get(f"{API}/spaces/{target}/threads").json()
+    [(key, _, _)] = rows(app)
+    assert key == f"{thread['id']}:local" and llm.asked
+    assert llm.chats[-1][1].content.startswith(compaction.HEAD)
