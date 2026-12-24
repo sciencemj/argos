@@ -74,7 +74,17 @@ class Past:
         self.page: list[set[str]] = []  # the runs that used the one browser there was
 
     def rows(self, query: str) -> list[Any]:
-        return list(self.db.execute(sa.text(query)))
+        """Any text as well: a byte that is no UTF-8 is replaced, not an error."""
+
+        def text(raw: bytes) -> str:
+            return raw.decode(errors="replace")
+
+        driver: Any = self.db.connection.driver_connection
+        before, driver.text_factory = driver.text_factory, text
+        try:
+            return list(self.db.execute(sa.text(query)))
+        finally:
+            driver.text_factory = before
 
     def of(self, item_id: object) -> set[str]:
         return set[str]().union(*self.items.get(str(item_id), ()))
@@ -91,7 +101,7 @@ def _json(raw: Any) -> Any:
     """What was stored, or None when that is nothing readable."""
     try:
         return json.loads(raw) if isinstance(raw, str | bytes) else raw
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -101,9 +111,14 @@ def _dict(raw: Any) -> dict[str, Any]:
 
 
 def _spaces(item: dict[str, Any]) -> set[str]:
-    scope = str(item.get("scope") or "main").removeprefix("space:")
-    found = {item.get("space_id"), item.get("source_space_id"), scope}
-    return {str(i) for i in found if i and i != "main"}
+    found: set[str] = set()
+    for name in ("space_id", "source_space_id", "scope"):
+        value = item.get(name)
+        if isinstance(value, str):
+            found.add(value.removeprefix("space:") if name == "scope" else value)
+        elif value is not None:  # no name of a space
+            found.add(UNKNOWN)
+    return found - {"", "main"}
 
 
 def find_sources(db: sa.Connection) -> None:
@@ -169,7 +184,7 @@ def _messages(past: Past) -> None:
             continue
         if message.role == "user":
             found.update(quotes.find(message))
-            if SENSITIVE.search(message.body or ""):
+            if SENSITIVE.search(str(message.body or "")):
                 found.add(LOCAL)
         for run in asked.pop(message.id, []):
             told = past.runs[run.id]
@@ -199,35 +214,53 @@ def _run(past: Past, run: Any, before: list[str], steps: list[Any], start: set[s
         if not (decision.get("locality") == "cloud" and LOCAL in earlier):
             told.update(earlier)
     opened = False  # a page of its own, not one from before
+    kinds = [step.kind for step in steps]
+    if kinds.count("tool_result") < kinds.count("tool_call"):
+        told.add(UNKNOWN)  # what the others gave is not there
     for step in steps:
-        if step.kind != "tool_result" or step.result is None:
+        if step.kind != "tool_result":
             continue
         result = _json(step.result)
         listed = cast(list[Any], result if isinstance(result, list) else [result])
         items = [cast(dict[str, Any], i) for i in listed if isinstance(i, dict)]
+        failed = isinstance(result, dict) and "error" in result
         tool = str(step.tool_name)
-        if result is None:
-            told.add(UNKNOWN)
-        elif any("error" in i for i in items):
-            continue
-        elif tool.startswith("browser_"):
-            opened = tool == "browser_open" or (opened and tool != "browser_back")
+        if tool.startswith("browser_"):
+            # A step that failed may name a page too, and nobody knows where it left the
+            # browser. So does going back.
+            opened = (
+                bool(items)
+                and not failed
+                and (tool == "browser_open" or (opened and tool != "browser_back"))
+            )
             if not opened:  # another run's page, or one the user went to
                 told.update({UNKNOWN}.union(*past.page))
             past.page.append(told)
         elif tool == "os_context":
             told.add(LOCAL)
-        elif tool not in KNOWN:
+        elif tool not in KNOWN or len(items) < len(listed):
             told.add(UNKNOWN)
-        for item in items if tool in KNOWN else []:
-            told.update(_spaces(item))
-            if tool == "list_spaces" and item.get("id"):
-                told.add(str(item["id"]))
-            item_id = item.get("id") or item.get("comment_id")
-            if item_id:
-                told.update(past.of(item_id))
-                if not tool.startswith(("list_", "recall", "search_")):
-                    past.items[str(item_id)].append(told)
+        if tool not in KNOWN or failed:  # an error of these only repeats the call
+            continue
+        for item in items:
+            _item(past, told, tool, item)
+
+
+# Their results hold nothing but the call's own words.
+OWN = frozenset("delete_task delete_event ask_decision render_artifact".split())
+
+
+def _item(past: Past, told: set[str], tool: str, item: dict[str, Any]) -> None:
+    found = _spaces(item)
+    item_id = item.get("id") or item.get("comment_id")
+    if tool == "list_spaces" and isinstance(item_id, str):
+        found.add(item_id)
+    known = isinstance(item_id, str) and item_id in past.items
+    told.update(found | (past.of(item_id) if known else set[str]()))
+    if not (found or known or tool in OWN):
+        told.add(UNKNOWN)
+    if isinstance(item_id, str) and not tool.startswith(("list_", "recall", "search_")):
+        past.items[item_id].append(told)
 
 
 class _Quotes:
