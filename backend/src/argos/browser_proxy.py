@@ -94,9 +94,10 @@ class PublicProxy:
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    with contextlib.suppress(OSError):
+    # uvloop raises RuntimeError when the other side already closed the connection.
+    with contextlib.suppress(OSError, RuntimeError):
         while data := await reader.read(65536):
             writer.write(data)
             await writer.drain()
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, RuntimeError):
         writer.write_eof()

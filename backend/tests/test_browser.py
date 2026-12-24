@@ -10,8 +10,10 @@ from typing import Any
 import httpx2
 import openai
 import pytest
+import uvloop
 from fastapi.testclient import TestClient
 
+from argos import browser_proxy
 from argos.agent_browser import AgentBrowser, BrowserError, Element, explain
 from argos.browser_proxy import PublicProxy, public
 from argos.config import Settings
@@ -373,3 +375,24 @@ def test_a_failed_click_says_why_and_not_to_repeat_it() -> None:
     assert "waiting for" not in said and "\x1b" not in said and "another way" in said
     assert explain(Exception("net::ERR_NAME_NOT_RESOLVED")).endswith("net::ERR_NAME_NOT_RESOLVED")
     assert explain(ValueError()).endswith("ValueError")
+
+
+def test_a_side_that_already_hung_up_ends_the_pipe_quietly() -> None:
+    """uvloop (the server's loop) raises RuntimeError, not OSError, on a closed transport."""
+
+    async def run() -> None:
+        async def serve(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        _, gone = await asyncio.open_connection(*server.sockets[0].getsockname())
+        gone.transport.abort()
+        await asyncio.sleep(0.05)
+        for data in (b"", b"late bytes"):
+            reader = asyncio.StreamReader()
+            reader.feed_data(data)
+            reader.feed_eof()
+            await browser_proxy._pipe(reader, gone)  # pyright: ignore[reportPrivateUsage]
+        server.close()
+
+    uvloop.run(run())
