@@ -2,6 +2,7 @@
 permission gate), feed the results back, repeat until it answers without tools."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -170,6 +171,72 @@ async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
         return {"error": "the tool failed"}
 
 
+REPEATED = (
+    "\n\n(같은 도구 호출({name})을 결과 변화 없이 되풀이해 멈췄어요. 필요하면 다른 방법을 "
+    "알려 주거나 다시 물어봐 주세요.)"
+)
+
+
+class Repeats:
+    """Notices a run that keeps making calls it already made and gets nothing new. What
+    counts is the outcome: reading a page again after an action changed it is new."""
+
+    def __init__(self) -> None:
+        self.seen: set[tuple[str, str]] = set()  # (call, outcome), the whole run
+        self.count: dict[str, int] = {}  # times in a row a call had its latest outcome
+        self.last: dict[str, str] = {}
+        self.stalled = 0  # calls since one last brought anything new
+
+    @staticmethod
+    def key(call: ToolCall) -> str:
+        given = {k: v for k, v in call.arguments.items() if k != "target"}  # Argos's label
+        return f"{call.name} {json.dumps(given, sort_keys=True, default=str)}"
+
+    def stop(self, call: ToolCall) -> bool:
+        """Before a call: three failures or three equal results of it are enough, or five
+        calls of any kind without anything new (a loop over several calls)."""
+        key = self.key(call)
+        times = self.count.get(key, 0)
+        failed = self.last.get(key) == "error"
+        return times >= 3 and (failed or self.stalled >= 2) or times >= 1 and self.stalled >= 5
+
+    def note(self, call: ToolCall, output: Any, write: bool) -> str:
+        """After a call: what to tell the model when it was a repeat."""
+        key, outcome = self.key(call), _outcome(call, output)
+        new = (key, outcome) not in self.seen
+        self.seen.add((key, outcome))
+        self.stalled = 0 if new else self.stalled + 1
+        moved = write or call.name in ("browser_open", "browser_back")
+        if new and moved and outcome != "error":  # something changed: others may be retried
+            self.count.clear()
+            self.last.clear()
+        self.count[key] = self.count.get(key, 0) + 1 if self.last.get(key) == outcome else 1
+        self.last[key] = outcome
+        if (times := self.count[key]) < 2:
+            return ""
+        if outcome == "error":
+            said = f"failed {times} times. Unless something changed since, it will fail again"
+        else:
+            said = f"brought nothing new {times} times. Use what you already have"
+        return (
+            f"\n\n[Argos: this exact call has now {said}: do something different, or tell the "
+            "user. The run is stopped if you keep repeating it.]"
+        )
+
+
+def _outcome(call: ToolCall, output: Any) -> str:
+    """What a call brought, without what differs each time although nothing did."""
+    if isinstance(output, dict) and "error" in output:
+        return "error"
+    if call.name == "browser_open":  # a live page never reads the same twice
+        return "opened"
+    volatile = ("id", "position", "created_at", "updated_at")  # a second, equal item
+    if isinstance(output, dict):
+        output = {k: v for k, v in cast(dict[str, Any], output).items() if k not in volatile}
+    text = json.dumps(output, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 async def run_loop(
     llm: LLM,
     messages: list[Msg],
@@ -181,6 +248,7 @@ async def run_loop(
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
+    repeats = Repeats()
     for _ in range(max_steps):
         completion: Completion | None = None
         await hooks.before_call()
@@ -204,6 +272,9 @@ async def run_loop(
             Msg("assistant", completion.text, completion.tool_calls, raw=completion.raw)
         )
         for call in completion.tool_calls:
+            if repeats.stop(call):
+                result.text = (result.text + REPEATED.format(name=call.name[:60])).strip()
+                return result
             tool = registry.get(call.name)
             label: str | None = None
             if tool is not None and tool.confirm is not None:
@@ -237,6 +308,7 @@ async def run_loop(
             )
             await hooks.step("tool_result", call.name, result=output)
             content = json.dumps(output, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS]
+            content += repeats.note(call, output, tool is not None and tool.kind != "read")
             images = [str(image)] if image else []
             messages.append(Msg("tool", content, tool_call_id=call.id, images=images))
     result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()

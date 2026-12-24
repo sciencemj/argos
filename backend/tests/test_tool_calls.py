@@ -14,7 +14,7 @@ from test_runtime import TOOL, collect, mlx_syntax, sse
 from argos import runtime
 from argos.harness import check_call, run_loop
 from argos.runtime import Msg, ToolCall
-from argos.tools import ToolContext, core_tools
+from argos.tools import NoArgs, ToolContext, ToolDef, ToolRegistry, core_tools
 
 
 def run(*calls: ToolCall, cloud: bool = False, registry: Any = None) -> tuple[Any, Hooks, Any]:
@@ -153,3 +153,94 @@ async def test_a_cut_off_anthropic_call_the_sdk_closed_does_not_run() -> None:
     client = AsyncAnthropic(api_key="k", base_url="http://test", http_client=transport(body))
     _, final = await collect(runtime.AnthropicLLM(client, "m").stream([Msg("user", "x")], [TOOL]))
     assert final.tool_calls[0].error == runtime.CALL_CUT
+
+
+# Repeats ---------------------------------------------------------------------------------
+
+
+class AnyArgs(NoArgs, extra="allow"):
+    pass
+
+
+def play(script: str, results: dict[str, Any]) -> tuple[int, str, list[str]]:
+    """Runs calls written as "open:A read click:e1"; `results`: what each gives, a list for
+    one after the other. How many ran, the answer, and what the model was told."""
+    ran: list[str] = []
+
+    def tool(name: str) -> ToolDef:
+        async def fn(_ctx: Any, args: AnyArgs) -> Any:
+            word = ":".join([name, *(args.model_extra or {}).values()])
+            ran.append(word)
+            given = results.get(word, {"error": "it failed"})
+            return given.pop(0) if isinstance(given, list) else given  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
+
+        full = {"open": "browser_open"}.get(name, name)
+        kind = "write" if name in ("click", "create") else "read"
+        return ToolDef(full, "", kind, AnyArgs, fn)
+
+    registry = ToolRegistry([tool(n) for n in ("open", "read", "click", "create")])
+    calls: list[ToolCall] = []
+    for i, word in enumerate(script.split()):
+        name, _, arg = word.partition(":")
+        name = {"open": "browser_open"}.get(name, name)
+        calls.append(ToolCall(str(i), name, {"a": arg} if arg else {}))
+    ctx = ToolContext(None, None, "agent:argos", "s")  # type: ignore[arg-type]
+    messages: list[Msg] = []
+    model: Any = Script(*calls)
+    result = asyncio.run(run_loop(model, messages, registry, ctx, "full_auto", Hooks()))  # type: ignore[arg-type]
+    return len(ran), result.text, [m.content for m in messages if m.role == "tool"]
+
+
+OPENED = {f"open:{x}": {"page": x} for x in "ABCDEF"}
+
+
+@pytest.mark.parametrize(
+    ("script", "results", "ran"),
+    [
+        ("read read read read", {"read": {"page": "x"}}, 3),
+        # The same failing click, with a page that never reads the same in between.
+        ("click:e1 read " * 6, {"read": [{"page": i} for i in range(9)]}, 6),
+        # Ten opens for four addresses: over and over the same round.
+        ("open:A open:B open:C open:D " * 3, OPENED, 9),
+        ("open:A open:B " * 5, OPENED, 7),
+        # Equal items made again: only their ids differ.
+        ("create:x " * 5, {"create:x": [{"id": str(i), "title": "x"} for i in range(5)]}, 3),
+    ],
+)
+def test_a_run_that_repeats_itself_is_told_and_stopped(
+    script: str, results: dict[str, Any], ran: int
+) -> None:
+    count, text, told = play(script, results)
+    assert count == ran and "되풀이해 멈췄어요" in text
+    assert any("this exact call has now" in t for t in told)
+
+
+@pytest.mark.parametrize(
+    ("script", "results"),
+    [
+        # Reading again after each action changed the page, by the same "next" button.
+        (
+            "click:next read " * 6,
+            {
+                "click:next": [{"page": i} for i in range(6)],
+                "read": [{"page": i} for i in range(6)],
+            },
+        ),
+        # Back to the list between new pages.
+        ("open:A open:B open:A open:C open:A open:D open:A open:E open:A open:F", OPENED),
+        # A retry after an error that says to retry.
+        (
+            "click:e1 read click:e1 read click:e1",
+            {
+                "read": {"page": "x"},
+                "click:e1": [{"error": "read again"}, {"error": "read again"}, {"page": "y"}],
+            },
+        ),
+        # The same ref on another page is another button.
+        ("click:e1 click:e1 open:B click:e1 click:e1 open:C click:e1", OPENED),
+        ("read read read", {"read": {"page": "x"}}),
+    ],
+)
+def test_useful_repeats_are_not_stopped(script: str, results: dict[str, Any]) -> None:
+    count, text, _ = play(script, results)
+    assert count == len(script.split()) and text == ""
