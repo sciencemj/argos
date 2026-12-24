@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 import {
   type Job,
   type MlxModel,
@@ -6,6 +6,8 @@ import {
   useDownloadMlxChatModel,
   useJobs,
   useMlxModels,
+  useMlxSettings,
+  usePutMlxSettings,
   useUseMlxModel,
 } from "../../api";
 import {
@@ -14,6 +16,8 @@ import {
   ConfirmDialog,
   card,
   ErrorText,
+  field,
+  label,
   type Option,
   SelectMenu,
 } from "../../ui";
@@ -175,6 +179,52 @@ function Row({
   );
 }
 
+const LIMIT = { min: 1024, max: 32768 }; // the server checks the same range
+
+/** How long an in-app model's answer may get; the next turn uses it. */
+function AnswerLimit({ saved }: { saved: number }) {
+  const put = usePutMlxSettings();
+  const [value, setValue] = useState(String(saved));
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    put.mutate({ answer_tokens: Number(value) });
+  };
+  return (
+    <form
+      onSubmit={submit}
+      className="flex flex-wrap items-end gap-3 border-t border-line-soft pt-3"
+    >
+      <label className="flex flex-col gap-1">
+        <span className={label}>답 길이 한도 (토큰)</span>
+        <input
+          className={`${field} w-32`}
+          type="number"
+          min={LIMIT.min}
+          max={LIMIT.max}
+          step={1}
+          inputMode="numeric"
+          required
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      <button type="submit" className={btn.outline} disabled={put.isPending}>
+        저장
+      </button>
+      {put.isSuccess && (
+        <span role="status" className="text-[12px] text-meta">
+          저장했어요. 다음 답부터 써요.
+        </span>
+      )}
+      <p className="m-0 basis-full text-[12px] text-meta">
+        앱 안 MLX 모델에만 적용돼요(기본 8192, {LIMIT.min}–{LIMIT.max}). 생각
+        켜기를 쓰면 생각할 몫이 이 위에 더해져요. 다른 연결은 그대로예요.
+      </p>
+      <ErrorText error={put.error} />
+    </form>
+  );
+}
+
 /** The catalog's variants grouped per model, in catalog order. */
 function families(models: MlxModel[]): MlxModel[][] {
   const groups = new Map<string, MlxModel[]>();
@@ -189,6 +239,7 @@ function families(models: MlxModel[]): MlxModel[][] {
 export function MlxModelsSection() {
   const { data } = useMlxModels();
   const { data: jobs = [] } = useJobs();
+  const { data: settings } = useMlxSettings();
   return (
     <section
       aria-labelledby="mlx-models"
@@ -219,6 +270,7 @@ export function MlxModelsSection() {
           />
         ))}
       </ul>
+      {settings && <AnswerLimit saved={settings.answer_tokens ?? 8192} />}
     </section>
   );
 }

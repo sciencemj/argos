@@ -190,3 +190,31 @@ def test_the_in_app_connection_says_it_reads_pictures_through_any_downloaded_mod
     mlx = provider(client, "mlx_local", CHAT_CATALOG["phi-4-mini"].repo)  # its default: no
     assert mlx["images"]
     assert [p["images"] for p in client.get(f"{API}/providers").json()] == [True]
+
+
+def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
+    app_client: Any, tmp_path: Path
+) -> None:
+    app, client = app_client
+    limits: list[int] = []
+
+    class Model:
+        answer_tokens = 0
+
+        def generate(self, messages: list[dict[str, Any]], tools: Any, thinking: bool = True):
+            limits.append(self.answer_tokens)
+            yield "ok"
+
+    folder = vision_folder(tmp_path)
+    mlx = provider(client, "mlx_local", folder)
+    app.state.llm_factory = Factory(MlxChatLLM(MlxLocalRuntime(loader=lambda _id: Model()), folder))
+    target = space(client, "limit")["id"]
+
+    assert client.get(f"{API}/mlx/settings").json() == {"answer_tokens": 8192}
+    for wrong in (1023, 32769, "lots"):
+        assert client.put(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422
+    wait_run(client, post(client, target, "a", provider_id=mlx["id"]).json()["run"]["id"])
+    assert client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048}).status_code == 200
+    assert client.get(f"{API}/mlx/settings").json() == {"answer_tokens": 2048}
+    wait_run(client, post(client, target, "b", provider_id=mlx["id"]).json()["run"]["id"])
+    assert limits == [8192, 2048]  # the next turn, no restart

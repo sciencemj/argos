@@ -641,7 +641,9 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
       >
         {run.status === "cancelled"
           ? "중지했어요."
-          : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
+          : run.error_text?.startsWith("tool_call_cut:")
+            ? "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요."
+            : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
       </p>
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <EscalateButton escalate={escalate} />

@@ -383,6 +383,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mlx Settings
+         * @description In-app models' answer length limit (tokens; thinking comes on top).
+         */
+        get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
+        /**
+         * Put Mlx Settings
+         * @description Applies from the next turn on (read when each run starts).
+         */
+        put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mlx/models": {
         parameters: {
             query?: never;
@@ -3205,6 +3229,18 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * MlxChatConfig
+         * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
+         *     thinking budget comes on top). Other connection kinds keep their own limits.
+         */
+        MlxChatConfig: {
+            /**
+             * Answer Tokens
+             * @default 8192
+             */
+            answer_tokens?: number;
+        };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {
             /** Key */
@@ -5018,6 +5054,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DownloadedModelOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mlx_settings_api_v1_mlx_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxChatConfig"];
+                };
+            };
+        };
+    };
+    put_mlx_settings_api_v1_mlx_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MlxChatConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxChatConfig"];
                 };
             };
             /** @description Validation Error */

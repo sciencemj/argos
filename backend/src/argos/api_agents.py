@@ -50,7 +50,7 @@ from argos.router import (
     save_config,
 )
 from argos.runner import Runner
-from argos.runtime import MlxLocalRuntime, efforts_for, images_for
+from argos.runtime import MLX_CHAT_SETTING, MlxLocalRuntime, efforts_for, images_for
 from argos.schemas import (
     AntStatus,
     ApprovalOut,
@@ -65,6 +65,7 @@ from argos.schemas import (
     ImageOut,
     MessageIn,
     MessageOut,
+    MlxChatConfig,
     MlxModelOut,
     MlxModelsOut,
     ModelsLocationIn,
@@ -500,6 +501,19 @@ async def delete_downloaded_models(
         for ref in body.models:
             await stores[ref.store].delete(ref.key)
     return await _downloaded(session, list(stores.values()))
+
+
+@router.get("/mlx/settings")
+async def get_mlx_settings(session: Session) -> MlxChatConfig:
+    """In-app models' answer length limit (tokens; thinking comes on top)."""
+    return MlxChatConfig.model_validate(await services.get_setting(session, MLX_CHAT_SETTING) or {})
+
+
+@router.put("/mlx/settings")
+async def put_mlx_settings(body: MlxChatConfig, session: Session, hub: HubDep) -> MlxChatConfig:
+    """Applies from the next turn on (read when each run starts)."""
+    await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
+    return body
 
 
 @router.get("/mlx/models")

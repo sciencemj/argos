@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
@@ -889,3 +890,122 @@ def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
     assert fed and fed[-1] == [ord(c) for c in "hello world, hello"][-runtime_module.TAIL :]
     with pytest.raises(ValueError, match="not supported"):  # a repo name: nothing to fall back on
         runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
+
+
+class Replies:
+    """An in-app model that writes one reply per call (the last one again after that)."""
+
+    answer_tokens = 0  # set by MlxChatLLM before each generation
+
+    def __init__(self, *replies: list[str], syntax: Any = None) -> None:
+        self.replies = list(replies)
+        self.seen: list[list[dict[str, Any]]] = []
+        self.limits: list[int] = []
+        if syntax is not None:
+            self.tool_syntax = syntax
+
+    def generate(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
+    ) -> Iterator[str]:
+        self.seen.append(messages)
+        self.limits.append(self.answer_tokens)
+        yield from self.replies[min(len(self.seen), len(self.replies)) - 1]
+
+
+def _xml_parser(body: str, _tools: Any) -> dict[str, Any]:
+    """Qwen3.5's own format: <function=name><parameter=key>value</parameter></function>."""
+    shape = r"<function=(\w+)>\s*<parameter=(\w+)>(.*?)</parameter>\s*</function>"
+    found = re.fullmatch(shape, body, re.S)
+    if found is None:
+        raise ValueError("unreadable")
+    return {"name": found[1], "arguments": {found[2]: found[3].strip()}}
+
+
+XML_TOOLS = ("<tool_call>", "</tool_call>", _xml_parser)
+GOOD_XML = (
+    "<tool_call><function=list_tasks><parameter=status>todo</parameter></function></tool_call>"
+)
+
+
+@pytest.mark.parametrize(
+    ("syntax", "broken", "good"),
+    [
+        # The case seen on 0.4.2: the turn ended inside the call, no closing tags.
+        (XML_TOOLS, "볼게요.<tool_call><function=browser_type><parameter=text>val", GOOD_XML),
+        # Closed but unreadable.
+        (XML_TOOLS, "볼게요.<tool_call><function=browser_type>val</tool_call>", GOOD_XML),
+        # The Hermes JSON way, cut off mid-arguments.
+        (
+            None,
+            '볼게요.<tool_call>{"name": "list_tasks", "arguments": {"status": "to',
+            '<tool_call>{"name": "list_tasks", "arguments": {"status": "todo"}}</tool_call>',
+        ),
+    ],
+)
+async def test_a_cut_off_tool_call_is_asked_for_again_never_shown_run_or_saved(
+    syntax: Any, broken: str, good: str
+) -> None:
+    model = Replies(list(broken), [good], syntax=syntax)
+    text, final = await collect(
+        MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m").stream([Msg("user", "할 일?")], [TOOL])
+    )
+    assert "<" not in text and "val" not in text and "to" not in text.replace("할", "")
+    assert final.text == "볼게요."
+    assert final.tool_calls == [ToolCall("call_0", "list_tasks", {"status": "todo"})]
+    asked = model.seen[1]
+    assert asked[-2] == {"role": "assistant", "content": "볼게요."}
+    assert asked[-1]["role"] == "user" and "tool call" in asked[-1]["content"]
+
+
+async def test_a_tool_call_cut_off_every_time_ends_the_turn_with_its_code() -> None:
+    model = Replies(['<tool_call>{"name": "list_tasks"'])
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    shown: list[str] = []
+    with pytest.raises(LLMError, match=r"^tool_call_cut:"):
+        async for event in llm.stream([Msg("user", "할 일?")], [TOOL]):
+            assert not isinstance(event, Completion)  # nothing to run or save
+            shown.append(event.text)
+    assert len(model.seen) == 1 + runtime_module.TOOL_RETRIES
+    assert "<" not in "".join(shown)
+
+
+async def test_the_answer_limit_reaches_the_in_app_model() -> None:
+    model = Replies(["ok"])
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    assert llm.answer_tokens == runtime_module.ANSWER_TOKENS == 8192
+    llm.answer_tokens = 2048
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert model.limits == [2048]
+
+
+async def test_with_thinking_on_a_cut_off_call_after_the_reasoning_is_asked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = iter(
+        [
+            ("생각</think>\n\n볼게요 <tool_call>", '{"name": "list_tasks"'),
+            ("다시</think>\n\n", '<tool_call>{"name": "list_tasks"}</tool_call>'),
+        ]
+    )
+    limits: list[int] = []
+
+    def stream_generate(_m: Any, _t: Any, _tokens: list[int], **kw: Any) -> Iterator[Any]:
+        limits.append(kw["max_tokens"])
+        yield from (SimpleNamespace(text=t) for t in next(replies))
+
+    think = {"think_start": "<think>", "think_end": "</think>"}
+    ids = {"think_start_tokens": (1,), "think_end_tokens": (2,)}
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(monkeypatch, stream_generate, has_thinking=True, **think, **ids)
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: loaded), "m")
+    apply_effort(llm, "on")
+    llm.answer_tokens = 4000
+    text, final = await collect(llm.stream([Msg("user", "할 일?")], [TOOL]))
+    assert "생각" not in text and "<" not in text and final.text == "볼게요"
+    assert [c.name for c in final.tool_calls] == ["list_tasks"]
+    # The thinking budget comes on top of the answer's own limit.
+    assert limits == [4000 + runtime_module.THINK_TOKENS + 2] * 2

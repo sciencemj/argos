@@ -723,3 +723,23 @@ test.each([
     localStorage.clear();
   },
 );
+
+test("a turn whose tool call stayed cut off says so, not a connection problem", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [chat[0]],
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        status: "error",
+        steps: [],
+        error_text: "tool_call_cut: the model did not finish a tool call",
+      },
+    ],
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByText(/도구 호출을 끝까지 쓰지 못해 아무것도 실행하지/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
+});

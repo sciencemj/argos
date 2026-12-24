@@ -506,3 +506,31 @@ test("speech models download, are put to use, and cleanup is a toggle", async ()
     ]),
   );
 });
+
+test("the in-app answer limit is saved for in-app models only", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+    "GET /api/v1/mlx/settings": { answer_tokens: 8192 },
+    "PUT /api/v1/mlx/settings": { answer_tokens: 4096 },
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  const input = await within(section).findByRole("spinbutton", {
+    name: "답 길이 한도 (토큰)",
+  });
+  expect(input).toHaveValue(8192);
+  expect(input).toHaveAttribute("min", "1024");
+  expect(input).toHaveAttribute("max", "32768");
+  expect(
+    within(section).getByText(/앱 안 MLX 모델에만 적용돼요/),
+  ).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: "4096" } });
+  fireEvent.click(within(section).getByRole("button", { name: "저장" }));
+  expect(
+    await within(section).findByText("저장했어요. 다음 답부터 써요."),
+  ).toBeInTheDocument();
+  expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+    { answer_tokens: 4096 },
+  ]);
+});

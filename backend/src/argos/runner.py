@@ -33,7 +33,8 @@ from argos.models import (
 )
 from argos.providers import LLMFactory, LocalityProbe, price
 from argos.router import SENSITIVE, RouteDecision
-from argos.runtime import Completion, Msg, ToolCall, apply_effort
+from argos.runtime import MLX_CHAT_SETTING, Completion, MlxChatLLM, Msg, ToolCall, apply_effort
+from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
 from argos.ws import Hub
@@ -426,6 +427,10 @@ class Runner:
                 message.content += f"\n\n{now_note(self.settings.timezone)}"
                 break
         apply_effort(llm, (run.router_decision_json or {}).get("effort"))
+        if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
+            async with self.sessionmaker() as session:
+                saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+            llm.answer_tokens = MlxChatConfig.model_validate(saved or {}).answer_tokens
         guarded = self.guarded_sessions(run_id)
         ctx = ToolContext(
             guarded,

@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from argos.runtime import Effort
+from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, Effort
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -876,6 +876,15 @@ class DeleteModelsIn(BaseModel):
 
 
 # Voice: in-app speech recognition and dictation cleanup ----------------------------------
+
+
+class MlxChatConfig(BaseModel):
+    """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
+    thinking budget comes on top). Other connection kinds keep their own limits."""
+
+    answer_tokens: int = Field(
+        default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
+    )
 
 
 class VoiceConfig(BaseModel):

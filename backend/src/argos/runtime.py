@@ -331,10 +331,22 @@ HERMES_TOOLS: ToolSyntax = ("<tool_call>", "</tool_call>", None)
 
 
 KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
-ANSWER_TOKENS = 4096
+# An in-app answer's length limit: the default of the setting (app_setting "mlx_chat",
+# `answer_tokens`, within ANSWER_TOKENS_RANGE), the tool calls in it included.
+ANSWER_TOKENS = 8192
+ANSWER_TOKENS_RANGE = (1024, 32768)
+MLX_CHAT_SETTING = "mlx_chat"
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
-# ANSWER_TOKENS; the line before the end marker is the one Qwen's docs use for a budget.
+# own limit; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
+# A reply that ends inside a tool call, or with one that cannot be read, is asked for again
+# this many times (never run, shown or saved), then the turn fails with TOOL_CALL_CUT.
+TOOL_RETRIES = 2
+TOOL_CALL_CUT = "tool_call_cut"
+REDO_TOOL_CALL = (
+    "Your last reply stopped in the middle of a tool call, so nothing ran. Write the "
+    "complete tool call again, with every closing tag, or answer without a tool."
+)
 WRAP_UP = (
     "\n\nConsidering the limited time by the user, I have to give the solution based on "
     "the thinking directly now.\n"
@@ -567,6 +579,7 @@ def _mlx_load(model_id: str) -> MlxModel:
     class _Loaded:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
+        answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -620,7 +633,7 @@ def _mlx_load(model_id: str) -> MlxModel:
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra: dict[str, Any] = {}
-            limit = ANSWER_TOKENS
+            limit = self.answer_tokens
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -662,7 +675,7 @@ def _mlx_load(model_id: str) -> MlxModel:
             generate: Any = importlib.import_module("mlx_vlm").stream_generate
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra: dict[str, Any] = {}
-            limit = ANSWER_TOKENS
+            limit = self.answer_tokens
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -850,6 +863,7 @@ class MlxChatLLM:
         self.thinking = False
         # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
         self.keep_prompt = True
+        self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -863,25 +877,60 @@ class MlxChatLLM:
             }
             for t in tools
         ]
+        if any(m.pictures for m in messages) and not self.takes_images:
+            raise LLMError("this model cannot read pictures")
+        before = ""  # what earlier tries showed: their text before a cut-off call
+        asked = messages
+        for _ in range(TOOL_RETRIES + 1):
+            got: list[str] = []
+            syntax: list[ToolSyntax] = []
+            if before:
+                yield TextDelta("\n\n")
+            shown = 0
+            async for delta in self._generate(asked, specs, got, syntax):
+                shown += len(delta)
+                yield TextDelta(delta)
+            answer, calls, cut = read_tool_calls("".join(got), syntax[0], specs)
+            if shown < len(answer):
+                yield TextDelta(answer[shown:])
+            answer = "\n\n".join(t for t in (before, answer) if t)
+            if not cut:
+                yield Completion(answer, [replace(c, id=f"call_{i}") for i, c in enumerate(calls)])
+                return
+            # Nothing of the cut-off call ran or was shown: the model writes it again.
+            log.info("in-app model %s ended inside a tool call: asking again", self.model)
+            before = answer
+            redo = [Msg("assistant", before)] if before else []
+            asked = [*messages, *redo, Msg("user", REDO_TOOL_CALL)]
+        raise LLMError(f"{TOOL_CALL_CUT}: the model did not finish a tool call")
+
+    async def _generate(
+        self,
+        messages: list[Msg],
+        specs: list[dict[str, Any]],
+        got: list[str],
+        syntax: list[ToolSyntax],
+    ) -> AsyncIterator[str]:
+        """One generation: its pieces collected in `got`, the model's tool syntax in
+        `syntax`; yields the text before any tool call as it comes, holding back what may
+        be the start of one."""
         queue: asyncio.Queue[str | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
-
-        syntax = HERMES_TOOLS
+        syntax.append(HERMES_TOOLS)
 
         def produce(loaded: MlxModel) -> None:
-            nonlocal syntax  # set before the first piece is queued
-            syntax = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS
+            syntax[0] = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS  # before any piece
             if hasattr(loaded, "memo"):
                 setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
                 setattr(loaded, "stop", stop)  # noqa: B010
+            if hasattr(loaded, "answer_tokens"):
+                setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
 
-        if any(m.pictures for m in messages) and not self.takes_images:
-            raise LLMError("this model cannot read pictures")
         # With pictures: the same folder loaded with its vision part (one model in memory).
         model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop))
@@ -892,14 +941,13 @@ class MlxChatLLM:
                 task.exception()  # retrieved even if this stream was abandoned
 
         worker.add_done_callback(finished)
-        parts: list[str] = []
         shown = 0
         try:
             while (piece := await queue.get()) is not None:
-                parts.append(piece)
-                text = "".join(parts)
+                got.append(piece)
+                text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
-                start = syntax[0]
+                start = syntax[0][0]
                 cut = text.find(start)
                 safe = len(text) if cut < 0 else cut
                 if cut < 0:
@@ -909,21 +957,29 @@ class MlxChatLLM:
                     )
                     safe -= tail
                 if safe > shown:
-                    yield TextDelta(text[shown:safe])
-                    shown = safe
+                    new, shown = text[shown:safe], safe
+                    yield new
             await worker
         finally:
             stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
             worker.cancel()  # no-op once done; a running thread keeps the lock until it ends
-        text = "".join(parts)
-        start, end, parser = syntax
-        tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
-        calls = [c for m in tagged.finditer(text) for c in _mlx_calls(m.group(1), parser, specs)]
-        calls = [replace(c, id=f"call_{i}") for i, c in enumerate(calls)]
-        answer = tagged.sub("", text).strip()
-        if shown < len(answer):
-            yield TextDelta(answer[shown:])
-        yield Completion(answer, calls)
+
+
+def read_tool_calls(
+    text: str, syntax: ToolSyntax, specs: list[dict[str, Any]]
+) -> tuple[str, list[ToolCall], bool]:
+    """The answer text, the tool calls in `text`, and whether a call was cut off (opened
+    and never closed) or cannot be read: then none of them may run, and the answer is
+    only the text before the broken call."""
+    start, end, parser = syntax
+    tagged = re.compile(rf"{re.escape(start)}\s*(.*?)\s*{re.escape(end)}", re.S)
+    calls = [c for m in tagged.finditer(text) for c in _mlx_calls(m.group(1), parser, specs)]
+    rest = tagged.sub("", text)
+    cut = start in rest or any(c.error or not c.name for c in calls)
+    if cut:
+        first = min(i for i in (text.find(start), rest.find(start)) if i >= 0)
+        return text[:first].strip(), [], True
+    return rest.strip(), calls, False
 
 
 def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:

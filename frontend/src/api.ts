@@ -276,6 +276,7 @@ export const keys = {
   knowledge: (spaceId: string) => ["knowledge", spaceId] as const,
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
+  mlxSettings: ["mlx", "settings"] as const,
   modelsLocation: ["mlx", "location"] as const,
   downloadedModels: ["mlx", "downloaded"] as const,
   voice: ["voice"] as const,
@@ -1608,6 +1609,20 @@ export const modelQueries = [
   keys.knowledgeSettings,
   keys.voice,
 ] as const;
+
+/** In-app models' answer length limit (tokens); read when each turn starts. */
+export const useMlxSettings = () =>
+  useQuery({
+    queryKey: keys.mlxSettings,
+    queryFn: () => data(api.GET("/api/v1/mlx/settings")),
+  });
+
+export const usePutMlxSettings = () =>
+  useWrite(
+    (body: { answer_tokens: number }) =>
+      data(api.PUT("/api/v1/mlx/settings", { body })),
+    keys.mlxSettings,
+  );
 
 export const useVoiceSettings = () =>
   useQuery({
