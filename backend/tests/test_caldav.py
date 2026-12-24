@@ -7,25 +7,31 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
+from dateutil.rrule import rrulestr
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from argos import caldav_sync
+from argos import caldav_sync, services
 from argos.caldav_sync import (
     AuthError,
     CalDAVClient,
     Fields,
+    Options,
     PreconditionFailed,
     RemoteCalendar,
     RemoteItem,
+    Syncer,
     parse,
     render,
 )
 from argos.config import Settings
 from argos.connectors import ConnectorError
 from argos.main import create_app
+from argos.models import Event
 
 API = "/api/v1"
 HOME = "https://caldav.example.com/home/"
@@ -41,6 +47,8 @@ class FakeCalDAV:
         self.requests: list[tuple[str, str, str | None]] = []  # (method, href, if-match)
         self._etags = itertools.count(1)
         self.fail_auth = False
+        self.unreadable: set[str] = set()  # hrefs it gives no answer about
+        self.zone = ZoneInfo("UTC")  # whose midnight an all-day event starts at
 
     def add_calendar(self, name: str) -> RemoteCalendar:
         cal = RemoteCalendar(f"{HOME}{name.lower().replace(' ', '-')}/", name)
@@ -69,8 +77,32 @@ class FakeCalDAV:
         return [
             RemoteItem(href, etag, ics)
             for href, (cal, etag, ics) in self.resources.items()
-            if cal == calendar_url
+            if cal == calendar_url and self._within(ics, start, end)
         ]
+
+    def _within(self, ics: bytes, start: datetime, end: datetime) -> bool:
+        """RFC 4791's time-range: any occurrence that overlaps it."""
+        parsed = parse(ics, self.zone)
+        if parsed is None:
+            return True
+        f = parsed[1]
+        if f.start_date is not None:
+            assert f.end_date is not None
+            first = datetime.combine(f.start_date, datetime.min.time(), self.zone)
+            last = datetime.combine(f.end_date, datetime.min.time(), self.zone)
+        else:
+            assert f.starts_at is not None
+            first, last = f.starts_at, f.ends_at or f.starts_at
+        if f.rrule:
+            occurrence = rrulestr(f.rrule, dtstart=first).after(start - (last - first))
+            return occurrence is not None and occurrence < end
+        return first < end and last > start
+
+    async def read(self, href: str) -> RemoteItem | None:
+        if href in self.unreadable:
+            raise ConnectorError("503")
+        found = self.resources.get(href)
+        return RemoteItem(href, found[1], found[2]) if found else None
 
     async def put(
         self, calendar_url: str, uid: str, ics: bytes, href: str | None, etag: str | None
@@ -254,6 +286,148 @@ def test_calendar_changes_and_deletions_reach_argos(
     sync(client)
     assert [e["title"] for e in events(client)] == ["회의 (장소 변경)"]
     assert href in server.resources
+
+
+KINDS = {
+    "single": (False, None),
+    "all-day": (True, None),
+    "repeating": (False, "FREQ=WEEKLY;COUNT=2"),
+    "repeating all-day": (True, "FREQ=WEEKLY;COUNT=2"),
+    "endless all-day": (True, "FREQ=YEARLY"),
+}
+# Days from now: before, across and after both edges of the window (-90, +365).
+OFFSETS = (-400, -98, -92, -91, -90, -89, 0, 364, 365, 366, 367, 500)
+
+
+def fields_at(kind: str, at: datetime) -> Fields:
+    all_day, rrule = KINDS[kind]
+    title = f"{kind} {(at - NOW).days}"
+    if all_day:
+        return Fields(
+            title, start_date=at.date(), end_date=at.date() + timedelta(days=1), rrule=rrule
+        )
+    return Fields(title, starts_at=at, ends_at=at + timedelta(hours=1), rrule=rrule)
+
+
+def run_sync(
+    client: TestClient, application: Any, server: FakeCalDAV, now: datetime, zone: str = "UTC"
+) -> caldav_sync.SyncResult:
+    async def work() -> caldav_sync.SyncResult:
+        async with application.state.sessionmaker() as session:
+            hub = application.state.hub
+            syncer = Syncer(session, hub, server, options=Options(), now=now, tz=ZoneInfo(zone))
+            return await syncer.run()
+
+    assert client.portal is not None
+    return client.portal.call(work)
+
+
+@pytest.mark.parametrize(
+    ("argos_zone", "server_zone"),
+    [
+        ("Asia/Seoul", "UTC"),
+        ("Asia/Seoul", "America/Los_Angeles"),
+        ("Pacific/Pago_Pago", "Pacific/Kiritimati"),
+        ("Pacific/Kiritimati", "Pacific/Pago_Pago"),
+    ],
+)
+def test_only_what_the_calendar_says_is_gone_is_deleted(
+    app: tuple[Any, TestClient], server: FakeCalDAV, argos_zone: str, server_zone: str
+) -> None:
+    application, client = app
+    home = server.add_calendar("Home")
+    server.zone = ZoneInfo(server_zone)
+    here = space(client, "Algo")["id"]
+    every = [fields_at(k, NOW + timedelta(days=d)) for k in KINDS for d in OFFSETS]
+
+    async def add() -> None:
+        async with application.state.sessionmaker() as session:
+            for f in every:
+                data = {**vars(f), "space_id": here}
+                await services.create(session, application.state.hub, Event, data, "user")
+
+    client.portal.call(add)  # type: ignore[union-attr]
+    for n, f in enumerate(every):
+        f.title += " phone"
+        server.store(home, str(n), render(f"p{n}", f, NOW))
+    known: set[str] = set()
+    # Again and again, also while the window moves over them.
+    for hours in (0, 0, 13, 24, 48, 24 * 9, 24 * 40):
+        run_sync(client, application, server, NOW + timedelta(hours=hours), argos_zone)
+        titles = {e["title"] for e in events(client)}
+        assert known <= titles, sorted(known - titles)
+        known = titles
+    assert {f.title.removesuffix(" phone") for f in every} <= known
+    # What was in the window and is really gone from the calendar goes here too.
+    gone = [h for h, (_, _, ics) in server.resources.items() if b" 364" in ics or b" 0" in ics]
+    for href in gone:
+        server.resources.pop(href)
+    run_sync(client, application, server, NOW + timedelta(days=40), argos_zone)
+    left = {e["title"] for e in events(client)}
+    assert left == {t for t in known if t.split(" phone")[0].split()[-1] not in ("0", "364")}
+
+
+def test_an_event_moved_over_the_edge_on_one_side_is_kept(
+    app: tuple[Any, TestClient], server: FakeCalDAV
+) -> None:
+    application, client = app
+    home = server.add_calendar("Home")
+    far, soon = NOW + timedelta(days=500), NOW + timedelta(days=3)
+    href = server.store(home, "a", vevent("a1", "졸업식", soon, soon + timedelta(hours=1)))
+    run_sync(client, application, server, NOW)
+    # The phone moves it out of the window: Argos follows.
+    server.store(home, "a", vevent("a1", "졸업식", far, far + timedelta(hours=1)))
+    run_sync(client, application, server, NOW)
+    [event] = events(client)
+    assert datetime.fromisoformat(event["starts_at"]) == far
+    # Argos moves one the calendar still has far ahead: the calendar follows.
+    here = space(client, "Algo")["id"]
+    body = {"space_id": here, "title": "여행", "starts_at": soon.isoformat()}
+    trip = client.post(f"{API}/events", json=body).json()
+    run_sync(client, application, server, NOW)
+    [(mine, _)] = server.in_calendar("Argos · Algo").items()
+    for when in (far, soon):
+        change = {"starts_at": when.isoformat()}
+        assert client.patch(f"{API}/events/{trip['id']}", json=change).status_code == 200
+        run_sync(client, application, server, NOW)
+        parsed = parse(server.resources[mine][2], ZoneInfo("UTC"))
+        assert parsed is not None and parsed[1].starts_at == when
+    # No answer is not "gone".
+    server.unreadable.add(href)
+    stored = server.resources.pop(href)
+    near = {"starts_at": soon.isoformat(), "ends_at": None}
+
+    async def move() -> None:  # the calendar's own event, as an older Argos may have left it
+        async with application.state.sessionmaker() as session:
+            row = await session.scalar(select(Event).where(Event.title == "졸업식"))
+            changes = {k: v and datetime.fromisoformat(v) for k, v in near.items()}
+            await services.update(
+                session, application.state.hub, Event, row.id, changes, "connector:caldav"
+            )
+
+    client.portal.call(move)  # type: ignore[union-attr]
+    assert stored and run_sync(client, application, server, NOW).failed == 1
+    assert {e["title"] for e in events(client)} == {"졸업식", "여행"}
+    server.unreadable.clear()
+    run_sync(client, application, server, NOW)
+    assert {e["title"] for e in events(client)} == {"여행"}
+
+
+async def test_the_client_tells_gone_from_no_answer() -> None:
+    answers = {"/a.ics": 200, "/b.ics": 404, "/c.ics": 410, "/d.ics": 503, "/e.ics": 403}
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(answers[request.url.path], text="ICS", headers={"ETag": '"1"'})
+
+    base = "https://caldav.example.com"
+    client = CalDAVClient(base, "u", "p", httpx2.MockTransport(handle))
+    assert await client.read(f"{base}/a.ics") == RemoteItem(f"{base}/a.ics", '"1"', b"ICS")
+    assert await client.read(f"{base}/b.ics") is None
+    assert await client.read(f"{base}/c.ics") is None
+    for path in ("d", "e"):
+        with pytest.raises(ConnectorError):
+            await client.read(f"{base}/{path}.ics")
+    await client.aclose()
 
 
 def test_argos_changes_go_to_the_argos_calendar_only(
