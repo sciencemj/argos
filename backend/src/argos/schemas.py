@@ -1017,6 +1017,7 @@ class CalendarConflictOut(BaseModel):
     calendar: str
     app_title: str
     calendar_title: str
+    gone: bool  # missing from the calendar: "app" keeps it here, "calendar" deletes it
 
 
 class ConflictResolve(BaseModel):

@@ -181,6 +181,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # Tests swap push.transport (httpx MockTransport) and mac.run.
         notifier = Notifier(sessionmaker, hub, config, PushSender(secrets, config), MacNotifier())
         app.state.notifier = notifier
+        connectors.notify = notifier.send
         follow_up_timer = FollowUps(sessionmaker, hub, config, notifier.send)
         app.state.follow_ups = follow_up_timer
         backups = Backups(sessionmaker, supervisor, config)

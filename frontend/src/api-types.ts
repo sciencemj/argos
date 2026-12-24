@@ -2266,6 +2266,8 @@ export interface components {
             app_title: string;
             /** Calendar Title */
             calendar_title: string;
+            /** Gone */
+            gone: boolean;
         };
         /** CalendarRef */
         CalendarRef: {

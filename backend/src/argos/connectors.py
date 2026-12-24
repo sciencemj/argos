@@ -9,7 +9,7 @@ Objects a connector writes go through services with the actor "connector:<key>" 
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -87,6 +87,12 @@ async def personal_space(session: AsyncSession) -> str:
 # The module interface -------------------------------------------------------------------
 
 
+Notify = Callable[[str, str, str], Awaitable[Any]]
+
+
+async def _no_notice(_title: str, _body: str, _path: str) -> None: ...
+
+
 @dataclass
 class SyncContext:
     sessionmaker: async_sessionmaker[AsyncSession]
@@ -96,6 +102,7 @@ class SyncContext:
     secret: str
     now: datetime
     note: Callable[[str], None] = lambda _line: None
+    notify: Notify = _no_notice  # (title, body, path) to the user, as their settings allow
     # What the module reports besides counts (e.g. the courses it found), kept in status.
     found: dict[str, Any] = field(default_factory=dict[str, Any])
 
@@ -142,6 +149,7 @@ class Connectors:
         self.settings = settings
         self.secrets = secrets
         self.modules = {m.key: m for m in modules}
+        self.notify: Notify = _no_notice
         self._jobs: dict[str, Job] = {}
         self._lock = asyncio.Lock()  # one settings change or sync start at a time
 
@@ -236,6 +244,7 @@ class Connectors:
             secret or "",
             started,
             note=(lambda line: self.supervisor.note(job, line)) if job else lambda _l: None,
+            notify=self.notify,
         )
         try:
             if not secret:

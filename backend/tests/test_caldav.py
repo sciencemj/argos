@@ -31,7 +31,7 @@ from argos.caldav_sync import (
 from argos.config import Settings
 from argos.connectors import ConnectorError
 from argos.main import create_app
-from argos.models import Event
+from argos.models import Event, SourceLink
 
 API = "/api/v1"
 HOME = "https://caldav.example.com/home/"
@@ -103,6 +103,10 @@ class FakeCalDAV:
             raise ConnectorError("503")
         found = self.resources.get(href)
         return RemoteItem(href, found[1], found[2]) if found else None
+
+    async def prove(self, calendar_url: str) -> None:
+        if calendar_url not in self.calendars_:
+            raise ConnectorError("404")
 
     async def put(
         self, calendar_url: str, uid: str, ics: bytes, href: str | None, etag: str | None
@@ -360,9 +364,11 @@ def test_only_what_the_calendar_says_is_gone_is_deleted(
     assert {f.title.removesuffix(" phone") for f in every} <= known
     # What was in the window and is really gone from the calendar goes here too.
     gone = [h for h, (_, _, ics) in server.resources.items() if b" 364" in ics or b" 0" in ics]
-    for href in gone:
-        server.resources.pop(href)
-    run_sync(client, application, server, NOW + timedelta(days=40), argos_zone)
+    while gone:  # no more at a time than one sync deletes
+        for href in gone[: caldav_sync.MAX_DELETIONS]:
+            server.resources.pop(href)
+        del gone[: caldav_sync.MAX_DELETIONS]
+        run_sync(client, application, server, NOW + timedelta(days=40), argos_zone)
     left = {e["title"] for e in events(client)}
     assert left == {t for t in known if t.split(" phone")[0].split()[-1] not in ("0", "364")}
 
@@ -404,6 +410,9 @@ def test_an_event_moved_over_the_edge_on_one_side_is_kept(
             await services.update(
                 session, application.state.hub, Event, row.id, changes, "connector:caldav"
             )
+            link = await session.scalar(select(SourceLink).where(SourceLink.object_id == row.id))
+            link.local_updated_at = row.updated_at
+            await session.commit()
 
     client.portal.call(move)  # type: ignore[union-attr]
     assert stored and run_sync(client, application, server, NOW).failed == 1
