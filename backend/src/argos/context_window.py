@@ -14,7 +14,7 @@ import httpx2
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
-from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolSpec
+from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,8 @@ MLX_PROMPT = (12_288, 32_768)
 PICTURE = 1_500
 
 STUB = "[Argos left this older tool result out to save room. Call the tool again if needed.]"
+STUB_DONE = "[Argos left this older tool result out to save room. The call ran: do not repeat it.]"
+NOTE = "\n\n[Argos: "  # what the loop adds under a result; a result is JSON, so never in it
 CUT = " … [Argos cut this result here to save room.]"
 
 _seen: dict[tuple[str, str], int] = {}  # Ollama's windows, for while the model is unloaded
@@ -152,30 +154,43 @@ async def _listed(llm: OpenAIChatLLM, model_id: str) -> int | None:
     return None
 
 
-def bound(messages: list[Msg], limit: int) -> None:
+def bound(messages: list[Msg], limit: int, reads: set[str]) -> list[ToolCall]:
     """Keeps a growing tool loop within `limit` tokens: older tool results are left out
     (down to three quarters, so that it does not happen at every step and an in-app model
-    can reuse what it read), then the newest ones are cut to share what is left."""
+    can reuse what it read), then the newest ones are cut to share what is left. Returns the
+    calls to `reads` whose result was left out: only those may be made again."""
     total = sum(map(size, messages))
+    gone: list[ToolCall] = []
     if total <= limit:
-        return
+        return gone
     newest = max((i for i, m in enumerate(messages) if m.role == "assistant"), default=0)
     results = [i for i, m in enumerate(messages) if m.role == "tool"]
-    for i in (i for i in results if i < newest):
+    calls: list[ToolCall] = []
+    for i, m in enumerate(messages[:newest]):
+        if m.role == "assistant":
+            calls = m.tool_calls  # ids are unique within one reply only
+        if m.role != "tool" or m.content.startswith('{"error"'):  # why it failed: short
+            continue
         if total <= limit * 3 // 4:
-            return
-        stub = replace(messages[i], content=STUB, images=[])
-        if (saved := size(messages[i]) - size(stub)) > 0:
+            return gone
+        call = next((c for c in calls if c.id == m.tool_call_id), None)
+        again = call is not None and call.name in reads
+        stub = replace(m, content=STUB if again else STUB_DONE, images=[])
+        if (saved := size(m) - size(stub)) > 0:
             messages[i] = stub
             total -= saved
+            if call is not None and again:
+                gone.append(call)
     # shortcut: long arguments of earlier calls stay; stub them too if a turn that draws
     # many artifacts runs out of room.
     if total <= limit or not (last := [i for i in results if i > newest]):
-        return
+        return gone
     others = total - sum(size(messages[i]) for i in last)
     share = max((limit - others) // len(last), 200)
     for i in last:
         m = messages[i]
         if size(m) > share:
-            text = share - PICTURE * len(m.images) - tokens(CUT)
-            messages[i] = replace(m, content=clip(m.content, max(text, 200)) + CUT)
+            body, mark, note = m.content.partition(NOTE)
+            text = share - PICTURE * len(m.images) - tokens(CUT + mark + note)
+            messages[i] = replace(m, content=clip(body, max(text, 200)) + CUT + mark + note)
+    return gone

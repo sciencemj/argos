@@ -2,8 +2,10 @@
 permission gate), feed the results back, repeat until it answers without tools."""
 
 import asyncio
+import hashlib
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, cast
@@ -11,8 +13,18 @@ from typing import Any, Literal, Protocol, cast
 from pydantic import ValidationError
 
 from argos import services
-from argos.context_window import bound
-from argos.runtime import LLM, Completion, Msg, TextDelta, ToolCall
+from argos.context_window import NOTE, bound
+from argos.router import SENSITIVE
+from argos.runtime import (
+    LLM,
+    Completion,
+    Msg,
+    RunState,
+    State,
+    TextDelta,
+    ToolCall,
+    closest_tool,
+)
 from argos.tools import ToolContext, ToolDef, ToolKind, ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -76,6 +88,8 @@ class Hooks(Protocol):
 
     async def token(self, text: str) -> None: ...
 
+    async def state(self, name: RunState, tool: str | None = None) -> None: ...
+
     async def step(
         self,
         kind: Literal["tool_call", "tool_result", "status"],
@@ -101,13 +115,65 @@ class Result:
     cost_usd: float | None = None
 
 
-async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
+# Values that look like keys, besides what the router calls sensitive.
+_SECRET = re.compile(r"\b(sk|pk|ghp|gho|xox[a-z]|AKIA|eyJ)[-_\w]{8,}|Bearer ", re.I)
+
+
+def _received(value: Any, field: str, hidden: bool) -> str:
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    if hidden or SENSITIVE.search(f"{field} {text}") or _SECRET.search(text):
+        return f"received a value of type {type(value).__name__} (not repeated here)"
+    return f"received {text[:80]}{'…' if len(text) > 80 else ''}"
+
+
+def invalid_arguments(exc: ValidationError, tool: ToolDef, given: dict[str, Any]) -> list[str]:
+    """One line for each wrong argument: what is wrong and, shortened, what was received."""
+    fields = tool.params.model_fields
+    problems: dict[str, tuple[list[str], str]] = {}
+    for error in exc.errors(include_url=False):
+        # `loc` also names the member of a union that was tried: only what is in `given`.
+        path: list[str] = []
+        value: Any = given
+        for key in error["loc"]:
+            if isinstance(value, dict) and key in value:
+                value = cast(dict[Any, Any], value)[key]
+            elif isinstance(value, list) and isinstance(key, int):
+                value = cast(list[Any], value)[key]
+            else:
+                if error["type"] == "missing":
+                    path.append(str(key))
+                break
+            path.append(str(key))
+        name = ".".join(path) or "arguments"
+        missing = error["type"] == "missing"
+        field = fields.get(path[0]) if path else None
+        hidden = not path or (field is not None and not field.repr)
+        said = "" if missing else _received(value, name, hidden)
+        reasons = problems.setdefault(name, ([], said))[0]
+        reason = "required but not given" if missing else error["msg"]
+        if reason not in reasons:
+            reasons.append(reason)
+    lines = [f"{n}: {', or '.join(r)}{f'; {v}' if v else ''}" for n, (r, v) in problems.items()]
+    if unknown := [k[:40] for k in given if k not in fields][:5]:
+        lines.append(f"not arguments of {tool.name}: {', '.join(unknown)} (it takes: "
+                     f"{', '.join(fields) or 'none'})")  # fmt: skip
+    return lines
+
+
+def check_call(tool: ToolDef, call: ToolCall) -> dict[str, Any] | None:
+    """Why this call cannot run, for the model to fix, or None."""
     if call.error:
         return {"error": call.error}
     try:
-        args = tool.params.model_validate(call.arguments)
+        tool.params.model_validate(call.arguments)
     except ValidationError as exc:
-        return {"error": "invalid arguments", "details": exc.errors(include_url=False)}
+        details = invalid_arguments(exc, tool, call.arguments)
+        return {"error": "invalid arguments", "details": details}
+    return None
+
+
+async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
+    args = tool.params.model_validate(call.arguments)
     try:
         return await tool.fn(ctx, args)
     except services.KernelError as exc:
@@ -115,6 +181,84 @@ async def run_tool(tool: ToolDef, call: ToolCall, ctx: ToolContext) -> Any:
     except Exception:
         log.exception("tool %s failed", tool.name)
         return {"error": "the tool failed"}
+
+
+REPEATED = (
+    "\n\n(같은 도구 호출({name})을 결과 변화 없이 되풀이해 멈췄어요. 필요하면 다른 방법을 "
+    "알려 주거나 다시 물어봐 주세요.)"
+)
+
+
+class Repeats:
+    """Notices a run that keeps making calls it already made and gets nothing new. What
+    counts is the outcome: reading a page again after an action changed it is new."""
+
+    def __init__(self) -> None:
+        self.seen: set[tuple[str, str]] = set()  # (call, outcome), the whole run
+        self.count: dict[str, int] = {}  # times in a row a call had its latest outcome
+        self.last: dict[str, str] = {}
+        self.stalled = 0  # calls since one last brought anything new
+        self.forgotten: dict[str, int] = {}
+
+    def forget(self, calls: list[ToolCall]) -> None:
+        """Results the model can no longer see (`context_window.bound`): getting one again is
+        not a repeat. Three times a call, so that two results that do not fit together
+        cannot go on for ever."""
+        for key in map(self.key, calls):
+            if self.forgotten.get(key, 0) < 3:
+                self.forgotten[key] = self.forgotten.get(key, 0) + 1
+                self.count.pop(key, None)
+                self.last.pop(key, None)
+                self.seen = {s for s in self.seen if s[0] != key}
+
+    @staticmethod
+    def key(call: ToolCall) -> str:
+        given = {k: v for k, v in call.arguments.items() if k != "target"}  # Argos's label
+        return f"{call.name} {json.dumps(given, sort_keys=True, default=str)}"
+
+    def stop(self, call: ToolCall) -> bool:
+        """Before a call: three failures or three equal results of it are enough, or five
+        calls of any kind without anything new (a loop over several calls)."""
+        key = self.key(call)
+        times = self.count.get(key, 0)
+        failed = self.last.get(key) == "error"
+        return times >= 3 and (failed or self.stalled >= 2) or times >= 1 and self.stalled >= 5
+
+    def note(self, call: ToolCall, output: Any, write: bool) -> str:
+        """After a call: what to tell the model when it was a repeat."""
+        key, outcome = self.key(call), _outcome(call, output)
+        new = (key, outcome) not in self.seen
+        self.seen.add((key, outcome))
+        self.stalled = 0 if new else self.stalled + 1
+        moved = write or call.name in ("browser_open", "browser_back")
+        if new and moved and outcome != "error":  # something changed: others may be retried
+            self.count.clear()
+            self.last.clear()
+        self.count[key] = self.count.get(key, 0) + 1 if self.last.get(key) == outcome else 1
+        self.last[key] = outcome
+        if (times := self.count[key]) < 2:
+            return ""
+        if outcome == "error":
+            said = f"failed {times} times. Unless something changed since, it will fail again"
+        else:
+            said = f"brought nothing new {times} times. Use what you already have"
+        return (
+            f"{NOTE}this exact call has now {said}: do something different, or tell the "
+            "user. The run is stopped if you keep repeating it.]"
+        )
+
+
+def _outcome(call: ToolCall, output: Any) -> str:
+    """What a call brought, without what differs each time although nothing did."""
+    if isinstance(output, dict) and "error" in output:
+        return "error"
+    if call.name == "browser_open":  # a live page never reads the same twice
+        return "opened"
+    volatile = ("id", "position", "created_at", "updated_at")  # a second, equal item
+    if isinstance(output, dict):
+        output = {k: v for k, v in cast(dict[str, Any], output).items() if k not in volatile}
+    text = json.dumps(output, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 async def run_loop(
@@ -129,13 +273,20 @@ async def run_loop(
 ) -> Result:
     result = Result("")
     specs = registry.specs(cloud=ctx.cloud, vision=getattr(llm, "vision", True))
+    repeats = Repeats()
     for _ in range(max_steps):
         completion: Completion | None = None
         if prompt_tokens is not None:
-            bound(messages, prompt_tokens)
+            reads = {name for name, t in registry.tools.items() if t.kind == "read"}
+            repeats.forget(bound(messages, prompt_tokens, reads))
         await hooks.before_call()
+        await hooks.state("preparing")
         async for event in llm.stream(messages, specs):
-            if isinstance(event, TextDelta):
+            if isinstance(event, State):
+                await hooks.state(event.name, event.tool)
+            elif isinstance(event, TextDelta):
+                if event.text.strip():
+                    await hooks.state("writing")
                 if event.text:
                     await hooks.token(event.text)
             else:
@@ -154,6 +305,9 @@ async def run_loop(
             Msg("assistant", completion.text, completion.tool_calls, raw=completion.raw)
         )
         for call in completion.tool_calls:
+            if repeats.stop(call):
+                result.text = (result.text + REPEATED.format(name=call.name[:60])).strip()
+                return result
             tool = registry.get(call.name)
             label: str | None = None
             if tool is not None and tool.confirm is not None:
@@ -163,7 +317,9 @@ async def run_loop(
                     call.arguments["target"] = label
             await hooks.step("tool_call", call.name, call.arguments)
             if tool is None or (ctx.cloud and tool.local_only):
-                output: Any = {"error": f"unknown tool {call.name}"}
+                close = closest_tool(call.name, [s.name for s in specs])
+                hint = f": did you mean {close}?" if close else ""
+                output: Any = {"error": f"unknown tool {call.name[:60]}{hint}"}
             elif (
                 gate := await hooks.gate(call, tool, "ask" if label else decide(tool.kind, mode))
             ) == "refuse":
@@ -171,9 +327,12 @@ async def run_loop(
                     "error": "the OS context this run read was cleared: no more tool calls",
                     "code": "context_cleared",
                 }
+            elif (wrong := check_call(tool, call)) is not None:
+                output = wrong  # before asking the user to approve what cannot run
             elif gate == "ask" and not await hooks.approve(call, tool):
                 output = {"error": "the user did not approve this action"}
             else:
+                await hooks.state("tool", tool.name)
                 output = await run_tool(tool, call, ctx)
             # A picture goes to the model only: never into the stored step.
             image = (
@@ -183,6 +342,7 @@ async def run_loop(
             )
             await hooks.step("tool_result", call.name, result=output)
             content = json.dumps(output, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS]
+            content += repeats.note(call, output, tool is not None and tool.kind != "read")
             images = [str(image)] if image else []
             messages.append(Msg("tool", content, tool_call_id=call.id, images=images))
     result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()

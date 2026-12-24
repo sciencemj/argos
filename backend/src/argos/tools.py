@@ -223,7 +223,7 @@ class BrowserRefArgs(BaseModel):
 
 class BrowserTypeArgs(BaseModel):
     ref: str = Field(max_length=20, description="The field's ref from the last page read")
-    text: str = Field(max_length=4000)
+    text: str = Field(max_length=4000, repr=False)  # may be private: never quoted in an error
 
 
 ARTIFACT_KINDS = ("html", "svg", "mermaid", "tsx")

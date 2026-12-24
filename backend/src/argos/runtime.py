@@ -5,6 +5,7 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 
 import ast
 import asyncio
+import difflib
 import gc
 import importlib
 import importlib.util
@@ -15,13 +16,13 @@ import re
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from markdown_it import MarkdownIt
-
+from argos import call_markup
+from argos.call_markup import code_spans, tool_named
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
 
 if TYPE_CHECKING:
@@ -72,6 +73,27 @@ class TextDelta:
     text: str
 
 
+# What a run is doing, for the status line. A provider that cannot tell says nothing, and
+# the screen shows "preparing".
+RunState = Literal[
+    "preparing",  # a model call started, nothing heard yet
+    "loading",  # the in-app model, into memory
+    "reading",  # the conversation, before the first token
+    "thinking",
+    "tool_prep",  # writing a tool call
+    "tool",  # running it
+    "redo",  # writing a cut-off or misformatted call again
+    "writing",
+    "summarizing",  # older messages, before the model call
+]
+
+
+@dataclass
+class State:
+    name: RunState
+    tool: str | None = None
+
+
 @dataclass
 class Completion:
     text: str
@@ -83,7 +105,7 @@ class Completion:
     raw: Any = None
 
 
-Event = TextDelta | Completion
+Event = TextDelta | State | Completion
 
 
 class LLM(Protocol):
@@ -98,11 +120,43 @@ async def complete(llm: LLM, messages: list[Msg]) -> Completion:
     raise LLMError("the model returned nothing")
 
 
+CALL_CUT = "the call was cut off before it ended and was not run: write it again, shorter"
+# A string (Gemma's, JSON's) or a comma after nothing is kept; a comma before a closing
+# bracket is dropped.
+_TRAILING = re.compile(r'(<\|"\|>.*?<\|"\|>|"(?:[^"\\]|\\.)*"|[{\[,]\s*,)|,(?=\s*[}\]])', re.S)
+
+
+def _tidy(raw: str) -> str:
+    return _TRAILING.sub(lambda m: m[1] or "", raw)
+
+
+def _loads(raw: str) -> Any:
+    """JSON, small slips allowed: trailing commas and raw control characters. Nothing is
+    ever closed for the model, so what was cut off still fails."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        try:
+            return json.loads(_tidy(raw), strict=False)
+        except json.JSONDecodeError:
+            raise exc from None
+
+
+def closest_tool(name: str, names: Iterable[str]) -> str | None:
+    """The offered tool a wrong name most likely meant, if one is close."""
+    plain = {re.sub(r"[^a-z0-9]", "", n.lower()): n for n in names}
+    for wanted in (name, re.split(r"[./:]", name)[-1]):  # also without "functions."
+        key = re.sub(r"[^a-z0-9]", "", wanted[:100].lower())
+        if found := difflib.get_close_matches(key, plain, n=1, cutoff=0.7):
+            return plain[found[0]]
+    return None
+
+
 def _parse_args(raw: str) -> tuple[dict[str, Any], str | None]:
     if not raw.strip():
         return {}, None
     try:
-        value = json.loads(raw)
+        value = _loads(raw)
     except json.JSONDecodeError as exc:
         return {}, f"invalid JSON arguments: {exc}"
     if not isinstance(value, dict):
@@ -198,6 +252,7 @@ class OpenAIChatLLM:
         text: list[str] = []
         slots: dict[int, dict[str, str]] = {}
         usage = (0, 0)
+        cut = False  # stopped at the length limit
 
         try:
             try:
@@ -219,7 +274,12 @@ class OpenAIChatLLM:
                 if chunk.usage is not None:
                     usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
                 for choice in chunk.choices:
+                    cut = cut or choice.finish_reason == "length"
                     delta = choice.delta
+                    # Not in OpenAI's own API: how Ollama, vLLM and others send reasoning.
+                    extra = delta.model_extra or {}
+                    if extra.get("reasoning") or extra.get("reasoning_content"):
+                        yield State("thinking")
                     if delta.content:
                         text.append(delta.content)
                         yield TextDelta(delta.content)
@@ -229,6 +289,7 @@ class OpenAIChatLLM:
                             slot["id"] = call.id
                         if call.function is not None:
                             slot["name"] += call.function.name or ""
+                            yield State("tool_prep", slot["name"] or None)
                             slot["args"] += call.function.arguments or ""
         except openai.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
@@ -236,6 +297,9 @@ class OpenAIChatLLM:
         for index in sorted(slots):
             slot = slots[index]
             args, error = _parse_args(slot["args"])
+            # Only the last call can be the one cut off; no arguments yet looks like none.
+            if cut and index == max(slots) and (error or not args):
+                error = CALL_CUT
             calls.append(ToolCall(slot["id"] or f"call_{index}", slot["name"], args, error))
         yield Completion("".join(text), calls, usage[0], usage[1])
 
@@ -307,8 +371,14 @@ class AnthropicLLM:
             ]
         try:
             async with self.client.messages.stream(**params) as stream:
-                async for text in stream.text_stream:
-                    yield TextDelta(text)
+                async for event in stream:
+                    if event.type == "text":
+                        yield TextDelta(event.text)
+                    elif event.type == "content_block_start":
+                        if event.content_block.type == "thinking":
+                            yield State("thinking")
+                        elif event.content_block.type == "tool_use":
+                            yield State("tool_prep", event.content_block.name)
                 final = await stream.get_final_message()
         except anthropic.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
@@ -320,6 +390,10 @@ class AnthropicLLM:
             for b in final.content
             if b.type == "tool_use"
         ]
+        # The SDK closes a cut-off call's arguments itself, so they look whole.
+        if final.stop_reason == "max_tokens" and final.content[-1:]:
+            if final.content[-1].type == "tool_use":
+                calls[-1].error = CALL_CUT
         raw = [b.model_dump(exclude_none=True) for b in final.content]
         usage = final.usage
         yield Completion(text, calls, usage.input_tokens, usage.output_tokens, raw=raw)
@@ -579,6 +653,7 @@ def _mlx_load(model_id: str) -> MlxModel:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
         answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
+        say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -655,6 +730,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                 ),
                 hidden,
                 self.answer_tokens,
+                self.say,
             )
 
         def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
@@ -701,19 +777,28 @@ def _mlx_load(model_id: str) -> MlxModel:
                         raise _Skipped
                     yield response
 
-            yield from _answer(responses(), hidden, self.answer_tokens)
+            yield from _answer(responses(), hidden, self.answer_tokens, self.say)
 
     return _Loaded()
 
 
-def _answer(responses: Iterator[Any], hidden: Reasoning | None, limit: int) -> Iterator[str]:
+def _answer(
+    responses: Iterator[Any],
+    hidden: Reasoning | None,
+    limit: int,
+    say: Callable[[RunState], None] | None = None,
+) -> Iterator[str]:
     """The streamed text without reasoning, ended once the answer itself (one token per
     response, outside reasoning) reaches `limit`: thinking it did not use is not added to
     the answer's own limit."""
     answered = 0
+    thinking = False
     for response in responses:
         text = str(response.text)
         yield hidden.feed(text) if hidden else text
+        if say and hidden and bool(hidden.depth) != thinking:
+            thinking = not thinking
+            say("thinking" if thinking else "preparing")
         answered += not (hidden and hidden.depth)
         if answered >= limit:
             break
@@ -841,7 +926,15 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
         parsed, error = _parse_args(body)
     else:
         try:
-            parsed, error = parser(body, specs), None
+            try:
+                parsed, error = parser(body, specs), None
+            except json.JSONDecodeError:
+                if _kind(parser) == "json_tools":
+                    parsed, error = _loads(body), None
+                elif _kind(parser) == "gemma4":
+                    parsed, error = parser(_tidy(body), specs), None
+                else:
+                    raise
         except json.JSONDecodeError as exc:  # its values, never the text itself
             parsed, error = {}, f"a value is not valid ({exc.msg})"
         except Exception:  # each mlx-lm parser fails in its own way
@@ -901,13 +994,17 @@ class MlxChatLLM:
             raise LLMError("this model cannot read pictures")
         before = ""  # what earlier tries showed: their text before a cut-off call
         asked = messages
-        for _ in range(TOOL_RETRIES + 1):
+        for attempt in range(TOOL_RETRIES + 1):
             got: list[str] = []
             syntax: list[ToolSyntax] = []
             if before:
                 yield TextDelta("\n\n")
             shown = 0
             async for delta in self._generate(asked, specs, got, syntax):
+                if isinstance(delta, State):
+                    if not attempt:  # a second try is "redo" until it writes text
+                        yield delta
+                    continue
                 shown += len(delta)
                 yield TextDelta(delta)
             answer, calls, problem = read_tool_calls("".join(got), syntax[0], specs)
@@ -922,6 +1019,7 @@ class MlxChatLLM:
             # Nothing of the broken call ran or was shown: the model writes it again, told
             # what was wrong (never its own broken text) and shown the right form.
             log.info("in-app model %s wrote a broken tool call: %s", self.model, problem[0])
+            yield State("redo")
             before = answer
             redo = [Msg("assistant", before)] if before else []
             asked = [*messages, *redo, Msg("user", redo_prompt(problem, syntax[0], specs))]
@@ -933,20 +1031,30 @@ class MlxChatLLM:
         specs: list[dict[str, Any]],
         got: list[str],
         syntax: list[ToolSyntax],
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | State]:
         """One generation: its pieces collected in `got`, the model's tool syntax in
         `syntax`; yields the text before any tool call as it comes, holding back what may
-        be the start of one."""
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        be the start of one, and what the engine is doing."""
+        queue: asyncio.Queue[str | State | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
         syntax.append(HERMES_TOOLS)
 
+        def say(state: RunState) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, State(state))
+
+        def load(model_id: str) -> MlxModel:  # called only when it is not in memory yet
+            say("loading")
+            return self.runtime.loader(model_id)
+
         def produce(loaded: MlxModel) -> None:
+            say("reading")
             syntax[0] = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS  # before any piece
             if hasattr(loaded, "memo"):
                 setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
                 setattr(loaded, "stop", stop)  # noqa: B010
+            if hasattr(loaded, "say"):
+                setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
@@ -956,7 +1064,7 @@ class MlxChatLLM:
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
         model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
-        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop))
+        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
         def finished(task: asyncio.Future[None]) -> None:
             queue.put_nowait(None)  # ends the loop below, also when loading failed
@@ -964,16 +1072,24 @@ class MlxChatLLM:
                 task.exception()  # retrieved even if this stream was abandoned
 
         worker.add_done_callback(finished)
+        names = [s["function"]["name"] for s in specs]
         shown = 0
         try:
             while (piece := await queue.get()) is not None:
+                if isinstance(piece, State):
+                    yield piece
+                    continue
                 got.append(piece)
                 text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
-                safe = _shown_length(text, syntax[0])
+                safe = _shown_length(text, syntax[0], names)
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
+                held = text[safe:]
+                if held.startswith((syntax[0][0], *call_markup.CLOSER)):
+                    tool = tool_named(held)
+                    yield State("tool_prep", tool if tool in names else None)
             await worker
         finally:
             stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
@@ -993,42 +1109,16 @@ _LITERAL_NODES = (
     *(ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set),
     *(ast.UnaryOp, ast.USub, ast.UAdd, ast.Load),
 )
-_TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
 
 
 # What a call starts with, in the formats of the models offered here. The tag with anything
 # else after it is prose that names the tag.
 _BEGINS = ("{", "[", "call:", "<function=", "<parameter=")
 _KNOWN = ("", "json_tools", "qwen3_coder", "gemma4", "pythonic")
-_MARKDOWN = MarkdownIt("commonmark")
-_TICKS = re.compile(r"\\`|`+")
 
 
 def _kind(parser: Any) -> str:
     return getattr(parser, "__module__", "").rsplit(".", 1)[-1] if parser else ""
-
-
-def _code(text: str) -> list[tuple[int, int]]:
-    """Where `text` is code as CommonMark reads it: fenced and indented blocks, `spans`."""
-    lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", text)), len(text)]
-    found: list[tuple[int, int]] = []
-    for token in _MARKDOWN.parse(text):
-        if token.map is None or token.type not in ("fence", "code_block", "inline"):
-            continue
-        start, end = lines[token.map[0]], lines[min(token.map[1], len(lines) - 1)]
-        if token.type != "inline":
-            found.append((start, end))
-            continue
-        ticks = [m for m in _TICKS.finditer(text, start, end)]
-        while ticks:  # a run of backticks closes with the next run of the same length
-            m = ticks.pop(0)
-            close = next(
-                (i for i, t in enumerate(ticks) if t.group().lstrip("\\") == m.group()), None
-            )
-            if m.group()[0] == "`" and close is not None:
-                found.append((m.start(), ticks[close].end()))
-                del ticks[: close + 1]
-    return found
 
 
 def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) -> int:
@@ -1042,7 +1132,7 @@ def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) ->
     def in_code(i: int) -> bool:
         nonlocal code
         if code is None:
-            code = [(a + at, b + at) for a, b in _code(text[at:])]
+            code = [(a + at, b + at) for a, b in code_spans(text[at:])]
         return any(a <= i < b for a, b in code)
 
     def cut_here(i: int) -> bool:
@@ -1074,12 +1164,13 @@ def _tag_begun(text: str, start: str) -> int:
     return next((k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])), 0)
 
 
-def _shown_length(text: str, syntax: ToolSyntax) -> int:
+def _shown_length(text: str, syntax: ToolSyntax, tools: list[str]) -> int:
     """How much of a reply still being written can be shown: up to a call or the possible
-    start of one."""
+    start of one, in the model's own syntax or another's."""
+    other = call_markup.shown_length(text, tools, syntax[0])
     if (call := _next_call(text, 0, syntax, writing=True)) >= 0:
-        return call
-    return len(text) - _tag_begun(text, syntax[0])
+        return min(call, other)
+    return min(len(text) - _tag_begun(text, syntax[0]), other)
 
 
 def read_tool_calls(
@@ -1087,8 +1178,10 @@ def read_tool_calls(
 ) -> tuple[str, list[ToolCall], Problem | None]:
     """The answer text and the tool calls in `text`, or, when one was left open or cannot
     be read whole, what was wrong: then none of the calls may run, and the answer is only
-    the text before the first call. A call shown in code, or a tag only named, is text."""
+    the text before the first call. A call shown in code, or a tag only named, is text;
+    a call in the middle of a sentence, or in another model's syntax, is asked for again."""
     start, end, parser = syntax
+    own: list[tuple[int, int]] = []
     calls: list[ToolCall] = []
     rest, at = "", 0
     first = _next_call(text, 0, syntax)
@@ -1097,7 +1190,7 @@ def read_tool_calls(
         close = text.find(end, i + len(start))
         if close < 0:  # opened and never closed
             body = text[i + len(start) :]
-            tool = _tool_named(body)
+            tool = tool_named(body)
             missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
             why = f"it is missing {missing}" + _unknown(tool, specs)
             problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
@@ -1106,10 +1199,26 @@ def read_tool_calls(
             found = _mlx_calls(body, parser, specs)
             problem = _broken(body.replace(start, ""), found, parser, end, specs)
             calls += found
+            if problem is None and call_markup.in_sentence(text, i, close + len(end), at):
+                # An example or a real call? Only the model knows.
+                tool = found[0].name
+                problem = (
+                    f"Your last reply had {_call(tool)} in the middle of a sentence. If it was "
+                    "only an example, give your whole answer again with the example in a code "
+                    "block. If you meant it, put the call on its own line, last.",
+                    tool,
+                )
         if problem is not None:
             return text[:first].strip(), [], problem
         rest += text[at:i]
         at = close + len(end)
+        own.append((i, at))
+    names = [s["function"]["name"] for s in specs]
+    if other := call_markup.find(text, names, start, own):
+        tool = other[0].tool
+        cut = min(other[0].start, first if first >= 0 else len(text))
+        said = f"Your last tool call ({_call(tool)}) was not in this model's tool call format."
+        return text[:cut].strip(), [], (said, tool)
     return (rest + text[at:]).strip(), calls, None
 
 
@@ -1157,7 +1266,7 @@ def _broken(
     bad = next((c for c in found if c.error or not c.name), None)
     if bad is None and _whole(body, _kind(parser)):
         return None
-    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
+    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or tool_named(body)
     missing, stray = _unbalanced(body)
     if missing:
         why = f"it is missing {', '.join(missing)} before {end}"
@@ -1178,18 +1287,15 @@ def _broken(
 
 
 def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
-    if tool is None or tool in {s["function"]["name"] for s in specs}:
+    names = [s["function"]["name"] for s in specs]
+    if tool is None or tool in names:
         return ""
-    return f", and there is no tool named {tool}"
+    close = closest_tool(tool, names)
+    return f", and there is no tool named {tool}" + (f" (the closest is {close})" if close else "")
 
 
 def _call(tool: str | None) -> str:
     return f"a call to {tool}" if tool else "a tool call"
-
-
-def _tool_named(body: str) -> str | None:
-    m = _TOOL_NAME.search(body)
-    return next((g for g in m.groups() if g), None) if m else None
 
 
 def _unbalanced(body: str) -> tuple[list[str], list[str]]:
@@ -1243,8 +1349,9 @@ def _close(events: list[str | None]) -> tuple[list[str], list[str], list[str]]:
 
 
 def tool_example(syntax: ToolSyntax, specs: list[dict[str, Any]], tool: str | None) -> str:
-    """One correct call in the model's own syntax: to `tool` if it is offered, else to the
-    first tool, with placeholder values from its schema. Empty without tools."""
+    """One correct call in the model's own syntax: to `tool` (or the closest one offered), else
+    to the first tool, with placeholder values from its schema. Empty without tools."""
+    tool = closest_tool(tool, [s["function"]["name"] for s in specs]) if tool else None
     spec = next((s for s in specs if s["function"]["name"] == tool), specs[0] if specs else None)
     if spec is None:
         return ""
@@ -1410,6 +1517,8 @@ class ClaudeCodeAdapter:
             if event.get("type") == "stream_event":
                 inner = _obj(event.get("event"))
                 delta = _obj(inner.get("delta"))
+                if _obj(inner.get("content_block")).get("type") == "thinking":
+                    yield State("thinking")
                 if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
                     text.append(delta.get("text", ""))
                     yield TextDelta(delta.get("text", ""))

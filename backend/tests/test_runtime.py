@@ -28,6 +28,7 @@ from argos.runtime import (
     Msg,
     OpenAIChatLLM,
     Reasoning,
+    State,
     TextDelta,
     ToolCall,
     ToolSpec,
@@ -239,6 +240,8 @@ async def test_anthropic_streams_text_tool_use_and_usage() -> None:
     )
     llm = AnthropicLLM(client, "m")
     messages = [Msg("system", "be brief"), Msg("user", "hi")]
+    events = [e async for e in llm.stream(messages, [TOOL])]
+    assert State("tool_prep", "list_tasks") in events
     text, final = await collect(llm.stream(messages, [TOOL]))
     assert text == "Hi"
     assert final.tool_calls == [ToolCall("tu_1", "list_tasks", {"status": "todo"})]
@@ -553,6 +556,53 @@ async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
     assert model.thinking == [False, True]
 
 
+def states(events: list[Any]) -> list[tuple[str, str | None]]:
+    """The states in order, each once until it changes."""
+    said: list[tuple[str, str | None]] = []
+    for e in events:
+        now = ("text", None) if isinstance(e, TextDelta) else None
+        now = (e.name, e.tool) if isinstance(e, State) else now
+        if now and said[-1:] != [now]:
+            said.append(now)
+    return said
+
+
+async def test_an_in_app_model_says_what_it_is_doing() -> None:
+    call = '<tool_call>{"name": "list_tasks", "arguments": {}}</tool_call>'
+    model = Replies(list(f"볼게요. {call[:-20]}"), list(call), list("네"))
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    first = [e async for e in llm.stream([Msg("user", "할 일?")], [TOOL])]
+    assert states(first) == [
+        ("loading", None),
+        ("reading", None),
+        ("text", None),
+        ("tool_prep", None),  # before its name is written
+        ("tool_prep", "list_tasks"),
+        ("redo", None),
+        ("text", None),
+        # The second try stays "redo".
+    ]
+    second = [e async for e in llm.stream([Msg("user", "고마워")], [TOOL])]
+    assert states(second) == [("reading", None), ("text", None)]  # already loaded
+
+
+async def test_a_server_that_sends_reasoning_and_tool_calls_is_told_of() -> None:
+    call = {"index": 0, "id": "c", "function": {"name": "list_tasks", "arguments": "{}"}}
+    body = sse(
+        _chunk({"content": None, "reasoning": "hm"}),
+        _chunk({"content": "네"}),
+        _chunk({"tool_calls": [call]}),
+    )
+    reply = httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+    client = AsyncOpenAI(
+        api_key="k",
+        base_url="http://test/v1",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _r: reply)),
+    )
+    events = [e async for e in OpenAIChatLLM(client, "m").stream([Msg("user", "hi")], [TOOL])]
+    assert states(events) == [("thinking", None), ("text", None), ("tool_prep", "list_tasks")]
+
+
 async def test_mlx_side_calls_do_not_replace_the_kept_prompt_cache() -> None:
     class Memoed(FakeMlx):
         memo: object = None
@@ -746,6 +796,9 @@ async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
     assert text.strip() == final.text == "볼게요" and [c.name for c in final.tool_calls] == [
         "list_tasks"
     ]
+    seen = states([e async for e in llm.stream([Msg("user", "할 일?")], [TOOL])])
+    assert seen[:2] == [("reading", None), ("thinking", None)] and ("text", None) in seen
+    assert seen.index(("thinking", None)) < seen.index(("text", None))
     assert "".join(map(chr, prompts[0])).endswith("<think>\n")
 
 
@@ -985,7 +1038,7 @@ async def test_a_tool_call_cut_off_every_time_ends_the_turn_with_its_code() -> N
     with pytest.raises(LLMError, match=r"^tool_call_cut:"):
         async for event in llm.stream([Msg("user", "할 일?")], [TOOL]):
             assert not isinstance(event, Completion)  # nothing to run or save
-            shown.append(event.text)
+            shown.append(event.text if isinstance(event, TextDelta) else "")
     assert len(model.seen) == 1 + runtime_module.TOOL_RETRIES
     assert "<" not in "".join(shown)
 

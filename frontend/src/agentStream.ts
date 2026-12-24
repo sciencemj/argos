@@ -2,6 +2,9 @@ import { useSyncExternalStore } from "react";
 
 // Reply text streaming in for runs that have not saved their message yet, by run id.
 const texts = new Map<string, string>();
+/** What a run is doing now (backend `RunState`), since when. */
+export type RunState = { name: string; tool?: string | null; since: number };
+const states = new Map<string, RunState>();
 const listeners = new Set<() => void>();
 
 function changed() {
@@ -13,17 +16,26 @@ export function appendToken(runId: string, text: string) {
   changed();
 }
 
-/** Drops a run's streamed text once its saved message (or error) is shown. */
+export function setRunState(runId: string, name: string, tool?: string | null) {
+  states.set(runId, { name, tool, since: Date.now() });
+  changed();
+}
+
+/** Drops a run's streamed text and state once its saved message (or error) is shown. */
 export function clearStream(runId: string) {
-  if (texts.delete(runId)) changed();
+  const had = texts.delete(runId);
+  if (states.delete(runId) || had) changed();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useRunState(runId: string): RunState | undefined {
+  return useSyncExternalStore(subscribe, () => states.get(runId));
 }
 
 export function useStreamText(runId: string): string {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => texts.get(runId) ?? "",
-  );
+  return useSyncExternalStore(subscribe, () => texts.get(runId) ?? "");
 }

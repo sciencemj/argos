@@ -100,8 +100,16 @@ def test_turn_runs_tools_through_services_and_streams(app_client: tuple[Any, Tes
         assert response.status_code == 201, response.text
         run_id = response.json()["run"]["id"]
         kinds: list[str] = []
+        states: list[tuple[str, str | None]] = []
         while "agent.done" not in kinds:
-            kinds.append(ws.receive_json()["type"])
+            event = ws.receive_json()
+            kinds.append(event["type"])
+            if event["type"] == "agent.state":
+                assert event["run_id"] == run_id
+                states.append((event["state"], event["tool"]))
+    # What the status line shows for a connection that tells nothing by itself.
+    general, tool = ("preparing", None), ("tool", "create_task")
+    assert states == [general, tool, general, ("writing", None)]
     assert {"agent.status", "agent.token", "agent.step"} <= set(kinds)
 
     run = wait_run(client, run_id)

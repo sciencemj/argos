@@ -14,11 +14,11 @@ from test_agents import API, post, provider, set_router, space, wait_run
 
 from argos import compaction, context_window
 from argos.config import Settings
-from argos.context_window import CUT, STUB, Room, bound, mlx_prompt, size, tokens
+from argos.context_window import CUT, NOTE, STUB, STUB_DONE, Room, bound, mlx_prompt, size, tokens
 from argos.main import create_app
 from argos.models import ModelProvider
 from argos.providers import LocalityProbe
-from argos.runtime import Completion, Event, Msg, OpenAIChatLLM, ToolCall, ToolSpec
+from argos.runtime import Event, Msg, OpenAIChatLLM, ToolCall, ToolSpec
 
 LONG = "가나다 " * 120  # about 430 tokens
 
@@ -106,6 +106,43 @@ def test_overflow_is_summarised_once_and_the_summary_is_extended(
     assert client.delete(f"{API}/spaces/{target}").status_code in (204, 409)
 
 
+def test_the_summary_reads_old_answers_without_raw_calls_and_says_it_is_working(
+    small: tuple[Any, TestClient],
+) -> None:
+    import sqlite3
+
+    app, client = small
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")["id"]
+    llm = Writer()
+    app.state.llm_factory = Factory(llm)
+    say(client, target, f"질문 0 {LONG}")
+    raw = '<tool_call>{"name": "create_task", "arguments": {"title": "A"}}</tool_call>'
+    with sqlite3.connect(app.state.settings.db_file) as db:
+        db.execute("UPDATE message SET body = ? WHERE role = 'assistant'", (f"네.\n{raw}",))
+    states: list[str] = []
+    publish = app.state.hub.publish
+
+    def watch(event: dict[str, Any]) -> None:
+        if event["type"] == "agent.state":
+            states.append(event["state"])
+        publish(event)
+
+    app.state.hub.publish = watch
+    for i in range(1, 8):
+        states.clear()
+        say(client, target, f"질문 {i} {LONG}")
+        if llm.asked:
+            break
+        assert "summarizing" not in states
+    assert states[:2] == ["summarizing", "preparing"]
+    assert "tool_call" not in llm.asked[0] and "실행되지 않았어요" in llm.asked[0]
+    assert "tool_call" not in "".join(m.content for chat in llm.chats for m in chat)
+    say(client, target, "이어서")  # its row still has the raw call: the summary holds
+    assert len(rows(app)) == 1 and len(llm.asked) == 1
+
+
 @pytest.mark.parametrize("broken", [RuntimeError("down"), ""])
 def test_a_failed_summary_drops_the_oldest_and_says_so(
     small: tuple[Any, TestClient], broken: str | Exception
@@ -178,16 +215,28 @@ def test_a_tool_loop_stays_within_the_room() -> None:
         return out
 
     short = results(2, "ok")
-    bound(short, 10_000)
+    assert bound(short, 10_000, {"read"}) == []
     assert short == results(2, "ok")
     page = "x" * 6_000  # 2,000 tokens, and a picture
     messages = results(6, page)
-    bound(messages, 10_000)
+    gone = bound(messages, 10_000, {"read"})
     assert sum(map(size, messages)) <= 7_500
     assert messages[3].content == STUB and messages[3].images == []
     assert messages[-1].content == f"5 {page}"  # the newest is whole
+    # Told which calls it may make again; a write is never one of them.
+    assert [c.id for c in gone] == ["c0", "c1", "c2", "c3"]
+    writes = results(6, page)
+    assert bound(writes, 10_000, set()) == [] and writes[3].content == STUB_DONE
+    failed = results(6, page)
+    failed[3].content = '{"error": "x"}' + " " * 6_000
+    bound(failed, 10_000, {"read"})
+    assert failed[3].content.startswith('{"error"')  # why it failed stays
+    noted = results(1, "가" * 20_000)
+    noted[-1].content += f"{NOTE}you did this before]"
+    bound(noted, 5_000, {"read"})
+    assert noted[-1].content.endswith(f"{CUT}{NOTE}you did this before]")
     huge = results(1, "가" * 20_000)
-    bound(huge, 5_000)
+    bound(huge, 5_000, {"read"})
     assert huge[-1].content.endswith(CUT) and sum(map(size, huge)) <= 5_000
     assert "�" not in huge[-1].content
 
@@ -258,11 +307,12 @@ def test_a_long_turn_forgets_its_oldest_results(small: tuple[Any, TestClient]) -
     provider(client, "ollama", "qwen3")
     set_router(client, adapter="rule")
     target = space(client, "work")["id"]
-    big: Completion = call("create_task", {"title": "할 일", "notes": "가" * 4_000})
-    llm = FakeLLM(*[big] * 8, answer("끝"))
+    notes = "가" * 4_000
+    big = [call("create_task", {"title": f"할 일 {i}", "notes": notes}) for i in range(8)]
+    llm = FakeLLM(*big, answer("끝"))
     app.state.llm_factory = Factory(llm)
     assert say(client, target, "추가해줘")["status"] == "done"
-    assert any(m.content == STUB for m in llm.calls[-1])
+    assert any(m.content == STUB_DONE for m in llm.calls[-1])
     assert tokens("가") == 2
 
 

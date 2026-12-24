@@ -14,7 +14,16 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, compaction, context_window, images, perception, services, turn_record
+from argos import (
+    budgets,
+    call_markup,
+    compaction,
+    context_window,
+    images,
+    perception,
+    services,
+    turn_record,
+)
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
@@ -38,6 +47,7 @@ from argos.runtime import (
     Completion,
     MlxChatLLM,
     Msg,
+    RunState,
     ToolCall,
     apply_effort,
     complete,
@@ -167,6 +177,7 @@ class Runner:
         self.settings = settings
         self.llm_factory = llm_factory
         self.registry = registry or core_tools()
+        self.states: dict[str, tuple[RunState, str | None]] = {}  # last told, by run
         self.where = where or LocalityProbe()
         self.waits = ApprovalWaits()
         self.gate = Gate()
@@ -322,11 +333,27 @@ class Runner:
             }
         )
 
-    def _history_msg(self, message: Message, see: bool) -> Msg:
+    def report_state(self, run: AgentRun, name: RunState, tool: str | None = None) -> None:
+        """What a run is doing now, for the status line under its answer. Only told to the
+        open screens, never saved; the same state again is not sent."""
+        if self.states.get(run.id) == (name, tool):
+            return
+        self.states[run.id] = (name, tool)
+        self.hub.publish(
+            {
+                "type": "agent.state",
+                "run_id": run.id,
+                "space_id": run.space_id,
+                "state": name,
+                "tool": tool,
+            }
+        )
+
+    def _history_msg(self, message: Message, see: bool, plain: dict[str, str]) -> Msg:
         """A saved message for the model. Its pictures go only to a model that reads them
         (an in-app one); any other model is told they were there, never sent them."""
         if message.role != "user":
-            return Msg("assistant", message.body)
+            return Msg("assistant", plain.get(message.id, message.body))
         files = [images.path(self.settings.data_dir, i) for i in message.images_json or []]
         if not files:
             return Msg("user", message.body)
@@ -361,6 +388,7 @@ class Runner:
             await self._finish_error(run_id, "error", exc)
         finally:
             self.jobs.pop(run_id, None)
+            self.states.pop(run_id, None)
 
     async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
         code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
@@ -415,6 +443,10 @@ class Runner:
             # model has already read of the system prompt and tools stays valid.
             recent = past.messages[max(past.covered - 20, 0) :]
             done = await turn_record.records(session, recent, cloud)
+            # Raw call markup in an old answer would be copied. What ran is in the record.
+            plain = await call_markup.plain_bodies(
+                session, recent, self.registry.tools, results=False
+            )
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
         llm = await self.llm_factory(provider, model_id)
@@ -428,7 +460,7 @@ class Runner:
         see = bool(getattr(llm, "takes_images", False)) and not cloud
 
         def told(m: Message) -> Msg:
-            message = self._history_msg(m, see)
+            message = self._history_msg(m, see, plain)
             if m.id in done:
                 message.content = f"{done[m.id]}\n\n{message.content}"
             return message
@@ -439,6 +471,7 @@ class Runner:
             if isinstance(writer, MlxChatLLM):
                 writer.keep_prompt = False
                 writer.answer_tokens = compaction.SUMMARY_TOKENS
+            self.report_state(run, "summarizing")
             await hooks.before_call()
             written = await complete(writer, [Msg("system", system), Msg("user", text)])
             await hooks.usage(written)
@@ -532,6 +565,7 @@ class _Hooks:
         guarded: async_sessionmaker[AsyncSession],
     ) -> None:
         self.runner = runner
+        self.run = run
         self.guarded = guarded
         self.run_id = run.id
         self.space_id = run.space_id
@@ -579,6 +613,9 @@ class _Hooks:
                 )
             )
             await session.commit()
+
+    async def state(self, name: RunState, tool: str | None = None) -> None:
+        self.runner.report_state(self.run, name, tool)
 
     async def token(self, text: str) -> None:
         self.runner.hub.publish(
