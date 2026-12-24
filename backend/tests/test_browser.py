@@ -1145,3 +1145,13 @@ def test_a_file_is_no_missing_address() -> None:
             site.close()
 
     asyncio.run(go())
+
+
+def test_pictures_that_cannot_be_counted_do_not_fail_a_click_that_worked(tmp_path: Path) -> None:
+    class Leaving:  # the page goes elsewhere by itself just after the click
+        async def evaluate(self, script: str) -> int:
+            raise RuntimeError("Execution context was destroyed")
+
+    driver = PlaywrightDriver(tmp_path)
+    driver._page = Leaving()  # pyright: ignore[reportPrivateUsage]
+    assert asyncio.run(driver.pictures()) == 0

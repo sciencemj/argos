@@ -390,7 +390,10 @@ class PlaywrightDriver:
         return await self._page.aria_snapshot(mode="ai", timeout=10_000)
 
     async def pictures(self) -> int:
-        return await self._page.evaluate(_PICTURES)
+        # A page that moves on by itself after a click: no reason to fail the click.
+        with contextlib.suppress(Exception):
+            return await self._page.evaluate(_PICTURES)
+        return 0
 
     async def screenshot(self) -> str:
         shot = await self._page.screenshot(type="jpeg", quality=70, scale="css", timeout=10_000)
