@@ -2,7 +2,16 @@ import { Link, useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { BrowserSection } from "../browserPanel";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
-import { card, label, PageHeader, page, Skeleton, segment, Tabs } from "../ui";
+import {
+  btn,
+  card,
+  PageHeader,
+  page,
+  SectionTitle,
+  Skeleton,
+  segment,
+  Tabs,
+} from "../ui";
 import { AutomationsSection } from "./settings/AutomationsSection";
 import { BackupSection } from "./settings/BackupSection";
 import { BudgetSection } from "./settings/BudgetSection";
@@ -78,30 +87,48 @@ function SystemTab() {
   const { data: health, isPending } = useHealth();
   return (
     <>
-      <Link to="/setup" className={`${card} p-5 text-[13.5px] text-ink`}>
-        처음 설정 다시 열기
-      </Link>
+      <section className={`${card} p-5`} aria-labelledby="setup">
+        <SectionTitle
+          id="setup"
+          title="처음 설정"
+          action={
+            <Link to="/setup" className={btn.outline}>
+              다시 열기
+            </Link>
+          }
+          hint="처음 켰을 때의 안내를 다시 볼 수 있어요."
+        />
+      </section>
       <BrowserSection />
       <PerceptionSection />
       <BackupSection />
-      <fieldset
-        className={`${card} m-0 flex flex-wrap gap-2 p-5 pt-3 [&>legend]:float-left [&>legend]:mb-3 [&>legend]:w-full`}
+      <section
+        className={`${card} flex flex-col gap-3 p-5`}
+        aria-labelledby="theme"
       >
-        <legend className={label}>화면 테마</legend>
-        {THEMES.map(([value, name]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={theme === value}
-            className={segment(theme === value)}
-            onClick={() => setThemePref(value)}
-          >
-            {name}
-          </button>
-        ))}
-      </fieldset>
-      <section className={`${card} flex flex-col gap-1 p-5`}>
-        <span className={label}>버전</span>
+        <SectionTitle id="theme" title="화면 테마" />
+        <fieldset
+          aria-labelledby="theme"
+          className="m-0 flex flex-wrap gap-2 border-0 p-0"
+        >
+          {THEMES.map(([value, name]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={theme === value}
+              className={segment(theme === value)}
+              onClick={() => setThemePref(value)}
+            >
+              {name}
+            </button>
+          ))}
+        </fieldset>
+      </section>
+      <section
+        className={`${card} flex flex-col gap-3 p-5`}
+        aria-labelledby="version"
+      >
+        <SectionTitle id="version" title="버전" />
         <span className="font-mono text-[13.5px] text-text-2">
           {isPending ? <Skeleton compact /> : (health?.version ?? "…")}
         </span>

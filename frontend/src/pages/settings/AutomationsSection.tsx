@@ -20,6 +20,7 @@ import {
   field,
   formatTime,
   label,
+  SectionTitle,
   SelectMenu,
 } from "../../ui";
 
@@ -314,27 +315,27 @@ export function AutomationsSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="automations"
     >
-      <div className="flex items-center gap-2">
-        <h2
-          id="automations"
-          className="m-0 flex-1 text-[15px] font-medium text-ink"
-        >
-          자동화
-        </h2>
-        {!adding && (
-          <button
-            type="button"
-            className={btn.outline}
-            onClick={() => setAdding(true)}
-          >
-            새 자동화
-          </button>
-        )}
-      </div>
-      <p className="m-0 text-[12px] text-meta">
-        정해진 시각이나 변화가 생기면 봇이 스페이스에 초안을 써요. 비공개
-        스페이스의 변화는 그 스페이스의 자동화만 알아요.
-      </p>
+      <SectionTitle
+        id="automations"
+        title="자동화"
+        action={
+          !adding && (
+            <button
+              type="button"
+              className={btn.outline}
+              onClick={() => setAdding(true)}
+            >
+              새 자동화
+            </button>
+          )
+        }
+        hint={
+          <>
+            정해진 시각이나 변화가 생기면 봇이 스페이스에 초안을 써요. 비공개
+            스페이스의 변화는 그 스페이스의 자동화만 알아요.
+          </>
+        }
+      />
       {adding && <NewRule onDone={() => setAdding(false)} />}
       {rules.length === 0 && !adding ? (
         <Empty>아직 자동화가 없어요.</Empty>

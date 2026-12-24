@@ -21,6 +21,7 @@ import {
   field,
   label,
   localityLabel,
+  SectionTitle,
   SelectMenu,
 } from "../../ui";
 import { JobProgress } from "./JobProgress";
@@ -298,14 +299,17 @@ export function KnowledgeSection() {
       className={`${card} flex flex-col gap-4 p-5`}
       aria-labelledby="knowledge"
     >
-      <h2 id="knowledge" className="m-0 text-[15px] font-medium text-ink">
-        자료와 지식
-      </h2>
-      <p className="m-0 text-[12px] text-meta">
-        올린 파일·연결한 폴더·옵시디언 노트를 이 Mac 안에서 읽고 색인해요. 의미
-        검색용 임베딩 모델은 비공개 자료도 다루므로 이 Mac이나 내 네트워크의
-        모델만 쓸 수 있어요.
-      </p>
+      <SectionTitle
+        id="knowledge"
+        title="자료와 지식"
+        hint={
+          <>
+            올린 파일·연결한 폴더·옵시디언 노트를 이 Mac 안에서 읽고 색인해요.
+            의미 검색용 임베딩 모델은 비공개 자료도 다루므로 이 Mac이나 내
+            네트워크의 모델만 쓸 수 있어요.
+          </>
+        }
+      />
       <Status settings={settings} />
 
       <Embedding settings={settings} />
