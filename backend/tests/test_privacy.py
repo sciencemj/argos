@@ -636,9 +636,9 @@ def test_what_may_leave_without_a_model(world: World) -> None:
             return anywhere, await privacy.may_leave(session, item, own_space=True)
 
     work, diary = world.work, world.diary
-    assert world.portal.call(ask, work) == (True, True)
-    assert world.portal.call(ask, diary) == (False, True)  # its own calendar
-    assert world.portal.call(ask, work, diary) == (False, False)
+    assert world.portal(ask, work) == (True, True)
+    assert world.portal(ask, diary) == (False, True)  # its own calendar
+    assert world.portal(ask, work, diary) == (False, False)
     for mark in (privacy.LOCAL, UNKNOWN, "a deleted space"):
-        assert world.portal.call(ask, work, mark) == (False, False)
-        assert world.portal.call(ask, diary, mark) == (False, False)
+        assert world.portal(ask, work, mark) == (False, False)
+        assert world.portal(ask, diary, mark) == (False, False)
