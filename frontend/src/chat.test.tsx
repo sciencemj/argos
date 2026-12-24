@@ -481,3 +481,151 @@ test("a bot with its own model offers only what that model takes", async () => {
   // A pinned model takes it for sure: no "받는 모델에만" hint.
   expect(screen.queryByText("받는 모델에만 적용")).toBeNull();
 });
+
+const listOf = (...models: [string, "device" | "cloud"][]) => ({
+  models: models.map(([id, locality]) => ({
+    id,
+    label: id,
+    locality,
+    efforts: [],
+  })),
+  complete: true,
+  error: null,
+});
+
+const withModels = {
+  ...base,
+  "GET /api/v1/providers": [cloudProvider, localProvider],
+  "GET /api/v1/providers/p-cloud/models": listOf(
+    ["claude-opus-5-5", "cloud"],
+    ["claude-haiku-5-5", "cloud"],
+  ),
+  "GET /api/v1/providers/p-local/models": listOf(
+    ["qwen3", "device"],
+    ["gemma4", "device"],
+    ["gpt-oss:120b-cloud", "cloud"],
+  ),
+  "GET /api/v1/spaces/s-algo/messages": [],
+  "GET /api/v1/runs": [],
+};
+const modelButton = () => screen.findByRole("button", { name: "모델" });
+
+async function say(text: string) {
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+}
+
+test("the composer picks any model of any connection and the space remembers it", async () => {
+  localStorage.clear();
+  const requests = stubApi({
+    ...withModels,
+    "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
+  });
+  renderApp("/s/s-algo");
+  expect(await modelButton()).toHaveTextContent("모델 자동");
+  fireEvent.click(await modelButton());
+  expect(
+    await screen.findByRole("option", { name: /claude-opus-5-5\s*기본 모델/ }),
+  ).toBeInTheDocument();
+  await screen.findByRole("option", { name: "gemma4" });
+  const search = screen.getByRole("combobox", { name: "모델 검색" });
+  fireEvent.change(search, { target: { value: "claude hai" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(await modelButton()).toHaveTextContent("claude-haiku-5-5");
+  await say("안녕");
+  await vi.waitFor(async () => {
+    const sent = requests.find((r) => r.method === "POST");
+    expect(await sent?.clone().json()).toEqual(
+      expect.objectContaining({
+        provider_id: "p-cloud",
+        model_id: "claude-haiku-5-5",
+      }),
+    );
+  });
+  expect(JSON.parse(localStorage.getItem("argos.model.s-algo") ?? "")).toEqual({
+    provider_id: "p-cloud",
+    model_id: "claude-haiku-5-5",
+  });
+});
+
+test.each([
+  [
+    "its connection is off",
+    { ...cloudProvider, enabled: false },
+    "claude-haiku-5-5",
+    false,
+  ],
+  ["its connection lost the model", cloudProvider, "claude-old", false],
+  ["the space became private", cloudProvider, "claude-haiku-5-5", true],
+])(
+  "a remembered model is not used once %s",
+  async (_why, provider, id, isPrivate) => {
+    localStorage.setItem(
+      "argos.model.s-algo",
+      JSON.stringify({ provider_id: "p-cloud", model_id: id }),
+    );
+    const requests = stubApi({
+      ...withModels,
+      "GET /api/v1/spaces": spaces.map((s) =>
+        s.id === "s-algo" ? { ...s, private: isPrivate } : s,
+      ),
+      "GET /api/v1/providers": [provider, localProvider],
+      "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
+    });
+    renderApp("/s/s-algo");
+    await vi.waitFor(async () =>
+      expect(await modelButton()).toHaveTextContent("모델 자동"),
+    );
+    await say("안녕");
+    await vi.waitFor(async () => {
+      const sent = requests.find((r) => r.method === "POST");
+      expect(await sent?.clone().json()).toEqual({
+        body: "안녕",
+        bot_id: null,
+      });
+    });
+    localStorage.clear();
+  },
+);
+
+test("a private space offers no cloud model and does not ask the cloud", async () => {
+  localStorage.clear();
+  const requests = stubApi({
+    ...withModels,
+    "GET /api/v1/spaces": spaces.map((s) =>
+      s.id === "s-algo" ? { ...s, private: true } : s,
+    ),
+  });
+  renderApp("/s/s-algo");
+  fireEvent.click(await modelButton());
+  await screen.findByRole("option", { name: "gemma4" });
+  expect(screen.queryByRole("option", { name: /claude|cloud/ })).toBeNull();
+  expect(
+    screen.getByText("비공개 스페이스에서는 쓸 수 없어요."),
+  ).toBeInTheDocument();
+  expect(requests.some((r) => r.url.includes("p-cloud/models"))).toBe(false);
+});
+
+test("a long list leaves room for the other connections until it is searched", async () => {
+  localStorage.clear();
+  const many = Array.from({ length: 40 }, (_, i): [string, "cloud"] => [
+    `m-${i}`,
+    "cloud",
+  ]);
+  stubApi({
+    ...withModels,
+    "GET /api/v1/providers/p-cloud/models": listOf(...many),
+  });
+  renderApp("/s/s-algo");
+  fireEvent.click(await modelButton());
+  expect(
+    await screen.findByText("검색하면 32개가 더 나와요."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "m-20" })).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: "모델 검색" }), {
+    target: { value: "m-2" },
+  });
+  expect(screen.getByRole("option", { name: "m-20" })).toBeInTheDocument();
+});

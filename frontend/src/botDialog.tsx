@@ -7,6 +7,7 @@ import {
   useProviders,
   useUpdateBot,
 } from "./api";
+import { ProviderModelField } from "./modelPicker";
 import {
   btn,
   ConfirmDialog,
@@ -118,7 +119,10 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
         <SelectMenu
           label="모델 연결"
           value={providerId}
-          onChange={setProviderId}
+          onChange={(id) => {
+            setProviderId(id);
+            setModel(""); // another connection has other models
+          }}
           options={[
             { value: AUTO, label: "자동 (라우터가 고름)" },
             ...providers.map((p) => ({
@@ -130,14 +134,16 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
         />
       </div>
       {providerId !== AUTO && (
-        <label className="flex flex-col gap-1">
-          <span className={label}>모델 (비우면 연결의 기본 모델)</span>
-          <input
-            className={`${field} font-mono`}
+        <div className="flex flex-col gap-1">
+          <span className={label}>모델</span>
+          <ProviderModelField
+            label="모델"
+            providerId={providerId}
             value={model}
-            onChange={(e) => setModel(e.target.value)}
+            onChange={setModel}
+            top="연결의 기본 모델"
           />
-        </label>
+        </div>
       )}
       <div className="flex flex-col gap-1">
         <span className={label}>권한</span>

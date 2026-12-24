@@ -432,3 +432,7 @@ class MlxChatModels(MlxDownloads[ChatModel]):
             if model.repo == model_id and self.downloaded(model.key):
                 return str(self.root() / model.key)
         return model_id
+
+    def is_router(self, model_id: str) -> bool:
+        """A decision model: it picks a letter and cannot chat."""
+        return any(m.repo == model_id and m.role == "router" for m in self.catalog.values())

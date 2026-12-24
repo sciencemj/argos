@@ -13,6 +13,7 @@ import {
   type Effort,
   isUnsent,
   type PermissionMode,
+  type Pin,
   type Run,
   type RunStep,
   type Space,
@@ -42,6 +43,7 @@ import {
   StopIcon,
 } from "./icons";
 import { Markdown } from "./markdown";
+import { ChatModelMenu, useChatModel } from "./modelPicker";
 import { useFollowEnd, useSmoothText } from "./motion";
 import {
   AnswerContext,
@@ -667,6 +669,7 @@ function Composer({
     body: string;
     botId?: string;
     effort?: Effort;
+    pin?: Pin;
   }) => Promise<unknown>;
   answering: Answering | null;
   onAnswering: (answering: Answering | null) => void;
@@ -684,11 +687,16 @@ function Composer({
     if (botParam) setBotId(botParam);
   }, [botParam]);
   const [effort, setEffort] = useState<Effort | "">("");
-  // A bot with its own connection: what its model takes (the server checks its model
-  // override too). Otherwise the router picks the model, so everything an enabled
-  // connection takes, applied only where it is taken.
+  // The model picked here, else a bot's own: what that model takes. Otherwise the router
+  // picks the model, so everything an enabled connection takes, applied only where it is
+  // taken.
   const picked = bots.find((b) => b.id === botId);
-  const pinned = picked?.provider_id ? (picked.efforts ?? []) : undefined;
+  const model = useChatModel(space, providers);
+  const pinned = model.pin
+    ? (model.model?.efforts ?? model.provider?.efforts ?? [])
+    : picked?.provider_id
+      ? (picked.efforts ?? [])
+      : undefined;
   const routed = !pinned;
   const taken = new Set(
     pinned ??
@@ -774,6 +782,7 @@ function Composer({
           body: text,
           botId: botId === AUTO ? undefined : botId,
           effort: chosen,
+          pin: model.pin,
         });
     // Not sent: the words come back, unless something new was typed meanwhile.
     sent.catch(() => {
@@ -929,7 +938,7 @@ function Composer({
               value={bots.some((b) => b.id === botId) ? botId : AUTO}
               onChange={setBotId}
               options={[
-                { value: AUTO, label: "Argos", hint: "모델 자동 선택" },
+                { value: AUTO, label: "Argos", hint: "기본 지침" },
                 ...bots.map((b) => ({
                   value: b.id,
                   label: b.display_name,
@@ -938,6 +947,16 @@ function Composer({
               ]}
             />
           </div>
+          {providers.some((p) => p.enabled) && (
+            <div className="max-w-[200px] min-w-0 shrink">
+              <ChatModelMenu
+                space={space}
+                providers={providers}
+                bot={picked}
+                chosen={model}
+              />
+            </div>
+          )}
           {efforts.length > 0 && (
             <div className="max-w-[140px] min-w-0 shrink">
               <SelectMenu<Effort | "">

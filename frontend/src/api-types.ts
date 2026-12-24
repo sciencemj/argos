@@ -244,6 +244,43 @@ export interface paths {
         patch: operations["update_provider_api_v1_providers__provider_id__patch"];
         trace?: never;
     };
+    "/api/v1/providers/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe Models
+         * @description What a connection being typed can run; also shows that its address and key work.
+         */
+        post: operations["probe_models_api_v1_providers_models_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/providers/{provider_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Models */
+        get: operations["provider_models_api_v1_providers__provider_id__models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/anthropic/login": {
         parameters: {
             query?: never;
@@ -259,27 +296,6 @@ export interface paths {
          * @description Opens the browser with `ant auth login`; the status is asked again until it ends.
          */
         post: operations["ant_login_api_v1_anthropic_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/strata/models": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Strata Models
-         * @description The model a Strata server has loaded, so a connection needs no typed model name.
-         *     Only this Mac or my network is asked.
-         */
-        get: operations["strata_models_api_v1_strata_models_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -369,8 +385,8 @@ export interface paths {
         put?: never;
         /**
          * Use Mlx Chat Model
-         * @description One click: an in-app connection for the model (made, or turned back on), and for a
-         *     router model the router set to it.
+         * @description One click: the in-app connection (one for all models: made, or turned back on) with
+         *     this chat model as its default; a router model becomes the router instead.
          */
         post: operations["use_mlx_chat_model_api_v1_mlx_models__key__use_post"];
         delete?: never;
@@ -3276,6 +3292,35 @@ export interface components {
             /** Api Key */
             api_key?: string | null;
         };
+        /** ProviderModel */
+        ProviderModel: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Locality
+             * @enum {string}
+             */
+            locality: "device" | "lan" | "cloud";
+            /**
+             * Efforts
+             * @default []
+             */
+            efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+        };
+        /** ProviderModels */
+        ProviderModels: {
+            /** Models */
+            models: components["schemas"]["ProviderModel"][];
+            /**
+             * Complete
+             * @default true
+             */
+            complete?: boolean;
+            /** Error */
+            error?: string | null;
+        };
         /** ProviderOut */
         ProviderOut: {
             /** Id */
@@ -3339,6 +3384,30 @@ export interface components {
             } | null;
             /** Api Key */
             api_key?: string | null;
+        };
+        /**
+         * ProviderProbe
+         * @description A connection as typed so far, to ask for its models before it is saved.
+         */
+        ProviderProbe: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
+            /** Base Url */
+            base_url?: string | null;
+            /**
+             * Config Json
+             * @default {}
+             */
+            config_json?: {
+                [key: string]: unknown;
+            };
+            /** Api Key */
+            api_key?: string | null;
+            /** Provider Id */
+            provider_id?: string | null;
         };
         /** PushKeys */
         PushKeys: {
@@ -3599,11 +3668,6 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-        };
-        /** StrataModels */
-        StrataModels: {
-            /** Models */
-            models: string[];
         };
         /** TaskIn */
         TaskIn: {
@@ -4501,6 +4565,70 @@ export interface operations {
             };
         };
     };
+    probe_models_api_v1_providers_models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderProbe"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderModels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_models_api_v1_providers__provider_id__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderModels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ant_status_api_v1_anthropic_login_get: {
         parameters: {
             query?: never;
@@ -4537,37 +4665,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AntStatus"];
-                };
-            };
-        };
-    };
-    strata_models_api_v1_strata_models_get: {
-        parameters: {
-            query?: {
-                base_url?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StrataModels"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

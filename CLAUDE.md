@@ -89,6 +89,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   가지 않고, 모델을 직접 골라도 보호 규칙은 그대로.
 - **`providers.py`·`runtime.py`**: 모델 연결(`openai`·`ollama`·`anthropic`·`mlx_local`·`claude_code`·`codex`, 키는 키체인만,
   환경 변수 키는 안 읽음)과 하나의 스트리밍 인터페이스. 위치(이 기기/내 네트워크/클라우드)는 쓸 때 계산(`LocalityProbe`).
+- **`model_list.py`**: 연결이 쓸 수 있는 모델 목록을 프로바이더에 물어본다(저장하지 않음). `model_provider.model_id`는 기본 모델.
 - **`harness.py`·`tools.py`**: 네이티브 도구 루프와 도메인 도구(한 번 작성해 MCP와 공유). `decide()`가 권한 모드로
   자동 실행/승인을 정한다. 삭제는 항상 `approval`. 클라우드 run은 비공개 스페이스를 못 본다.
 - **`budgets.py`**: 클라우드 토큰·비용·동시 실행 한도.
@@ -117,7 +118,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
 - `realtime.ts`: `/ws` 하나로 `object.*` → `invalidateFor`, `agent.*` → `agentStream.ts`. 재연결 시 전체 refetch.
 - 라우트(`routes.tsx`): `/today`, `/s/:spaceId?tab=`(채팅·할 일·일정·기억·자료), `/activity`, `/approvals`, `/review`,
   `/settings?tab=`, `/quick`. 셸은 `layout/Shell.tsx` + `Sidebar.tsx`.
-- `chat.tsx`(대화·입력창·결정 카드), `commandBar.tsx`, `DraftPanel.tsx`, `artifact.tsx`(sandbox iframe + 네트워크 없는 CSP),
+- `chat.tsx`(대화·입력창·결정 카드), `modelPicker.tsx`(모델 메뉴, 채팅에서 고른 모델은 스페이스별로 기억), `commandBar.tsx`, `DraftPanel.tsx`, `artifact.tsx`(sandbox iframe + 네트워크 없는 CSP),
   `quickAdd.tsx`, `motion.tsx`.
 - `ui.tsx` 공용 컴포넌트: 네이티브 `<select>`·`window.confirm` 대신 `SelectMenu`·`ConfirmDialog`
   (테스트는 `test-select.ts`).

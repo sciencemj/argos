@@ -29,7 +29,7 @@ from argos.providers import make_llm_factory
 from argos.runtime import MlxChatLLM, MlxLocalRuntime, Msg, ToolCall, ToolSyntax
 
 API = "/api/v1"
-QWEN, TEV = "qwen3.5-2b", "tev1-0.8b"
+QWEN, PHI, TEV = "qwen3.5-2b", "phi-4-mini", "tev1-0.8b"
 FILES = {
     "config.json": b'{"model_type": "qwen3_5"}',
     "tokenizer.json": b"{}",
@@ -181,9 +181,7 @@ def test_use_adds_a_connection_and_blocks_delete_until_it_is_off(
     assert [(p["kind"], p["model_id"], p["locality"], p["enabled"]) for p in providers] == [
         ("mlx_local", CHAT_CATALOG[QWEN].repo, "device", True)
     ]
-    assert (
-        providers[0]["name"] == "이 Mac · Qwen3.5-2B" and used["provider_id"] == providers[0]["id"]
-    )
+    assert providers[0]["name"] == "이 Mac" and used["provider_id"] == providers[0]["id"]
     # A chat model leaves the router alone; a second click reuses the connection.
     assert client.get(f"{API}/router").json()["provider_id"] is None
     client.post(f"{API}/mlx/models/{QWEN}/use")
@@ -215,6 +213,37 @@ def test_use_on_a_router_model_points_the_router_at_it(mlx_app: tuple[Any, TestC
     client.patch(f"{API}/providers/{tev['provider_id']}", json={"enabled": False})
     assert model_state(client, TEV)["in_use"]
     assert client.delete(f"{API}/mlx/models/{TEV}").json()["code"] == "mlx_in_use"
+
+
+def test_all_in_app_models_share_one_connection(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    for key in (QWEN, PHI, TEV):
+        install(app, key)
+    qwen, phi, tev = (CHAT_CATALOG[k].repo for k in (QWEN, PHI, TEV))
+    client.post(
+        f"{API}/providers", json={"name": "이 Mac · 전", "kind": "mlx_local", "model_id": tev}
+    )
+    client.post(f"{API}/mlx/models/{QWEN}/use")  # a chat model replaces a router default
+    client.post(f"{API}/mlx/models/{TEV}/use")  # the router leaves the chat default alone
+    (made,) = client.get(f"{API}/providers").json()
+    assert (made["name"], made["model_id"]) == ("이 Mac", qwen)
+    config = client.get(f"{API}/router").json()
+    assert (config["provider_id"], config["model_id"]) == (made["id"], tev)
+
+    client.post(f"{API}/mlx/models/{PHI}/use")
+    (made,) = client.get(f"{API}/providers").json()
+    assert made["model_id"] == phi
+    assert [model_state(client, k)["in_use"] for k in (QWEN, PHI, TEV)] == [False, True, True]
+    # The chat can pick every downloaded chat model, never the router model.
+    listed = client.get(f"{API}/providers/{made['id']}/models").json()
+    assert [(m["id"], m["label"], m["locality"]) for m in listed["models"]] == [
+        (phi, "Phi-4-mini-instruct", "device"),
+        (qwen, "Qwen3.5-2B", "device"),
+    ]
+    # A bot's own model is in use too.
+    bot = {"name": "q", "display_name": "Q", "provider_id": made["id"], "model": qwen}
+    assert client.post(f"{API}/bots", json=bot).status_code == 201
+    assert client.delete(f"{API}/mlx/models/{QWEN}").json()["code"] == "mlx_in_use"
 
 
 def test_a_downloaded_repo_runs_from_its_folder(mlx_app: tuple[Any, TestClient]) -> None:
