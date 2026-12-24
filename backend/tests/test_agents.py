@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -8,11 +9,13 @@ from typing import Any
 import pytest
 from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from test_browser import FakeDriver
 from test_runtime import fixture_runner
 
 from argos.config import Settings
 from argos.main import create_app
+from argos.models import AgentRun
 from argos.router import DECISION_SYSTEM
 from argos.runtime import (
     CodexAdapter,
@@ -489,6 +492,100 @@ def test_an_answer_that_breaks_off_is_kept_too_and_no_text_leaves_none(
     assert bodies() == ["반쯤 썼는데"]
     wait_run(client, post(client, target["id"], "셋").json()["run"]["id"])
     assert "[Note by Argos: your last answer broke off" in llm.calls[-1][-1].content
+
+
+@pytest.mark.parametrize("ends", ["error", "done"])
+@pytest.mark.parametrize("stop", ["once", "twice", "shutdown"])
+def test_nothing_interrupts_the_end_of_a_run(settings: Settings, ends: str, stop: str) -> None:
+    """Stopped (or the server shut down) while the answer is being saved: the text and the
+    final status are there, once."""
+    app = create_app(settings)
+    with TestClient(app) as client:
+        provider(client, "ollama", "qwen3")
+        set_router(client, adapter="rule")
+        target = space(client, "work")
+        text = "반쯤 썼는데"
+        fails = CutLLM(answer(f"{text} END"), cut="END", fails=True)
+        app.state.llm_factory = Factory(fails if ends == "error" else FakeLLM(answer(text)))
+        runner = app.state.runner
+        save, saving, go_on = runner._save_reply, threading.Event(), asyncio.Event()
+        ended: list[str] = []
+        status = runner._status
+
+        def told(run: AgentRun) -> None:
+            ended.append(run.status)
+            status(run)
+
+        runner._status = told
+
+        async def slow(*args: Any, **kw: Any) -> Any:
+            saving.set()
+            await go_on.wait()
+            return await save(*args, **kw)
+
+        runner._save_reply = slow
+        run = post(client, target["id"], "하나").json()["run"]
+        assert saving.wait(3)
+        portal: Any = client.portal
+        try:
+            if stop == "shutdown":
+                # It cancels every job and waits for them.
+                portal.start_task_soon(app.state.supervisor.stop)
+            else:
+                for _ in range(2 if stop == "twice" else 1):
+                    assert client.post(f"{API}/runs/{run['id']}/cancel").status_code == 202
+            time.sleep(0.05)
+        finally:
+            portal.call(go_on.set)
+        finished = wait_run(client, run["id"])
+        assert finished["status"] == ends and finished["finished_at"]
+        found = client.get(f"{API}/spaces/{target['id']}/messages").json()
+        assert [m["body"] for m in found if m["role"] == "assistant"] == [text]
+        assert [s for s in ended if s in ("done", "error", "cancelled")] == [ends]
+        for _ in range(100):
+            if run["id"] not in runner.jobs:
+                break
+            time.sleep(0.01)
+        assert client.post(f"{API}/runs/{run['id']}/cancel").status_code == 409
+
+
+def test_a_run_ends_even_if_part_of_its_end_fails(app_client: tuple[Any, TestClient]) -> None:
+    app, client = app_client
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    app.state.runner.settle_tasks = broken
+    app.state.runner._void_approvals = broken
+    app.state.llm_factory = Factory(CutLLM(answer("반쯤 END"), cut="END", fails=True))
+    run = wait_run(client, post(client, target["id"], "하나").json()["run"]["id"])
+    assert run["status"] == "error" and "APITimeoutError" in run["error_text"]
+
+
+def test_a_crash_leaves_no_run_active(settings: Settings) -> None:
+    async def crash(app: Any, run_id: str) -> None:
+        async with app.state.sessionmaker() as session:
+            values = {"status": "running", "finished_at": None}
+            await session.execute(update(AgentRun).where(AgentRun.id == run_id).values(**values))
+            await session.commit()
+
+    with TestClient(create_app(settings)) as client:
+        provider(client, "ollama", "qwen3")
+        set_router(client, adapter="rule")
+        target = space(client, "work")
+        client.app.state.llm_factory = Factory(FakeLLM(answer("네")))  # type: ignore[attr-defined]
+        run = post(client, target["id"], "하나").json()["run"]
+        wait_run(client, run["id"])
+        portal: Any = client.portal
+        portal.call(crash, client.app, run["id"])
+    with TestClient(create_app(settings)) as client:
+        [run] = client.get(f"{API}/runs").json()
+        assert (run["status"], run["error_text"]) == ("error", "server restarted")
+        assert run["finished_at"]
+        assert client.post(f"{API}/runs/{run['id']}/cancel").status_code == 409
 
 
 def test_restart_fails_runs_left_active(settings: Settings) -> None:

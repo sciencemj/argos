@@ -316,14 +316,19 @@ class Runner:
             run = await fresh.get(AgentRun, run_id)
             queued = run is not None and run.status == "queued"
         if queued:
-            await self._finish_error(run_id, "error", exc)
+            await self._end(run_id, "error", exc)
 
     def uses_mlx(self) -> bool:
         return any(hooks.provider.kind == "mlx_local" for hooks in self.writing.values())
 
     def cancel(self, run_id: str) -> bool:
+        """False when the run has ended. One that is ending (stopped before, or saving its
+        answer) goes on to its end."""
         job_id = self.jobs.get(run_id)
-        return job_id is not None and self.supervisor.cancel(job_id)
+        if job_id is None:
+            return False
+        self.supervisor.cancel(job_id)
+        return True
 
     # Execution -------------------------------------------------------------------------
 
@@ -384,23 +389,39 @@ class Runner:
             return run
 
     async def execute(self, run_id: str) -> None:
+        answer, status, failed, stopped = "", "done", None, False
         try:
             async with self.gate.slot() as slot:
-                await self._execute(run_id, slot)
+                answer = await self._execute(run_id, slot)
         except asyncio.CancelledError:
-            await asyncio.shield(self._finish_error(run_id, "cancelled", None))
-            raise
+            status, stopped = "cancelled", True
         except Exception as exc:
             log.exception("agent run %s failed", run_id)
-            await self._finish_error(run_id, "error", exc)
+            status, failed = "error", exc
+        # A task of its own: a stop or a shutdown that comes now waits for it, and what the
+        # run came to first is what it ends as.
+        ending = asyncio.create_task(self._end(run_id, status, failed, answer))
+        failed = None  # its traceback would hold on to what the run used
+        try:
+            while not ending.done():
+                try:
+                    await asyncio.wait([ending])
+                except asyncio.CancelledError:
+                    stopped = True
+            ending.result()
         finally:
             self.jobs.pop(run_id, None)
             self.states.pop(run_id, None)
             self.writing.pop(run_id, None)
+        if stopped:
+            raise asyncio.CancelledError
 
-    async def _save_reply(self, hooks: "_Hooks", body: str, partial: bool = False) -> str | None:
-        """The run's answer as a message; its id. `partial`: what was written before the run
-        was stopped or failed, unless it had its answer already."""
+    async def _save_reply(
+        self, hooks: "_Hooks", body: str, status: str, error_text: str | None
+    ) -> str | None:
+        """The run's answer as a message, and the run's end, in one commit; the message's id.
+        If the run was stopped or failed, `body` is what was written before, and None is
+        returned (nothing saved) if it had its answer already."""
         async with self.sessionmaker() as session, services.write_lock(session):
             # Its OS context was cleared while it ran: the reply may quote it.
             ran = await session.get(AgentRun, hooks.run_id, populate_existing=True)
@@ -408,8 +429,12 @@ class Runner:
                 session, ran.router_decision_json
             )
             replied = select(Message.id).where(Message.run_id == hooks.run_id)
-            if partial and await session.scalar(replied.where(Message.role == "assistant")):
+            if status != "done" and await session.scalar(
+                replied.where(Message.role == "assistant")
+            ):
                 return None
+            if ran is not None:
+                ran.status, ran.error_text, ran.finished_at = status, error_text, utcnow()
             reply = await services.create(
                 session,
                 self.hub,
@@ -424,24 +449,13 @@ class Runner:
                 },
                 hooks.actor,
             )
-            return reply.id
+        if ran is not None:
+            self._status(ran)
+        return reply.id
 
-    async def _save_partial(self, run_id: str) -> None:
-        hooks = self.writing.get(run_id)
-        if hooks is None:
-            return
-        text = call_markup.without_unfinished("".join(hooks.written), self.registry.tools)
-        if not text:
-            return
-        try:
-            await self._save_reply(hooks, text, partial=True)
-        except Exception:  # its space may be gone: the run still has to end
-            log.exception("the unfinished answer of run %s was not saved", run_id)
-
-    async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
-        code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
-        text = str(exc) if exc else None
-        async with self.sessionmaker() as session:  # its approvals can no longer act
+    async def _void_approvals(self, run_id: str) -> None:
+        """Its approvals can no longer act."""
+        async with self.sessionmaker() as session:
             pending = list(
                 await session.scalars(
                     select(Approval.id).where(
@@ -453,21 +467,49 @@ class Runner:
             )
         for approval_id in pending:
             await self.expire(approval_id)
-        await self._save_partial(run_id)
-        run = await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
-        await self.settle_tasks(run_id)
+
+    async def _end(
+        self, run_id: str, status: str, exc: Exception | None = None, answer: str = ""
+    ) -> None:
+        """A run's end: its answer (or what there is of it) and its final status. A part that
+        fails is logged and does not keep the rest from happening."""
+        hooks, done, text = self.writing.get(run_id), status == "done", str(exc) if exc else None
+        if not done:
+            try:
+                await self._void_approvals(run_id)
+            except Exception:
+                log.exception("the approvals of run %s were not voided", run_id)
+            written = "".join(hooks.written) if hooks else ""
+            answer = call_markup.without_unfinished(written, self.registry.tools)
+        reply_id = None
+        if hooks and answer:
+            try:
+                reply_id = await self._save_reply(hooks, answer, status, text)
+            except Exception as failed:  # its space may be gone: the run still has to end
+                log.exception("the answer of run %s was not saved", run_id)
+                if done:
+                    return await self._end(run_id, "error", failed)
+        if reply_id is None:
+            await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
+        # After the status: a decision's follow-up marks its task "bot" only while the
+        # run is still active, so one of the two always clears it.
+        try:
+            await self.settle_tasks(run_id)
+        except Exception:
+            log.exception("the tasks of run %s were not settled", run_id)
+        async with self.sessionmaker() as session:
+            run = await session.get(AgentRun, run_id)
+        event: dict[str, Any] = {"run_id": run_id, "space_id": run.space_id if run else None}
+        if done:
+            self.hub.publish({"type": "agent.done", **event, "message_id": reply_id})
+            return
+        code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
         self.hub.publish(
-            {
-                "type": "agent.error",
-                "run_id": run_id,
-                "space_id": run.space_id,
-                "status": status,
-                "code": code,
-                "message": text,
-            }
+            {"type": "agent.error", **event, "status": status, "code": code, "message": text}
         )
 
-    async def _execute(self, run_id: str, slot: Slot) -> None:
+    async def _execute(self, run_id: str, slot: Slot) -> str:
+        """The whole answer."""
         async with self.sessionmaker() as session:
             run = await session.get(AgentRun, run_id)
             assert run is not None
@@ -599,14 +641,7 @@ class Runner:
             prompt_tokens=room.prompt - context_window.spec_tokens(specs),
             window=room.window,
         )
-        reply_id = await self._save_reply(hooks, result.text or "(빈 답변)")
-        await self.set_run(run_id, status="done", finished_at=utcnow())
-        # After the status: a decision's follow-up marks its task "bot" only while the
-        # run is still active, so one of the two always clears it.
-        await self.settle_tasks(run_id)
-        self.hub.publish(
-            {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply_id}
-        )
+        return result.text or "(빈 답변)"
 
 
 class _Hooks:
