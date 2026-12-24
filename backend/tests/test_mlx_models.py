@@ -339,7 +339,7 @@ def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
     done = events[-1]
     assert done.text == "좋아요"
     assert [(c.name, c.arguments) for c in done.tool_calls] == [("add_task", {"title": "우유"})]
-    assert "".join(e.text for e in events[:-1]).strip() == "좋아요"
+    assert "".join(getattr(e, "text", "") for e in events[:-1]).strip() == "좋아요"
     # Chat templates read the arguments as an object, not as OpenAI's JSON text.
     assert seen[0]["tool_calls"][0]["function"]["arguments"] == {"title": "빵"}
 
