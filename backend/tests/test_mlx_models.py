@@ -83,9 +83,24 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
         assert re.fullmatch(r"[0-9a-f]{40}", model.revision), model.key
         assert model.size > 0 and model.note and model.license
     chat = {m.key for m in CHAT_CATALOG.values() if m.role == "chat"}
-    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini", "gemma-4-12b"}
+    assert chat == {QWEN, "qwen3.5-4b", "phi-4-mini", "gemma-4-12b", "ornith-1.5-9b"}
     assert {m.key for m in CHAT_CATALOG.values() if m.role == "router"} == {TEV, "tev1-4b"}
     assert all("tev" in m.repo.lower() for m in CHAT_CATALOG.values() if m.role == "router")
+
+
+def test_ornith_is_selectable_with_the_expected_memory_warning(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    key = "ornith-1.5-9b"
+    install(app, key)
+    model = CHAT_CATALOG[key]
+    assert model.repo == "ornith-ai/Ornith-1.5-9B-MLX-4bit"
+    assert [mlx_models.fit(model.size, n * 1024**3) for n in (8, 16)] == ["tight", "ok"]
+    assert client.post(f"{API}/mlx/models/{key}/use").status_code == 200
+    (provider,) = client.get(f"{API}/providers").json()
+    assert provider["model_id"] == model.repo
+    assert app.state.mlx.resolve(model.repo) == str(app.state.mlx_models.model_dir(key))
 
 
 def test_availability_needs_apple_silicon_and_mlx_lm(monkeypatch: pytest.MonkeyPatch) -> None:

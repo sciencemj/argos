@@ -65,7 +65,7 @@ class ChatModel(Entry):
 
 # Sizes: the files `_wanted` keeps at the pinned revision (Hugging Face API,
 # 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
-# Gemma 4 12B 2026-12-24).
+# Gemma 4 12B and Ornith 1.5 9B 2026-12-24).
 # LFM3 is left out: no mlx-lm release reads it yet and the runtime loads through mlx-lm.
 CHAT_CATALOG: dict[str, ChatModel] = {
     m.key: m
@@ -88,6 +88,16 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=3_061_129_077,
             license="Apache-2.0",
             note="한국어 대화와 도구 호출, 2B보다 정확해요 (추천)",
+            role="chat",
+        ),
+        ChatModel(
+            key="ornith-1.5-9b",
+            label="Ornith 1.5 9B (4비트)",
+            repo="ornith-ai/Ornith-1.5-9B-MLX-4bit",
+            revision="a48173b246ac705be75c05bedf1a0666db522d53",
+            size=5_058_243_519,
+            license="원본 MIT · MLX판 별도 표기 없음",
+            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
             role="chat",
         ),
         # Mixed 4/8-bit copy: the plain 4-bit one is 11 GB (the QAT source keeps more
