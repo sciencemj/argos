@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import threading
+import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from argos.models import ModelProvider
 from argos.prompt_memo import PromptMemo
 from argos.providers import LocalityProbe, locality, make_llm_factory, price
 from argos.runtime import (
+    GREEDY,
     AnthropicLLM,
     ClaudeCodeAdapter,
     CodexAdapter,
@@ -28,6 +30,7 @@ from argos.runtime import (
     Msg,
     OpenAIChatLLM,
     Reasoning,
+    Sampling,
     State,
     TextDelta,
     ToolCall,
@@ -39,7 +42,9 @@ from argos.runtime import (
     efforts_for,
     prefill,
     read_tool_calls,
+    sampling_options,
 )
+from argos.supervisor import JobSupervisor
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TOOL = ToolSpec("list_tasks", "List tasks", {"type": "object", "properties": {}})
@@ -369,6 +374,23 @@ async def test_mlx_keeps_one_model_and_unloads_when_idle() -> None:
     assert runtime.unload_if_idle(60) and runtime.model_id is None
     await runtime.run("b", lambda m: m)
     assert loads == ["a", "b", "b"]  # loaded again on use
+
+
+async def test_idle_time_starts_after_the_work_around_the_calls() -> None:
+    """A turn waiting for an approval, or indexing between two batches, still needs it."""
+    clock = Clock()
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]), clock)
+    busy = True
+    runtime.busy = lambda: busy
+    await runtime.run("a", lambda m: m)
+    clock.now = 1000
+    assert not runtime.unload_if_idle(60)
+    busy = False
+    clock.now = 1059
+    assert not runtime.unload_if_idle(60)  # counted from the end of that work
+    clock.now = 1060
+    assert not runtime.unload_if_idle(float("inf"))  # "never"
+    assert runtime.unload_if_idle(60) and runtime.model_id is None
 
 
 async def test_mlx_idle_timer_unloads_through_the_loop() -> None:
@@ -1050,6 +1072,112 @@ async def test_the_answer_limit_reaches_the_in_app_model() -> None:
     llm.answer_tokens = 2048
     await collect(llm.stream([Msg("user", "hi")], []))
     assert model.limits == [2048]
+
+
+@pytest.mark.parametrize("ends", ["stopped while it reads", "stopped while it writes", "failed"])
+async def test_nothing_holds_a_model_after_its_unload(ends: str) -> None:
+    """The process list keeps ended jobs, and a job its error with every frame below it."""
+    begun = threading.Event()
+
+    class Model:
+        stop: threading.Event | None = None
+        memo: Any = None
+
+        def generate(self, *_: Any, **__: Any) -> Iterator[str]:
+            begun.set()
+            if ends == "failed":
+                raise ValueError("no memory left")
+            if ends == "stopped while it writes":
+                while True:
+                    yield "음 "
+            stop = self.stop
+            assert stop is not None and stop.wait(5)
+
+            def read() -> None:  # a frame keeps its function, and that what it closes over
+                assert self.stop is stop
+                runtime_module.prefill([1], lambda _chunk: None, stop)
+
+            read()
+
+    alive: list[weakref.ref[Model]] = []
+
+    def load(_model_id: str) -> Model:
+        model = Model()
+        alive.append(weakref.ref(model))
+        return model
+
+    runtime = MlxLocalRuntime(load)
+    jobs = JobSupervisor()
+    job = jobs.start("Argos", collect(MlxChatLLM(runtime, "m").stream([Msg("user", "hi")], [])))
+    assert await asyncio.to_thread(begun.wait, 5)
+    if ends != "failed":
+        jobs.cancel(job.id)
+    await asyncio.wait([job.task])
+    async with runtime.lock:  # the thread ended too
+        pass
+    assert job.status == ("failed" if ends == "failed" else "cancelled")
+    runtime.unload()
+    assert [ref() for ref in alive] == [None]
+
+
+async def test_a_chat_is_sampled_and_a_side_call_is_not() -> None:
+    picked: list[Sampling] = []
+
+    class Model(Replies):
+        sampling = GREEDY
+
+        def generate(self, *args: Any, **kw: Any) -> Iterator[str]:
+            picked.append(self.sampling)
+            return super().generate(*args, **kw)
+
+    model = Model(["ok"])
+    runtime = MlxLocalRuntime(lambda _m: model)
+    runtime.sampling = lambda _m, thinking, _p: Sampling(0.6 if thinking else 0.9)
+    llm = MlxChatLLM(runtime, "m")
+    await collect(llm.stream([Msg("user", "hi")], []))
+    llm.thinking = True
+    await collect(llm.stream([Msg("user", "hi")], []))
+    llm.keep_prompt = False  # the router, a summary, a rewrite
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert picked == [Sampling(0.9), Sampling(0.6), GREEDY]
+
+
+def test_the_presence_penalty_counts_what_was_written_not_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def make_sampler(*args: Any, **kw: Any) -> Any:
+        return args, kw
+
+    def make_logits_processors(**kw: Any) -> list[Any]:
+        return [kw]
+
+    class Logits:
+        """One row of zeros, as far as `logits[:, ids] -= penalty` goes."""
+
+        def __init__(self) -> None:
+            self.row: dict[int, float] = {}
+
+        def __getitem__(self, _key: Any) -> float:
+            return 0.0
+
+        def __setitem__(self, key: tuple[slice, list[int]], value: float) -> None:
+            self.row |= dict.fromkeys(key[1], value)
+
+    utils = SimpleNamespace(
+        make_sampler=make_sampler, make_logits_processors=make_logits_processors
+    )
+    fakes = {"mlx_lm.sample_utils": utils}
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    assert sampling_options(GREEDY, 0) == ({}, [])
+    options, penalties = sampling_options(
+        Sampling(0.7, 0.8, 20, presence_penalty=1.5, repetition_penalty=1.1), 2
+    )
+    assert options == {"sampler": ((0.7, 0.8, 0.0), {"top_k": 20})}
+    assert penalties[0] == {"repetition_penalty": 1.1}
+    for offset in (2, None):  # pictures: the prompt's length is known at the first call
+        _, [presence] = sampling_options(Sampling(presence_penalty=1.5), offset)
+        rows = [presence([7, 8, *wrote], Logits()).row for wrote in ([], [5], [5, 6, 5])]
+        assert rows == [{}, {5: -1.5}, {5: -1.5, 6: -1.5}]
 
 
 async def test_with_thinking_on_a_cut_off_call_after_the_reasoning_is_asked_again(

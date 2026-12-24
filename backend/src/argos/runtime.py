@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -549,6 +550,49 @@ def close_reasoning(
     return process
 
 
+@dataclass(frozen=True)
+class Sampling:
+    """How the next token is picked. `mlx_models.sampling_for` has each maker's values."""
+
+    temperature: float = 1.0  # 0: always the most likely token
+    top_p: float = 1.0
+    top_k: int = 0
+    min_p: float = 0.0
+    presence_penalty: float = 0.0  # over all it wrote, as in the servers the makers mean
+    repetition_penalty: float = 1.0  # over mlx-lm's own window (the last 20 tokens)
+
+
+GREEDY = Sampling(temperature=0.0)
+
+
+def sampling_options(sampling: Sampling, offset: int | None) -> tuple[dict[str, Any], list[Any]]:
+    """The sampler argument and the penalties (logits processors) for mlx-lm and mlx-vlm.
+    `offset`: as in `close_reasoning`."""
+    options: dict[str, Any] = {}
+    penalties: list[Any] = []
+    if sampling == GREEDY:  # what mlx-lm does when told nothing
+        return options, penalties
+    utils: Any = importlib.import_module("mlx_lm.sample_utils")
+    if sampling.temperature:
+        options["sampler"] = utils.make_sampler(
+            sampling.temperature, sampling.top_p, sampling.min_p, top_k=sampling.top_k
+        )
+    if sampling.repetition_penalty != 1.0:
+        penalties += utils.make_logits_processors(repetition_penalty=sampling.repetition_penalty)
+    if sampling.presence_penalty:
+        head = [offset]
+
+        def presence(tokens: Any, logits: Any) -> Any:
+            if head[0] is None:
+                head[0] = len(tokens)
+            if len(wrote := tokens[head[0] :]):
+                logits[:, wrote] -= sampling.presence_penalty
+            return logits
+
+        penalties.append(presence)
+    return options, penalties
+
+
 class MlxModel(Protocol):
     def generate(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], thinking: bool = True
@@ -655,6 +699,7 @@ def _mlx_load(model_id: str) -> MlxModel:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
         answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
+        sampling = GREEDY  # set per call (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
@@ -708,7 +753,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                 feed(cache, tokens[:done], self.stop)
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
-            extra: dict[str, Any] = {}
+            extra, processors = sampling_options(self.sampling, len(tokens) - done)
             limit = self.answer_tokens
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
@@ -722,10 +767,12 @@ def _mlx_load(model_id: str) -> MlxModel:
                     len(tokens) - done,
                     THINK_TOKENS,
                 )
-                extra = {"logits_processors": [closer]}
+                processors.append(closer)  # last: what it forces is not penalised
                 # All reasoning with its forced close, and slack for a block opened just as
                 # the close begins (its opening and one more end marker).
                 limit += len(start) + THINK_TOKENS + len(end)
+            if processors:
+                extra["logits_processors"] = processors
             yield from _answer(
                 mlx_lm.stream_generate(
                     model, tokenizer, tokens[done:], max_tokens=limit, prompt_cache=cache, **extra
@@ -737,7 +784,7 @@ def _mlx_load(model_id: str) -> MlxModel:
 
         def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
             """A prompt with pictures, through mlx-vlm's own generation (it expands each
-            picture into its image tokens and positions). Greedy like the text path."""
+            picture into its image tokens and positions)."""
             # shortcut: no kept prompt here: a picture's tokens are the same ids whatever
             # the picture, so the token-keyed memo could hand back another picture's K/V.
             # Every call reads its whole prompt; key the memo on picture hashes and feed
@@ -746,7 +793,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                 raise LLMError("this model was loaded without its vision part")
             generate: Any = importlib.import_module("mlx_vlm").stream_generate
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
-            extra: dict[str, Any] = {}
+            extra, processors = sampling_options(self.sampling, None)
             limit = self.answer_tokens
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
@@ -760,8 +807,10 @@ def _mlx_load(model_id: str) -> MlxModel:
                     None,  # the expanded prompt's length: known at the first call
                     THINK_TOKENS,
                 )
-                extra = {"logits_processors": [closer]}
+                processors.append(closer)
                 limit += len(start) + THINK_TOKENS + len(end)
+            if processors:
+                extra["logits_processors"] = processors
 
             vision_model, processor = vlm
 
@@ -772,7 +821,7 @@ def _mlx_load(model_id: str) -> MlxModel:
                     prompt,
                     image=pictures,
                     max_tokens=limit,
-                    temperature=0.0,
+                    temperature=0.0,  # without a sampler; not the checkpoint's own default
                     **extra,
                 ):
                     if self.stop is not None and self.stop.is_set():
@@ -806,6 +855,15 @@ def _answer(
             break
     if hidden:
         yield hidden.flush()
+
+
+def _drop_traceback(exc: BaseException | None) -> None:
+    """An ended job is kept with its error, and the frames in an error's traceback hold the
+    model and its prompt cache: gigabytes that an unload would not give back. (Clearing the
+    frames is not enough: each keeps its function, and that what it closes over.)"""
+    while exc is not None:
+        exc.__traceback__ = None
+        exc = exc.__cause__ or exc.__context__
 
 
 class _Skipped(Exception):
@@ -843,7 +901,12 @@ class MlxLocalRuntime:
         # A chat model id -> what mlx-lm loads: a downloaded catalog repo's verified folder
         # (set to MlxChatModels.resolve at startup).
         self.resolve: Callable[[str], str] = lambda model_id: model_id
+        # (what `resolve` gave, thinking, with pictures) -> how the chat model picks tokens
+        # (set to MlxChatModels.sampling_for at startup).
+        self.sampling: Callable[[str, bool, bool], Sampling] = lambda _m, _t, _p: GREEDY
         self.last_used = 0.0
+        # Whether something between two calls still counts as use (set at startup).
+        self.busy: Callable[[], bool] = lambda: False
         self.lock = asyncio.Lock()  # held for each load + generation
         # What the chat model already read; outlives a swap to the router or embeddings.
         self.memo = PromptMemo()
@@ -878,7 +941,14 @@ class MlxLocalRuntime:
                 self.unload(keep_prompts=True)
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
-            return work(self._model)
+            try:
+                return work(self._model)
+            except BaseException as exc:
+                if not isinstance(exc, _Skipped):
+                    # As text: a kept log record would hold the traceback too.
+                    log.warning("an in-app MLX call failed\n%s", traceback.format_exc())
+                _drop_traceback(exc)
+                raise
 
         task = asyncio.ensure_future(asyncio.to_thread(job))
 
@@ -905,7 +975,14 @@ class MlxLocalRuntime:
         if (mx := sys.modules.get("mlx.core")) is not None:
             mx.clear_cache()
 
+    def memory(self) -> int:
+        """Bytes MLX holds: weights, kept prompts and its buffer cache."""
+        mx = sys.modules.get("mlx.core")
+        return mx.get_active_memory() + mx.get_cache_memory() if mx else 0
+
     def unload_if_idle(self, idle_seconds: float) -> bool:
+        if self.busy():
+            self.last_used = self.clock()
         if (
             (self._model is None and not self.memo.kept)
             or self.lock.locked()
@@ -976,7 +1053,8 @@ class MlxChatLLM:
         self.takes_images = takes_images(model)
         # Off unless the composer turns it on; its reasoning is never shown or saved.
         self.thinking = False
-        # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
+        # Off for side calls (router, rewrites): they must not replace the chat's kept cache,
+        # and they always take the most likely token.
         self.keep_prompt = True
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
 
@@ -1041,6 +1119,7 @@ class MlxChatLLM:
         loop = asyncio.get_running_loop()
         stop = threading.Event()
         syntax.append(HERMES_TOOLS)
+        pictures = any(m.pictures for m in messages)
 
         def say(state: RunState) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, State(state))
@@ -1059,13 +1138,16 @@ class MlxChatLLM:
                 setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
+            if hasattr(loaded, "sampling"):
+                pick = self.runtime.sampling(self.model, self.thinking, pictures)
+                setattr(loaded, "sampling", pick if self.keep_prompt else GREEDY)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
-        model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
+        model_id = self.model + VISION if pictures else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
         def finished(task: asyncio.Future[None]) -> None:

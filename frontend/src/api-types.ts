@@ -410,6 +410,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Mlx Memory */
+        get: operations["get_mlx_memory_api_v1_mlx_memory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/unload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unload Mlx
+         * @description Gives the memory back now; the next use loads the model again.
+         */
+        post: operations["unload_mlx_api_v1_mlx_unload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mlx/models": {
         parameters: {
             query?: never;
@@ -3324,6 +3361,18 @@ export interface components {
             models: components["schemas"]["MlxEmbeddingModelOut"][];
         };
         /**
+         * MlxMemoryOut
+         * @description What in-app MLX holds now: a chat, router, embedding or speech model.
+         */
+        MlxMemoryOut: {
+            /** Model */
+            model: string | null;
+            /** Bytes */
+            bytes: number;
+            /** Busy */
+            busy: boolean;
+        };
+        /**
          * MlxModelOut
          * @description An in-app MLX chat or router model of the curated catalog.
          */
@@ -5169,6 +5218,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mlx_memory_api_v1_mlx_memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxMemoryOut"];
+                };
+            };
+        };
+    };
+    unload_mlx_api_v1_mlx_unload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxMemoryOut"];
                 };
             };
         };

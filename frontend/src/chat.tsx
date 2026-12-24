@@ -625,6 +625,7 @@ function Reply({
     <div className="flex flex-col gap-2">
       {run && <Byline run={run} />}
       <Markdown text={message.body} />
+      {run && <Ended run={run} written />}
       {run && <Steps steps={run.steps ?? []} spaceId={run.space_id} />}
       <div className="flex flex-wrap items-start gap-1">
         {/* Only replies long enough to be a document, not every short answer. */}
@@ -651,18 +652,30 @@ const FAILURES: Record<string, string> = {
     "답하는 동안 이 대화에 비공개 내용이 생겨 클라우드 모델로 더 보내지 않고 멈췄어요. 다시 보내면 로컬 모델이 답해요.",
 };
 
+/** How a run ended, if not with its whole answer. `written`: part of it is shown above. */
+function Ended({ run, written }: { run: Run; written?: boolean }) {
+  if (run.status === "cancelled")
+    return (
+      <p className="m-0 text-[13.5px] text-meta">
+        {written ? "중지함" : "중지했어요."}
+      </p>
+    );
+  if (run.status !== "error") return null;
+  return (
+    <p className="m-0 text-[13.5px] text-danger">
+      {FAILURES[run.error_text?.split(":")[0] ?? ""] ??
+        (written
+          ? "답이 여기서 끊겼어요. 모델 연결을 확인해 주세요."
+          : "답을 만들지 못했어요. 모델 연결을 확인해 주세요.")}
+    </p>
+  );
+}
+
 function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
   return (
     <div className="flex flex-col gap-2">
       <Byline run={run} />
-      <p
-        className={`m-0 text-[13.5px] ${run.status === "cancelled" ? "text-meta" : "text-danger"}`}
-      >
-        {run.status === "cancelled"
-          ? "중지했어요."
-          : (FAILURES[run.error_text?.split(":")[0] ?? ""] ??
-            "답을 만들지 못했어요. 모델 연결을 확인해 주세요.")}
-      </p>
+      <Ended run={run} />
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <EscalateButton escalate={escalate} />
     </div>

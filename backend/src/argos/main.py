@@ -1,4 +1,5 @@
 import asyncio
+import math
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -102,6 +103,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # In-app MLX chat and router models; a downloaded catalog repo runs from its folder.
         app.state.mlx_models = MlxChatModels(config, supervisor, mlx, location=location)
         mlx.resolve = app.state.mlx_models.resolve
+        mlx.sampling = app.state.mlx_models.sampling_for
         # In-app MLX speech models; tests swap its check/loader and give it a transport.
         app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx, location=location)
         knowledge = Knowledge(
@@ -192,7 +194,15 @@ def create_app(config: Settings | None = None) -> FastAPI:
         async def idle_seconds() -> float:
             async with sessionmaker() as session:
                 minutes = (await budgets.global_policy(session, hub)).idle_unload_minutes
-            return 60.0 * (5.0 if minutes is None else minutes)
+            minutes = 5.0 if minutes is None else minutes
+            return math.inf if minutes < 0 else 60.0 * minutes
+
+        def in_app_work() -> bool:
+            """Work that needs the model again: a turn, also one waiting for an approval,
+            and an indexing pass between two batches."""
+            return runner.uses_mlx() or bool(supervisor.list("running", "indexing"))
+
+        mlx.busy = in_app_work
 
         try:
             async with sessionmaker() as session:

@@ -289,7 +289,8 @@ class BudgetPatch(BaseModel):
     daily_token_limit: int | None = Field(default=None, ge=0)
     monthly_cost_usd_limit: float | None = Field(default=None, ge=0)
     max_concurrent_jobs: int | None = Field(default=None, ge=1, le=32)
-    idle_unload_minutes: float | None = Field(default=None, ge=0)
+    # Minutes until an unused in-app model leaves memory; None: 5, -1: never.
+    idle_unload_minutes: float | None = Field(default=None, ge=-1)
 
 
 class BudgetOut(Out):
@@ -836,6 +837,14 @@ class MlxModelsOut(BaseModel):
     # Why in-app models cannot run here (not an Apple Silicon Mac; mlx-lm missing).
     unavailable: Literal["mlx_platform", "mlx_missing"] | None
     models: list[MlxModelOut]
+
+
+class MlxMemoryOut(BaseModel):
+    """What in-app MLX holds now: a chat, router, embedding or speech model."""
+
+    model: str | None  # its name; None: nothing is loaded
+    bytes: int  # weights, kept prompts and buffers
+    busy: bool  # it is being used: it cannot be unloaded now
 
 
 class ModelsLocationOut(BaseModel):

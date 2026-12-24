@@ -278,6 +278,7 @@ export const keys = {
   knowledgeSettings: ["knowledge", "settings"] as const,
   mlxModels: ["mlx", "models"] as const,
   mlxSettings: ["mlx", "settings"] as const,
+  mlxMemory: ["mlx", "memory"] as const,
   modelsLocation: ["mlx", "location"] as const,
   downloadedModels: ["mlx", "downloaded"] as const,
   voice: ["voice"] as const,
@@ -1726,6 +1727,17 @@ export const useMlxSettings = () =>
     queryKey: keys.mlxSettings,
     queryFn: () => data(api.GET("/api/v1/mlx/settings")),
   });
+
+/** What the in-app engine holds in memory; asked again while it is on screen. */
+export const useMlxMemory = () =>
+  useQuery({
+    queryKey: keys.mlxMemory,
+    queryFn: () => data(api.GET("/api/v1/mlx/memory")),
+    refetchInterval: 5000,
+  });
+
+export const useUnloadMlx = () =>
+  useWrite(() => data(api.POST("/api/v1/mlx/unload")), keys.mlxMemory);
 
 export const usePutMlxSettings = () =>
   useWrite(

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Awaitable, Callable, Set
+from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
@@ -61,7 +62,13 @@ from argos.router import (
     save_config,
 )
 from argos.runner import Runner
-from argos.runtime import MLX_CHAT_SETTING, MlxLocalRuntime, efforts_for, images_for
+from argos.runtime import (
+    MLX_CHAT_SETTING,
+    VISION,
+    MlxLocalRuntime,
+    efforts_for,
+    images_for,
+)
 from argos.schemas import (
     AntStatus,
     ApprovalOut,
@@ -77,6 +84,7 @@ from argos.schemas import (
     MessageIn,
     MessageOut,
     MlxChatConfig,
+    MlxMemoryOut,
     MlxModelOut,
     MlxModelsOut,
     ModelsLocationIn,
@@ -525,6 +533,32 @@ async def put_mlx_settings(body: MlxChatConfig, session: Session, hub: HubDep) -
     """Applies from the next turn on (read when each run starts)."""
     await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
     return body
+
+
+def _mlx_memory(request: Request, runtime: MlxLocalRuntime) -> MlxMemoryOut:
+    held = runtime.model_id
+    # "<kind>:<folder>" or a chat model's "<folder>#vision": the folder is a catalog key.
+    key = Path((held or "").removesuffix(VISION)).name
+    entry = next((s.catalog[key] for s in _stores(request) if key in s.catalog), None)
+    return MlxMemoryOut(
+        model=held and (entry.label if entry else key),
+        bytes=runtime.memory(),
+        busy=runtime.lock.locked() or runtime.busy(),
+    )
+
+
+@router.get("/mlx/memory")
+async def get_mlx_memory(request: Request, runtime: RuntimeDep) -> MlxMemoryOut:
+    return _mlx_memory(request, runtime)
+
+
+@router.post("/mlx/unload")
+async def unload_mlx(request: Request, runtime: RuntimeDep) -> MlxMemoryOut:
+    """Gives the memory back now; the next use loads the model again."""
+    if runtime.lock.locked() or runtime.busy():
+        raise services.ConflictError("the in-app model is being used", "mlx_busy")
+    runtime.unload()
+    return _mlx_memory(request, runtime)
 
 
 @router.get("/mlx/models")

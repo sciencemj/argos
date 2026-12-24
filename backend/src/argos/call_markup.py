@@ -159,6 +159,16 @@ def shown_length(text: str, tools: Iterable[str], own: str) -> int:
     return len(text) - max(tail, default=0)
 
 
+def without_unfinished(text: str, tools: Iterable[str]) -> str:
+    """An answer that was cut off anywhere, without the call it was then writing."""
+    text = text.rstrip()
+    calls = find(text, tools, writing=True)
+    if calls and calls[-1].end == len(text):
+        text = text[: calls[-1].start]
+    tail = (k for t in CLOSER for k in range(1, len(t)) if text.endswith(t[:k]))
+    return text[: len(text) - max(tail, default=0)].strip()
+
+
 # Saved answers ---------------------------------------------------------------------------
 
 

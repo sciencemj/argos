@@ -12,7 +12,6 @@ import { btn, card, ErrorText, field, label } from "../../ui";
 type Field =
   | "daily_token_limit"
   | "monthly_cost_usd_limit"
-  | "idle_unload_minutes"
   | "max_concurrent_jobs";
 
 const FIELDS: [Field, string, string][] = [
@@ -21,11 +20,6 @@ const FIELDS: [Field, string, string][] = [
     "monthly_cost_usd_limit",
     "한 달 클라우드 비용 한도 ($)",
     "비우면 제한 없음",
-  ],
-  [
-    "idle_unload_minutes",
-    "앱 안 모델 내리기 (분)",
-    "쓰지 않으면 메모리에서 내림, 기본 5분",
   ],
   ["max_concurrent_jobs", "동시에 실행할 작업 수", "비우면 제한 없음"],
 ];

@@ -180,6 +180,7 @@ class Runner:
         self.llm_factory = llm_factory
         self.registry = registry or core_tools()
         self.states: dict[str, tuple[RunState, str | None]] = {}  # last told, by run
+        self.writing: dict[str, _Hooks] = {}  # what the active runs wrote so far, by run
         self.where = where or LocalityProbe()
         self.waits = ApprovalWaits()
         self.gate = Gate()
@@ -317,6 +318,9 @@ class Runner:
         if queued:
             await self._finish_error(run_id, "error", exc)
 
+    def uses_mlx(self) -> bool:
+        return any(hooks.provider.kind == "mlx_local" for hooks in self.writing.values())
+
     def cancel(self, run_id: str) -> bool:
         job_id = self.jobs.get(run_id)
         return job_id is not None and self.supervisor.cancel(job_id)
@@ -392,6 +396,47 @@ class Runner:
         finally:
             self.jobs.pop(run_id, None)
             self.states.pop(run_id, None)
+            self.writing.pop(run_id, None)
+
+    async def _save_reply(self, hooks: "_Hooks", body: str, partial: bool = False) -> str | None:
+        """The run's answer as a message; its id. `partial`: what was written before the run
+        was stopped or failed, unless it had its answer already."""
+        async with self.sessionmaker() as session, services.write_lock(session):
+            # Its OS context was cleared while it ran: the reply may quote it.
+            ran = await session.get(AgentRun, hooks.run_id, populate_existing=True)
+            cleared = ran is not None and await perception.read_then_cleared(
+                session, ran.router_decision_json
+            )
+            replied = select(Message.id).where(Message.run_id == hooks.run_id)
+            if partial and await session.scalar(replied.where(Message.role == "assistant")):
+                return None
+            reply = await services.create(
+                session,
+                self.hub,
+                Message,
+                {
+                    "thread_id": hooks.thread,
+                    "space_id": hooks.space_id,
+                    "role": "assistant",
+                    "body": perception.CLEARED_REPLY if cleared else body,
+                    "run_id": hooks.run_id,
+                    "sources": hooks.sources,
+                },
+                hooks.actor,
+            )
+            return reply.id
+
+    async def _save_partial(self, run_id: str) -> None:
+        hooks = self.writing.get(run_id)
+        if hooks is None:
+            return
+        text = call_markup.without_unfinished("".join(hooks.written), self.registry.tools)
+        if not text:
+            return
+        try:
+            await self._save_reply(hooks, text, partial=True)
+        except Exception:  # its space may be gone: the run still has to end
+            log.exception("the unfinished answer of run %s was not saved", run_id)
 
     async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
         code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
@@ -408,6 +453,7 @@ class Runner:
             )
         for approval_id in pending:
             await self.expire(approval_id)
+        await self._save_partial(run_id)
         run = await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
         await self.settle_tasks(run_id)
         self.hub.publish(
@@ -448,7 +494,8 @@ class Runner:
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
         guarded = self.guarded_sessions(run_id)
-        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded, thread, actor)
+        self.writing[run_id] = hooks
 
         async def connect() -> outgoing.Outgoing:
             return await outgoing.connect(
@@ -552,32 +599,13 @@ class Runner:
             prompt_tokens=room.prompt - context_window.spec_tokens(specs),
             window=room.window,
         )
-        async with self.sessionmaker() as session, services.write_lock(session):
-            # Its OS context was cleared while it ran: the reply may quote it.
-            ran = await session.get(AgentRun, run_id, populate_existing=True)
-            cleared = ran is not None and await perception.read_then_cleared(
-                session, ran.router_decision_json
-            )
-            reply = await services.create(
-                session,
-                self.hub,
-                Message,
-                {
-                    "thread_id": thread,
-                    "space_id": space.id,
-                    "role": "assistant",
-                    "body": perception.CLEARED_REPLY if cleared else result.text or "(빈 답변)",
-                    "run_id": run_id,
-                    "sources": hooks.sources,
-                },
-                actor,
-            )
+        reply_id = await self._save_reply(hooks, result.text or "(빈 답변)")
         await self.set_run(run_id, status="done", finished_at=utcnow())
         # After the status: a decision's follow-up marks its task "bot" only while the
         # run is still active, so one of the two always clears it.
         await self.settle_tasks(run_id)
         self.hub.publish(
-            {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
+            {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply_id}
         )
 
 
@@ -591,8 +619,13 @@ class _Hooks:
         cloud: bool,
         slot: Slot,
         guarded: async_sessionmaker[AsyncSession],
+        thread: str | None,
+        actor: str,
     ) -> None:
         self.runner = runner
+        self.thread = thread
+        self.actor = actor
+        self.written: list[str] = []  # the text shown so far, over all steps
         # Where all that was in its prompts came from; ToolContext.sources is this set.
         self.sources = set(run.sources)
         self._stored = set(run.sources)
@@ -669,6 +702,7 @@ class _Hooks:
         self.runner.report_state(self.run, name, tool)
 
     async def token(self, text: str) -> None:
+        self.written.append(text)
         self.runner.hub.publish(
             {"type": "agent.token", "run_id": self.run_id, "space_id": self.space_id, "text": text}
         )
@@ -682,6 +716,8 @@ class _Hooks:
         approval_id: str | None = None,
     ) -> None:
         self.seq += 1
+        if self.written and self.written[-1] != "\n\n":
+            self.written.append("\n\n")
         if tool_name == "os_context" and kind == "tool_result":
             # The captured OS context goes to the model only: never into agent_run_step or
             # /ws, so "최근 감지 맥락 지우기" leaves no copy behind.

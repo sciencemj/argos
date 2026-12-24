@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -23,10 +25,18 @@ from argos import mlx_models
 from argos.config import Settings
 from argos.keychain import MemoryStore
 from argos.main import create_app
-from argos.mlx_models import CHAT_CATALOG, MANIFEST
+from argos.mlx_models import ADVICE, CHAT_CATALOG, MANIFEST
 from argos.models import ModelProvider
 from argos.providers import make_llm_factory
-from argos.runtime import MlxChatLLM, MlxLocalRuntime, Msg, ToolCall, ToolSyntax
+from argos.runtime import (
+    GREEDY,
+    MlxChatLLM,
+    MlxLocalRuntime,
+    Msg,
+    Sampling,
+    ToolCall,
+    ToolSyntax,
+)
 
 API = "/api/v1"
 QWEN, PHI, TEV = "qwen3.5-2b", "phi-4-mini", "tev1-0.8b"
@@ -305,6 +315,37 @@ def test_a_downloaded_repo_runs_from_its_folder(mlx_app: tuple[Any, TestClient])
     assert isinstance(llm, MlxChatLLM) and llm.model == folder
 
 
+def test_each_model_is_sampled_as_its_maker_advises(
+    mlx_app: tuple[Any, TestClient], tmp_path: Path
+) -> None:
+    app, _ = mlx_app
+    assert {m.family for m in CHAT_CATALOG.values() if m.role == "chat"} == set(ADVICE)
+    pick = app.state.mlx.sampling
+    qwen = app.state.mlx.resolve(CHAT_CATALOG[QWEN].repo)
+    assert pick(qwen, False, False) == Sampling(1.0, 1.0, 20, presence_penalty=2.0)
+    assert pick(qwen, True, False) == Sampling(1.0, 0.95, 20, presence_penalty=1.5)
+    assert pick(qwen, False, True) == Sampling(0.7, 0.8, 20, presence_penalty=1.5)
+    assert pick(qwen, True, True) == Sampling(0.6, 0.95, 20)
+    # Values the maker does not tell apart are the same with thinking and with pictures.
+    gemma = CHAT_CATALOG["gemma-4-12b"].repo
+    assert {pick(gemma, t, p) for t in (True, False) for p in (True, False)} == {
+        Sampling(1.0, 0.95, 64)
+    }
+
+    # Outside the catalog: the model's own file, else temperature 1 and nothing more.
+    own = tmp_path / "generation_config.json"
+    assert pick(str(tmp_path), False, False) == Sampling(1.0)
+    own.write_text('{"do_sample": true, "temperature": 0.6, "top_p": 0.9, "eos_token_id": [1]}')
+    assert pick(str(tmp_path), False, False) == Sampling(0.6, 0.9)
+    own.write_text('{"do_sample": false}')
+    assert pick(str(tmp_path), False, False) == GREEDY
+    own.write_text("[broken")
+    assert pick(str(tmp_path), False, False) == Sampling(1.0)
+
+    app.state.mlx_models.settings.mlx_greedy = True  # ARGOS_MLX_GREEDY, for comparisons
+    assert pick(qwen, False, False) == GREEDY
+
+
 def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -> None:
     app, client = mlx_app
     install(app, QWEN)
@@ -312,6 +353,31 @@ def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -
     runtime.model_id, runtime._model = str(app.state.mlx_models.model_dir(QWEN)), object()  # pyright: ignore[reportPrivateUsage]
     assert client.delete(f"{API}/mlx/models/{QWEN}").status_code == 200
     assert runtime.model_id is None
+
+
+def test_what_is_in_memory_is_shown_and_unloaded_unless_it_is_used(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    runtime = app.state.mlx
+    empty = {"model": None, "bytes": 0, "busy": False}
+    runtime.memory = lambda: 1_300 if runtime.model_id else 0
+    assert client.get(f"{API}/mlx/memory").json() == empty
+    folder = app.state.mlx_models.model_dir(QWEN)
+    for held in (str(folder), f"{folder}#vision"):
+        runtime.model_id, runtime._model = held, object()  # pyright: ignore[reportPrivateUsage]
+        shown = client.get(f"{API}/mlx/memory").json()
+        assert shown == {"model": "Qwen3.5-2B", "bytes": 1_300, "busy": False}
+
+    # A turn on an in-app model that waits for the user: not now.
+    hooks = SimpleNamespace(provider=SimpleNamespace(kind="mlx_local"))
+    app.state.runner.writing["r"] = hooks
+    assert client.get(f"{API}/mlx/memory").json()["busy"]
+    refused = client.post(f"{API}/mlx/unload")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_busy"
+    hooks.provider.kind = "openai"  # another connection's turn does not hold it
+    assert client.post(f"{API}/mlx/unload").json() == empty
+    assert client.patch(f"{API}/budgets", json={"idle_unload_minutes": -1}).status_code == 200
 
 
 def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
