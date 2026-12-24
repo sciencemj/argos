@@ -1,10 +1,12 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { setConversation } from "./conversation";
 import { chat, doneRun, spaces } from "./fixtures";
 import { pickOption } from "./test-select";
 import { renderApp, stubApi } from "./test-utils";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -98,4 +100,141 @@ test("a link to a message that is gone keeps the conversation in use", async () 
   stubApi(algo);
   renderApp("/s/s-algo?m=gone");
   expect(await screen.findByText("추가했어요")).toBeInTheDocument();
+});
+
+// Six idle hours -------------------------------------------------------------------------
+
+const HOUR = 3_600_000;
+const START = new Date("2026-12-24T09:00:00Z").getTime();
+const at = (hours: number) => new Date(START + hours * HOUR).toISOString();
+/** Only the clock is fake: queries and timers run as usual. */
+const clock = (hours: number) => vi.setSystemTime(START + hours * HOUR);
+
+/** #algo with 시험 계획 on screen since 09:00, its last message then too. */
+async function reading(handlers: Record<string, unknown> = {}) {
+  vi.useFakeTimers({ toFake: ["Date"], now: START });
+  const requests = stubApi({
+    ...algo,
+    "GET /api/v1/spaces/s-algo/threads": [{ ...threads[0], last_at: at(0) }],
+    ...handlers,
+  });
+  setConversation("s-algo", "t1");
+  const app = renderApp("/s/s-algo", { keep: true });
+  await screen.findByText("시험 계획 세우자");
+  return { ...app, requests };
+}
+/** Another app, then back to this window. */
+const comeBack = () => {
+  fireEvent.blur(window);
+  fireEvent.focus(window);
+};
+const shown = () => screen.queryByText("시험 계획 세우자");
+/** The check asked the server and had its chance to swap. */
+const settled = async (requests: Request[], before: number) => {
+  await vi.waitFor(() =>
+    expect(
+      requests.slice(before).filter((r) => /threads$|runs\?/.test(r.url)),
+    ).toHaveLength(2),
+  );
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+};
+
+test("coming back after six idle hours starts a new conversation", async () => {
+  const { requests } = await reading();
+  clock(5.9);
+  comeBack();
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  expect(shown()).toBeInTheDocument();
+
+  clock(6.1); // time alone never swaps the screen
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  expect(shown()).toBeInTheDocument();
+  comeBack();
+  const recent = await screen.findByRole("region", { name: "지난 대화" });
+  expect(shown()).not.toBeInTheDocument();
+
+  // Opened again from the list: that is use, so it stays.
+  fireEvent.click(within(recent).getByRole("button", { name: /시험 계획/ }));
+  expect(await screen.findByText("시험 계획 세우자")).toBeInTheDocument();
+  comeBack();
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  expect(shown()).toBeInTheDocument();
+  expect(requests.some((r) => r.method !== "GET")).toBe(false);
+});
+
+test("the check also runs when the window is shown and when the space opens", async () => {
+  const { router } = await reading();
+  clock(7);
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByRole("region", { name: "지난 대화" });
+
+  act(() => setConversation("s-algo", "t1"));
+  await screen.findByText("시험 계획 세우자");
+  await act(() => router.navigate("/approvals"));
+  clock(14);
+  await act(() => router.navigate("/s/s-algo"));
+  await screen.findByRole("region", { name: "지난 대화" });
+});
+
+test("a message received meanwhile counts as use", async () => {
+  const { requests } = await reading({
+    "GET /api/v1/spaces/s-algo/threads": () => [
+      { ...threads[0], last_at: at(Date.now() > START ? 4 : 0) },
+    ],
+  });
+  clock(7);
+  const before = requests.length;
+  comeBack();
+  await settled(requests, before);
+  expect(shown()).toBeInTheDocument();
+});
+
+test.each(["running", "waiting_approval"])(
+  "a run that is %s keeps its conversation",
+  async (status) => {
+    const { requests } = await reading({
+      "GET /api/v1/runs": [{ ...doneRun, status, message_id: "t1" }],
+    });
+    clock(7);
+    const before = requests.length;
+    comeBack();
+    await settled(requests, before);
+    expect(shown()).toBeInTheDocument();
+  },
+);
+
+test("unsent text keeps the conversation until it is gone", async () => {
+  await reading();
+  const box = screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box, { target: { value: "쓰다 만 글" } });
+  clock(7);
+  comeBack();
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  expect(shown()).toBeInTheDocument();
+  expect(box).toHaveValue("쓰다 만 글");
+  fireEvent.change(box, { target: { value: "" } });
+  comeBack();
+  await screen.findByRole("region", { name: "지난 대화" });
+});
+
+test("a link opens an idle conversation and leaves it open", async () => {
+  const { router } = await reading();
+  await act(() => router.navigate("/approvals"));
+  clock(7);
+  await act(() => router.navigate("/s/s-algo?m=t1"));
+  await screen.findByText("시험 계획 세우자");
+  comeBack();
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  expect(shown()).toBeInTheDocument();
+});
+
+test("coming back from an artifact's frame is not coming back to the app", async () => {
+  await reading();
+  clock(7);
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  frame.focus();
+  comeBack();
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  frame.remove();
+  expect(shown()).toBeInTheDocument();
 });

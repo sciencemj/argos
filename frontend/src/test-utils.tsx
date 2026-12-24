@@ -25,10 +25,12 @@ export function stubApi(handlers: Record<string, Handler | unknown>) {
 }
 
 /** Opens with the messages without a thread on screen in the fixtures' spaces, as if that
- * conversation were in use; `fresh` opens the app as a user does. */
-export function renderApp(path: string, { fresh = false } = {}) {
-  for (const id of ["s-today", "s-algo"])
-    setConversation(id, fresh ? "new" : "default");
+ * conversation were in use; `fresh` opens the app as a user does, `keep` with what the
+ * test opened. */
+export function renderApp(path: string, { fresh = false, keep = false } = {}) {
+  if (!keep)
+    for (const id of ["s-today", "s-algo"])
+      setConversation(id, fresh ? "new" : "default");
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

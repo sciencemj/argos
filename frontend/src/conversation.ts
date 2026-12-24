@@ -2,28 +2,38 @@ import { useSyncExternalStore } from "react";
 
 /** The conversation open in a space: "new" until its first message is saved, "default"
  * for messages without a thread, else the id of its first message. */
-const open = new Map<string, string>();
+type Open = {
+  id: string;
+  /** When it was opened (from the menu, a link, its first message): that is use too. */
+  at: number;
+};
+const open = new Map<string, Open>();
 const listeners = new Set<() => void>();
 const storageKey = (spaceId: string) => `argos.conversation.${spaceId}`;
 
 /** sessionStorage: a reload keeps the place, opening the app again starts fresh. */
-export function conversation(spaceId: string): string {
-  let id = open.get(spaceId);
-  if (id === undefined) {
+function current(spaceId: string): Open {
+  let now = open.get(spaceId);
+  if (!now) {
     try {
-      id = sessionStorage.getItem(storageKey(spaceId)) ?? "new";
+      now = JSON.parse(sessionStorage.getItem(storageKey(spaceId)) ?? "null");
     } catch {
-      id = "new"; // storage is off: kept until the page reloads
+      // storage is off: kept until the page reloads
     }
-    open.set(spaceId, id);
+    now ??= { id: "new", at: 0 };
+    open.set(spaceId, now);
   }
-  return id;
+  return now;
 }
 
+export const conversation = (spaceId: string) => current(spaceId).id;
+export const openedAt = (spaceId: string) => current(spaceId).at;
+
 export function setConversation(spaceId: string, id: string) {
-  open.set(spaceId, id);
+  const now = { id, at: Date.now() };
+  open.set(spaceId, now);
   try {
-    sessionStorage.setItem(storageKey(spaceId), id);
+    sessionStorage.setItem(storageKey(spaceId), JSON.stringify(now));
   } catch {
     // storage is off
   }

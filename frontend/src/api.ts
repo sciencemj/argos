@@ -697,16 +697,17 @@ export function useMessages(spaceId: string) {
   });
 }
 
-export const useThreads = (spaceId: string) =>
-  useQuery({
-    queryKey: [...keys.messages(spaceId), "threads"],
-    queryFn: () =>
-      data(
-        api.GET("/api/v1/spaces/{space_id}/threads", {
-          params: { path: { space_id: spaceId } },
-        }),
-      ),
-  });
+export const threadsQuery = (spaceId: string) => ({
+  queryKey: [...keys.messages(spaceId), "threads"],
+  queryFn: () =>
+    data(
+      api.GET("/api/v1/spaces/{space_id}/threads", {
+        params: { path: { space_id: spaceId } },
+      }),
+    ),
+});
+
+export const useThreads = (spaceId: string) => useQuery(threadsQuery(spaceId));
 
 const threadRunsKey = (spaceId: string, thread: string) => [
   ...keys.runs(spaceId),
@@ -714,18 +715,22 @@ const threadRunsKey = (spaceId: string, thread: string) => [
   thread,
 ];
 
+export const threadRunsQuery = (spaceId: string, thread: string) => ({
+  queryKey: threadRunsKey(spaceId, thread),
+  queryFn: () =>
+    data(
+      api.GET("/api/v1/runs", {
+        params: { query: { space_id: spaceId, thread } },
+      }),
+    ),
+});
+
 /** The runs of the conversation on screen, tool steps included. */
 export function useThreadRuns(spaceId: string) {
   const thread = useConversation(spaceId);
   return useQuery({
-    queryKey: threadRunsKey(spaceId, thread),
+    ...threadRunsQuery(spaceId, thread),
     enabled: thread !== "new",
-    queryFn: () =>
-      data(
-        api.GET("/api/v1/runs", {
-          params: { query: { space_id: spaceId, thread } },
-        }),
-      ),
   });
 }
 

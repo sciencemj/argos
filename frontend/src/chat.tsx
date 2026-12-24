@@ -1,7 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
   type KeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -18,6 +20,8 @@ import {
   type Run,
   type RunStep,
   type Space,
+  threadRunsQuery,
+  threadsQuery,
   useApprovals,
   useBots,
   useCancelRun,
@@ -36,7 +40,12 @@ import {
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { BrowserMini, useBrowserMini } from "./browserPanel";
-import { setConversation, useConversation } from "./conversation";
+import {
+  conversation,
+  openedAt,
+  setConversation,
+  useConversation,
+} from "./conversation";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import {
@@ -671,6 +680,7 @@ function Composer({
   send,
   answering,
   onAnswering,
+  onHolding,
 }: {
   space: Space;
   active?: Run;
@@ -684,6 +694,8 @@ function Composer({
   }) => Promise<unknown>;
   answering: Answering | null;
   onAnswering: (answering: Answering | null) => void;
+  /** Whether it holds something unsent: text, a picture, a file or voice on its way. */
+  onHolding: (holding: boolean) => void;
 }) {
   const cancel = useCancelRun();
   const updateSpace = useUpdateSpace();
@@ -777,6 +789,16 @@ function Composer({
   useEffect(() => {
     if (answering) textareaRef.current?.focus();
   }, [answering]);
+  const holding =
+    body.trim() !== "" ||
+    pictures.length > 0 ||
+    answering !== null ||
+    uploadImage.isPending ||
+    upload.isPending ||
+    voice.listening ||
+    voice.phase !== "idle";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the callback only sets a ref
+  useLayoutEffect(() => onHolding(holding), [holding]);
   const swapSpoken = () => {
     if (!spoken) return;
     const showRaw = !spoken.showRaw;
@@ -1200,6 +1222,65 @@ function Composer({
   );
 }
 
+/** A conversation unused for this long gives way to a new one when the user comes back. */
+const IDLE_MS = 6 * 60 * 60 * 1000;
+
+/** Starts a new conversation in place of an idle one, only at the moments the user comes
+ * to the space: it opens, or the window is shown or focused again. Never while `busy`
+ * (something unsent, voice, a link being opened) or while its run is not finished. */
+function useFreshAfterIdle(spaceId: string, busy: () => boolean) {
+  const queryClient = useQueryClient();
+  const isBusy = useRef(busy);
+  isBusy.current = busy;
+  useEffect(() => {
+    let left = false; // the page lost the focus to another window
+    let gone = false;
+    const check = async () => {
+      const id = conversation(spaceId);
+      const keep = () =>
+        gone ||
+        isBusy.current() ||
+        conversation(spaceId) !== id ||
+        Date.now() - openedAt(spaceId) <= IDLE_MS;
+      if (id === "new" || keep()) return;
+      try {
+        // Asked now: what is cached may be from before the window was hidden.
+        const [threads, runs] = await Promise.all([
+          queryClient.fetchQuery(threadsQuery(spaceId)),
+          queryClient.fetchQuery(threadRunsQuery(spaceId, id)),
+        ]);
+        const last = threads.find((t) => t.id === id)?.last_at;
+        if (keep() || runs.some((r) => ACTIVE.has(r.status))) return;
+        if (last && Date.now() - new Date(last).getTime() <= IDLE_MS) return;
+        setConversation(spaceId, "new");
+      } catch {
+        // The server did not answer: the conversation stays until the next look.
+      }
+    };
+    const onShow = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const onBlur = () => {
+      // Into an artifact's frame is still this page.
+      left = !(document.activeElement instanceof HTMLIFrameElement);
+    };
+    const onFocus = () => {
+      if (left) void check();
+      left = false;
+    };
+    void check();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [spaceId, queryClient]);
+}
+
 /** Conversations listed under an empty new one; the menu has all of them. */
 const RECENT = 3;
 
@@ -1230,6 +1311,11 @@ export function SpaceChat({
   const { data: router } = useRouterConfig();
   const send = useSendMessage(space.id);
   const [answering, setAnswering] = useState<Answering | null>(null);
+  const holding = useRef(false);
+  useFreshAfterIdle(
+    space.id,
+    () => linked || send.isPending || holding.current,
+  );
   const follow = useFollowEnd(!fromTop);
   // Another conversation (the menu, a link, an answer sent) opens at its last message.
   const seen = useRef(linked ? "" : thread);
@@ -1501,6 +1587,9 @@ export function SpaceChat({
             send={post}
             answering={answering}
             onAnswering={setAnswering}
+            onHolding={(now) => {
+              holding.current = now;
+            }}
           />
         </div>
         {elsewhere > 0 && (
