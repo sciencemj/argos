@@ -44,7 +44,8 @@ async def close_browser(browser: BrowserDep) -> BrowserOut:
 async def browser_socket(websocket: WebSocket) -> None:
     """Out: {type: state|frame|pointer}. In: control, size (the panel's), and while the
     user has the browser, click, key, text, scroll, goto, back, forward and
-    reload."""
+    reload. A frame has the number of its page's size (`size`), a click and a scroll the
+    number of the frame they were made on."""
     extra: list[str] = websocket.app.state.settings.ws_allowed_origins
     if not origin_allowed(websocket.headers.get("origin"), extra):
         await websocket.close(code=1008)

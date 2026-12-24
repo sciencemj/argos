@@ -6,9 +6,10 @@ export type BrowserState = components["schemas"]["BrowserOut"];
 
 interface View {
   state: BrowserState | null;
-  frame: string | null;
-  /** Where the agent last pressed; `n` restarts the ripple. */
-  pointer: { x: number; y: number; n: number } | null;
+  /** `size`: the number of the page's size it was taken at; a click on it says so. */
+  frame: { data: string; size: number } | null;
+  /** Where the agent last pressed, at which size; `n` restarts the ripple. */
+  pointer: { x: number; y: number; size: number; n: number } | null;
   shown: boolean;
 }
 
@@ -35,15 +36,17 @@ export const showBrowser = (shown: boolean) => set({ shown });
 export function handleBrowser(
   message:
     | ({ type: "state" } & BrowserState)
-    | { type: "frame"; data: string }
-    | { type: "pointer"; x: number; y: number },
+    | { type: "frame"; data: string; size: number }
+    | { type: "pointer"; x: number; y: number; size: number },
 ) {
-  if (message.type === "frame") set({ frame: message.data });
+  if (message.type === "frame")
+    set({ frame: { data: message.data, size: message.size } });
   else if (message.type === "pointer")
     set({
       pointer: {
         x: message.x,
         y: message.y,
+        size: message.size,
         n: (view.pointer?.n ?? 0) + 1,
       },
     });

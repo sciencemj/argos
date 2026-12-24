@@ -57,13 +57,15 @@ class FakeDriver:
         self.loads = 0
 
     async def start(
-        self, on_frame: Callable[[str], None], height: int, on_load: Callable[[bool], None]
+        self, on_frame: Callable[[str, int], None], height: int, on_load: Callable[[bool], None]
     ) -> None:
         self.sizes.append(height)
-        on_frame("Zm9v")
+        self.on_frame = on_frame
+        on_frame("Zm9v", height)
 
-    async def resize(self, height: int) -> None:
+    async def resize(self, height: int) -> str | None:
         self.sizes.append(height)
+        return "bmV3"
 
     async def goto(self, url: str) -> None:
         self.url = url
@@ -292,11 +294,11 @@ def test_the_agent_waits_while_the_user_has_it(tmp_path: Path) -> None:
         driver = FakeDriver()
         browser = make(tmp_path, driver)
         await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
-        await browser.input({"type": "click", "x": 1, "y": 2})  # not theirs: ignored
+        await browser.input({"type": "click", "x": 1, "y": 2, "size": 1})  # not theirs: ignored
         browser.control(True)
         with pytest.raises(BrowserError):
             await browser.use("r", "read", lambda d: d.snapshot(), wait=0.05)
-        await browser.input({"type": "click", "x": 3, "y": 4})
+        await browser.input({"type": "click", "x": 3, "y": 4, "size": 1})
         waiting = asyncio.create_task(browser.use("r", "back", lambda d: d.back()))
         await asyncio.sleep(0.05)
         assert not waiting.done()
@@ -319,8 +321,9 @@ def test_a_step_that_waited_looks_again_whose_browser_it_is(tmp_path: Path) -> N
         await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
         laid_out = asyncio.Event()
 
-        async def resize(height: int) -> None:
+        async def resize(height: int) -> str | None:
             await laid_out.wait()
+            return "bmV3"
 
         driver.resize = resize
         acts: list[Callable[[Any], Any]] = [
@@ -405,6 +408,71 @@ def test_the_page_follows_the_panel_but_never_during_a_step(tmp_path: Path) -> N
     asyncio.run(go())
 
 
+def test_a_click_counts_only_on_a_picture_of_the_page_as_it_is(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        browser.control(True)
+        screen = browser.watch()
+
+        def shown() -> list[int]:
+            found = [screen.get_nowait() for _ in range(screen.qsize())]
+            return [m["size"] for m in found if m["type"] in ("frame", "pointer")]
+
+        async def press(size: int) -> list[tuple[str, Any]]:
+            driver.done.clear()
+            await browser.input({"type": "click", "x": 5, "y": 6, "size": size})
+            await browser.input({"type": "text", "text": "비밀"})
+            await browser.input({"type": "key", "key": "Enter"})
+            await browser.input({"type": "scroll", "dy": 9, "size": size})
+            return list(driver.done)
+
+        [old] = shown()
+        everything = [("mouse", (5.0, 6.0)), ("text", "비밀"), ("key", "Enter"), ("scroll", 9.0)]
+        assert await press(old) == everything
+
+        # Pressed while the page is laid out anew, on the picture from before.
+        laid_out = asyncio.Event()
+
+        async def resize(height: int) -> str | None:
+            await laid_out.wait()
+            return "bmV3"
+
+        driver.resize = resize
+        browser.resize(1000)
+        await asyncio.sleep(0)
+        late = asyncio.create_task(press(old))
+        await asyncio.sleep(0)
+        driver.on_frame("b2xk", 700)  # still the old size
+        driver.on_frame("b2xk", 1000)  # the new size, not laid out for it yet
+        laid_out.set()
+        assert await late == []
+        stale, torn, new = shown()
+        assert stale == torn != old and new not in (stale, old)
+        assert await press(stale) == []
+        assert await press(new) == everything
+        browser.point(1, 2)
+        assert shown() == [new]
+
+        # Back to the first size: a picture from then still does not count.
+        browser.resize(700)
+        await asyncio.sleep(0.01)
+        assert await press(old) == []
+        # Another page: what is typed belongs to it, not to the missed click.
+        await browser.input({"type": "goto", "url": "b.example"})
+        await browser.input({"type": "text", "text": "안녕"})
+        assert driver.done == [("text", "안녕")]
+
+        # A browser opened anew is another page too.
+        await browser.close()
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "c.example"})
+        assert await press(new) == []
+
+    asyncio.run(go())
+
+
 def test_a_tall_screenshot_costs_no_more_than_a_picture_is_counted_for() -> None:
     def shot(height: int) -> bytes:
         out = io.BytesIO()
@@ -442,7 +510,7 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
             socket.send_json({"type": "control", "on": True})
             assert socket.receive_json()["controlled"] is True
             socket.send_json({"type": "goto", "url": "example.com"})
-            assert socket.receive_json() == {"type": "frame", "data": "Zm9v"}
+            assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 1}
             shown = socket.receive_json()
             assert shown["url"] == "https://example.com"
             assert (shown["can_back"], shown["can_forward"]) == (True, False)

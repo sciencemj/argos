@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import io
+import logging
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -17,6 +18,8 @@ from argos.browser_proxy import PublicProxy
 from argos.models import UNKNOWN
 from argos.privacy import MARKS
 from argos.supervisor import Job, JobSupervisor
+
+log = logging.getLogger(__name__)
 
 WIDTH = 1000  # always: pages keep their desktop layout
 HEIGHT = (700, 1800)  # follows the panel in the app
@@ -62,11 +65,11 @@ class Element:
 class Driver(Protocol):
     async def start(
         self,
-        on_frame: Callable[[str], None],
+        on_frame: Callable[[str, int], None],  # the picture, how tall its page was
         height: int,
         on_load: Callable[[bool], None],  # it began to load, got its address, or finished
     ) -> None: ...
-    async def resize(self, height: int) -> None: ...
+    async def resize(self, height: int) -> str | None: ...  # a picture of it laid out anew
     async def goto(self, url: str) -> None: ...
     async def back(self) -> None: ...
     async def forward(self) -> None: ...
@@ -150,11 +153,11 @@ class PlaywrightDriver:
         self._opening = ""  # the tab Chromium opened that is not the page yet
         self._arrived = asyncio.Event()  # cleared while there is one
         self._arrived.set()
-        self._on_frame: Callable[[str], None] = lambda _data: None
+        self._on_frame: Callable[[str, int], None] = lambda _data, _height: None
         self._on_load: Callable[[bool], None] = lambda _on: None
 
     async def start(
-        self, on_frame: Callable[[str], None], height: int, on_load: Callable[[bool], None]
+        self, on_frame: Callable[[str, int], None], height: int, on_load: Callable[[bool], None]
     ) -> None:
         from playwright.async_api import async_playwright
 
@@ -211,7 +214,7 @@ class PlaywrightDriver:
 
         def frame(event: dict[str, Any]) -> None:
             if cdp is self._cdp:
-                self._on_frame(event["data"])
+                self._on_frame(event["data"], round(event["metadata"]["deviceHeight"]))
             self._spawn(cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]}))
 
         cdp.on("Page.screencastFrame", frame)
@@ -241,9 +244,11 @@ class PlaywrightDriver:
         if page.viewport_size != (size := {"width": WIDTH, "height": self._height}):
             await page.set_viewport_size(size)
 
-    async def resize(self, height: int) -> None:
+    async def resize(self, height: int) -> str | None:
         self._height = height
         await self._fit(self._page)  # another tab follows when it is the page (`_watch`)
+        shot = self._cdp.send("Page.captureScreenshot", {"format": "jpeg", "quality": 60})
+        return (await asyncio.wait_for(shot, 3))["data"]
 
     def _closed(self, page: Any) -> None:
         """The tab in use closed itself: back to the one before it."""
@@ -395,7 +400,12 @@ class AgentBrowser:
         self._free = asyncio.Event()  # cleared while the user has the browser
         self._free.set()
         self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
-        self._frame: str | None = None
+        self._frame: dict[str, Any] | None = None  # the last one, as it was sent
+        # Counts how often a page was laid out at a size. A picture carries its number, and
+        # so does a click on it: made on a picture of another size, it would land elsewhere.
+        self._size = 0
+        self._resizing = False
+        self._missed = False  # the user's last click was such a one: typing has no place
         self._install: Job | None = None
         self._used = 0.0
         self.height = HEIGHT[0]
@@ -449,7 +459,7 @@ class AgentBrowser:
         self._watchers.add(queue)
         queue.put_nowait({"type": "state", **self.state()})
         if self._frame:
-            queue.put_nowait({"type": "frame", "data": self._frame})
+            queue.put_nowait(self._frame)
         return queue
 
     def unwatch(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
@@ -463,14 +473,17 @@ class AgentBrowser:
 
     def point(self, x: float, y: float) -> None:
         """Where the agent just pressed, for the watching user."""
-        self._send({"type": "pointer", "x": x, "y": y})
+        self._send({"type": "pointer", "x": x, "y": y, "size": self._size})
 
     def _changed(self) -> None:
         self._send({"type": "state", **self.state()})
 
-    def _on_frame(self, data: str) -> None:
-        self._frame = data
-        self._send({"type": "frame", "data": data})
+    def _on_frame(self, data: str, height: int) -> None:
+        # Shown, but nothing can be pressed on it: a late one of the size before, or one from
+        # the middle of a resize (it can have the new height and still the old layout).
+        size = self._size if height == self.height and not self._resizing else 0
+        self._frame = {"type": "frame", "data": data, "size": size}
+        self._send(self._frame)
 
     def _on_load(self, on: bool) -> None:
         """The address and the title as the page gets them, not only after a step."""
@@ -497,6 +510,7 @@ class AgentBrowser:
                     "Settings → 시스템 → 에이전트 브라우저"
                 )
             driver = self.make_driver(self.browsers)
+            self._size += 1
             try:
                 await driver.start(self._on_frame, self.height, self._on_load)
             except Exception:
@@ -584,6 +598,7 @@ class AgentBrowser:
     def control(self, on: bool) -> None:
         if on:
             self._free.clear()
+            self._missed = False
         else:
             self._free.set()
         self._changed()
@@ -597,26 +612,43 @@ class AgentBrowser:
     async def _fit(self) -> None:
         async with self._lock:
             while self.height != self._wanted:
-                height = self._wanted
+                self.height = height = self._wanted
                 if self._driver is not None:
-                    with contextlib.suppress(Exception):  # a page going away has no size
-                        await self._driver.resize(height)
-                self.height = height
+                    self._size += 1
+                    self._resizing, shot = True, None
+                    try:
+                        shot = await self._driver.resize(height)
+                    except Exception:  # a page going away has no size
+                        log.info("the page was not laid out anew", exc_info=True)
+                    finally:
+                        self._resizing = False
+                    # A page that stands still sends no other picture.
+                    if shot := shot or (self._frame or {}).get("data"):
+                        self._on_frame(shot, height)
                 self._changed()
 
     async def input(self, message: dict[str, Any]) -> None:
         """A click, a key, text or a scroll from the panel. Only while the user has it.
         Where it leads belongs to the space the user was in (`space_id`), like a message
-        written there; in no space, nobody knows whose it is."""
+        written there; in no space, nobody knows whose it is. A click or a scroll on a
+        picture of another size is dropped, and so is what is typed after such a click: it
+        was meant for what they pressed. They see the new picture and press again."""
         if not self.controlled:
             return
         async with self._lock:
             if not self.controlled:  # handed back while this waited
                 return
             kind = message.get("type")
+            if kind in ("click", "scroll") and message.get("size") != self._size:
+                self._missed = self._missed or kind == "click"
+                return
+            if kind in ("key", "text") and self._missed:
+                return
             if kind != "scroll" and (kind == "goto" or self._driver is not None):
                 self.sources.add(str(message.get("space_id") or UNKNOWN))
                 self.problem = ""
+            if kind in ("goto", "back", "forward", "reload"):
+                self._missed = False
             if kind == "goto":
                 driver = await self._open()
                 url = str(message.get("url", ""))
@@ -636,6 +668,7 @@ class AgentBrowser:
             elif kind == "reload":
                 await driver.reload()
             elif kind == "click":
+                self._missed = False
                 await driver.mouse(float(message["x"]), float(message["y"]))
             elif kind == "key":
                 await driver.key(str(message["key"])[:40])
@@ -652,6 +685,7 @@ class AgentBrowser:
     async def close(self) -> None:
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
+        self._missed = False
         self.ways, self.loading, self.problem = (False, False), False, ""
         self.run_id = self.space_id = None
         self.sources = set()

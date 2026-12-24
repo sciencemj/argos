@@ -83,8 +83,9 @@ function usePageHeight(area: RefObject<HTMLElement | null>, height = 0) {
 /** The agent's mouse: it glides from its last place to where the agent pressed, and a
  * ring marks the press once it is there. */
 function AgentPointer({ small = false }: { small?: boolean }) {
-  const { pointer, state } = useBrowser();
-  if (!pointer || !state) return null;
+  const { pointer, frame, state } = useBrowser();
+  // Not on a picture of another size: something else is there.
+  if (!pointer || !state || pointer.size !== frame?.size) return null;
   const at = {
     left: `${(pointer.x / WIDTH) * 100}%`,
     top: `${(pointer.y / state.height) * 100}%`,
@@ -124,12 +125,14 @@ function Screen({ controlled }: { controlled: boolean }) {
     input.value = "";
   };
   const click = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!controlled) return;
+    if (!controlled || !frame) return;
     const box = event.currentTarget.getBoundingClientRect();
+    const scale = WIDTH / box.width; // the picture's own, whatever the page's height is now
     sendBrowser({
       type: "click",
-      x: ((event.clientX - box.left) / box.width) * WIDTH,
-      y: ((event.clientY - box.top) / box.height) * height,
+      x: (event.clientX - box.left) * scale,
+      y: (event.clientY - box.top) * scale,
+      size: frame.size,
     });
     typing.current?.focus();
   };
@@ -147,7 +150,8 @@ function Screen({ controlled }: { controlled: boolean }) {
       className="relative w-full shrink-0 overflow-hidden bg-card"
       style={{ aspectRatio: `${WIDTH} / ${height}` }}
       onWheel={(event) => {
-        if (controlled) sendBrowser({ type: "scroll", dy: event.deltaY });
+        if (controlled && frame)
+          sendBrowser({ type: "scroll", dy: event.deltaY, size: frame.size });
       }}
     >
       <button
@@ -161,7 +165,7 @@ function Screen({ controlled }: { controlled: boolean }) {
             alt=""
             draggable={false}
             className="block w-full" // its own height: a frame from before a resize is not stretched
-            src={`data:image/jpeg;base64,${frame}`}
+            src={`data:image/jpeg;base64,${frame.data}`}
           />
         )}
       </button>
@@ -612,7 +616,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
               alt=""
               draggable={false}
               className="laptop-screen block w-full"
-              src={`data:image/jpeg;base64,${frame}`}
+              src={`data:image/jpeg;base64,${frame.data}`}
             />
           )}
           {!state.controlled && <AgentPointer small />}

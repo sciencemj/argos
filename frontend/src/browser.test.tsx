@@ -44,7 +44,7 @@ test("shows the agent's browser when it opens, and stops it", async () => {
   expect(panel()).not.toBeInTheDocument();
   act(() => {
     handleBrowser(state);
-    handleBrowser({ type: "frame", data: "Zm9v" });
+    handleBrowser({ type: "frame", data: "Zm9v", size: 1 });
   });
   // Small in the conversation first; pressing it opens the panel.
   expect(panel()).not.toBeInTheDocument();
@@ -75,11 +75,12 @@ test("the agent's pointer moves to each press and hides while the user drives", 
   await screen.findByRole("button", { name: "검색·명령" });
   act(() => {
     handleBrowser(state);
-    handleBrowser({ type: "pointer", x: 100, y: 70 });
+    handleBrowser({ type: "frame", data: "Zm9v", size: 1 });
+    handleBrowser({ type: "pointer", x: 100, y: 70, size: 1 });
   });
   const pointer = await screen.findByTestId("agent-pointer"); // on the small laptop
   expect(pointer).toHaveStyle({ left: "10%", top: "10%" });
-  act(() => handleBrowser({ type: "pointer", x: 500, y: 350 }));
+  act(() => handleBrowser({ type: "pointer", x: 500, y: 350, size: 1 }));
   // The same element, so it moves there instead of appearing.
   expect(screen.getByTestId("agent-pointer")).toBe(pointer);
   expect(pointer).toHaveStyle({ left: "50%", top: "50%" });
@@ -93,14 +94,57 @@ test("a press on a taller page lands where it was made", async () => {
   await screen.findByRole("button", { name: "검색·명령" });
   act(() => {
     handleBrowser({ ...state, height: 1400 });
-    handleBrowser({ type: "pointer", x: 100, y: 1400 });
+    handleBrowser({ type: "frame", data: "Zm9v", size: 2 });
+    handleBrowser({ type: "pointer", x: 100, y: 1400, size: 2 });
   });
   const pointer = await screen.findByTestId("agent-pointer");
   expect(pointer).toHaveStyle({ left: "10%", top: "100%" });
   // The small laptop shows the part of the page around it: here its lower half.
   expect(pointer.parentElement).toHaveStyle({ translate: "0 -50%" });
+  act(() => handleBrowser({ type: "frame", data: "Zm9v", size: 3 }));
+  expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+  act(() => handleBrowser({ type: "frame", data: "Zm9v", size: 2 }));
+  expect(screen.getByTestId("agent-pointer")).toBeInTheDocument();
   act(() => handleBrowser({ ...state, height: 900 }));
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+});
+
+test("a click says which picture it was made on", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  const stop = connectBrowser();
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser({ ...state, open: false }); // no picture from before
+    handleBrowser({ ...state, controlled: true, action: "" });
+    showBrowser(true);
+  });
+  const page = await screen.findByRole("button", { name: "브라우저 화면" });
+  page.getBoundingClientRect = () =>
+    ({ left: 10, top: 20, width: 500, height: 350 }) as DOMRect;
+  fireEvent.click(page, { clientX: 110, clientY: 120 });
+  expect(sent).toEqual([]); // no picture yet
+  act(() => handleBrowser({ type: "frame", data: "Zm9v", size: 4 }));
+  // The page is taller already, the picture is still the one from before.
+  act(() => handleBrowser({ ...state, controlled: true, height: 1000 }));
+  fireEvent.click(page, { clientX: 110, clientY: 120 });
+  fireEvent.wheel(page, { deltaY: 30 });
+  expect(sent).toMatchObject([
+    { type: "click", x: 200, y: 200, size: 4 },
+    { type: "scroll", dy: 30, size: 4 },
+  ]);
+  act(() => showBrowser(false));
+  stop();
 });
 
 test("the toolbar takes the browser first; an empty one starts with an address", async () => {
