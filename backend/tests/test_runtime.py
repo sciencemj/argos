@@ -18,6 +18,7 @@ from argos.models import ModelProvider
 from argos.prompt_memo import PromptMemo
 from argos.providers import LocalityProbe, locality, make_llm_factory, price
 from argos.runtime import (
+    GREEDY,
     AnthropicLLM,
     ClaudeCodeAdapter,
     CodexAdapter,
@@ -28,6 +29,7 @@ from argos.runtime import (
     Msg,
     OpenAIChatLLM,
     Reasoning,
+    Sampling,
     State,
     TextDelta,
     ToolCall,
@@ -39,6 +41,7 @@ from argos.runtime import (
     efforts_for,
     prefill,
     read_tool_calls,
+    sampling_options,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1050,6 +1053,66 @@ async def test_the_answer_limit_reaches_the_in_app_model() -> None:
     llm.answer_tokens = 2048
     await collect(llm.stream([Msg("user", "hi")], []))
     assert model.limits == [2048]
+
+
+async def test_a_chat_is_sampled_and_a_side_call_is_not() -> None:
+    picked: list[Sampling] = []
+
+    class Model(Replies):
+        sampling = GREEDY
+
+        def generate(self, *args: Any, **kw: Any) -> Iterator[str]:
+            picked.append(self.sampling)
+            return super().generate(*args, **kw)
+
+    model = Model(["ok"])
+    runtime = MlxLocalRuntime(lambda _m: model)
+    runtime.sampling = lambda _m, thinking, _p: Sampling(0.6 if thinking else 0.9)
+    llm = MlxChatLLM(runtime, "m")
+    await collect(llm.stream([Msg("user", "hi")], []))
+    llm.thinking = True
+    await collect(llm.stream([Msg("user", "hi")], []))
+    llm.keep_prompt = False  # the router, a summary, a rewrite
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert picked == [Sampling(0.9), Sampling(0.6), GREEDY]
+
+
+def test_the_presence_penalty_counts_what_was_written_not_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def make_sampler(*args: Any, **kw: Any) -> Any:
+        return args, kw
+
+    def make_logits_processors(**kw: Any) -> list[Any]:
+        return [kw]
+
+    class Logits:
+        """One row of zeros, as far as `logits[:, ids] -= penalty` goes."""
+
+        def __init__(self) -> None:
+            self.row: dict[int, float] = {}
+
+        def __getitem__(self, _key: Any) -> float:
+            return 0.0
+
+        def __setitem__(self, key: tuple[slice, list[int]], value: float) -> None:
+            self.row |= dict.fromkeys(key[1], value)
+
+    utils = SimpleNamespace(
+        make_sampler=make_sampler, make_logits_processors=make_logits_processors
+    )
+    fakes = {"mlx_lm.sample_utils": utils}
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    assert sampling_options(GREEDY, 0) == ({}, [])
+    options, penalties = sampling_options(
+        Sampling(0.7, 0.8, 20, presence_penalty=1.5, repetition_penalty=1.1), 2
+    )
+    assert options == {"sampler": ((0.7, 0.8, 0.0), {"top_k": 20})}
+    assert penalties[0] == {"repetition_penalty": 1.1}
+    for offset in (2, None):  # pictures: the prompt's length is known at the first call
+        _, [presence] = sampling_options(Sampling(presence_penalty=1.5), offset)
+        rows = [presence([7, 8, *wrote], Logits()).row for wrote in ([], [5], [5, 6, 5])]
+        assert rows == [{}, {5: -1.5}, {5: -1.5, 6: -1.5}]
 
 
 async def test_with_thinking_on_a_cut_off_call_after_the_reasoning_is_asked_again(
