@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   type Provider,
   type RouterConfig,
@@ -7,11 +6,11 @@ import {
   useRouterConfig,
   useSaveRouter,
 } from "../../api";
+import { ProviderModelField } from "../../modelPicker";
 import {
   btn,
   card,
   ErrorText,
-  field,
   label,
   localityLabel,
   type Option,
@@ -52,7 +51,6 @@ export function RouterSection() {
   const { data: config } = useRouterConfig();
   const { data: providers = [] } = useProviders();
   const save = useSaveRouter();
-  const [model, setModel] = useState<string | undefined>(undefined);
   if (!config) return null;
   const adapter = config.adapter ?? "tev";
   const tiers = config.tiers ?? {};
@@ -104,46 +102,60 @@ export function RouterSection() {
                 providers,
                 adapter === "tev" ? "자동 (앱 안 MLX)" : "선택하세요",
               )}
-              onChange={(id) => put({ provider_id: id === AUTO ? null : id })}
+              onChange={(id) =>
+                put({ provider_id: id === AUTO ? null : id, model_id: null })
+              }
             />
           </div>
-          <label className="flex flex-col gap-1">
-            <span className={label}>라우터 모델 (비우면 연결의 모델)</span>
-            <input
-              className={field}
-              value={model ?? config.model_id ?? ""}
-              placeholder={adapter === "tev" ? "Tev1-0.8B" : ""}
-              onChange={(e) => setModel(e.target.value)}
-              onBlur={() => {
-                if (model === undefined) return;
-                put({ model_id: model.trim() || null });
-                setModel(undefined);
-              }}
-            />
-          </label>
+          {config.provider_id && (
+            <div className="flex flex-col gap-1">
+              <span className={label}>라우터 모델</span>
+              <ProviderModelField
+                label="라우터 모델"
+                providerId={config.provider_id}
+                value={config.model_id ?? ""}
+                onChange={(id) => put({ model_id: id || null })}
+                top={adapter === "tev" ? "Tev1 기본" : "연결의 기본 모델"}
+              />
+            </div>
+          )}
         </div>
       )}
       <div className="flex flex-col gap-3">
         <span className={label}>단계별 모델</span>
         <div className="grid gap-4 sm:grid-cols-3">
-          {TIERS.map(([tier, name]) => (
-            <div key={tier} className="flex flex-col gap-1">
-              <span className="text-[12px] text-text-2">{name}</span>
-              <SelectMenu
-                label={name}
-                value={tiers[tier]?.provider_id ?? AUTO}
-                options={providerOptions(providers, "자동")}
-                onChange={(id) =>
-                  put({
-                    tiers: {
-                      ...tiers,
-                      [tier]: id === AUTO ? null : { provider_id: id },
-                    },
-                  })
-                }
-              />
-            </div>
-          ))}
+          {TIERS.map(([tier, name]) => {
+            const target = tiers[tier];
+            const point = (to: typeof target) =>
+              put({ tiers: { ...tiers, [tier]: to } });
+            return (
+              <div key={tier} className="flex min-w-0 flex-col gap-1">
+                <span className="text-[12px] text-text-2">{name}</span>
+                <SelectMenu
+                  label={name}
+                  value={target?.provider_id ?? AUTO}
+                  options={providerOptions(providers, "자동")}
+                  onChange={(id) =>
+                    point(id === AUTO ? null : { provider_id: id })
+                  }
+                />
+                {target && (
+                  <ProviderModelField
+                    label={`${name} 모델`}
+                    providerId={target.provider_id}
+                    value={target.model_id ?? ""}
+                    onChange={(id) =>
+                      point({
+                        provider_id: target.provider_id,
+                        model_id: id || null,
+                      })
+                    }
+                    top="연결의 기본 모델"
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
       <ErrorText error={save.error} />

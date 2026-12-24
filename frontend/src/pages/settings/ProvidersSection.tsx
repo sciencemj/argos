@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import {
   type Provider,
   type ProviderInput,
@@ -6,11 +6,12 @@ import {
   useAntStatus,
   useCreateProvider,
   useDeleteProvider,
+  useProbeModels,
   useProviders,
-  useStrataModels,
   useUpdateProvider,
 } from "../../api";
 import { PlusIcon } from "../../icons";
+import { ModelField } from "../../modelPicker";
 import {
   btn,
   ConfirmDialog,
@@ -67,15 +68,14 @@ const URL_PLACEHOLDER: Partial<Record<Kind, string>> = {
   ollama: "http://127.0.0.1:11434/v1",
   strata: "http://127.0.0.1:8080/v1",
 };
-const PLACEHOLDER: Record<Kind, string> = {
-  mlx_local: "Tev1-0.8B",
-  ollama: "qwen3:8b",
-  openai: "gpt-5",
-  anthropic: "claude-opus-5-6",
-  claude_code: "sonnet",
-  codex: "gpt-5-codex",
-  strata: "Inkling-2-Mini",
-};
+/** Their list needs no key or sign-in, so it is asked for right away. */
+const OPEN_KINDS: Kind[] = [
+  "mlx_local",
+  "ollama",
+  "strata",
+  "claude_code",
+  "codex",
+];
 
 type Effort = "" | "none" | "low" | "medium" | "high";
 const EFFORT_OPTIONS: Option<Effort>[] = [
@@ -85,40 +85,6 @@ const EFFORT_OPTIONS: Option<Effort>[] = [
   { value: "medium", label: "보통" },
   { value: "high", label: "높게" },
 ];
-
-/** Asks the running Strata server which model it has, so nobody types the name. */
-function StrataFind({
-  url,
-  onFound,
-}: {
-  url: string;
-  onFound: (model: string) => void;
-}) {
-  const find = useStrataModels();
-  return (
-    <div className="flex flex-col items-start gap-1.5">
-      <button
-        type="button"
-        className={btn.ghost}
-        disabled={find.isPending}
-        onClick={() =>
-          find.mutate(url, {
-            onSuccess: ({ models }) => models[0] && onFound(models[0]),
-          })
-        }
-      >
-        켜진 모델 불러오기
-      </button>
-      <span className="break-keep text-[12px] text-meta">
-        먼저 Strata 앱이나 <code>strata launch</code>로 모델을 켜 두세요.
-      </span>
-      {find.data && !find.data.models.length && (
-        <p className="m-0 text-[13.5px] text-text-2">켜진 모델이 없어요.</p>
-      )}
-      <ErrorText error={find.error} />
-    </div>
-  );
-}
 
 type Auth = "key" | "ant";
 const AUTH_OPTIONS: Option<Auth>[] = [
@@ -167,13 +133,13 @@ function AntSignIn() {
   );
 }
 
-type Prices = { input?: number; output?: number };
+type Price = { input?: number; output?: number };
+const EVERY = "*"; // the price of models without their own
 
-function priceOf(provider?: Provider): Prices {
-  const prices = provider?.config_json?.prices as
-    | Record<string, Prices>
-    | undefined;
-  return prices?.["*"] ?? {};
+function pricesOf(provider?: Provider): Record<string, Price> {
+  return (
+    (provider?.config_json?.prices as Record<string, Price> | undefined) ?? {}
+  );
 }
 
 function ProviderDialog({
@@ -200,20 +166,49 @@ function ProviderDialog({
     (provider?.config_json?.reasoning_effort as Effort | undefined) ??
       (provider ? "" : "low"),
   );
-  const [prices, setPrices] = useState<Prices>(priceOf(provider));
+  const [prices, setPrices] = useState(pricesOf(provider));
+  const [priced, setPriced] = useState(EVERY);
   const mutation = provider ? update : create;
+
+  const probe = useProbeModels();
+  const load = (of: Kind) =>
+    probe.mutate(
+      {
+        kind: of,
+        base_url: URL_KINDS.includes(of) && url.trim() ? url.trim() : null,
+        config_json: of === "anthropic" && auth === "ant" ? { auth } : {},
+        api_key: KEY_KINDS.includes(of) && key ? key : null,
+        provider_id: provider?.id ?? null,
+      },
+      {
+        // The only one there is needs no picking.
+        onSuccess: ({ models }) =>
+          models.length === 1 && setModel((now) => now || models[0].id),
+      },
+    );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the dialog opens
+  useEffect(() => {
+    if (provider || OPEN_KINDS.includes(kind)) load(kind);
+  }, []);
+  const changeKind = (next: Kind) => {
+    setKind(next);
+    setModel("");
+    probe.reset();
+    if (OPEN_KINDS.includes(next)) load(next);
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const kept = Object.entries(prices).filter(([, p]) => p.input || p.output);
     const config = {
       ...(provider?.config_json ?? {}),
       auth: withAnt ? "ant" : undefined,
       reasoning_effort: (kind === "strata" && effort) || undefined,
-      prices: prices.input || prices.output ? { "*": prices } : undefined,
+      prices: kept.length ? Object.fromEntries(kept) : undefined,
     };
     const common = {
-      name: name.trim() || `${kindLabel(kind)} ${model.trim()}`,
-      model_id: model.trim(),
+      name: name.trim() || kindLabel(kind),
+      model_id: model,
       base_url:
         URL_KINDS.includes(kind) && !withAnt && url.trim() ? url.trim() : null,
       config_json: config,
@@ -224,7 +219,7 @@ function ProviderDialog({
     else create.mutate({ kind, ...common }, done);
   };
 
-  const priceField = (which: keyof Prices, text: string) => (
+  const priceField = (which: keyof Price, text: string) => (
     <label className="flex flex-1 flex-col gap-1">
       <span className={label}>{text}</span>
       <input
@@ -233,11 +228,15 @@ function ProviderDialog({
         min={0}
         step="any"
         inputMode="decimal"
-        value={prices[which] ?? ""}
+        value={prices[priced]?.[which] ?? ""}
         onChange={(e) =>
           setPrices({
             ...prices,
-            [which]: e.target.value === "" ? undefined : Number(e.target.value),
+            [priced]: {
+              ...prices[priced],
+              [which]:
+                e.target.value === "" ? undefined : Number(e.target.value),
+            },
           })
         }
       />
@@ -257,43 +256,10 @@ function ProviderDialog({
             label="종류"
             value={kind}
             options={KIND_OPTIONS}
-            onChange={setKind}
+            onChange={changeKind}
             disabled={Boolean(provider)}
           />
         </div>
-        <label className="flex flex-col gap-1">
-          <span className={label}>모델</span>
-          <input
-            className={field}
-            required
-            value={model}
-            placeholder={PLACEHOLDER[kind]}
-            onChange={(e) => setModel(e.target.value)}
-          />
-        </label>
-        {kind === "strata" && (
-          <>
-            <StrataFind url={url.trim()} onFound={setModel} />
-            <div className="flex flex-col gap-1">
-              <span className={label}>생각 깊이</span>
-              <SelectMenu
-                label="생각 깊이"
-                value={effort}
-                options={EFFORT_OPTIONS}
-                onChange={setEffort}
-              />
-            </div>
-          </>
-        )}
-        <label className="flex flex-col gap-1">
-          <span className={label}>이름 (선택)</span>
-          <input
-            className={field}
-            value={name}
-            placeholder={`${kindLabel(kind)} ${model || PLACEHOLDER[kind]}`}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
         {kind === "anthropic" && (
           <div className="flex flex-col gap-1">
             <span className={label}>인증</span>
@@ -336,10 +302,75 @@ function ProviderDialog({
             </span>
           </label>
         )}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-end justify-between gap-2">
+            <span className={label}>기본 모델</span>
+            <button
+              type="button"
+              className={btn.ghost}
+              disabled={probe.isPending}
+              onClick={() => load(kind)}
+            >
+              {probe.isPending
+                ? "불러오는 중…"
+                : probe.data
+                  ? "다시 불러오기"
+                  : "모델 불러오기"}
+            </button>
+          </div>
+          <ModelField
+            label="기본 모델"
+            value={model}
+            onChange={setModel}
+            list={probe.data}
+            loading={probe.isPending}
+          />
+          <span className="break-keep text-[12px] text-meta" aria-live="polite">
+            {probe.data && kind === "mlx_local" && !probe.data.models.length
+              ? "받아 둔 모델이 없어요. 아래 앱 안 MLX 모델에서 먼저 받아 주세요."
+              : probe.data && kind === "strata" && !probe.data.models.length
+                ? "켜진 모델이 없어요. Strata에서 모델을 먼저 켜 주세요."
+                : `${probe.data ? `모델 ${probe.data.models.length}개를 찾았어요. ` : ""}채팅에서 언제든 다른 모델로 바꿀 수 있어요.`}
+          </span>
+          <ErrorText error={probe.error} />
+        </div>
+        {kind === "strata" && (
+          <div className="flex flex-col gap-1">
+            <span className={label}>생각 깊이</span>
+            <SelectMenu
+              label="생각 깊이"
+              value={effort}
+              options={EFFORT_OPTIONS}
+              onChange={setEffort}
+            />
+          </div>
+        )}
+        <label className="flex flex-col gap-1">
+          <span className={label}>이름 (선택)</span>
+          <input
+            className={field}
+            value={name}
+            placeholder={kindLabel(kind)}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
         {!["mlx_local", "ollama", "strata"].includes(kind) && (
-          <div className="flex gap-4">
-            {priceField("input", "입력 가격 ($/100만 토큰)")}
-            {priceField("output", "출력 가격 ($/100만 토큰)")}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-1">
+              <span className={label}>가격을 적을 모델 (비용 계산용)</span>
+              <ModelField
+                label="가격을 적을 모델"
+                value={priced === EVERY ? "" : priced}
+                onChange={(id) => setPriced(id || EVERY)}
+                list={probe.data}
+                loading={probe.isPending}
+                top="모든 모델"
+              />
+            </div>
+            <div className="flex gap-4">
+              {priceField("input", "입력 가격 ($/100만 토큰)")}
+              {priceField("output", "출력 가격 ($/100만 토큰)")}
+            </div>
           </div>
         )}
         <ErrorText error={mutation.error} />
@@ -350,7 +381,7 @@ function ProviderDialog({
           <button
             type="submit"
             className={btn.cta}
-            disabled={mutation.isPending}
+            disabled={!model || mutation.isPending}
           >
             {provider ? "저장" : "추가하기"}
           </button>
@@ -400,7 +431,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
         </button>
       </div>
       <span className="font-mono text-[12px] text-meta">
-        {kindLabel(provider.kind)} · {provider.model_id}
+        {kindLabel(provider.kind)} · 기본 {provider.model_id}
         {provider.enabled ? "" : " · 꺼짐"}
       </span>
       <ErrorText error={update.error ?? remove.error} />

@@ -31,9 +31,36 @@ const bodies = async (requests: Request[], key: string) =>
       .map((r) => r.clone().json()),
   );
 
-test("lists providers with locality badges and adds one", async () => {
+const model = (id: string, label = id) => ({
+  id,
+  label,
+  locality: "cloud" as const,
+  efforts: [],
+});
+
+/** Opens a model menu in `dialog` and picks the row named `option`. */
+async function pickModel(name: string, option: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+async function addConnection() {
+  const providers = await screen.findByRole("region", { name: "모델 연결" });
+  fireEvent.click(within(providers).getByRole("button", { name: "추가하기" }));
+  return within(await screen.findByRole("dialog", { name: "모델 연결 추가" }));
+}
+
+test("a connection lists its models and only the default is picked", async () => {
   const requests = stubApi({
     ...base,
+    "POST /api/v1/providers/models": {
+      models: [
+        model("claude-opus-5-5", "Claude Opus 5.5"),
+        model("claude-haiku-5-5", "Claude Haiku 5.5"),
+      ],
+      complete: true,
+      error: null,
+    },
     "POST /api/v1/providers": cloudProvider,
   });
   renderApp("/settings");
@@ -42,46 +69,81 @@ test("lists providers with locality badges and adds one", async () => {
   expect(within(providers).getByText("클라우드")).toHaveClass("text-warn");
   expect(within(providers).getByText("이 기기")).toHaveClass("text-text-2");
 
-  fireEvent.click(within(providers).getByRole("button", { name: "추가하기" }));
-  const dialog = await screen.findByRole("dialog", { name: "모델 연결 추가" });
+  const dialog = await addConnection();
   await pickOption("종류", "Anthropic");
-  fireEvent.change(within(dialog).getByLabelText("모델"), {
-    target: { value: "claude-opus-5-5" },
-  });
-  fireEvent.change(within(dialog).getByLabelText(/API 키/), {
+  const add = dialog.getByRole("button", { name: "추가하기" });
+  expect(add).toBeDisabled(); // no default model yet
+  fireEvent.change(dialog.getByLabelText(/API 키/), {
     target: { value: "sk-1" },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "추가하기" }));
+  fireEvent.click(dialog.getByRole("button", { name: "모델 불러오기" }));
+  expect(await dialog.findByText(/모델 2개를 찾았어요/)).toBeInTheDocument();
+  await pickModel("기본 모델", /Claude Haiku/);
+  // A price of one model, not of the whole connection.
+  await pickModel("가격을 적을 모델", /Claude Opus/);
+  fireEvent.change(dialog.getByLabelText(/입력 가격/), {
+    target: { value: "5" },
+  });
+  fireEvent.click(add);
   await vi.waitFor(async () =>
     expect(await bodies(requests, "POST /api/v1/providers")).toEqual([
       expect.objectContaining({
         kind: "anthropic",
-        model_id: "claude-opus-5-5",
+        model_id: "claude-haiku-5-5",
         api_key: "sk-1",
-        name: "Anthropic claude-opus-5-5",
+        name: "Anthropic",
+        config_json: { prices: { "claude-opus-5-5": { input: 5 } } },
       }),
+    ]),
+  );
+  expect(
+    (await bodies(requests, "POST /api/v1/providers/models")).at(-1),
+  ).toEqual(expect.objectContaining({ kind: "anthropic", api_key: "sk-1" }));
+});
+
+test("a list that fails says why and takes a typed model", async () => {
+  const requests = stubApi({
+    ...base,
+    "POST /api/v1/providers/models": () =>
+      Response.json({ detail: "x", code: "models_auth" }, { status: 422 }),
+    "POST /api/v1/providers": cloudProvider,
+  });
+  renderApp("/settings");
+  const dialog = await addConnection();
+  await pickOption("종류", "OpenAI");
+  fireEvent.click(dialog.getByRole("button", { name: "모델 불러오기" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(/API 키가 맞지/);
+  fireEvent.click(dialog.getByRole("button", { name: "기본 모델" }));
+  const search = dialog.getByRole("combobox", { name: "기본 모델 검색" });
+  fireEvent.change(search, { target: { value: "my-model" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.click(dialog.getByRole("button", { name: "추가하기" }));
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "POST /api/v1/providers")).toEqual([
+      expect.objectContaining({ kind: "openai", model_id: "my-model" }),
     ]),
   );
 });
 
-test("connects Strata with the model it has loaded", async () => {
+test("Strata's one loaded model is picked by itself", async () => {
   const requests = stubApi({
     ...base,
-    "GET /api/v1/strata/models": { models: ["Inkling-2-Mini"] },
+    "POST /api/v1/providers/models": {
+      models: [model("Inkling-2-Mini")],
+      complete: true,
+      error: null,
+    },
     "POST /api/v1/providers": localProvider,
   });
   renderApp("/settings");
-  const providers = await screen.findByRole("region", { name: "모델 연결" });
-  fireEvent.click(within(providers).getByRole("button", { name: "추가하기" }));
-  const dialog = await screen.findByRole("dialog", { name: "모델 연결 추가" });
+  const dialog = await addConnection();
   await pickOption("종류", "Strata");
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "켜진 모델 불러오기" }),
-  );
   await vi.waitFor(() =>
-    expect(within(dialog).getByLabelText("모델")).toHaveValue("Inkling-2-Mini"),
+    expect(dialog.getByRole("button", { name: "기본 모델" })).toHaveTextContent(
+      "Inkling-2-Mini",
+    ),
   );
-  fireEvent.click(within(dialog).getByRole("button", { name: "추가하기" }));
+  fireEvent.click(dialog.getByRole("button", { name: "추가하기" }));
   await vi.waitFor(async () =>
     expect(await bodies(requests, "POST /api/v1/providers")).toEqual([
       expect.objectContaining({
@@ -236,7 +298,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
   const qwen = await row("Qwen3.5-2B");
   expect(within(qwen).getByText("대화")).toBeInTheDocument();
   expect(
-    within(qwen).getByRole("button", { name: "연결에 추가" }),
+    within(qwen).getByRole("button", { name: "기본 모델로 사용" }),
   ).toBeInTheDocument();
   fireEvent.click(within(qwen).getByRole("button", { name: "지우기" }));
   const confirm = await screen.findByRole("dialog", {

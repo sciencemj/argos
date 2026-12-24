@@ -17,7 +17,7 @@ const UNAVAILABLE: Record<string, string> = {
 };
 
 const ROLE: Record<MlxModel["role"], [string, string]> = {
-  chat: ["대화", "연결에 추가"],
+  chat: ["대화", "기본 모델로 사용"],
   router: ["라우터", "라우터로 사용"],
 };
 
@@ -131,8 +131,8 @@ export function MlxModelsSection() {
           앱 안 MLX 모델
         </h2>
         <p className="m-0 text-[12px] text-meta">
-          Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. 받은 뒤
-          누르면 바로 연결에 추가되고, 라우터 모델은 라우터로 쓰여요.
+          Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. "이 Mac" 연결
+          하나를 같이 쓰고, 받은 대화 모델은 모두 채팅에서 고를 수 있어요.
         </p>
       </div>
       {data?.unavailable && (
