@@ -85,6 +85,8 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   타이머는 `restarting(x.loop)`로 감싸 예외가 나도 다시 돈다.
 - **`runner.py`**: 채팅 턴. 메시지를 라우팅해 `agent_run`으로 남기고 작업으로 실행하며 `agent.token|step|status|done|error`를
   스트리밍, 답은 `services`로 저장.
+- **`privacy.py`**: 공개 스페이스에 있어도 클라우드로 가면 안 되는 것(비공개·민감한 턴, 비공개 스페이스를 읽은 턴, 그 턴이 남긴 것)을 정하는 한 곳.
+  항목을 돌려주는 새 도구는 그 스페이스를 `ctx.spaces`에 더해야 하고, 클라우드 요청 직전마다 다시 확인한다.
 - **`compaction.py`·`context_window.py`**: 모델에 보내는 대화를 창 크기에서 정한 토큰 예산으로 고르고, 넘친 앞부분만 요약해 저장한다
   (클라우드용·로컬용 따로). 도구 루프가 한 턴에서 커지는 것도 여기서 막는다(`bound`).
 - **`router.py`**: 턴마다 연결·모델 선택(Tev1 기본, 고른 모델, 규칙). 비공개 스페이스와 민감한 내용은 클라우드로
