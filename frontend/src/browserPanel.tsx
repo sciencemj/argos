@@ -669,7 +669,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
           : state.action ||
             state.title ||
             t("브라우저 열림", "Browser open")}{" "}
-        {t("· 눌러서 크게 보기", "· Press to enlarge")}
+        {t("· 눌러서 크게 보기", "· Click to enlarge")}
       </span>
     </button>
   );
