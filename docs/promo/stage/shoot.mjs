@@ -57,7 +57,7 @@ const { spaces, asks, words } = await stage("info");
 
 const browser = await chromium.launch();
 const context = await browser.newContext({
-  viewport: { width: 1200, height: 750 },
+  viewport: { width: 1200, height: 640 },
   deviceScaleFactor: 2,
   locale: lang === "ko" ? "ko-KR" : "en-US",
   timezoneId: "Asia/Seoul",
@@ -177,7 +177,7 @@ const newChat = async () => {
   if (await fresh.waitFor({ timeout: 2000 }).then(() => true, () => false)) await fresh.click(); // none yet
   await away();
 };
-const go = async (path, { theme = "light", width = 1200, height = 750, folded = false } = {}) => {
+const go = async (path, { theme = "light", width = 1200, height = 640, folded = false } = {}) => {
   await page.setViewportSize({ width, height });
   await page.goto(`${base}/favicon.svg`); // on the origin, but without the app
   await page.evaluate(
@@ -368,6 +368,8 @@ const scenes = {
     await press(menu);
     await page.getByRole("option", { name: /Qwen4/ }).waitFor();
     await take("model.menu");
+    await page.getByRole("option", { name: /Qwen4/ }).hover();
+    await take("model.point", "the row under the pointer");
     await press(page.getByRole("option", { name: /Qwen4/ }));
     await take("model.picked");
     await write(composer(), asks.dijkstra);
@@ -476,7 +478,13 @@ const scenes = {
     await page.keyboard.press("Meta+K");
     await field.waitFor();
     await take("quick.bar");
+    let answer;
+    const typing = new Promise((done) => { answer = done; });
+    await page.route("**/api/v1/command", (route) => typing.then(() => route.continue()));
     await write(field, words.quick);
+    await take("quick.bar-typing", "while the keys go down: no preview yet");
+    answer();
+    await page.unroute("**/api/v1/command", { behavior: "wait" });
     await page.waitForTimeout(500);
     await take("quick.bar-typed", "it says what it will make before Enter");
     await enter();
@@ -487,7 +495,7 @@ const scenes = {
     await go("/settings?tab=knowledge", { height: 2400 });
     await page.getByText("GitHub").first().waitFor();
     await take("anywhere.connectors", "a tall window: Obsidian, iCloud, the LMS and GitHub");
-    await page.setViewportSize({ width: 1200, height: 750 });
+    await page.setViewportSize({ width: 1200, height: 640 });
     await toTop(page.locator("section[aria-labelledby=connectors]"));
     await take("anywhere.icloud", "the same page in the usual window");
     // An outside agent, over MCP, asks to delete: it files a request and waits.

@@ -289,6 +289,9 @@ def dress(app: FastAPI, day: dict[str, Any], gates: Gates) -> None:
             return await super().goto(url)
 
         async def click(self, ref: str) -> tuple[float, float] | None:
+            # The app points a moment after a press; the film shows the pointer going there first.
+            if box := await self._ref(ref).bounding_box():
+                state.browser.point(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
             await gates.stop("page:press")
             return await super().click(ref)
 
