@@ -49,7 +49,7 @@ def pack(folder: Path) -> None:
     state = folder / "experts.json"
     done = json.loads(state.read_text())["layers"] if state.exists() else 0
     out = os.open(folder / "experts.part", os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.fcntl(out, fcntl.F_NOCACHE, 1)
+    fcntl.fcntl(out, fcntl.F_NOCACHE, 1)  # pyright: ignore[reportAttributeAccessIssue]
     for layer in range(done, layers):
         if shutil.disk_usage(folder).free < 3e9:
             sys.exit("less than 3 GB free: stopped, nothing lost")
@@ -62,7 +62,7 @@ def pack(folder: Path) -> None:
         place = layer * whole.nbytes
         if os.pwrite(out, whole.data, place) != whole.nbytes:
             sys.exit(f"layer {layer}: short write, original kept")
-        fcntl.fcntl(out, fcntl.F_FULLFSYNC)
+        fcntl.fcntl(out, fcntl.F_FULLFSYNC)  # pyright: ignore[reportAttributeAccessIssue]
         if os.pread(out, whole.nbytes, place) != whole.tobytes():
             sys.exit(f"layer {layer}: read back differently, original kept")
         state.write_text(json.dumps({"layers": layer + 1}))

@@ -57,7 +57,8 @@ class Reader:
 
     def __init__(self, path: Path):
         self.fd = os.open(path, os.O_RDONLY)
-        fcntl.fcntl(self.fd, fcntl.F_NOCACHE, 1)  # the pool is the cache: no second copy
+        # the pool is the cache: no second copy (Linux types lack it)
+        fcntl.fcntl(self.fd, fcntl.F_NOCACHE, 1)  # pyright: ignore[reportAttributeAccessIssue]
         self.jobs: queue.PriorityQueue[tuple[int, int, Load, Views, int | Views]]
         self.jobs, self.count = queue.PriorityQueue(), 0
         for _ in range(THREADS):
