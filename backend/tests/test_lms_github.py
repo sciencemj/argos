@@ -10,7 +10,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from argos import i18n
+from argos import connectors, i18n
 from argos.config import Settings
 from argos.connectors import ConnectorError, JsonApi
 from argos.github_sync import github_client
@@ -381,6 +381,27 @@ def test_a_new_language_leaves_an_unnamed_assignment_alone(app: tuple[Any, TestC
     assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["과제"]
     i18n.set_language("en")
     assert sync(client, "canvas")["status"]["counts"]["updated"] == 0
+
+
+def test_an_assignment_named_like_our_own_words_keeps_the_users_edits(
+    app: tuple[Any, TestClient],
+) -> None:
+    application, client = app
+    routes = canvas_routes()
+    routes["/api/v1/courses/101/assignments"][0]["name"] = "Untitled assignment"
+    use(application, "canvas", Recorder(routes, TOKEN))
+    settings = {"url": LMS, "course_spaces": {"101": space(client, "Algo")["id"]}}
+    with pytest.MonkeyPatch.context() as before:  # 0.4.6 hashed the title as it is
+        before.setattr(connectors, "OWN_WORDS", {})
+        client.patch(
+            f"{API}/connectors/canvas",
+            json={"enabled": True, "secret": TOKEN, "settings": settings},
+        )
+        wait_idle(client, "canvas")
+    (task,) = client.get(f"{API}/tasks").json()
+    client.patch(f"{API}/tasks/{task['id']}", json={"title": "Essay for Kim"})
+    assert sync(client, "canvas")["status"]["counts"]["updated"] == 0
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["Essay for Kim"]
 
 
 def test_github_enterprise_stays_under_its_api_path() -> None:

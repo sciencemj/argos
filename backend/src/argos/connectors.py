@@ -606,7 +606,8 @@ async def upsert_task(
     task = await session.get(Task, link.object_id, populate_existing=True)
     if task is None:
         return "gone"
-    if digest == link.content_hash:
+    # Or as 0.4.6 hashed it: a title outside may start with one of our own English words.
+    if link.content_hash in (digest, _digest(title, due, notes)):
         return "same"
     async with services.write_lock(session):
         changes = {"title": title[:500], "due_at": due_at, "notes": notes}
