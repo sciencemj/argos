@@ -97,6 +97,8 @@ class ChatModel(Entry):
     vision: bool = False
     # Bytes it takes while it runs, for one that does not hold all its weights in memory.
     memory: int = 0
+    # Thinks in a chat turn unless the composer turns it off. Side calls never do.
+    thinks: bool = False
 
 
 @dataclass(frozen=True)
@@ -313,6 +315,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="c17e8bf3afde8bd1135e4bdd6c086b6d8e8a506c",
             size=32_662_624_429,
             memory=8_000_000_000,
+            thinks=True,
             license="Apache-2.0",
             note="큰 모델(35B)을 메모리 약 8GB로 써요. 답하는 동안 SSD에서 읽어요",
             role="chat",
@@ -1027,6 +1030,13 @@ class MlxChatModels(MlxDownloads[ChatModel]):
         hub: Any = importlib.import_module("huggingface_hub")
         found = hub.try_to_load_from_cache(model_id, name)
         return advised(Path(found) if isinstance(found, str) else None)
+
+    def thinks(self, model_id: str) -> bool:
+        """Whether a chat turn thinks when the composer says nothing, for what `resolve` gave."""
+        return any(
+            m.thinks and model_id in (m.repo, str(self.root() / m.key))
+            for m in self.catalog.values()
+        )
 
     def is_router(self, model_id: str) -> bool:
         """A decision model: it picks a letter and cannot chat."""

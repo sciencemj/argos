@@ -19,6 +19,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from test_agents import provider, wait_run
 from test_mlx_embed import fake_hub
 from test_os import portal
 
@@ -419,6 +420,73 @@ def test_each_model_is_sampled_as_its_maker_advises_or_as_measured(
 
     app.state.mlx_models.settings.mlx_greedy = True  # ARGOS_MLX_GREEDY, for comparisons
     assert pick(qwen, False, False) == GREEDY
+
+
+class Recorder:
+    """A loaded model that notes how each call was made; `kept`: with the chat's cache."""
+
+    memo: Any = None
+    stop: Any = None
+
+    def __init__(self, calls: list[tuple[bool, bool]]) -> None:
+        self.calls = calls
+
+    def generate(self, messages: Any, tools: Any, thinking: bool = True) -> Iterator[str]:
+        self.calls.append((thinking, self.memo is not None))
+        yield "네"
+
+
+def test_qwen4_thinks_in_chat_turns_unless_told_not_to_and_never_in_side_calls(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    calls: list[tuple[bool, bool]] = []
+
+    def load(_model: str) -> Recorder:
+        return Recorder(calls)
+
+    app.state.mlx.loader = load
+    made: dict[str, str] = {}
+    for key in ("qwen4-35b", QWEN):
+        install(app, key)
+        template = app.state.mlx_models.model_dir(key) / "chat_template.jinja"
+        template.write_text("{{ enable_thinking }}")
+        made[key] = provider(client, "mlx_local", CHAT_CATALOG[key].repo)["id"]
+    qwen4 = made["qwen4-35b"]
+    space = client.post(f"{API}/spaces", json={"name": "w", "slug": "w"}).json()["id"]
+
+    def turn(body: str = "안녕", **extra: Any) -> list[tuple[bool, bool]]:
+        calls.clear()
+        posted = client.post(f"{API}/spaces/{space}/messages", json={"body": body, **extra})
+        assert wait_run(client, posted.json()["run"]["id"])["status"] == "done"
+        return list(calls)
+
+    on, off, side = (True, True), (False, True), (False, False)
+    assert turn(provider_id=qwen4) == [on]
+    assert turn(provider_id=qwen4, effort="off") == [off]
+    assert turn(provider_id=qwen4, effort="on") == [on]
+    assert turn(provider_id=made[QWEN]) == [off]
+    bot = {"name": "b", "display_name": "봇", "provider_id": qwen4}
+    assert turn(bot_id=client.post(f"{API}/bots", json=bot).json()["id"]) == [on]
+
+    # Qwen4 as the router, and as the model it routes to.
+    tiers = {t: {"provider_id": qwen4} for t in ("fast_local", "balanced", "strong_cloud")}
+    config = {"adapter": "custom_model", "provider_id": qwen4, "tiers": tiers}
+    assert client.put(f"{API}/router", json=config).status_code == 200
+    assert turn() == [side, on]
+
+    calls.clear()
+    client.post(f"{API}/voice/polish", json={"text": "음 내일 회의"})
+    assert calls == [side]
+    # The weekly summary and dreaming ask through the same connection, untouched.
+    client.post(f"{API}/tasks", json={"title": "과제", "space_id": space, "status": "done"})
+    calls.clear()
+    client.post(f"{API}/review/weekly/summarize")
+    client.post(f"{API}/today/dream")
+    assert len(calls) == 2 and not any(thinking for thinking, _ in calls)
+
+    # A conversation over its budget: summarised by a side call, then answered.
+    assert turn("가" * 5000, provider_id=qwen4) == [side, on]
 
 
 def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -> None:

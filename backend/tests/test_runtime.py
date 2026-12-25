@@ -569,7 +569,7 @@ async def test_mlx_cancelled_queued_call_never_loads_its_model() -> None:
     assert not runtime.lock.locked()
 
 
-async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
+async def test_mlx_chat_thinks_when_the_composer_or_the_models_default_says_so() -> None:
     model = FakeMlx(["정리한 글"])
     runtime = MlxLocalRuntime(lambda _m: model)
     llm = MlxChatLLM(runtime, "m")
@@ -577,6 +577,13 @@ async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
     apply_effort(llm, "on")
     await complete(llm, [Msg("user", "b")])
     assert model.thinking == [False, True]
+    model.thinking.clear()
+    for thinks in (False, True):
+        runtime.thinks = lambda _m, default=thinks: default
+        for effort in (None, "off", "on"):
+            apply_effort(llm, effort)
+            await complete(llm, [Msg("user", "c")])
+    assert model.thinking == [False, False, True, True, False, True]
 
 
 def states(events: list[Any]) -> list[tuple[str, str | None]]:

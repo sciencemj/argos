@@ -1043,6 +1043,9 @@ class MlxLocalRuntime:
         # (what `resolve` gave, thinking, with pictures) -> how the chat model picks tokens
         # (set to MlxChatModels.sampling_for at startup).
         self.sampling: Callable[[str, bool, bool], Sampling] = lambda _m, _t, _p: GREEDY
+        # What `resolve` gave -> whether its chat turns think when the composer says nothing
+        # (set to MlxChatModels.thinks at startup).
+        self.thinks: Callable[[str], bool] = lambda _m: False
         self.last_used = 0.0
         # Whether something between two calls still counts as use (set at startup).
         self.busy: Callable[[], bool] = lambda: False
@@ -1199,7 +1202,8 @@ class MlxChatLLM:
         # Pictures the user attached can be shown to it (`Msg.pictures`), and `vision`: the
         # screenshot tool is offered.
         self.takes_images = self.vision = takes_images(model)
-        # Off unless the composer turns it on; its reasoning is never shown or saved.
+        # Off for side calls; a chat turn sets it (`apply_effort`). Its reasoning is never
+        # shown or saved.
         self.thinking = False
         # Off for side calls (router, rewrites): they must not replace the chat's kept cache,
         # and they always take the most likely token.
@@ -1660,11 +1664,12 @@ def images_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> bool:
 
 
 def apply_effort(llm: object, effort: str | None) -> None:
-    """The composer's choice, already checked against `efforts_for`; None: as configured."""
-    if effort is None:
-        return
+    """For a chat turn: the composer's choice, already checked against `efforts_for`; None:
+    as configured, or for an in-app model its own default."""
     if isinstance(llm, MlxChatLLM):
-        llm.thinking = effort == "on"
+        llm.thinking = llm.runtime.thinks(llm.model) if effort is None else effort == "on"
+    elif effort is None:
+        return
     elif isinstance(llm, OpenAIChatLLM):  # Strata
         llm.reasoning_effort = "none" if effort == "off" else effort
     elif isinstance(llm, ClaudeCodeAdapter | CodexAdapter):

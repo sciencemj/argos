@@ -104,6 +104,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.mlx_models = MlxChatModels(config, supervisor, mlx, location=location)
         mlx.resolve = app.state.mlx_models.resolve
         mlx.sampling = app.state.mlx_models.sampling_for
+        mlx.thinks = app.state.mlx_models.thinks
         # In-app MLX speech models; tests swap its check/loader and give it a transport.
         app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx, location=location)
         knowledge = Knowledge(
