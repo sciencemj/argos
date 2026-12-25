@@ -228,6 +228,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
 
         try:
             async with sessionmaker() as session:
+                # First: the jobs and rows made below carry names in it.
+                await api.load_language(session, config.data_dir)
                 await services.seed_defaults(session, hub)
                 policy = await budgets.global_policy(session, hub)
             mlx.pool = (await mlx_chat_config()).qwen4_pool

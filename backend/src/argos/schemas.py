@@ -12,6 +12,7 @@ from pydantic import (
     model_validator,
 )
 
+from argos.i18n import Language
 from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, POOL, Effort, Pool
 
 SpaceKind = Literal["system", "personal", "workspace"]
@@ -46,6 +47,14 @@ class Health(BaseModel):
     version: str
     # A v0.3 database sits in the data folder: the screen says it was not imported.
     legacy_db: bool = False
+
+
+class LanguageIn(BaseModel):
+    language: Language
+
+
+class LanguageOut(BaseModel):
+    language: Language | None  # None: not chosen yet, a new install
 
 
 class SpaceIn(BaseModel):

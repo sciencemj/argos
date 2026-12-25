@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 
 from argos import caldav_sync, legacy, services
-from argos.api import USER, HubDep, Session
+from argos.api import SETUP_DONE, USER, HubDep, Session
 from argos.api_agents import Secrets
 from argos.connectors import ConnectorError, Connectors, secret_key
 from argos.keychain import provider_key
@@ -31,8 +31,6 @@ from argos.schemas import (
 )
 
 router = APIRouter(prefix="/api/v1/setup")
-
-DONE = "setup_done"
 
 
 def _connectors(request: Request) -> Connectors:
@@ -62,13 +60,13 @@ def _legacy_out(old: legacy.Legacy | None) -> LegacyOut | None:
 
 @router.get("")
 async def get_setup(request: Request, session: Session) -> SetupOut:
-    done = bool(await services.get_setting(session, DONE, False))
+    done = bool(await services.get_setting(session, SETUP_DONE, False))
     return SetupOut(done=done, legacy=_legacy_out(await _legacy(request)))
 
 
 @router.put("")
 async def put_setup(body: SetupIn, request: Request, session: Session, hub: HubDep) -> SetupOut:
-    await services.set_setting(session, hub, DONE, body.done, USER)
+    await services.set_setting(session, hub, SETUP_DONE, body.done, USER)
     return await get_setup(request, session)
 
 
