@@ -2,7 +2,7 @@
 // without scripts, the way the film does, and compares it with the picture of the live page.
 // Usage: cd docs/promo/stage && bun --install=force verify.mjs ko|en[.part] [state ...]
 // Prints the pixels that differ. If one can see any of them, it exits with 1 and leaves
-// out/<lang>/_copy/<state>.png and _diff/<state>.png.
+// out/<lang>/_copy/<state>.png and _diff/<state>.png. So does Hangul in an English state.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -62,6 +62,11 @@ const table = await browser.newPage();
 let bad = 0;
 for (const name of only.length ? only : shot.order) {
   const state = shot.states[name];
+  const hangul = shot.lang === "en" && state.html.match(/[^<>"]*[ㄱ-ㆎ가-힣][^<>"]*/);
+  if (hangul) {
+    console.log(`BAD ${name.padEnd(24)} not in English: ${hangul[0]}`);
+    bad++;
+  }
   await page.setViewportSize({ width: state.width, height: state.height });
   await page.setContent(
     `<!doctype html><style>html,body{margin:0;background:transparent}iframe{display:block;border:0;width:100vw;height:100vh}</style><iframe sandbox="allow-same-origin"></iframe>`,
@@ -89,5 +94,5 @@ for (const name of only.length ? only : shot.order) {
   if (diff) writeFileSync(join(leftovers[1], `${name}.png`), Buffer.from(diff, "base64"));
 }
 await browser.close();
-console.log(bad ? `${bad} states do not look like the app` : "every state looks like the app");
+console.log(bad ? `${bad} problems` : "every state looks like the app");
 process.exit(bad ? 1 : 0);

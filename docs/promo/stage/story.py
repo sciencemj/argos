@@ -48,18 +48,18 @@ def story(lang: str) -> dict[str, Any]:
     asks = {
         "plan": t(
             "월요일 3시에 중간 발표 잡고 전날까지 슬라이드 초안도 넣어 줘",
-            "Midterm talk Monday at 3, slide draft due the day before",
+            "Add my midterm talk Monday at 3 and a slide draft due Sunday",
         ),
         "room": t(
             "내일 4시에 네 명이 발표 연습할 스터디룸 예약해 줘",
-            "Book a study room for four tomorrow at 4 so we can rehearse",
+            "Book a study room for four tomorrow at 4 to rehearse",
         ),
         "criteria": t(
             "중간 발표에서 배점이 제일 큰 게 뭐야?", "What counts most in the midterm presentation?"
         ),
         "dijkstra": t(
             "다익스트라가 뭔지 지하철로 쉽게 설명해 줘",
-            "Explain Dijkstra's algorithm with a subway map",
+            "Explain Dijkstra's algorithm using a subway map",
         ),
         "sleep": t("이번 주에 제일 못 잔 날이 언제야?", "Which night did I sleep worst this week?"),
     }
@@ -86,8 +86,8 @@ def story(lang: str) -> dict[str, Any]:
                 t(
                     "4월 19일 월요일 오후 3시에 **중간 발표**를 잡았어요.  \n"
                     "**슬라이드 초안**은 일요일 밤 9시까지 할 일로 넣어 뒀어요.",
-                    "The **midterm presentation** is on Monday, April 19 at 15:00.  \n"
-                    "**Draft the slides** is a task due Sunday at 21:00.",
+                    "**Midterm presentation** is set for Monday, April 19 at 15:00.  \n"
+                    "**Draft the slides** is on your task list, due Sunday at 21:00.",
                 )
             ),
         ],
@@ -141,7 +141,11 @@ def story(lang: str) -> dict[str, Any]:
                 calls=[
                     (
                         "search_knowledge",
-                        {"query": t("중간 발표 평가 배점", "midterm presentation grading points")},
+                        {
+                            "query": t(
+                                "중간 발표 평가 배점", "midterm presentation grading breakdown"
+                            )
+                        },
                     )
                 ]
             ),
@@ -150,8 +154,8 @@ def story(lang: str) -> dict[str, Any]:
                     "**문제 정의와 근거**가 35점으로 가장 커요.  \n"
                     "그다음이 시연 25점, 결과 분석 20점이에요.  \n"
                     f"출처: {criteria}, 2쪽",
-                    "**Problem and evidence** counts most: 35 points.  \n"
-                    "Then the demo with 25 and the analysis with 20.  \n"
+                    "**Problem and evidence** counts most, at 35 points.  \n"
+                    "The demo is next with 25, then the analysis with 20.  \n"
                     f"Source: {criteria}, page 2",
                 )
             ),
@@ -161,8 +165,8 @@ def story(lang: str) -> dict[str, Any]:
                 t(
                     "내 역에서 **가장 빨리 닿는 역부터** 하나씩 시간을 확정해요.  \n"
                     "확정한 역을 거쳐 더 빨리 갈 수 있으면 다음 역의 시간을 고쳐요.",
-                    "It settles stations one by one, **the quickest to reach first**.  \n"
-                    "If a settled station gives a faster way, the next time is updated.",
+                    "Lock in travel times one station at a time, **nearest first**.  \n"
+                    "When one gives a neighbor a faster route, update the neighbor's time.",
                 ),
                 states=("loading", "thinking"),
             )
@@ -179,7 +183,7 @@ def story(lang: str) -> dict[str, Any]:
             Turn(
                 t(
                     f"**화요일 밤**이에요. 5시간 10분 잤어요.  \n출처: {sleep}",
-                    f"**Tuesday night.** You slept 5 h 10 min.  \nSource: {sleep}",
+                    f"**Tuesday night.** You slept 5 hours 10 minutes.  \nSource: {sleep}",
                 )
             ),
         ],
@@ -192,10 +196,10 @@ def story(lang: str) -> dict[str, Any]:
         "room": room,
         # What the user types elsewhere, and what shoot.mjs looks for on the screen.
         "words": {
-            "criteria_query": t("평가 배점", "grading points"),
+            "criteria_query": t("평가 배점", "grading breakdown"),
             "criteria_file": criteria,
             "first_task": t("회의 안건 정리", "Meeting agenda"),
-            "quick": t("/task 노트북 충전하기 오늘 23:00", "/task Charge the laptop 4/15 23:00"),
+            "quick": t("/task 노트북 충전하기 오늘 23:00", "/task Charge the laptop today 23:00"),
             "quick_made": t("노트북 충전하기", "Charge the laptop"),
             "outside_agent": "coding-agent",
             "outside_task": t("API 문서 검토", "Review the API docs"),
@@ -294,7 +298,7 @@ def story(lang: str) -> dict[str, Any]:
                     {
                         "id": 31,
                         "number": 12,
-                        "title": t("시연 중 로그인이 풀리는 문제", "Signed out during the demo"),
+                        "title": t("시연 중 로그인이 풀리는 문제", "Login expires during the demo"),
                         "html_url": "https://git.example/team3/capstone/issues/12",
                         "repository": {"full_name": "team3/capstone"},
                     }
@@ -317,13 +321,15 @@ def _criteria(t: Any) -> list[str]:
         ],
         [
             ("Problem and evidence", 35, "Whose problem it is, backed by interviews or sources"),
-            ("Demo", 25, "The core feature runs without a break within 3 minutes"),
-            ("Analysis of results", 20, "Numbers together with their limits"),
+            ("Demo", 25, "The core feature runs start to finish within 3 minutes"),
+            ("Analysis of results", 20, "The numbers, and their limits"),
             ("Delivery", 10, "Timing, and slides that are easy to read"),
-            ("Questions", 10, "The answer meets the point of the question"),
+            ("Questions", 10, "Answers address what was asked"),
         ],
     )
-    table = "".join(f"<tr><td>{n}</td><td>{p}</td><td>{d}</td></tr>" for n, p, d in rows)
+    table = "".join(
+        f"<tr><td>{n}</td><td>{p}{t('점', ' points')}</td><td>{d}</td></tr>" for n, p, d in rows
+    )
     return [
         t(
             "<h1>중간 발표 평가 기준</h1><p>캡스톤 디자인 2027년 1학기</p><h2>일정</h2>"
@@ -332,7 +338,7 @@ def _criteria(t: Any) -> list[str]:
             "<p>Each team has 15 minutes to present and 5 minutes for questions. Upload the slides "
             "before you start.</p>",
         ),
-        t("<h2>중간 발표 평가 배점</h2>", "<h2>Midterm presentation grading points</h2>")
+        t("<h2>중간 발표 평가 배점</h2>", "<h2>Midterm presentation grading breakdown</h2>")
         + f"<table>{table}</table>"
         + t(
             "<p>직접 한 사용자 인터뷰를 인용하면 문제 정의와 근거에서 더 높은 점수를 준다.</p>",
@@ -358,12 +364,12 @@ def _library(t: Any, room: str) -> dict[str, Any]:
         "search": t("책, 논문, 저널 검색", "Search books, papers and journals"),
         "tiles": t(
             [
-                ("스터디룸 예약", "2명부터 8명까지, 하루 두 시간"),
+                ("스터디룸 예약", "2명부터 6명까지, 하루 두 시간"),
                 ("열람실 자리", "지금 비어 있는 자리 보기"),
                 ("빌린 책", "반납일 확인과 연장"),
             ],
             [
-                ("Study rooms", "For 2 to 8 people, two hours a day"),
+                ("Study rooms", "2 to 6 people, two hours a day"),
                 ("Reading room seats", "See which seats are free now"),
                 ("Your loans", "Due dates and renewals"),
             ],
@@ -387,13 +393,13 @@ def _library(t: Any, room: str) -> dict[str, Any]:
             [
                 "Reading rooms stay open all night during exams",
                 "New printers on floor 3",
-                "April display: a first book on statistics",
+                "On display in April: first books on statistics",
             ],
         ),
         "rooms_title": t("스터디룸 예약", "Study rooms"),
         "pick": t(
             "날짜와 시간을 고르세요. 한 번에 두 시간씩 쓸 수 있어요.",
-            "Pick a day and a time. Rooms are booked for two hours.",
+            "Pick a day and a time. Each booking is for two hours.",
         ),
         "days": t(
             ["15일 목요일", "16일 금요일", "17일 토요일", "18일 일요일", "19일 월요일"],
@@ -410,7 +416,7 @@ def _library(t: Any, room: str) -> dict[str, Any]:
         "free": t("비어 있음", "Free"),
         "taken": t("예약됨", "Taken"),
         "book_title": t("예약 확인", "Your booking"),
-        "date": t("4월 16일 금요일", "Friday, April 16"),
+        "date": t("4월 16일 금요일", "Friday, April 16,"),
         "when": t("날짜와 시간", "Time"),
         "where": t("장소", "Place"),
         "floor": t(f"2층 {room} (4인실)", f"{room}, floor 2 (seats 4)"),

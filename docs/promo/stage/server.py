@@ -44,6 +44,7 @@ from argos.agent_browser import PlaywrightDriver
 from argos.config import Settings
 from argos.connectors import JsonApi
 from argos.desktop import migrate
+from argos.i18n import t
 from argos.providers import LocalityProbe
 from fastapi import Body, FastAPI
 from story import Ref, Turn, at, story
@@ -324,7 +325,12 @@ def dress(app: FastAPI, day: dict[str, Any], gates: Gates) -> None:
 
     async def calendars(ctx: Any) -> dict[str, int]:
         """No calendar server on the stage: the sync's own report of one."""
-        ctx.note("가져옴 3 · 바뀜 0 · 올림 5 · 지움 0 · 충돌 0 · 남겨 둠 0")
+        ctx.note(
+            t(
+                "가져옴 3 · 바뀜 0 · 올림 5 · 지움 0 · 충돌 0 · 남겨 둠 0",
+                "Imported: 3 · updated: 0 · sent: 5 · deleted: 0 · conflicts: 0 · kept: 0",
+            )
+        )
         return {"created": 3, "pushed": 5}
 
     modules["caldav"].sync = calendars
@@ -358,10 +364,7 @@ async def seed(day: dict[str, Any]) -> dict[str, Any]:
                 raise RuntimeError(f"{method} {path}: {answer.status_code} {answer.text[:400]}")
             return answer.json() if answer.content else None
 
-        # The app's own language setting: comes from another branch, 404 until then.
-        answer = await http.put("/settings/language", json={"language": day["lang"]})
-        if answer.status_code not in (200, 204, 404, 405):
-            raise RuntimeError(f"language: {answer.status_code} {answer.text[:200]}")
+        await call("PUT", "/settings/language", json={"language": day["lang"]})
         await call("PUT", "/setup", json={"done": True})
         built_in = {s["slug"]: s["id"] for s in await call("GET", "/spaces")}
         ids: dict[str, str] = {}

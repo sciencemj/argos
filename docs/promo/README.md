@@ -56,7 +56,7 @@ ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install c
 | `stage/server.py` | 임시 폴더·메모리 키·대본 모델로 띄운 진짜 서버. 장면의 시각을 맞추고, 정한 지점에서 실행을 멈춰 세운다. Canvas와 GitHub 커넥터는 진짜 코드가 지어낸 응답을 읽고, iCloud 동기화만 대역이다 |
 | `stage/shoot.mjs` | 앱을 조작하며 `stage/out/<언어>.json`(상태별 DOM, 앱 CSS, 브라우저 화면)과 `stage/out/<언어>/<상태>.png`를 만든다 |
 | `stage/page.mjs` | DOM 직렬화와, 저장한 상태를 스크립트 없는 `iframe` 문서로 되돌리는 함수(`standalone`, `scroll`). 영상도 이것을 쓴다 |
-| `stage/verify.mjs` | 저장한 상태를 `iframe`으로 그려 실제 화면 그림과 픽셀 단위로 비교한다 |
+| `stage/verify.mjs` | 저장한 상태를 `iframe`으로 그려 실제 화면 그림과 픽셀 단위로 비교한다. 영어 상태에 한글이 남아 있어도 실패한다 |
 
 ```bash
 cd docs/promo/stage

@@ -181,13 +181,14 @@ const go = async (path, { theme = "light", width = 1200, height = 640, folded = 
   await page.setViewportSize({ width, height });
   await page.goto(`${base}/favicon.svg`); // on the origin, but without the app
   await page.evaluate(
-    ([look, sidebar]) => {
+    ([look, sidebar, browser]) => {
       localStorage.clear();
       localStorage.setItem("argos.theme", look);
       localStorage.setItem("argos.sidebarCollapsed", sidebar);
-      localStorage.setItem("argos.browserWidth", "680");
+      localStorage.setItem("argos.browserWidth", browser);
     },
-    [theme, folded ? "1" : "0"],
+    // In English the message box needs a little more room to keep its controls in one row.
+    [theme, folded ? "1" : "0", lang === "ko" ? "680" : "565"],
   );
   await page.goto(`${base}${path}`);
   await away();
