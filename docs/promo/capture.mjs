@@ -3,12 +3,15 @@
 // averaged, which is motion blur; what rests is drawn once and stays crisp.
 // Usage: cd docs/promo && bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4 [fps] [from] [to]
 // The whole film is written a second time, small enough for an attachment on GitHub: argos-intro.ko.github.mp4.
+// KEEP=film.mkv keeps the lossless frames. Given that file instead of a page, it only encodes, and draws nothing:
+//   SOUND=film.wav bun --install=force capture.mjs film.mkv argos-intro.ko.mp4
+// SOUND puts a sound file in, cut or filled up with silence to the film's length. Both limits count it.
 // DRAFT=1 is for looking: half the size, no blur, one file. WORKERS=1 browser by default, with
 // some 1.7 GB of memory each: several draw a run of frames each, and one encoder takes them all, so no seam.
 // Needs ffmpeg with libx264 and Playwright's own Chromium (bunx playwright-core install chromium).
 // The page has window.__argosTimeline, window.__argosMotion and a `bare` look.
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,9 +19,15 @@ import { chromium } from "playwright-core";
 
 const [src, out, fpsArg = "30", fromArg, toArg] = process.argv.slice(2);
 if (!src || !out) {
-  console.error("usage: capture.mjs <page.html> <out.mp4> [fps=30] [from s] [to s]");
+  console.error("usage: capture.mjs <page.html | kept.mkv> <out.mp4> [fps=30] [from s] [to s]");
   process.exit(1);
 }
+const { KEEP: keep, SOUND: sound } = process.env;
+for (const file of [src, sound])
+  if (file && !existsSync(file)) {
+    console.error(`${file} is not there`);
+    process.exit(1);
+  }
 const fps = Number(fpsArg);
 const workers = Number(process.env.WORKERS ?? 1);
 const draft = Boolean(process.env.DRAFT);
@@ -27,6 +36,7 @@ const [WIDTH, HEIGHT] = [1920, 1080];
 const [WIDE, HIGH] = draft ? [WIDTH / 2, HEIGHT / 2] : [WIDTH, HEIGHT];
 const SIZE = WIDE * HIGH * 3;
 const LIMIT = { film: 25e6, github: 9.5e6 }; // bytes: what the web upload takes, and an attachment on a free plan
+const VOICE = { film: 192e3, github: 96e3 }; // bits of sound a second
 /** How often a frame is drawn in which something moves by `far` pixels: the faster, the coarser. */
 const pictures = (far) => (draft || far < 2 ? 1 : Math.min(18, Math.round(1.4 * Math.sqrt(far))));
 const GPU = [
@@ -102,24 +112,26 @@ async function draw({ browser, page, cdp }, first, samples, file) {
   await browser.close();
 }
 
-/** Encodes the lossless frames in `list`, with little memory. */
-const encode = (list, rate, to) =>
+/** Encodes `seconds` of lossless frames in `list`, with little memory; `voice` is the sound's bits a second, 0 for none. */
+const encode = (list, seconds, rate, voice, to) =>
   over(
     ffmpeg(
-      ["-f", "concat", "-safe", "0", "-i", list,
+      ["-f", "concat", "-safe", "0", "-i", list, ...(voice ? ["-i", sound, "-map", "0:v", "-map", "1:a", "-af", "apad", "-t", String(seconds), "-c:a", "aac", "-b:a", String(voice), "-ar", "48000", "-ac", "2"] : []),
         "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
         "-c:v", "libx264", "-preset", draft ? "veryfast" : "slow", "-threads", "4", "-rc-lookahead", "20", ...rate, "-movflags", "+faststart", ...to],
       "inherit",
     ),
   );
-function check(file, limit) {
+/** Whether `file` keeps to its limit. */
+function fits(file, limit) {
   const { size } = statSync(file);
-  console.log(`${file}: ${(size / 1e6).toFixed(2)} MB, ${since()}`);
-  if (size > limit) throw new Error(`${file} is over its limit of ${limit / 1e6} MB`);
+  console.log(`${file}: ${(size / 1e6).toFixed(2)} MB of ${limit / 1e6}, ${since()}`);
+  return size <= limit;
 }
 
-try {
+/** Draws the page: its lossless files, their length in seconds and whether that is the whole film. */
+async function film() {
   const browsers = await Promise.all(Array.from({ length: workers }, open));
   const seconds = await browsers[0].page.evaluate(() => window.__argosTimeline.duration());
   const [start, stop] = [Math.round(Number(fromArg ?? 0) * fps), Math.round(Number(toArg ?? seconds) * fps)];
@@ -137,17 +149,32 @@ try {
   const files = browsers.map((_, k) => join(parts, `${k}.mkv`));
   await Promise.all(browsers.map((browser, k) => draw(browser, start + edges[k], samples.slice(edges[k], edges[k + 1]), files[k])));
   console.log(`drawn, ${since()}`);
+  return { files, seconds: samples.length / fps, whole: samples.length === Math.round(seconds * fps) };
+}
+/** The same for frames that were kept. */
+function kept() {
+  const seconds = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src]));
+  return { files: [resolve(src)], seconds, whole: true };
+}
+
+try {
+  const { files, seconds, whole } = src.endsWith(".mkv") ? kept() : await film();
   const list = join(parts, "list.txt");
   writeFileSync(list, files.map((file) => `file '${file}'`).join("\n"));
-  await encode(list, ["-crf", draft ? "26" : "21"], [out]);
-  check(out, LIMIT.film);
-  if (!draft && samples.length === Math.round(seconds * fps)) {
-    // As good as fits: the bits that are left for a second, less a little for the file around them.
-    const rate = ["-b:v", String(Math.floor((LIMIT.github * 0.97 * 8 * fps) / samples.length)), "-passlogfile", join(parts, "pass")];
+  if (keep) await over(ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", keep], "inherit"));
+  // As good as fits.
+  for (let crf = draft ? 26 : 21; ; crf++) {
+    await encode(list, seconds, ["-crf", String(crf)], sound ? VOICE.film : 0, [out]);
+    if (fits(out, LIMIT.film)) break;
+  }
+  if (!draft && whole) {
+    // The bits there are for a second, less a little for the file around them, less the sound.
+    const voice = sound ? VOICE.github : 0;
+    const rate = ["-b:v", String(Math.floor((LIMIT.github * 0.97 * 8) / seconds - voice)), "-passlogfile", join(parts, "pass")];
     const small = out.replace(/\.mp4$/, ".github.mp4");
-    await encode(list, [...rate, "-pass", "1"], ["-f", "null", "-"]);
-    await encode(list, [...rate, "-pass", "2"], [small]);
-    check(small, LIMIT.github);
+    await encode(list, seconds, [...rate, "-pass", "1"], 0, ["-f", "null", "-"]);
+    await encode(list, seconds, [...rate, "-pass", "2"], voice, [small]);
+    if (!fits(small, LIMIT.github)) throw new Error(`${small} is over its limit`);
   }
 } finally {
   rmSync(parts, { recursive: true, force: true });
