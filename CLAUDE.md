@@ -15,7 +15,9 @@ Argos: local-first 개인용 AI OS. 스페이스별 에이전트 대화·할 일
   푸시·main 합치기는 따로 확인받는다.
 - 계획과 다른 선택, 계획에 없는 결정은 확정된 내용을 `docs/decisions.md`에 한 줄로, 날짜·이유·버린 대안은
   `experiments/decision-log.md` 표에 남긴다.
-- UI 문구와 문서는 한국어, 코드·식별자·커밋 메시지는 영어.
+- UI 문구는 한국어와 영어를 그 자리에 나란히 쓴다: `t("저장", "Save")`(화면 `i18n.ts`, 서버 `i18n.py`, 데스크톱
+  `lib.rs`). 한쪽만 쓰면 `i18n.guard.test.ts`·`tests/test_i18n.py`가 실패한다. 날짜·숫자는 `"ko-KR"` 대신 `locale()`.
+  문서는 한국어, 코드·식별자·커밋 메시지는 영어.
 - 외부 시스템(에이전트 CLI, 캘린더, 옵시디언 볼트)을 건드리는 코드는 테스트용 fake와 함께.
   CLI·SDK 옵션은 추측하지 말고 설치된 버전의 `--help`나 공식 문서로 확인.
 - 계획에서 정해지지 않은 것은 임의로 정하지 말고 설정으로 빼거나 사용자에게 묻는다.
@@ -83,6 +85,8 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   `runtime_state`, 지식 조각·FTS와 대화 요약 `context_summary`(파생 데이터)는 원장에 남기지 않는다.
 - **`main.py`**: 앱 조립과 수명 주기. 백그라운드 작업은 모두 `supervisor.py`의 `JobSupervisor`로 시작한다. 주기
   타이머는 `restarting(x.loop)`로 감싸 예외가 나도 다시 돈다.
+- **`i18n.py`**: 앱 언어(프로세스에 하나). `t(ko, en)`은 답을 만들 때 부르고 모듈을 불러올 때는 부르지 않는다. 저장은 `app_setting`의
+  `language`, 데스크톱 앱이 읽을 사본은 데이터 폴더의 `language` 파일. 저장된 글을 비교하거나 해시할 때는 두 언어를 모두 생각한다.
 - **`runner.py`**: 채팅 턴. 메시지를 라우팅해 `agent_run`으로 남기고 작업으로 실행하며 `agent.token|step|status|done|error`를
   스트리밍, 답은 `services`로 저장.
 - **`privacy.py`·`outgoing.py`**: 글마다 출처(`sources`: 스페이스 id와 `local`·`unknown`)가 함께 저장되고, 클라우드로 보내도 되는지는
@@ -113,7 +117,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   `lms_canvas.py`, `github_sync.py`(둘 다 GET 전용, 설정한 주소만). `automation.py`(cron·`event_log` 규칙 → 봇 턴),
   `push.py`(Web Push·macOS 알림, 개수만), `backup.py`, `perception.py`(선택형 OS 맥락, 기본 꺼짐).
 - **API**: `api.py`(커널), `api_agents.py`, `api_os.py`, `api_knowledge.py`, `api_integrations.py`, `api_voice.py`,
-  `api_perception.py`. 접두어 `/api/v1`, 오류는 `{"detail", "code"}`이고 화면은 `code`로 한국어 문구를 고른다.
+  `api_perception.py`. 접두어 `/api/v1`, 오류는 `{"detail", "code"}`이고 화면은 `code`로 앱 언어의 문구를 고른다.
 - **설정**: `config.py`의 `Settings`(env prefix `ARGOS_`, `backend/.env`), 앱에서 바꾸는 값은 `app_setting`. 새 경로
   설정은 `data_dir` 기준. 시간은 UTC 저장, 표시는 설정 시간대(기본 `Asia/Seoul`), 종일 일정은 날짜만.
 - 빈 DB는 `#today`·`#personal` 스페이스를 만든다. v0.3 DB는 읽기 전용 검사 후 거부한다(`db.py`).
@@ -123,6 +127,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
 
 - `api.ts`: `openapi-fetch` 클라이언트(타입은 생성된 `api-types.ts`)와 모든 훅. `invalidateFor(objectType)`가 객체 종류 →
   무효화할 쿼리 키의 단일 지점이다. 새 객체 종류나 화면은 여기에 추가.
+- `i18n.ts`: `t(ko, en)`·`language()`·`locale()`. 언어는 페이지를 열 때 정해지고 바꾸면 새로고침하므로 모듈 맨 위의 표에도 `t()`를 쓴다.
 - `realtime.ts`: `/ws` 하나로 `object.*` → `invalidateFor`, `agent.*` → `agentStream.ts`. 재연결 시 전체 refetch.
 - 라우트(`routes.tsx`): `/today`, `/s/:spaceId?tab=`(채팅·할 일·일정·기억·자료), `/activity`, `/approvals`, `/review`,
   `/settings?tab=`, `/quick`. 셸은 `layout/Shell.tsx` + `Sidebar.tsx`.
