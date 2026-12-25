@@ -42,6 +42,10 @@ const live = (value, set) => ({
   },
 });
 
+/** What there is to hear and when, for sound/: the film only writes it down. */
+export const cues = [];
+export const cue = (kind, t, more) => cues.push({ kind, t, ...more });
+
 // The app's states -------------------------------------------------------------------------------
 
 let shot;
@@ -135,6 +139,7 @@ export function show(name, t, fade = 0) {
   const { shows } = frames[name].slab;
   was = shows.at(-1)?.name;
   shows.push({ name, t, fade });
+  cue("show", t, { name });
 }
 /** Takes a window out of the space. */
 export const remove = (window, t) => slabs[window].shows.push({ name: null, t });
@@ -155,6 +160,7 @@ export function glide(name, t) {
  * this one has it, and the press rings. */
 export function agent(name, before, t) {
   const spot = (one) => (({ left, top }) => ({ left, top }))(find(one, ".browser-pointer")[0].style);
+  cue("agent", t + 0.32, { name });
   const [to, pointer, ping] = [spot(name), each(name, ".browser-pointer"), each(name, ".browser-ping")];
   if (before) tl.fromTo(pointer, spot(before), { ...to, duration: 0.36, ease: "app", immediateRender: true }, t);
   else tl.fromTo(pointer, { opacity: 0 }, { opacity: 1, duration: 0.18, ease: "none", immediateRender: true }, t);
@@ -180,7 +186,10 @@ export function draw() {
 // Parts that rise --------------------------------------------------------------------------------
 
 /** Moves a part of a window: `z` is its height off the page, 0 its place in it. */
-export const lift = (window, part, to, t, duration = 0.6, ease = "rise") => slabs[window].parts[part].pose.to(to, t, duration, ease);
+export function lift(window, part, to, t, duration = 0.6, ease = "rise") {
+  slabs[window].parts[part].pose.to(to, t, duration, ease);
+  cue("lift", t, { window, part, z: to.z, duration, ease });
+}
 /** What stands in the message box of the state `typed` is sent: the bubble of `state` rises from
  * those words, its ground comes up under them, and it flies to its place in the conversation.
  * The box says nothing until it has left. */
@@ -243,6 +252,7 @@ export function move(to, t, duration = 0.7, part = null) {
 export const leave = (t, [dx, dy] = [38, 30], part = null) => move([holder.pointer.end.x + dx, holder.pointer.end.y + dy], t, 0.35, part);
 /** Hover, then press what is under the pointer in `name`, `t` being the moment it gives way. */
 export function press(name, t, hover = 0.2) {
+  cue("press", t, { name });
   const { x, y } = holder.pointer.end;
   const targets = frames[name].docs.map(({ doc }) => doc.elementsFromPoint(x, y).map((el) => el.closest("button, a, label, li, input")).find(Boolean)).filter(Boolean);
   for (const [flag, from] of [["data-is-hover", t - hover], ["data-is-active", t]]) {
@@ -264,6 +274,7 @@ export function type(name, text, t, duration, query = "textarea") {
   const ends = [];
   let sum = 0;
   for (const [i, step] of steps.entries()) ends.push((sum += (0.55 + random() * 0.9) * (/[ .?,]$/.test(steps[i - 1] ?? "") ? 2.1 : 1) * (step.length === steps[i - 1]?.length ? 0.8 : 1)));
+  cue("type", t, { name, duration, keys: ends.map((end) => t + (end / sum) * duration), spaces: steps.map((step) => step.endsWith(" ")) });
   const page = fields[0].ownerDocument;
   const { paddingLeft, paddingTop, lineHeight, font, letterSpacing, color } = page.defaultView.getComputedStyle(fields[0]);
   const ruler = page.createElement("span");
@@ -318,6 +329,7 @@ export function stream(name, t, duration) {
     };
   });
   const written = live(1, (v) => writers.forEach((write) => write(v)));
+  cue("stream", t, { name, duration });
   tl.fromTo(written, { v: 0 }, { v: 1, duration, ease: "none", immediateRender: true }, t);
 }
 
@@ -334,6 +346,7 @@ export function board(id, { size = 44, ...pose }) {
 /** Its lines stand up one after the other, from lying on the ground. */
 export function raise(id, t, duration = 0.9, rows = ".row") {
   boards[id].pose.set({ o: 1 }, t);
+  cue("raise", t, { id, duration });
   tl.fromTo(boards[id].el.querySelectorAll(rows), { rotationX: -88, opacity: 0 }, { rotationX: 0, opacity: 1, duration, ease: "expo.out", stagger: 0.09, immediateRender: true }, t);
 }
 export const words = (id) => boards[id];
@@ -369,11 +382,18 @@ export function ribbon(width, pose) {
   return boards.day;
 }
 /** The time of day travels to its hour. */
-export const hour = (to, t, duration = 1) => tl.to(clock, { v: to, duration, ease: "power2.inOut" }, t);
+export function hour(to, t, duration = 1) {
+  tl.to(clock, { v: to, duration, ease: "power2.inOut" }, t);
+  cue("hour", t, { to, duration });
+}
 /** Night falls over the whole space (1), or day breaks (0). */
-export const night = (to, t, duration = 1) => dusk.to({ v: to }, t, duration, "sine.inOut");
+export function night(to, t, duration = 1) {
+  dusk.to({ v: to }, t, duration, "sine.inOut");
+  cue("night", t, { to, duration });
+}
 /** A due time on the ribbon is done, as the app shows it. */
 export function finish(id, t) {
+  cue("finish", t, { id });
   const done = live(0, (v) => $(`.${id}-due`).classList.toggle("past", v > 0.5));
   tl.set(done, { v: 1 }, t);
 }
@@ -383,6 +403,7 @@ export function finish(id, t) {
 /** The window opens like a page out of a line, `width` long, that starts at `x, y` on its page: it
  * starts edge on to the eye and as wide as the line. */
 export function unfold(window, { x, y, width }, t, duration = 1) {
+  cue("unfold", t, { duration });
   const { pose } = slabs[window];
   const { eye } = view(t);
   const rx = (Math.atan2(eye.z - pose.end.z, eye.y - y - pose.end.y) * 180) / Math.PI;
@@ -393,6 +414,7 @@ export function unfold(window, { x, y, width }, t, duration = 1) {
 }
 /** The other way round: the window closes into a line of its page. Move the camera first. */
 export function fold(window, { x, y, width }, t, duration = 1) {
+  cue("fold", t, { duration });
   const { pose } = slabs[window];
   const { eye } = view(t + duration);
   const rx = (Math.atan2(eye.z - pose.end.z, eye.y - y - pose.end.y) * 180) / Math.PI;
@@ -403,11 +425,13 @@ export function fold(window, { x, y, width }, t, duration = 1) {
 }
 /** The window `to` is hinged to the right edge of `from`, folded behind it, and swings out beside it. */
 export function hinge(from, to, t, duration = 0.95) {
+  cue("hinge", t, { duration });
   place(to, by(from, { x: W, ox: 0, oz: -THICK, ry: 180 }));
   turn(to, { ry: 0 }, t, duration, "swing");
 }
 /** The window turns over: the state `to`, of another window, is on its back. */
 export function flip(from, to, t, duration = 1.1, way = -1) {
+  cue("flip", t, { duration, way });
   const [front, back] = [slabs[from].pose, frames[to].slab.pose];
   place(frames[to].slab.name, by(from));
   front.set({ oz: -THICK }, t).to({ ry: front.end.ry + 180 * way }, t, duration, "swing");
@@ -419,6 +443,7 @@ export function flip(from, to, t, duration = 1.1, way = -1) {
 gsap.registerEase("swing", bezier(0.55, 0, 0.2, 1));
 /** The window is one face of a box, and it turns to the next: the state `to`, of another window. */
 export function box(from, to, t, duration = 0.95, way = -1) {
+  cue("box", t, { duration, way });
   const [front, side] = [slabs[from].pose, frames[to].slab.pose];
   place(frames[to].slab.name, by(from));
   const oz = -W / 2;
@@ -430,6 +455,7 @@ export function box(from, to, t, duration = 0.95, way = -1) {
 /** The part at the right of a window shuts like a door on its inner edge. Under it is the state
  * `to` of another window, and on its back the other half of that, which the window `leaf` shows. */
 export function shut(from, part, to, leaf, t, duration = 1.1) {
+  cue("shut", t, { duration });
   const { slab } = frames[to];
   const { left, width } = slabs[from].parts[part].docs[slabs[from].shows.at(-1).name].rect;
   place(slab.name, by(from));
@@ -449,6 +475,7 @@ export function shut(from, part, to, leaf, t, duration = 1.1) {
 /** The window falls forward over its foot, and the one behind it, `offset` from it, comes into the
  * light with its state `to`. */
 export function tip(from, to, offset, t, duration = 0.9) {
+  cue("tip", t, { duration });
   const { slab } = frames[to];
   place(slab.name, by(from, offset));
   slabs[from].pose.set({ oy: H, oz: -THICK }, t).to({ rx: -98 }, t, duration, "fall");
@@ -460,6 +487,7 @@ gsap.registerEase("fall", bezier(0.55, 0, 0.85, 0.5));
 /** A part turns over about its long axis. On its back is the part `back` of the state `to` of the same
  * window, which goes to its own place in that page while the page changes behind it. */
 export function over(window, part, to, back, t, duration = 0.8) {
+  cue("over", t, { duration });
   const { parts, shows } = slabs[window];
   const [one, other] = [parts[part].docs[shows.at(-1).name].rect, parts[back].docs[to].rect];
   const { x, y, z } = parts[part].pose.end;
@@ -473,6 +501,7 @@ export function over(window, part, to, back, t, duration = 0.8) {
 /** A pressed entry gives way, and the camera goes after it: `part` drops through the window to
  * its place in the window `to`, which stands right behind, and the hole it leaves opens. */
 export function dive(from, part, rim, to, t, duration, look) {
+  cue("dive", t, { duration });
   const { left, top, right, bottom } = slabs[from].parts[part].docs[slabs[from].shows.at(-1).name].rect;
   const [x, y] = [(left + right) / 2, (top + bottom) / 2];
   const z = slabs[to].pose.end.z - slabs[from].pose.end.z;
@@ -489,6 +518,7 @@ gsap.registerEase("dive", bezier(0.52, 0, 0.3, 1));
  * screen has its `image`, and the camera flies through the middle of the glass, so that the
  * frame round it leaves the picture on all sides at once. */
 export function through(from, part, { glass, image }, to, { state, picture }, t, duration, k) {
+  cue("through", t, { duration });
   const outer = slabs[from];
   const large = spot(state, picture).at;
   const { x, y, z } = outer.parts[part].pose.at(t);
@@ -514,6 +544,7 @@ export function through(from, part, { glass, image }, to, { state, picture }, t,
 
 /** Closes the film at `t`. */
 export function end(t) {
+  cue("end", t);
   tl.set({}, {}, t);
   // Some 5 MB for each iframe: there is none that is never seen.
   for (const slab of Object.values(slabs))

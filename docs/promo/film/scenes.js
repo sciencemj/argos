@@ -236,12 +236,16 @@ function browser(t) {
 async function start() {
   await f.load({ ...PLAN, ...afternoon.PLAN, ...evening.PLAN });
   await document.fonts.ready;
-  let t = intro();
-  for (const scene of [today, chat, browser, ...afternoon.SCENES, ...evening.SCENES]) t = scene(t);
+  let t = 0;
+  for (const scene of [intro, today, chat, browser, ...afternoon.SCENES, ...evening.SCENES]) {
+    f.cue("scene", t);
+    t = scene(t);
+  }
   f.end(t);
   player();
   window.__argosTimeline = tl;
   window.__argosMotion = f.motion;
+  window.__argosCues = f.cues;
 }
 
 function player() {

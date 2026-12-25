@@ -275,6 +275,7 @@ function outro(t) {
   day.to({ x: words.x + mark / 2, y: words.y + mark / 2, z: 1 }, c, 0.5, "power3.inOut");
   tl.to(".now", { scaleY: mark / 18, duration: 0.25, ease: "power2.out" }, c + 0.3);
   const [logo, name] = ["#t-outro .brand svg", "#t-outro .brand span"];
+  f.cue("logo", c + 0.46);
   tl.fromTo(logo, { clipPath: "inset(0% 50% 0% 50%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.55, ease: "expo.out", immediateRender: true }, c + 0.46);
   tl.fromTo(name, { opacity: 0, x: -10 }, { opacity: 1, x: 0, duration: 0.5, immediateRender: true }, c + 0.5);
   f.raise("t-outro", c + 0.2, 0.9, ".row:not(.brand)");

@@ -12,6 +12,7 @@
 | `../../site/assets/poster-<언어>.jpg` | 소개 사이트와 README의 그림. 영상 페이지의 한 순간을 찍은 것이다 |
 | `stage/` | 실제 앱을 조작하며 상태를 찍는 무대 |
 | `film/` | 찍은 상태로 영상을 만드는 코드 |
+| `sound/` | 영상의 시각을 읽어 음악과 효과음을 만드는 코드 |
 | `capture.mjs` | HTML → mp4 렌더러 |
 
 장면: 인트로 → 오늘 → 대화 → 에이전트 브라우저 → 자료 → 모델 → 비공개(화면 전체가 어두워진다) → 통제 → 어디서나 → 연결 → 아웃트로.
@@ -68,6 +69,34 @@ ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install c
 - 필요한 상태가 없으면 흉내 내지 말고 `stage/shoot.mjs`에 더해 다시 찍는다.
 - 창에서 떠오르는 부분은 상태마다 `iframe`이 하나씩 더 열려 메모리를 쓴다. 실제로 떠오르는 상태만 `in`에 적는다(아니면 페이지가 오류로 멈춘다).
 - 렌더링한 뒤에는 mp4 프레임도 확인한다.
+
+## 소리 (`sound/`)
+
+배경 음악과 효과음만 있고 내레이션은 없다. 소리도 코드로 만들고 시각은 손으로 적지 않는다. 영상 코드(`film/engine.js`의 `cue`)가 누르기, 타자,
+전환, 상태가 바뀌는 때를 적어 두면 소리가 그것을 읽는다. 영상의 움직임을 고쳤으면 소리도 다시 만든다.
+
+```bash
+cd docs/promo
+bun --install=force sound/cues.mjs ko         # 영상에서 시각을 읽어 sound/cues.ko.json으로, 약 50초
+uv run sound/make.py ko A                     # sound/ko.A-synth.wav, 약 20초. B는 sound/ko.B-piano.wav
+uv run sound/make.py ko A argos-intro.ko.mp4  # 다 된 mp4에 소리만 입혀 듣기: argos-intro.ko.A-synth.mp4
+uv run sound/check.py ko A /tmp/ko.png        # 음량, 시각, 부딪히는 음을 재고 그림으로 남긴다
+SOUND=sound/ko.A-synth.wav bun --install=force capture.mjs /tmp/ko.mkv argos-intro.ko.mp4
+```
+
+| 파일 | 내용 |
+| --- | --- |
+| `sound/score.py` | 악보. 장면마다 화음, 가락, 반주를 박자로 적는다. 장면 길이에 가장 가까운 박자 수를 골라 빠르기를 조금씩 바꾸고, 너무 많이 바뀌면 멈추고 알려 준다 |
+| `sound/play.py` | 연주. A는 모두 합성음, B는 업라이트 피아노와 현악 샘플 |
+| `sound/effects.py` | 효과음. 언제 어떤 소리를 얼마나 크게 낼지 |
+| `sound/audio.py`, `sound/make.py` | 필터, 잔향, 음량 재기와 섞기(-16 LUFS, 트루 피크 -2 dBTP) |
+
+- 장면을 더하거나 빼면 `score.py`의 `SCENES`도 고친다. 장면을 몇 초 늘리거나 줄인 정도면 저절로 맞지만, 늘어난 만큼 마지막 화음이 길어지므로 들어 보고 악보를 채운다.
+- 효과음이 찾는 상태 이름(`browser.ask`, `control.undone` 등)이 바뀌면 오류로 멈춘다.
+- B의 샘플은 [VSCO 2: Community Edition](https://github.com/sgossner/VSCO-2-CE)(Versilian Studios의 Sam Gossner, Ivy Audio의 Simon Dalzell)이고,
+  저장소의 `LICENSE`가 CC0 1.0이다. 처음 만들 때 쓰는 음만 `sound/samples/`로 받는다(28개, 88MB).
+- mp4에는 AAC 192kb/s, GitHub판에는 AAC 96kb/s로 들어간다. GitHub판의 영상 비트레이트는 `9.5MB × 0.97 × 8 ÷ 길이 − 96kb/s`(92초면 약 706kb/s)다.
+- wav, m4a, 샘플, `cues.*.json`은 커밋하지 않는다.
 
 ## 촬영 무대 (`stage/`)
 
