@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field
+from pydantic.fields import FieldInfo
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -128,8 +129,18 @@ class ToolDef:
             ctx.came(UNKNOWN)
         return local_times(output, ZoneInfo(ctx.timezone))
 
+    @property
+    def fields(self) -> dict[str, FieldInfo]:
+        """The arguments in the order every model is given them: required ones first. A server
+        that decodes a call in schema order takes nothing before the one just written."""
+        fields = self.params.model_fields.items()
+        return dict(sorted(fields, key=lambda f: not f[1].is_required()))
+
     def spec(self) -> ToolSpec:
-        return ToolSpec(self.name, self.description, self.params.model_json_schema())
+        schema = self.params.model_json_schema()
+        if given := schema.get("properties"):
+            schema["properties"] = {name: given[name] for name in self.fields}
+        return ToolSpec(self.name, self.description, schema)
 
 
 class ToolRegistry:

@@ -84,7 +84,7 @@ def _signature(tool: ToolDef) -> inspect.Signature:
     """The tool's argument model as keyword parameters (MCP reads the schema from them),
     after the MCP Context."""
     params = [inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)]
-    for name, field in tool.params.model_fields.items():
+    for name, field in tool.fields.items():
         annotation = Annotated[
             field.annotation, *field.metadata, Field(description=field.description)
         ]
