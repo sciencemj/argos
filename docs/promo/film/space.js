@@ -139,7 +139,7 @@ export class Slab extends Body {
       const shadows = card ? [add(this.under, "near"), add(this.under, "far")] : [];
       // It turns about its middle, or about what lies `hx` to the right of there.
       const pose = new Track({ x: 0, y: 0, z: 0, rx: 0, ry: 0, hx: 0, s: 1, o: 1 });
-      this.parts[part] = { el, shadows, plate: plate && add(el, "plate"), tint: add(el, "tint"), pose, docs: {} };
+      this.parts[part] = { el, shadows, room: plate === true ? 3 : plate, plate: plate && add(el, "plate"), tint: add(el, "tint"), pose, docs: {} };
     }
     this.hand = add(this.el, "hand");
     this.hand.innerHTML = '<i></i><svg viewBox="0 0 16 22"><path stroke-linejoin="round" d="M1 1v16l4.4-4 3 7 3.2-1.4-3-6.8H15z"/></svg>';
@@ -267,8 +267,8 @@ export class Slab extends Body {
       const { left, top, width, height } = copy.rect;
       const [lean, flat] = [ry, rx].map((angle) => Math.abs(Math.cos((angle * Math.PI) / 180)));
       const ground = part.plate ? Math.min(1, Math.max(0, z / 16)) : 1; // what keeps its shadow out of sight
-      // A row has no ground of its own: a card comes up under it.
-      const edge = part.plate ? { left: left - 16, top: top - 4, width: width + 32, height: height + 7 } : { left, top, width, height };
+      // A row has no ground of its own: a card comes up under it, `room` longer than the row.
+      const edge = part.plate ? { left: left - 16, top: top - 4, width: width + 32, height: height + 4 + part.room } : { left, top, width, height };
       for (const el of [part.plate, part.tint]) if (el) for (const [key, value] of Object.entries(edge)) put(el, key, `${value}px`);
       if (part.plate) put(part.plate, "opacity", `${ground}`);
       put(part.tint, "border-radius", part.plate ? "12px" : copy.radius);

@@ -6,7 +6,7 @@ import { scroll, standalone } from "../stage/page.mjs";
 import { keystrokes } from "./keys.js";
 import { Body, cam, dusk, H, motion, paint, Slab, slabs, sway, THICK, view, W } from "./space.js";
 
-export { cam, motion };
+export { cam, motion, THICK };
 const { gsap } = window;
 const $ = (query, root = document) => root.querySelector(query);
 
@@ -181,6 +181,29 @@ export function draw() {
 
 /** Moves a part of a window: `z` is its height off the page, 0 its place in it. */
 export const lift = (window, part, to, t, duration = 0.6, ease = "rise") => slabs[window].parts[part].pose.to(to, t, duration, ease);
+/** What stands in the message box of the state `typed` is sent: the bubble of `state` rises from
+ * those words, its ground comes up under them, and it flies to its place in the conversation.
+ * The box says nothing until it has left. */
+export function send(window, typed, state, t) {
+  const { bubble, box } = slabs[window].parts;
+  const [field, sent] = [find(typed, "textarea")[0], bubble.docs[state]];
+  const said = sent.marks.bubble;
+  const inside = (el) => {
+    const { left, top } = el.getBoundingClientRect();
+    const { paddingLeft, paddingTop, lineHeight } = el.ownerDocument.defaultView.getComputedStyle(el);
+    return [left + Number.parseFloat(paddingLeft), top + Number.parseFloat(paddingTop) + Number.parseFloat(lineHeight) / 2];
+  };
+  const [[x, y], [toX, toY]] = [inside(field), inside(said)];
+  show(state, t);
+  lift(window, "bubble", { z: box.pose.at(t).z + 8, x: x - toX, y: y - toY }, t, 0);
+  lift(window, "bubble", { x: 0, y: 0 }, t, 0.7, "power3.inOut");
+  lift(window, "bubble", { z: 40 }, t + 0.25, 0.5, "power2.inOut");
+  lift(window, "box", { z: 0 }, t, 0.45);
+  const { backgroundColor } = said.ownerDocument.defaultView.getComputedStyle(said);
+  const ground = live(1, (v) => (said.style.backgroundColor = `color-mix(in srgb, ${backgroundColor} ${v * 100}%, transparent)`));
+  tl.fromTo(ground, { v: 0 }, { v: 1, duration: 0.2, ease: "none", immediateRender: true }, t + 0.05);
+  tl.fromTo(each(state, "textarea"), { opacity: 0 }, { opacity: 1, duration: 0.15, ease: "none", immediateRender: true }, t + 0.2);
+}
 /** Turns or moves a whole window. */
 export const turn = (window, to, t, duration = 0.9, ease = "glide") => slabs[window].pose.to(to, t, duration, ease);
 /** A pose given from where the window `window` comes to stand. */
@@ -365,7 +388,8 @@ export function unfold(window, { x, y, width }, t, duration = 1) {
   const rx = (Math.atan2(eye.z - pose.end.z, eye.y - y - pose.end.y) * 180) / Math.PI;
   const s = width / W;
   place(window, { ox: x / (1 - s), oy: y, rx, s, o: 0 });
-  pose.to({ o: 1 }, t, 0.22, "none").to({ s: 1 }, t, duration * 0.62, "glide").to({ rx: 0 }, t, duration, "glide");
+  // Not before it stands clear of what is in front of the line.
+  pose.to({ o: 1 }, t + duration * 0.14, duration * 0.12, "none").to({ s: 1 }, t, duration * 0.62, "glide").to({ rx: 0 }, t, duration, "glide");
 }
 /** The other way round: the window closes into a line of its page. Move the camera first. */
 export function fold(window, { x, y, width }, t, duration = 1) {
@@ -374,7 +398,7 @@ export function fold(window, { x, y, width }, t, duration = 1) {
   const rx = (Math.atan2(eye.z - pose.end.z, eye.y - y - pose.end.y) * 180) / Math.PI;
   const s = width / W;
   pose.set({ ox: x / (1 - s), oy: y, oz: 0 }, t).to({ rx }, t, duration, "glide").to({ s }, t + duration * 0.38, duration * 0.62, "glide");
-  pose.to({ o: 0 }, t + duration - 0.2, 0.2, "none");
+  pose.to({ o: 0 }, t + duration * 0.58, duration * 0.2, "none");
   remove(window, t + duration);
 }
 /** The window `to` is hinged to the right edge of `from`, folded behind it, and swings out beside it. */
@@ -444,7 +468,7 @@ export function over(window, part, to, back, t, duration = 0.8) {
   lift(window, back, { x: x + one.x + (one.width - other.width) / 2 - other.x, y: y + one.y + (one.height - other.height) / 2 - other.y, z, rx: -90 }, t + half, 0);
   lift(window, back, { rx: 0 }, t + half, half * 1.5, "back.out(1.2)");
   lift(window, back, { x: 0, y: 0 }, t + half, half * 2, "glide");
-  show(to, t + half, 0.12);
+  show(to, t + half);
 }
 /** A pressed entry gives way, and the camera goes after it: `part` drops through the window to
  * its place in the window `to`, which stands right behind, and the hole it leaves opens. */
@@ -455,7 +479,7 @@ export function dive(from, part, rim, to, t, duration, look) {
   slabs[from].hole = { t, part: rim, free: part, box: [left, top, right, bottom, 8], wide: [x - 250, y - 145, x + 250, y + 145, 24] };
   lift(from, part, { z: rim ? slabs[from].parts[rim].pose.end.z : 0 }, t, 0);
   lift(from, part, { z }, t, duration * 0.8, "power2.inOut");
-  lift(from, part, { o: 0 }, t + duration * 0.62, duration * 0.18, "none");
+  lift(from, part, { o: 0 }, t + duration * 0.15, duration * 0.2, "none"); // before what is behind it can be read
   cam(to, look, t, duration, "dive", "fly");
   remove(from, t + duration);
 }
