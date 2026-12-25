@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { spaces } from "./fixtures";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -114,4 +114,28 @@ test("removes repeated deadlines only after a confirmation", async () => {
   );
   await vi.waitFor(() => expect(sent).toEqual({ hrefs: ["h1"] }));
   expect(await screen.findByText(/1개는 그사이 바뀌어서/)).toBeVisible();
+});
+
+test("the first step offers the other language, and reads in it", async () => {
+  const en = await english();
+  en.stubApi({
+    "GET /api/v1/setup": { done: false, legacy: null },
+    "GET /api/v1/spaces": spaces,
+  });
+  en.renderApp("/setup");
+  await heading("Welcome to Argos 0.4");
+  const choice = within(screen.getByRole("group", { name: "언어 · Language" }));
+  expect(choice.getByRole("button", { name: "English" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(choice.getByRole("button", { name: "한국어" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Get started" }));
+  await heading("Connect a model");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await heading("Your first space");
+  expect(screen.getByRole("textbox", { name: "Space name" })).toHaveAttribute(
+    "placeholder",
+    "e.g. Algorithms",
+  );
 });

@@ -1,6 +1,8 @@
 import { Link, useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { BrowserSection } from "../browserPanel";
+import { t } from "../i18n";
+import { LANGUAGE_TITLE, LanguageChoice } from "../language";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
 import {
   btn,
@@ -26,16 +28,16 @@ import { RouterSection } from "./settings/RouterSection";
 import { VoiceSection } from "./settings/VoiceSection";
 
 const THEMES: [ThemePref, string][] = [
-  ["system", "시스템"],
-  ["light", "라이트"],
-  ["dark", "다크"],
+  ["system", t("시스템", "System")],
+  ["light", t("라이트", "Light")],
+  ["dark", t("다크", "Dark")],
 ];
 
 const TABS = [
-  ["models", "모델 · 라우터"],
-  ["knowledge", "지식 · 커넥터"],
-  ["automation", "자동화 · 알림"],
-  ["system", "시스템"],
+  ["models", t("모델 · 라우터", "Models · Router")],
+  ["knowledge", t("지식 · 커넥터", "Knowledge · Connectors")],
+  ["automation", t("자동화 · 알림", "Automation · Notifications")],
+  ["system", t("시스템", "System")],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -46,9 +48,9 @@ export function SettingsPage() {
     TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "models";
   return (
     <div className={`${page} gap-6 pb-10`}>
-      <PageHeader title="설정" />
+      <PageHeader title={t("설정", "Settings")} />
       <Tabs
-        label="설정 분류"
+        label={t("설정 분류", "Settings sections")}
         value={tab}
         tabs={TABS}
         onChange={(id) =>
@@ -90,13 +92,16 @@ function SystemTab() {
       <section className={`${card} p-5`} aria-labelledby="setup">
         <SectionTitle
           id="setup"
-          title="처음 설정"
+          title={t("처음 설정", "Setup")}
           action={
             <Link to="/setup" className={btn.outline}>
-              다시 열기
+              {t("다시 열기", "Open again")}
             </Link>
           }
-          hint="처음 켰을 때의 안내를 다시 볼 수 있어요."
+          hint={t(
+            "처음 켰을 때의 안내를 다시 볼 수 있어요.",
+            "See the first-run guide again.",
+          )}
         />
       </section>
       <BrowserSection />
@@ -104,9 +109,16 @@ function SystemTab() {
       <BackupSection />
       <section
         className={`${card} flex flex-col gap-3 p-5`}
+        aria-labelledby="language"
+      >
+        <SectionTitle id="language" title={LANGUAGE_TITLE} />
+        <LanguageChoice />
+      </section>
+      <section
+        className={`${card} flex flex-col gap-3 p-5`}
         aria-labelledby="theme"
       >
-        <SectionTitle id="theme" title="화면 테마" />
+        <SectionTitle id="theme" title={t("화면 테마", "Theme")} />
         <fieldset
           aria-labelledby="theme"
           className="m-0 flex flex-wrap gap-2 border-0 p-0"
@@ -128,7 +140,7 @@ function SystemTab() {
         className={`${card} flex flex-col gap-3 p-5`}
         aria-labelledby="version"
       >
-        <SectionTitle id="version" title="버전" />
+        <SectionTitle id="version" title={t("버전", "Version")} />
         <span className="font-mono text-[13.5px] text-text-2">
           {isPending ? <Skeleton compact /> : (health?.version ?? "…")}
         </span>

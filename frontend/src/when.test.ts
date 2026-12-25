@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { english } from "./test-utils";
 import {
   countWord,
   daysUntil,
@@ -38,5 +39,38 @@ test("spans, small counts and particles read as Korean", () => {
     "튜터가",
     "논문봇이",
     "Argos가",
+  ]);
+});
+
+test("the same in English", async () => {
+  await english();
+  const en = await import("./when");
+  expect(
+    [21, 22, 23, 24, 26, 29].map((day) => en.formatDay(at(day), now)),
+  ).toEqual([
+    "Yesterday",
+    "Today",
+    "Tomorrow",
+    "Thursday",
+    "Saturday",
+    "Dec 29",
+  ]);
+  expect(en.formatDay(new Date(2027, 0, 5), now)).toBe("Jan 5, 2027");
+  // The clock stays 24-hour.
+  expect(en.formatWhen(at(22, 17).toISOString(), now)).toBe("Today, 17:00");
+  expect(en.formatClock(at(22, 0))).toBe("00:00");
+  expect([160, 0, 120].map((m) => en.formatSpan(m * 60_000))).toEqual([
+    "2 hr 40 min",
+    "1 min",
+    "2 hr",
+  ]);
+  expect([1, 4, 5].map(en.countWord)).toEqual(["one", "four", "5"]);
+  expect(en.subject("Tutor")).toBe("Tutor");
+  expect(en.DUE_GROUPS.map(([, name]) => name)).toEqual([
+    "Overdue",
+    "Today",
+    "Next 7 days",
+    "Later",
+    "No date",
   ]);
 });

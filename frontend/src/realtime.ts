@@ -14,11 +14,12 @@ import {
   keys,
   modelQueries,
 } from "./api";
+import { followLanguage } from "./i18n";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
 type Message =
-  | { type: `object.${string}`; object_type: string }
+  | { type: `object.${string}`; object_type: string; object_id?: string }
   | { type: "job.updated"; job?: Partial<Job> & { kind?: string } }
   | { type: "agent.token"; run_id: string; text: string }
   | { type: "agent.state"; run_id: string; state: string; tool?: string | null }
@@ -130,8 +131,15 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       queryClient.invalidateQueries({ queryKey: keys.usage });
       return;
   }
-  if ("object_type" in message)
+  if ("object_type" in message) {
+    // Also when an undo or another device changed it.
+    if (
+      message.object_type === "app_setting" &&
+      message.object_id === "language"
+    )
+      void followLanguage();
     invalidateSoon(queryClient, message.object_type);
+  }
 }
 
 /** One /ws connection for the app; reconnects with backoff and refetches everything

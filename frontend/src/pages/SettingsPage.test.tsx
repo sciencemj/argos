@@ -9,7 +9,7 @@ import {
   usage,
 } from "../fixtures";
 import { pickOption } from "../test-select";
-import { renderApp, stubApi } from "../test-utils";
+import { english, renderApp, stubApi } from "../test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -650,4 +650,70 @@ test("stopping an answer that repeats itself is on, and off with one click", asy
       { answer_tokens: 4096, stop_repeats: false }, // the limit stays
     ]),
   );
+});
+
+test("the system tab reads in English", async () => {
+  const en = await english();
+  en.stubApi(base);
+  en.renderApp("/settings?tab=system");
+  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  expect(
+    within(screen.getByRole("tablist", { name: "Settings sections" }))
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent),
+  ).toEqual([
+    "Models · Router",
+    "Knowledge · Connectors",
+    "Automation · Notifications",
+    "System",
+  ]);
+  const theme = within(screen.getByRole("region", { name: "Theme" }));
+  for (const name of ["System", "Light", "Dark"])
+    expect(theme.getByRole("button", { name })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Version" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Setup" })).toHaveTextContent(
+    "Open again",
+  );
+  // Always in their own names, so neither reader is lost.
+  const choice = within(
+    screen.getByRole("region", { name: "언어 · Language" }),
+  );
+  expect(choice.getByRole("button", { name: "English" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(choice.getByRole("button", { name: "한국어" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
+
+test("another language is saved and the page opens again in it", async () => {
+  const reload = vi.fn();
+  vi.stubGlobal("location", { origin: location.origin, reload });
+  let answer = 500;
+  const requests = stubApi({
+    ...base,
+    "PUT /api/v1/settings/language": () =>
+      Response.json({ language: "en" }, { status: answer }),
+  });
+  renderApp("/settings?tab=system");
+  const choice = within(
+    await screen.findByRole("region", { name: "언어 · Language" }),
+  );
+  fireEvent.click(choice.getByRole("button", { name: "한국어" })); // already
+  fireEvent.click(choice.getByRole("button", { name: "English" }));
+  expect(await choice.findByRole("alert")).toHaveTextContent(
+    "언어를 바꾸지 못했어요",
+  );
+  expect(reload).not.toHaveBeenCalled();
+  answer = 200;
+  fireEvent.click(choice.getByRole("button", { name: "English" }));
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(await bodies(requests, "PUT /api/v1/settings/language")).toEqual([
+    { language: "en" },
+    { language: "en" },
+  ]);
+  expect(localStorage.getItem("argos.language")).toBe("en");
+  localStorage.setItem("argos.language", "ko");
 });
