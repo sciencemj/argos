@@ -15,7 +15,7 @@ from argos import services
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
-from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec
+from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec, on_ssd
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +113,8 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
 
 def mlx_prompt(folder: str, answer: int, ram: int) -> int:
     low, high = MLX_PROMPT
+    if on_ssd(folder):  # its engine's own memory leaves little on the Macs it is made for
+        return low
     try:
         raw: Any = json.loads((Path(folder) / "config.json").read_text())
         config: dict[str, Any] = raw.get("text_config") or raw

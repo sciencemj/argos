@@ -18,6 +18,7 @@ import threading
 import time
 import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -447,9 +448,16 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 VISION = "#vision"
 
 
+def on_ssd(folder: str) -> bool:
+    """A Qwen4 whose experts stay on the SSD: qwen4_engine.py runs it, not mlx-lm."""
+    return (Path(folder) / "experts.bin").is_file()
+
+
 def takes_images(folder: str) -> bool:
     """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm. Its
     weights say so too: a text-only model may keep the config of the one it came from."""
+    if on_ssd(folder):  # its files hold the vision part, but the engine reads text only
+        return False
     config = Path(folder) / "config.json"
     try:
         has_vision = "vision_config" in json.loads(config.read_text()) and any(
@@ -651,21 +659,51 @@ class _TextModel:
         return self.lm.parameters()
 
 
+class _SsdCache:
+    """What the engine remembers of one text, as an mlx-lm prompt cache of one layer."""
+
+    def __init__(self, held: Any) -> None:
+        self.held = held
+
+    @property
+    def state(self) -> list[Any]:
+        """What `feed` has MLX compute: a later call, in another thread, cannot."""
+        return [self.held.words, self.held.layers]
+
+
+class _SsdModel:
+    """The Qwen4 engine, called the way mlx-lm calls its own models."""
+
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+
+    def __call__(self, inputs: Any, cache: Any, **_: Any) -> Any:
+        """mlx-lm wants an answer only where it gives a single token."""
+        tokens: list[int] = inputs[0].tolist()
+        return self.engine.read(tokens, cache[0].held, answer=len(tokens) == 1)
+
+    def make_cache(self) -> list[_SsdCache]:
+        return [_SsdCache(self.engine.state())]
+
+
+def _tokenizer(folder: Path) -> Any:
+    """Chat template, reasoning markers and tool format, as mlx-lm reads them for any model."""
+    utils: Any = importlib.import_module("mlx_lm.utils")
+    config: dict[str, Any] = json.loads((folder / "config.json").read_text())
+    eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
+    return utils.load_tokenizer(folder, eos_token_ids=eos)
+
+
 def _vlm_load(folder: Path) -> tuple[Any, Any, Any, Any]:
     """Weights through mlx-vlm (a model mlx-lm cannot read, or one wanted with its vision
-    part), the tokenizer (chat template, reasoning markers, tool format) through mlx-lm
-    as for any model. Returns the language part, the tokenizer, the whole model and its
-    image processor."""
+    part), the tokenizer through mlx-lm. Returns the language part, the tokenizer, the whole
+    model and its image processor."""
     try:
         vlm: Any = importlib.import_module("mlx_vlm")
-        utils: Any = importlib.import_module("mlx_lm.utils")
     except ImportError as exc:
         raise LLMError("mlx-vlm is not installed (this model needs it)") from exc
     model, processor = vlm.load(str(folder))
-    config: dict[str, Any] = json.loads((folder / "config.json").read_text())
-    eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
-    tokenizer = utils.load_tokenizer(folder, eos_token_ids=eos)
-    return _TextModel(model.language_model), tokenizer, model, processor
+    return _TextModel(model.language_model), _tokenizer(folder), model, processor
 
 
 def _pictures(messages: list[dict[str, Any]]) -> list[str]:
@@ -694,9 +732,14 @@ def _mlx_load(model_id: str) -> MlxModel:
             f"the model is not at {source}: download it in Settings (or connect its drive)"
         )
     vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
+    engine: Any = None  # what runs a model that stays on the SSD
     if model_id.endswith(VISION):
         model, tokenizer, *rest = _vlm_load(Path(source))
         vlm = (rest[0], rest[1])
+    elif on_ssd(source):
+        tokenizer = _tokenizer(Path(source))
+        engine = importlib.import_module("argos.qwen4_engine").Engine(source)
+        model: Any = _SsdModel(engine)
     else:
         try:
             model, tokenizer = mlx_lm.load(source)
@@ -818,16 +861,26 @@ def _mlx_load(model_id: str) -> MlxModel:
                 limit += len(start) + THINK_TOKENS + len(end)
             if processors:
                 extra["logits_processors"] = processors
-            yield from _answer(
-                mlx_lm.stream_generate(
-                    model, tokenizer, tokens[done:], max_tokens=limit, prompt_cache=cache, **extra
-                ),
-                hidden,
-                self.answer_tokens,
-                self.say,
-                self.stop_repeats,
-                enough,
-            )
+            with (engine and engine.keeper) or nullcontext():
+                yield from _answer(
+                    mlx_lm.stream_generate(
+                        model,
+                        tokenizer,
+                        tokens[done:],
+                        max_tokens=limit,
+                        prompt_cache=cache,
+                        **extra,
+                    ),
+                    hidden,
+                    self.answer_tokens,
+                    self.say,
+                    self.stop_repeats,
+                    enough,
+                )
+
+        def close(self) -> None:
+            if engine:
+                engine.close()
 
         def read_pictures(
             self,
@@ -1074,6 +1127,8 @@ class MlxLocalRuntime:
             self.memo.clear()
         if self._model is not None:
             log.info("unloading MLX model %s", self.model_id)
+        if hasattr(self._model, "close"):
+            self._model.close()  # an engine's threads would keep its memory
         self._model = None
         self.model_id = None
         gc.collect()  # the loaders' local classes form cycles that keep the weights alive

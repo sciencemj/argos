@@ -269,6 +269,9 @@ def test_mlx_room_follows_the_memory_and_the_model(tmp_path: Path) -> None:
         num_key_value_heads=4, layer_types=(["linear_attention"] * 3 + ["full_attention"]) * 8
     )
     assert mlx_prompt(hybrid, 8192, 16 * gb) == 32_768
+    (tmp_path / "experts.bin").touch()  # its engine needs the memory itself
+    assert mlx_prompt(hybrid, 8192, 16 * gb) == 12_288
+    (tmp_path / "experts.bin").unlink()
     assert mlx_prompt(config(), 8192, 16 * gb) == 12_288  # every layer grows
     assert mlx_prompt(config(max_position_embeddings=16_384), 8192, 64 * gb) == 8_192
 

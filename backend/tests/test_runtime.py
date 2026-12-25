@@ -3,7 +3,8 @@ import json
 import re
 import threading
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Generator, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -684,6 +685,9 @@ class Chunk(list[int]):
     def __getitem__(self, _key: Any) -> Any:
         return self  # mx.array(chunk)[None]: a batch of one
 
+    def tolist(self) -> list[int]:
+        return list(self)
+
 
 def fake_mlx_lm(
     monkeypatch: pytest.MonkeyPatch, stream_generate: Callable[..., Any], **tokenizer: Any
@@ -976,6 +980,112 @@ def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
     assert fed and fed[-1] == [ord(c) for c in "hello world, hello"][-runtime_module.TAIL :]
     with pytest.raises(ValueError, match="not supported"):  # a repo name: nothing to fall back on
         runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
+
+
+class SsdEngine:
+    """Stands in for qwen4_engine.Engine: remembers what it was given to read."""
+
+    def __init__(self, folder: str) -> None:
+        self.folder, self.closed, self.steady = folder, False, False
+        self.read_at_once: list[int] = []
+
+    @property
+    def keeper(self) -> AbstractContextManager[None]:
+        @contextmanager
+        def steady() -> Generator[None]:
+            self.steady = True
+            yield
+            self.steady = False
+
+        return steady()
+
+    def state(self) -> Any:
+        return SimpleNamespace(words=None, layers={}, tokens=[])
+
+    def read(self, tokens: list[int], state: Any, answer: bool = True) -> str | None:
+        state.tokens += tokens
+        self.read_at_once.append(len(tokens))
+        return "logits" if answer else None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "experts.bin").touch()
+    (tmp_path / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
+    engines: list[SsdEngine] = []
+    heard: list[str] = []
+
+    def engine(folder: str) -> SsdEngine:
+        engines.append(SsdEngine(folder))
+        return engines[-1]
+
+    def load_tokenizer(_folder: Path, eos_token_ids: Any = None) -> Any:
+        def render(chat: list[dict[str, str]], **_: Any) -> str:
+            return "".join(m["content"] for m in chat)
+
+        def encode(text: str, **_: Any) -> list[int]:
+            return [ord(c) for c in text]
+
+        return SimpleNamespace(
+            has_thinking=False,
+            has_tool_calling=False,
+            bos_token=None,
+            apply_chat_template=render,
+            encode=encode,
+        )
+
+    def stream_generate(model: Any, _t: Any, tokens: list[int], **kw: Any) -> Iterator[Any]:
+        (held,) = kw["prompt_cache"]
+        assert model(Chunk(tokens[:-1]), cache=[held]) is None  # only read
+        while True:  # until the runtime has enough
+            assert model(Chunk(tokens[-1:]), cache=[held]) == "logits"
+            heard.append("".join(map(chr, held.held.tokens)))
+            assert engines[-1].steady
+            yield SimpleNamespace(text="a")
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    def new_cache(model: Any) -> list[Any]:
+        return model.make_cache()
+
+    fakes = {
+        "mlx_lm": SimpleNamespace(stream_generate=stream_generate),
+        "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
+        "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
+        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+        "argos.qwen4_engine": SimpleNamespace(Engine=engine),
+    }
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    assert not llm.takes_images  # the engine reads text only, whatever the files hold
+    llm.answer_tokens = 2
+
+    async def ask(text: str) -> str:
+        done = [e async for e in llm.stream([Msg("user", text)], []) if isinstance(e, Completion)]
+        return done[0].text
+
+    first = "x" * 3000
+    assert await ask(first) == "aa" and heard[0] == first
+    (used,) = engines
+    assert used.folder == str(tmp_path) and not used.steady
+    assert used.read_at_once[:2] == [2048, 3000 - 2048 - runtime_module.TAIL]
+    used.read_at_once.clear()
+    heard.clear()
+    # What was read before is not read again, and the answer did not get into it.
+    assert await ask(first + "y" * 100) == "aa" and heard[0] == first + "y" * 100
+    assert sum(used.read_at_once) == 100 + runtime_module.TAIL + 1
+    held = weakref.ref(used)
+    runtime.unload()
+    assert used.closed and len(engines) == 1
+    engines.clear()
+    del used
+    assert held() is None  # its memory is back, without another collection
 
 
 class Replies:
