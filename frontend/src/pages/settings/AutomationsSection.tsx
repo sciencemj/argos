@@ -274,7 +274,7 @@ function NewRule({ onDone }: { onDone: () => void }) {
               <span className={label}>
                 {t(
                   "누가 (선택, 앞부분만 맞으면 돼요)",
-                  "By whom (optional, the first part is enough)",
+                  "By whom (optional, matches the start of the name)",
                 )}
               </span>
               <input

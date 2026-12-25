@@ -45,7 +45,7 @@ const OBJECT = {
   budget_policy: t("예산", "Budget"),
   dream_suggestion: t("제안", "Suggestion"),
   knowledge_doc: t("자료", "File"),
-  knowledge_source: t("자료 폴더", "Connected folder"),
+  knowledge_source: t("자료 폴더", "Folder"),
 } as Record<string, string>;
 
 const JOB_STATUS = {
@@ -338,6 +338,7 @@ function Ledger() {
             key={entry.id}
             className="border-b border-line-soft last:border-b-0"
           >
+            {/* English words are longer: on a phone the title and Undo take a second line. */}
             <details className="group">
               <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-2 py-1.5 text-[13.5px]">
                 <span
@@ -347,24 +348,28 @@ function Ledger() {
                 </span>
                 <Chip>{OBJECT[entry.object_type] ?? entry.object_type}</Chip>
                 <span
-                  className={`min-w-0 flex-1 truncate ${entry.undone_at ? "text-meta line-through" : ""}`}
+                  className={`min-w-0 flex-1 truncate ${entry.undone_at ? "text-meta line-through" : ""} ${t("", "max-md:order-1 max-md:min-w-3/5")}`}
                 >
                   {title(entry)}
                 </span>
-                <span className="shrink-0 text-[12px] text-text-2">
+                <span
+                  className={`shrink-0 text-[12px] text-text-2 ${t("", "max-md:ml-auto")}`}
+                >
                   {actorLabel(entry.actor)}
                 </span>
                 <span className="shrink-0 tabular-nums text-[12px] text-meta">
                   {formatTime(entry.created_at)}
                 </span>
                 {entry.undone_at ? (
-                  <span className="w-[88px] shrink-0 text-center text-[12px] text-meta">
+                  <span
+                    className={`w-[88px] shrink-0 text-center text-[12px] text-meta ${t("", "max-md:order-2")}`}
+                  >
                     {t("되돌림", "Undone")}
                   </span>
                 ) : (
                   <button
                     type="button"
-                    className={`${btn.ghost} w-[88px] justify-center`}
+                    className={`${btn.ghost} w-[88px] justify-center ${t("", "max-md:order-2")}`}
                     disabled={undo.isPending}
                     onClick={(e) => {
                       e.preventDefault(); // not a toggle of the details

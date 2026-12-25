@@ -564,7 +564,7 @@ function Strip({ state }: { state: BrowserState }) {
     ? t("내가 조작하는 중", "You're in control")
     : state.action ||
       (working
-        ? t("다음 할 일을 정하는 중", "Deciding what to do next")
+        ? t("다음 할 일을 정하는 중", "Choosing next step")
         : t("쉬는 중", "Idle"));
   return (
     <div

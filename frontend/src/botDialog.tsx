@@ -166,7 +166,7 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
             providerId={providerId}
             value={model}
             onChange={setModel}
-            top={t("연결의 기본 모델", "The connection's default model")}
+            top={t("연결의 기본 모델", "Connection's default")}
           />
         </div>
       )}

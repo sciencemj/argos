@@ -119,7 +119,7 @@ function CitationCard({ hit }: { hit: Citation }) {
         <span className="ml-auto flex gap-1">
           {hit.matched.map((m) => (
             <Chip key={m}>
-              {m === "lexical" ? t("글자", "Text") : t("의미", "Meaning")}
+              {m === "lexical" ? t("글자", "Text") : t("의미", "Semantic")}
             </Chip>
           ))}
         </span>

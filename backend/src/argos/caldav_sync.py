@@ -966,7 +966,7 @@ class Gate:
             raise Unproven(
                 t(
                     "캘린더의 어느 내용을 지울지 몰라서 지우지 않았어요",
-                    "Not deleted: it isn't known which version to delete",
+                    "Not deleted: Argos can't tell which version to delete",
                 )
             )
         await self.server.delete(href, etag)
@@ -1014,7 +1014,7 @@ class Gate:
             link = await session.get_one(SourceLink, link.id, populate_existing=True)
             event = await session.get(Event, link.object_id, populate_existing=True)
             if event is None or link.object_type != "event":
-                raise Unproven(t("이미 정리된 일정이에요", "The event is already dealt with"))
+                raise Unproven(t("이미 정리된 일정이에요", "This event was already handled"))
             if asked:
                 newer = version_of(event, link) != version
             else:

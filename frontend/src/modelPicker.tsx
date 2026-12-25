@@ -180,7 +180,7 @@ function ModelMenu({
             // biome-ignore lint/a11y/noAutofocus: the list was just opened to pick from
             autoFocus
             role="combobox"
-            aria-label={t(`${name} 검색`, `${name} search`)}
+            aria-label={t(`${name} 검색`, `Search models: ${name}`)}
             aria-expanded="true"
             aria-controls={listId}
             aria-activedescendant={flat[at] ? `${listId}-${at}` : undefined}

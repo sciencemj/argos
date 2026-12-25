@@ -49,7 +49,7 @@ const TITLES: Record<StepId, [string, string]> = {
     ),
   ],
   import: [
-    t("쓰던 설정 가져오기", "Bring your old settings"),
+    t("쓰던 설정 가져오기", "Import your old settings"),
     t(
       "0.3에서 쓰던 연결이 이 Mac에 남아 있어요. 예전 파일은 읽기만 해요. 키체인 접근을 물으면 허용해 주세요.",
       "The connections you used in 0.3 are still on this Mac. The old files are only read. If macOS asks for keychain access, allow it.",
@@ -77,7 +77,7 @@ const TITLES: Record<StepId, [string, string]> = {
     ),
   ],
   cleanup: [
-    t("겹치는 마감 정리", "Clean up repeated deadlines"),
+    t("겹치는 마감 정리", "Remove duplicate deadlines"),
     t(
       "0.3이 캘린더에 올린 마감 중, 새 버전이 다시 올린 것만 보여요. 직접 적은 마감은 건드리지 않아요.",
       "These are deadlines 0.3 put in your calendar and this version added again. Deadlines you wrote yourself are left alone.",
@@ -331,7 +331,7 @@ function CleanupStep() {
         <p className="m-0 break-keep text-[13.5px] text-text-2">
           {t(
             "겹치는 마감이 없어요. 앞 단계에서 LMS와 캘린더를 차례로 동기화한 뒤 다시 확인해 주세요.",
-            "No repeated deadlines. Go back a step, sync the LMS and then the calendar, and check again.",
+            "No duplicate deadlines. Go back a step, sync the LMS and then the calendar, and check again.",
           )}
         </p>
       )}

@@ -439,11 +439,11 @@ function ProviderDialog({
               <span className={label}>
                 {t(
                   "가격을 적을 모델 (비용 계산용)",
-                  "Model to price (for cost tracking)",
+                  "Prices apply to (for cost tracking)",
                 )}
               </span>
               <ModelField
-                label={t("가격을 적을 모델", "Model to price")}
+                label={t("가격을 적을 모델", "Prices apply to")}
                 value={priced === EVERY ? "" : priced}
                 onChange={(id) => setPriced(id || EVERY)}
                 list={probe.data}
@@ -490,7 +490,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
     <li className="flex flex-col gap-1 border-t border-line-soft py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className={`min-w-0 flex-1 truncate text-[15px] ${provider.enabled ? "text-ink" : "text-meta"}`}
+          className={`min-w-0 flex-1 truncate text-[15px] ${provider.enabled ? "text-ink" : "text-meta"} ${t("", "max-md:min-w-full")}`}
         >
           {provider.name}
         </span>

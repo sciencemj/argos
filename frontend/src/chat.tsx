@@ -101,7 +101,7 @@ export const TOOL_LABEL: Record<string, string> = {
   remember: t("기억하기", "Save memory"),
   recall: t("기억 찾기", "Search memories"),
   search_knowledge: t("문서 찾기", "Search documents"),
-  render_artifact: t("아티팩트 그리기", "Draw artifact"),
+  render_artifact: t("아티팩트 그리기", "Create artifact"),
   os_context: t("최근 맥락 보기", "Read recent context"),
   create_draft: t("초안 만들기", "Create draft"),
   propose_draft_edit: t("초안 수정 제안", "Suggest draft edit"),
@@ -508,7 +508,7 @@ function DecisionCard({ approval }: { approval: Approval }) {
         <form onSubmit={submit} className="mt-1.5 flex items-center gap-2">
           <input
             aria-label={t("직접 답하기", "Write an answer")}
-            placeholder={t("직접 답하기", "Write an answer")}
+            placeholder={t("직접 답하기", "Your answer")}
             className={field}
             value={note}
             onChange={(e) => setNote(e.target.value)}

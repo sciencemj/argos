@@ -657,7 +657,8 @@ class Knowledge:
                     note(
                         t(
                             "임베딩 설정이 바뀜: 남은 문서는 새 설정으로 다시 색인",
-                            "Embedding settings changed: the rest is indexed again with them",
+                            "Embedding settings changed: re-indexing the remaining documents "
+                            "with the new settings",
                         )
                     )
                     break

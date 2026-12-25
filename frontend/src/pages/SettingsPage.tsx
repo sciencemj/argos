@@ -34,9 +34,9 @@ const THEMES: [ThemePref, string][] = [
 ];
 
 const TABS = [
-  ["models", t("모델 · 라우터", "Models · Router")],
-  ["knowledge", t("지식 · 커넥터", "Knowledge · Connectors")],
-  ["automation", t("자동화 · 알림", "Automation · Notifications")],
+  ["models", t("모델 · 라우터", "Models")],
+  ["knowledge", t("지식 · 커넥터", "Knowledge")],
+  ["automation", t("자동화 · 알림", "Automation")],
   ["system", t("시스템", "System")],
 ] as const;
 type Tab = (typeof TABS)[number][0];

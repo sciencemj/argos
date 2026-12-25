@@ -182,7 +182,7 @@ export function VoiceSection() {
       <p className="m-0 -mt-1.5 pl-6 text-[12px] text-meta">
         {t(
           "추임새·반복을 지우고 말하다 고친 부분은 고친 대로 남겨요. 라우터의 빠른 로컬 모델만 읽고, 없으면 원문 그대로 넣어요.",
-          "Removes filler words and repeats, and keeps your corrections as you made them. Only the router's fast local model reads the text. Without one, it goes in as you said it.",
+          "Removes filler words and repeats. When you correct yourself, only the correction stays. Only the router's fast local model reads the text. Without one, your words go in unchanged.",
         )}
       </p>
       <ErrorText error={save.error} />

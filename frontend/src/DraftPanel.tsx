@@ -224,7 +224,7 @@ function HandoffDialog({
         <p className="m-0 text-meta">
           {t(
             "보낼 수 있는 봇이 없어요. 설정에서 봇을 만들어 주세요.",
-            "There's no bot to send it to. Create one in Settings.",
+            "There's no bot to send it to. Add one under Bots in the sidebar.",
           )}
         </p>
       ) : (

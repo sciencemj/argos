@@ -661,12 +661,7 @@ test("the system tab reads in English", async () => {
     within(screen.getByRole("tablist", { name: "Settings sections" }))
       .getAllByRole("tab")
       .map((tab) => tab.textContent),
-  ).toEqual([
-    "Models · Router",
-    "Knowledge · Connectors",
-    "Automation · Notifications",
-    "System",
-  ]);
+  ).toEqual(["Models", "Knowledge", "Automation", "System"]);
   const theme = within(screen.getByRole("region", { name: "Theme" }));
   for (const name of ["System", "Light", "Dark"])
     expect(theme.getByRole("button", { name })).toBeInTheDocument();

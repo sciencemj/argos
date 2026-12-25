@@ -495,7 +495,7 @@ export function ArtifactView({
         </pre>
       ) : error ? (
         <p role="alert" className="m-0 p-3 text-[12px] text-danger">
-          {t(`그리지 못했어요: ${error}`, `Couldn't draw it: ${error}`)}
+          {t(`그리지 못했어요: ${error}`, `Couldn't show it: ${error}`)}
         </p>
       ) : navigated ? (
         <p role="alert" className="m-0 p-3 text-[12px] text-danger">

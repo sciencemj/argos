@@ -19,7 +19,7 @@ export function DreamSection() {
         title={t("오늘 컴패니언", "Today companion")}
         hint={t(
           "Argos가 할 일·일정·기억을 살펴 ‘같이 정할 일’을 제안해요. 이 Mac이나 내 네트워크의 모델만 쓰고, 클라우드로는 보내지 않아요.",
-          "Argos looks through your tasks, events and memories and suggests items for “To decide together”. It only uses models on this Mac or your network and sends nothing to the cloud.",
+          "Argos looks through your tasks, events and memories and suggests things to decide together. It only uses models on this Mac or your network and sends nothing to the cloud.",
         )}
       />
       <div className="flex max-w-[260px] flex-col gap-1">

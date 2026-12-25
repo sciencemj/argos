@@ -180,10 +180,10 @@ function Conflicts() {
       </span>
       {gone.length > 0 && (
         <p className="m-0 flex flex-wrap items-center gap-2 text-[12px] text-meta">
-          <span className="min-w-0 flex-1">
+          <span className={`min-w-0 flex-1 ${t("", "max-md:min-w-full")}`}>
             {t(
               `${gone.length}개는 캘린더에서 사라졌어요. 한꺼번에 사라졌거나, 캘린더가 보이지 않거나, Argos에서 고친 내용이 있어 지우지 않고 남겨 뒀어요. 캘린더에 다시 보이면 저절로 정리돼요.`,
-              `${gone.length} ${gone.length === 1 ? "event is" : "events are"} gone from the calendar but kept here. This happens when many disappear at once, the calendar can't be seen, or there are edits in Argos. It clears up by itself if the calendar shows ${gone.length === 1 ? "it" : "them"} again.`,
+              `${gone.length} ${gone.length === 1 ? "event is" : "events are"} gone from the calendar but kept here. Argos keeps events when many disappear at once, when their calendar isn't available, or when you edited them in Argos. If ${gone.length === 1 ? "it shows" : "they show"} up in the calendar again, this notice goes away.`,
             )}
           </span>
           {gone.length > 1 && (
@@ -214,7 +214,9 @@ function Conflicts() {
             key={c.id}
             className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0"
           >
-            <span className="min-w-0 flex-1 text-[13.5px] text-text-2">
+            <span
+              className={`min-w-0 flex-1 text-[13.5px] text-text-2 ${t("", "max-md:min-w-full")}`}
+            >
               {c.gone
                 ? t(
                     `${c.app_title} · 캘린더(${c.calendar})에서 사라짐`,

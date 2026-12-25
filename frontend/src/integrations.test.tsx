@@ -461,7 +461,7 @@ test("connectors and automations count and tell what started a rule in English",
   });
   const { router } = en.renderApp("/settings?tab=knowledge");
   expect(
-    await screen.findByText(/^1 event is gone .* shows it again\.$/),
+    await screen.findByText(/^1 event is gone .* If it shows up/),
   ).toBeVisible();
   expect(screen.getByText("Synced · New: 3 · Kept here: 1")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));

@@ -314,7 +314,7 @@ const ERROR_TEXT: Record<string, string> = {
   ),
   voice_off: t(
     "음성 인식 모델을 고르지 않았어요. 설정 → 모델 · 라우터에서 골라 주세요.",
-    "No speech recognition model is chosen. Choose one in Settings → Models · Router.",
+    "No speech recognition model is chosen. Choose one in Settings → Models.",
   ),
   voice_audio: t(
     "녹음을 읽지 못했어요. 다시 말해 보세요.",
@@ -331,7 +331,7 @@ const ERROR_TEXT: Record<string, string> = {
   disk_full: t("디스크 공간이 부족해요.", "There isn't enough disk space."),
   images_unsupported: t(
     "사진을 읽는 앱 안 모델이 없어요. 설정 → 모델 · 라우터에서 Qwen3.5, Gemma 4, LFM3-VL 같은 모델을 받아 연결에 추가해 주세요.",
-    "No in-app model can read pictures. In Settings → Models · Router, download one such as Qwen3.5, Gemma 4 or LFM3-VL and add it to your connections.",
+    "No in-app model can read pictures. In Settings → Models, download one such as Qwen3.5, Gemma 4 or LFM3-VL and add it to your connections.",
   ),
   image_type: t(
     "사진 파일만 붙일 수 있어요 (PNG, JPEG, WebP, GIF).",
@@ -2062,7 +2062,7 @@ export function advisePool(qc: QueryClient) {
   showToast({
     text: t(
       "Mac의 메모리가 많이 모자라요. Qwen4가 쓰는 메모리를 줄이면 약 1.5 GB를 덜 써요. 답은 12~16% 느려지고, 내용은 그대로예요.",
-      "Your Mac is very low on memory. Giving Qwen4 less frees about 1.5 GB. Answers get 12–16% slower but stay the same.",
+      "Your Mac is very low on memory. Limiting Qwen4 to 3.0 GB frees about 1.5 GB. Answers get 12–16% slower but stay the same.",
     ),
     actions: [
       {

@@ -144,7 +144,7 @@ export function RouterSection() {
                 top={
                   adapter === "tev"
                     ? t("Tev1 기본", "Tev1 (default)")
-                    : t("연결의 기본 모델", "The connection's default model")
+                    : t("연결의 기본 모델", "Connection's default")
                 }
               />
             </div>
@@ -180,10 +180,7 @@ export function RouterSection() {
                         model_id: id || null,
                       })
                     }
-                    top={t(
-                      "연결의 기본 모델",
-                      "The connection's default model",
-                    )}
+                    top={t("연결의 기본 모델", "Connection's default")}
                   />
                 )}
               </div>
