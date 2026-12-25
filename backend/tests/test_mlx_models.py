@@ -10,7 +10,8 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -101,6 +102,7 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
         "Ornith 1.5 9B",
         "LFM3-1.7B",
         "LFM3-VL-2B",
+        "Qwen4-35B-A3B",
     }
     # Keys, repos and revisions downloads and saved connections already point at.
     assert {k: (m.repo, m.revision) for k, m in CHAT_CATALOG.items()}.items() >= {
@@ -124,7 +126,7 @@ def test_ornith_is_selectable_with_the_expected_memory_warning(
     install(app, key)
     model = CHAT_CATALOG[key]
     assert model.repo == "ornith-ai/Ornith-1.5-9B-MLX-4bit"
-    assert [mlx_models.fit(model.size, n * 1024**3) for n in (8, 16)] == ["tight", "ok"]
+    assert [mlx_models.fit(model, n * 1024**3) for n in (8, 16)] == ["tight", "ok"]
     # Its 8-bit copy is the pick once it fits comfortably.
     picks = {n: mlx_models.recommended(CHAT_CATALOG, n * 1024**3) for n in (16, 32)}
     assert key in picks[16] and f"{key}-8bit" in picks[32]
@@ -182,6 +184,79 @@ def test_a_chat_model_downloads_verified_into_its_own_folder(
     client.post(f"{API}/mlx/models/{TEV}/download")
     assert wait_download(client, TEV)["state"] == "absent"
     assert not [p for p in folder.parent.iterdir() if p.name.startswith(".")]
+
+
+class Breaks(httpx2.AsyncByteStream):
+    """A connection that breaks off in the middle of a file."""
+
+    def __init__(self, sent: bytes) -> None:
+        self.sent = sent
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.sent
+        raise httpx2.ReadError("connection lost")
+
+
+@pytest.mark.parametrize("ending", ["goes on", "stays broken", "starts over"])
+def test_a_broken_download_goes_on_where_it_broke(
+    mlx_app: tuple[Any, TestClient],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    ending: str,
+) -> None:
+    app, client = mlx_app
+    monkeypatch.setattr(mlx_models, "RETRY_WAITS", (0, 0))
+    key, mib = "qwen4-35b", 1 << 20
+    monkeypatch.setitem(CHAT_CATALOG, key, replace(CHAT_CATALOG[key], size=5 * mib))
+    experts = bytes(range(256)) * (5 * mib // 256)
+    files = FILES | {"experts.bin": experts, "other.bin": b"not for this engine"}
+    hub, _ = fake_hub(files)
+    asked: list[str | None] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if not request.url.path.endswith("/experts.bin"):
+            return hub.handler(request)
+        asked.append(request.headers.get("range"))
+        start = int((asked[-1] or "bytes=0-")[6:-1])
+        if len(asked) > 1 and ending == "starts over":  # ignores what was asked for
+            return httpx2.Response(200, content=experts)
+        if len(asked) < 5 or ending == "stays broken":  # more often than the waits, but it moves
+            sent = experts[start : start + mib + 7] if len(asked) < 5 else b""
+            return httpx2.Response(206 if start else 200, stream=Breaks(sent))
+        return httpx2.Response(206, content=experts[start:])
+
+    app.state.mlx_models.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{key}/download")
+    state = wait_download(client, key)["state"]
+    root = settings.data_dir / "models" / "mlx"
+    if ending == "goes on":
+        assert state == "ready" and (root / key / "experts.bin").read_bytes() == experts
+        assert asked == [None, *(f"bytes={n * mib}-" for n in (1, 2, 3, 4))]
+        assert not (root / key / "other.bin").exists()
+    else:
+        assert state == "absent" and list(root.iterdir()) == []
+        assert len(asked) == (2 if ending == "starts over" else 6)
+
+
+def test_experts_without_a_checksum_are_refused(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    hub, _ = fake_hub(FILES | {"experts.bin": b"weights"})
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        answer = hub.handler(request)
+        if "/api/models/" not in request.url.path:
+            return answer
+        listed = answer.json()
+        for file in listed["siblings"]:
+            if file["rfilename"] == "experts.bin":
+                del file["lfs"]
+        return httpx2.Response(200, json=listed)
+
+    app.state.mlx_models.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{QWEN}/download")
+    assert wait_download(client, QWEN)["state"] == "absent"
+    job = client.get(f"{API}/jobs", params={"kind": "download"}).json()[0]
+    assert "no published checksum" in job["error"]
 
 
 def test_delete_waits_out_a_download_and_a_cancel_leaves_nothing(
@@ -412,9 +487,11 @@ def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
 
 def test_the_fit_warning_follows_the_macs_memory() -> None:
     gib = 1024**3
-    gemma, small = CHAT_CATALOG["gemma-4-12b"].size, CHAT_CATALOG[QWEN].size
+    gemma, small = CHAT_CATALOG["gemma-4-12b"], CHAT_CATALOG[QWEN]
     assert [mlx_models.fit(gemma, n * gib) for n in (8, 16, 32)] == ["too_big", "tight", "ok"]
     assert mlx_models.fit(small, 8 * gib) == "ok"
+    on_ssd = CHAT_CATALOG["qwen4-35b"]  # 33 GB of files, most of which stay there
+    assert [mlx_models.fit(on_ssd, n * gib) for n in (8, 16, 24)] == ["too_big", "tight", "ok"]
 
 
 def test_the_recommended_variant_is_the_best_one_that_fits_comfortably() -> None:
@@ -487,7 +564,7 @@ def test_a_link_that_appears_during_a_download_never_gets_its_target_written(
     hub, _ = fake_hub(FILES)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path.endswith("/config.json"):  # while the response is awaited
+        if "/api/models/" in request.url.path:  # while the list is awaited
             (store.root() / f".partial-{QWEN}" / "config.json").symlink_to(victim)
         return hub.handler(request)
 

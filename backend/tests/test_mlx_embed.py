@@ -135,7 +135,7 @@ def fake_hub(
                 entry: dict[str, Any] = {"rfilename": name}
                 if sizes:
                     entry["size"] = len(body)
-                if name.endswith(".safetensors"):
+                if name.endswith((".safetensors", ".bin")):
                     digest = hashlib.sha256(b"other" if wrong_sha else body).hexdigest()
                     entry["lfs"] = {"sha256": digest}
                 siblings.append(entry)

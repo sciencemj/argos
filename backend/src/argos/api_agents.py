@@ -392,7 +392,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 repo=m.repo,
                 role=m.role,
                 size=m.size,
-                fit=fit(m.size, ram),
+                fit=fit(m, ram),
                 family=m.family or m.label,
                 variant=m.variant,
                 quality=m.quality,

@@ -69,6 +69,7 @@ if importlib.util.find_spec("mlx"):
     binaries += collect_dynamic_libs("mlx")
     datas += collect_data_files("mlx", includes=["lib/*.metallib"])
     dists = ["mlx", "mlx-metal", "transformers", "tokenizers"]
+    hidden.append("argos.qwen4_engine")  # runtime.py, for a model on the SSD
     if importlib.util.find_spec("mlx_lm"):
         hidden += [*collect_submodules("mlx_lm"), *collect_submodules("mlx_lm.models")]
         dists.append("mlx-lm")

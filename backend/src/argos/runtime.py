@@ -447,10 +447,12 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 # its runtime id is the folder plus this, so the text-only load is never mistaken for it.
 VISION = "#vision"
 
+EXPERTS = "experts.bin"  # weights that stay on the SSD (qwen4_pack.py)
+
 
 def on_ssd(folder: str) -> bool:
     """A Qwen4 whose experts stay on the SSD: qwen4_engine.py runs it, not mlx-lm."""
-    return (Path(folder) / "experts.bin").is_file()
+    return (Path(folder) / EXPERTS).is_file()
 
 
 def takes_images(folder: str) -> bool:
@@ -1127,8 +1129,8 @@ class MlxLocalRuntime:
             self.memo.clear()
         if self._model is not None:
             log.info("unloading MLX model %s", self.model_id)
-        if hasattr(self._model, "close"):
-            self._model.close()  # an engine's threads would keep its memory
+            if hasattr(self._model, "close"):
+                self._model.close()  # an engine's threads would keep its memory
         self._model = None
         self.model_id = None
         gc.collect()  # the loaders' local classes form cycles that keep the weights alive
