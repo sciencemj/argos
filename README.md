@@ -23,9 +23,9 @@
 
 </div>
 
-[![Watch the Argos intro video (83 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
+[![Watch the Argos intro video (92 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
 
-Latest intro video (83 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
+Latest intro video (92 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
 
 Every course and project gets its own channel with chat, a kanban board and a calendar. Channels open
 straight into a fresh chat: write things down the way you would text a friend — *"quiz on Friday"*,

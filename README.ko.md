@@ -25,9 +25,9 @@
 
 </div>
 
-[![Argos 소개 영상 (83초) 보기](site/assets/poster-ko.jpg)](https://sciencemj.github.io/argos/#video)
+[![Argos 소개 영상 (92초) 보기](site/assets/poster-ko.jpg)](https://sciencemj.github.io/argos/#video)
 
-최신 소개 영상(83초): [소개 페이지에서 보기](https://sciencemj.github.io/argos/#video) · MP4 ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4)) · 인터랙티브 HTML ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.html))
+최신 소개 영상(92초): [소개 페이지에서 보기](https://sciencemj.github.io/argos/#video) · MP4 ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4)) · 인터랙티브 HTML ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.html))
 
 과목과 프로젝트마다 채팅·칸반·캘린더가 붙은 전용 채널이 생겨요. 채널을 열면 바로 새 채팅이 시작되고,
 친구에게 보내듯 "금요일에 퀴즈", "회의 전에 API 초안 공유하기"라고 적으면 할 일·일정·노트로 정리돼요.
