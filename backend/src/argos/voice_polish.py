@@ -57,6 +57,7 @@ async def polish(
         if isinstance(llm.inner, MlxChatLLM):
             llm.inner.thinking = False
             llm.inner.keep_prompt = False
+            llm.inner.greedy = True
         messages = [Msg("system", SYSTEM, sources=set()), Msg("user", raw, sources=local)]
         answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)
     except Exception as exc:  # model down or slow: the dictation is still there

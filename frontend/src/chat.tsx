@@ -144,7 +144,7 @@ type Decision = {
   effort?: Effort | null;
 };
 
-// Order and words of the composer's thinking choice ("" keeps the connection's own).
+// Order and words of the composer's thinking choice ("" keeps the connection's or the model's own).
 const EFFORT_LABEL: Record<Effort, string> = {
   off: "생각 안 함",
   on: "생각함",
@@ -1142,7 +1142,7 @@ function Composer({
                   {
                     value: "",
                     label: "생각 기본",
-                    hint: "연결에 정해 둔 대로",
+                    hint: "연결이나 모델에 정해 둔 대로",
                   },
                   ...efforts.map((e) => ({
                     value: e,

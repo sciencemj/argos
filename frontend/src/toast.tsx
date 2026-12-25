@@ -14,6 +14,9 @@ type Toast = {
   detail?: ReactNode;
   /** Choices: the toast then waits for one (or 닫기, Esc) and takes the focus meanwhile. */
   actions?: { label: string; run: () => void }[];
+  /** With `actions`, for advice nobody asked for: it leaves the focus where it is, waits
+   * for another toast to end, and comes back after one. Runs when it is closed. */
+  onClose?: () => void;
   /** Shows 되돌리기; it runs instead of `commit`. */
   undo?: () => void;
   /** Runs once when the toast leaves without 되돌리기: time is up, another toast takes
@@ -25,10 +28,13 @@ const UNDO_MS = 5000;
 const NOTE_MS = 2600;
 
 let current: Toast | null = null;
+let waiting: Toast | null = null; // advice (`onClose`) that another toast covers
 const listeners = new Set<() => void>();
 
 function set(next: Toast | null) {
-  current = next;
+  if (next && current?.onClose) waiting = current;
+  current = next ?? waiting;
+  if (!next) waiting = null;
   for (const listener of listeners) listener();
 }
 
@@ -39,7 +45,11 @@ function settle(toast: Toast | null) {
 }
 
 export function showToast(toast: Toast) {
-  settle(current);
+  if (toast.onClose && current) {
+    waiting = toast;
+    return;
+  }
+  if (!current?.onClose) settle(current);
   set(toast);
 }
 
@@ -62,7 +72,7 @@ export function Toaster() {
   const detailId = useId();
   const waits = Boolean(toast?.actions?.length);
   useEffect(() => {
-    if (!toast?.actions?.length) return;
+    if (!toast?.actions?.length || toast.onClose) return;
     if (!box.current?.contains(document.activeElement))
       before.current = document.activeElement as HTMLElement | null;
     box.current?.querySelector<HTMLElement>("[data-choice]")?.focus();
@@ -83,20 +93,29 @@ export function Toaster() {
     return () => clearTimeout(timer);
   }, [toast, held]);
   useEffect(() => {
-    const leave = () => settle(current);
+    const leave = () => {
+      waiting = null;
+      settle(current);
+    };
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
   }, []);
   const shown = toast ?? last.current;
+  const dismiss = () => close(toast?.onClose);
   return (
     <div
       ref={box}
       role="status"
-      aria-live={waits ? "off" : undefined} // the dialog inside is read when it takes focus
+      aria-live={waits && !toast?.onClose ? "off" : undefined} // the dialog inside is read when it takes focus
       hidden={!toast}
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
+      onFocus={(e) => {
+        setHeld(true);
+        // Advice took no focus when it came: it goes back to where the user left from.
+        if (toast?.onClose && !e.currentTarget.contains(e.relatedTarget))
+          before.current = e.relatedTarget as HTMLElement | null;
+      }}
       onBlur={() => setHeld(false)}
       className={`toast-motion fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 ${shown?.actions?.length ? "w-[32rem]" : ""} rounded-xl bg-step-5 px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift`}
     >
@@ -109,7 +128,7 @@ export function Toaster() {
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.stopPropagation();
-              close();
+              dismiss();
             }
           }}
         >
@@ -122,7 +141,7 @@ export function Toaster() {
               aria-label="닫기"
               title="닫기"
               className="-m-1 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-on-dark/75 hover:text-on-dark"
-              onClick={() => close()}
+              onClick={dismiss}
             >
               <CloseIcon size={14} />
             </button>

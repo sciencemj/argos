@@ -5,6 +5,8 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 
 import ast
 import asyncio
+import base64
+import ctypes
 import difflib
 import gc
 import importlib
@@ -18,8 +20,10 @@ import threading
 import time
 import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from argos import call_markup
@@ -417,6 +421,10 @@ KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
 ANSWER_TOKENS = 8192
 ANSWER_TOKENS_RANGE = (1024, 32768)
 MLX_CHAT_SETTING = "mlx_chat"
+# GB of experts that dotori keeps in memory; the rest of the model stays on the SSD.
+Pool = Literal["4.5", "3.0"]
+POOL: Pool = "4.5"
+CRITICAL = 4  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
 # own limit; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
@@ -446,10 +454,28 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 # its runtime id is the folder plus this, so the text-only load is never mistaken for it.
 VISION = "#vision"
 
+EXPERTS = "experts.bin"  # weights that stay on the SSD (made by dotori.pack)
+
+
+def memory_pressure() -> int | None:
+    """How short of memory macOS says this Mac is (CRITICAL is the worst); None elsewhere."""
+    if sys.platform != "darwin":
+        return None
+    level = ctypes.c_int()
+    size = ctypes.c_size_t(ctypes.sizeof(level))
+    name = b"kern.memorystatus_vm_pressure_level"
+    failed = ctypes.CDLL(None).sysctlbyname(name, ctypes.byref(level), ctypes.byref(size), None, 0)
+    return None if failed else level.value
+
+
+def on_ssd(folder: str) -> bool:
+    """A Qwen4 whose experts stay on the SSD: dotori runs it, not mlx-lm."""
+    return (Path(folder) / EXPERTS).is_file()
+
 
 def takes_images(folder: str) -> bool:
-    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm. Its
-    weights say so too: a text-only model may keep the config of the one it came from."""
+    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL, Qwen4) and what reads
+    it. Its weights say so too: a text-only model may keep the config of the one it came from."""
     config = Path(folder) / "config.json"
     try:
         has_vision = "vision_config" in json.loads(config.read_text()) and any(
@@ -459,7 +485,8 @@ def takes_images(folder: str) -> bool:
         )
     except (OSError, ValueError):
         return False
-    return has_vision and importlib.util.find_spec("mlx_vlm") is not None
+    reader = "dotori" if on_ssd(folder) else "mlx_vlm"
+    return has_vision and importlib.util.find_spec(reader) is not None
 
 
 def _tensors(file: Path) -> list[str]:
@@ -524,6 +551,9 @@ class RepeatedError(LLMError):
         self.text, self.extra = text, extra
 
 
+DRAFTED = 8  # tokens that may be taken back: dotori guesses up to three ahead
+
+
 def close_reasoning(
     start: list[int],
     end: list[int],
@@ -538,40 +568,47 @@ def close_reasoning(
     that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
     `tail` (counted inside the budget); after that, reasoning cannot open again.
     `offset`: prompt tokens at the head of what it is shown (None: all it is shown the
-    first time, which comes before any generated token). `enough`: set to end it now."""
+    first time, which comes before any generated token). `enough`: set to end it now.
+    The last tokens it was shown may be other ones the next time (`DRAFTED`)."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
-    closing: list[int] = []
-    state = {"depth": int(inside), "used": 0, "forced": False}
-    head = [offset]
+    counts = [(int(inside), 0)]  # open blocks and reasoning tokens, before and after each seen
+    forced: list[int] = []
+    head, begun = offset, 0  # begun: tokens written when `forced` was decided
 
     def process(tokens: Any, logits: Any) -> Any:
-        if head[0] is None:
-            head[0] = len(tokens)
-        new: list[int] = tokens[head[0] + len(seen) :].tolist()
-        for token in new:
-            seen.append(token)
-            opened = seen[-len(start) :] == start
-            if state["depth"]:
-                state["used"] += 1
-            elif opened:  # its opening tokens were not counted while they came
-                state["used"] += len(start)
-            if opened:
-                state["depth"] += 1
-            elif state["depth"] and seen[-len(end) :] == end:
-                state["depth"] -= 1
-        if not closing:
-            depth = state["depth"]
+        nonlocal head, begun
+        if head is None:
+            head = len(tokens)
+        written = len(tokens) - head
+        if forced and written <= begun:  # decided after guessed tokens that were wrong
+            forced.clear()
+        if not forced:
+            sure = max(len(seen) - DRAFTED, 0)
+            del seen[sure:], counts[sure + 1 :]
+            depth, used = counts[-1]
+            for token in tokens[head + sure :].tolist():
+                seen.append(token)
+                opened = seen[-len(start) :] == start
+                if depth:
+                    used += 1
+                elif opened:  # its opening tokens were not counted while they came
+                    used += len(start)
+                if opened:
+                    depth += 1
+                elif depth and seen[-len(end) :] == end:
+                    depth -= 1
+                counts.append((depth, used))
             close = [*wrap, *end * depth, *tail]
-            if state["forced"]:  # the budget is spent: no new reasoning
-                return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
             stuck = enough is not None and enough.is_set()
-            if not depth or (state["used"] + len(close) < budget and not stuck):
+            if not depth or (used + len(close) < budget and not stuck):
                 return logits
-            state["forced"] = True
-            closing.extend(close)
-        forced = mx.arange(logits.shape[-1]) == closing.pop(0)
-        return mx.where(forced, logits, -mx.inf)
+            forced.extend(close)
+            begun = written
+        at = written - begun
+        if at >= len(forced):  # the budget is spent: no new reasoning
+            return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
+        return mx.where(mx.arange(logits.shape[-1]) == forced[at], logits, -mx.inf)
 
     return process
 
@@ -651,21 +688,24 @@ class _TextModel:
         return self.lm.parameters()
 
 
+def _tokenizer(folder: Path) -> Any:
+    """Chat template, reasoning markers and tool format, as mlx-lm reads them for any model."""
+    utils: Any = importlib.import_module("mlx_lm.utils")
+    config: dict[str, Any] = json.loads((folder / "config.json").read_text())
+    eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
+    return utils.load_tokenizer(folder, eos_token_ids=eos)
+
+
 def _vlm_load(folder: Path) -> tuple[Any, Any, Any, Any]:
     """Weights through mlx-vlm (a model mlx-lm cannot read, or one wanted with its vision
-    part), the tokenizer (chat template, reasoning markers, tool format) through mlx-lm
-    as for any model. Returns the language part, the tokenizer, the whole model and its
-    image processor."""
+    part), the tokenizer through mlx-lm. Returns the language part, the tokenizer, the whole
+    model and its image processor."""
     try:
         vlm: Any = importlib.import_module("mlx_vlm")
-        utils: Any = importlib.import_module("mlx_lm.utils")
     except ImportError as exc:
         raise LLMError("mlx-vlm is not installed (this model needs it)") from exc
     model, processor = vlm.load(str(folder))
-    config: dict[str, Any] = json.loads((folder / "config.json").read_text())
-    eos = config.get("eos_token_id") or config.get("text_config", {}).get("eos_token_id")
-    tokenizer = utils.load_tokenizer(folder, eos_token_ids=eos)
-    return _TextModel(model.language_model), tokenizer, model, processor
+    return _TextModel(model.language_model), _tokenizer(folder), model, processor
 
 
 def _pictures(messages: list[dict[str, Any]]) -> list[str]:
@@ -679,9 +719,26 @@ def _pictures(messages: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def _mlx_load(model_id: str) -> MlxModel:
+def _picture_file(source: str) -> bytes:
+    """What `_pictures` names."""
+    if source.startswith("data:"):
+        return base64.b64decode(source.partition(",")[2])
+    return Path(source).read_bytes()
+
+
+def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
+    """The words of dotori's engine as text, in the form mlx-lm gives its own."""
+    for word in words:
+        detokenizer.add_token(word)
+        yield SimpleNamespace(text=detokenizer.last_segment)
+    detokenizer.finalize()
+    yield SimpleNamespace(text=detokenizer.last_segment)
+
+
+def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
-    in VISION loads the folder with its vision part, for prompts with pictures."""
+    in VISION loads the folder with its vision part, for prompts with pictures. `pool` is
+    for a model that stays on the SSD."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
@@ -694,9 +751,18 @@ def _mlx_load(model_id: str) -> MlxModel:
             f"the model is not at {source}: download it in Settings (or connect its drive)"
         )
     vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
+    engine: Any = None  # what runs a model that stays on the SSD, and its rule for answers
+    dotori: Any = None
+    no_stray_chinese: Any = None
     if model_id.endswith(VISION):
         model, tokenizer, *rest = _vlm_load(Path(source))
         vlm = (rest[0], rest[1])
+    elif on_ssd(source):
+        tokenizer = _tokenizer(Path(source))
+        engine = importlib.import_module("dotori.engine").Engine(source, pool_gb=float(pool))
+        dotori = importlib.import_module("dotori.lm")
+        model: Any = dotori.Model(engine)
+        no_stray_chinese = dotori.no_stray_chinese(tokenizer.get_vocab())
     else:
         try:
             model, tokenizer = mlx_lm.load(source)
@@ -720,6 +786,14 @@ def _mlx_load(model_id: str) -> MlxModel:
                     cache[i] = layer.to_quantized(bits=8)
 
     def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
+        if engine:  # it reads ahead from the SSD, and keeps K/V in 8 bits from the start
+            engine.read_all(tokens, cache[0].held, lambda: stop is not None and stop.is_set())
+            if stop is not None and stop.is_set():
+                raise _Skipped
+            mx.eval([layer.state for layer in cache])  # the next call is in another thread
+            mx.clear_cache()
+            return
+
         def step(chunk: list[int]) -> None:
             model(mx.array(chunk)[None], cache=cache)
             shrink(cache)
@@ -782,11 +856,16 @@ def _mlx_load(model_id: str) -> MlxModel:
             if vlm is not None:
                 model.plain_positions()
             prompt = render(messages)
-            if pictures := _pictures(messages):
+            pictures = _pictures(messages)
+            if pictures and not engine:
                 reuse = kept if self.memo is not None else None
                 yield from self.read_pictures(prompt, pictures, thinking, reuse)
                 return
-            tokens = encode(messages)
+            tokens: list[Any] = encode(messages)
+            if pictures:  # each stands among the tokens as itself, so the memo knows it again
+                sight: Any = importlib.import_module("dotori.pictures")
+                shown = [sight.Picture.open(_picture_file(p)) for p in pictures]
+                tokens = sight.place(tokens, shown, engine.picture_id)
             cache: list[Any] = caches.make_prompt_cache(model)
             done = 0
             if self.memo is not None:
@@ -797,6 +876,8 @@ def _mlx_load(model_id: str) -> MlxModel:
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra, processors = sampling_options(self.sampling, len(tokens) - done)
+            if engine and not dotori.asked_in_chinese(messages):
+                processors.insert(0, no_stray_chinese)  # first: it judges the model's own logits
             limit = self.answer_tokens
             enough = threading.Event() if hidden and thinking else None
             if hidden and thinking:
@@ -818,16 +899,33 @@ def _mlx_load(model_id: str) -> MlxModel:
                 limit += len(start) + THINK_TOKENS + len(end)
             if processors:
                 extra["logits_processors"] = processors
-            yield from _answer(
-                mlx_lm.stream_generate(
-                    model, tokenizer, tokens[done:], max_tokens=limit, prompt_cache=cache, **extra
-                ),
-                hidden,
-                self.answer_tokens,
-                self.say,
-                self.stop_repeats,
-                enough,
+            # Not through mlx-lm, which asks for one token at a time: the engine guesses the
+            # next ones and checks them at once.
+            said = engine and engine.stream(
+                tokens[done:], cache[0].held, limit, extra.get("sampler"), processors
             )
+            with closing(said) if engine else nullcontext():
+                yield from _answer(
+                    _spoken(said, tokenizer.detokenizer)
+                    if engine
+                    else mlx_lm.stream_generate(
+                        model,
+                        tokenizer,
+                        tokens[done:],
+                        max_tokens=limit,
+                        prompt_cache=cache,
+                        **extra,
+                    ),
+                    hidden,
+                    self.answer_tokens,
+                    self.say,
+                    self.stop_repeats,
+                    enough,
+                )
+
+        def close(self) -> None:
+            if engine:
+                engine.close()
 
         def read_pictures(
             self,
@@ -996,10 +1094,17 @@ class MlxLocalRuntime:
 
     def __init__(
         self,
-        loader: Callable[[str], MlxModel] = _mlx_load,
+        loader: Callable[[str], MlxModel] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.loader = loader
+        self.pool: Pool = POOL  # the setting, for the next load of a model on the SSD
+        self.loader = loader or self._load
+        self._pool: Pool | None = None  # what the loaded one has
+        # macOS's memory pressure (memory_pressure at startup), and who is told once when it
+        # is critical with the bigger pool; False: no one heard it, tell again.
+        self.pressure: Callable[[], int | None] = lambda: None
+        self.pressure_interval = 2.0
+        self.short_of_memory: Callable[[], Awaitable[bool]] | None = None
         self.clock = clock
         self.model_id: str | None = None
         self._model: Any = None  # a chat model, or an embedding model (mlx_embed.py)
@@ -1009,6 +1114,9 @@ class MlxLocalRuntime:
         # (what `resolve` gave, thinking, with pictures) -> how the chat model picks tokens
         # (set to MlxChatModels.sampling_for at startup).
         self.sampling: Callable[[str, bool, bool], Sampling] = lambda _m, _t, _p: GREEDY
+        # What `resolve` gave -> whether its chat turns think when the composer says nothing
+        # (set to MlxChatModels.thinks at startup).
+        self.thinks: Callable[[str], bool] = lambda _m: False
         self.last_used = 0.0
         # Whether something between two calls still counts as use (set at startup).
         self.busy: Callable[[], bool] = lambda: False
@@ -1044,6 +1152,7 @@ class MlxLocalRuntime:
                 raise _Skipped
             if self._model is None or self.model_id != model_id:
                 self.unload(keep_prompts=True)
+                self._pool = self.pool if on_ssd(model_id) else None
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
             try:
@@ -1056,8 +1165,11 @@ class MlxLocalRuntime:
                 raise
 
         task = asyncio.ensure_future(asyncio.to_thread(job))
+        watch = asyncio.ensure_future(self._watch_pressure()) if on_ssd(model_id) else None
 
         def done(finished: asyncio.Future[T]) -> None:
+            if watch:
+                watch.cancel()
             self.last_used = self.clock()
             self.lock.release()
             if not finished.cancelled():
@@ -1069,13 +1181,33 @@ class MlxLocalRuntime:
         except _Skipped:
             raise asyncio.CancelledError from None
 
+    def _load(self, model_id: str) -> MlxModel:
+        return _mlx_load(model_id, self.pool)
+
+    async def _watch_pressure(self) -> None:
+        """While a model on the SSD loads or answers: tells once that memory is critical."""
+        while self.short_of_memory and (level := self.pressure()) is not None:
+            if level >= CRITICAL and self.pool == self._pool == POOL:
+                if await self.short_of_memory():
+                    self.short_of_memory = None
+            await asyncio.sleep(self.pressure_interval)
+
+    def apply_pool(self) -> None:
+        """Another pool was chosen: the model leaves memory when nothing uses it, and the
+        next use loads it with that one. What it read stays: a pool holds only experts."""
+        if self._pool not in (None, self.pool) and not self.lock.locked() and not self.busy():
+            self.unload(keep_prompts=True)
+
     def unload(self, keep_prompts: bool = False) -> None:
         if not keep_prompts:
             self.memo.clear()
         if self._model is not None:
             log.info("unloading MLX model %s", self.model_id)
+            if hasattr(self._model, "close"):
+                self._model.close()  # an engine's threads would keep its memory
         self._model = None
         self.model_id = None
+        self._pool = None
         gc.collect()  # the loaders' local classes form cycles that keep the weights alive
         if (mx := sys.modules.get("mlx.core")) is not None:
             mx.clear_cache()
@@ -1101,6 +1233,7 @@ class MlxLocalRuntime:
         """The JobSupervisor timer: checks every `interval` seconds."""
         while True:
             await asyncio.sleep(interval)
+            self.apply_pool()
             self.unload_if_idle(await idle_seconds())
 
 
@@ -1163,11 +1296,13 @@ class MlxChatLLM:
         # Pictures the user attached can be shown to it (`Msg.pictures`), and `vision`: the
         # screenshot tool is offered.
         self.takes_images = self.vision = takes_images(model)
-        # Off unless the composer turns it on; its reasoning is never shown or saved.
+        # Off for side calls; a chat turn sets it (`apply_effort`). Its reasoning is never
+        # shown or saved.
         self.thinking = False
-        # Off for side calls (router, rewrites): they must not replace the chat's kept cache,
-        # and they always take the most likely token.
+        # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
+        # On for the router, summaries and rewrites: always the most likely token.
+        self.greedy = False
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
         self.stop_repeats = False  # likewise: a loop ends the answer (RepeatedError)
 
@@ -1255,7 +1390,7 @@ class MlxChatLLM:
                 setattr(loaded, "stop_repeats", self.stop_repeats)  # noqa: B010
             if hasattr(loaded, "sampling"):
                 pick = self.runtime.sampling(self.model, self.thinking, pictures)
-                setattr(loaded, "sampling", pick if self.keep_prompt else GREEDY)  # noqa: B010
+                setattr(loaded, "sampling", GREEDY if self.greedy else pick)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
@@ -1263,7 +1398,8 @@ class MlxChatLLM:
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
         # Once it is, text goes there too: the next step need not load the model again.
-        seeing = self.model + VISION
+        # dotori's engine reads both as it is.
+        seeing = self.model + ("" if on_ssd(self.model) else VISION)
         model_id = seeing if pictures or self.runtime.model_id == seeing else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
@@ -1624,11 +1760,12 @@ def images_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> bool:
 
 
 def apply_effort(llm: object, effort: str | None) -> None:
-    """The composer's choice, already checked against `efforts_for`; None: as configured."""
-    if effort is None:
-        return
+    """For a chat turn: the composer's choice, already checked against `efforts_for`; None:
+    as configured, or for an in-app model its own default."""
     if isinstance(llm, MlxChatLLM):
-        llm.thinking = effort == "on"
+        llm.thinking = llm.runtime.thinks(llm.model) if effort is None else effort == "on"
+    elif effort is None:
+        return
     elif isinstance(llm, OpenAIChatLLM):  # Strata
         llm.reasoning_effort = "none" if effort == "off" else effort
     elif isinstance(llm, ClaudeCodeAdapter | CodexAdapter):

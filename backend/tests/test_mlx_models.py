@@ -10,7 +10,8 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from test_agents import provider, wait_run
 from test_mlx_embed import fake_hub
 from test_os import portal
 
@@ -27,6 +29,7 @@ from argos.keychain import MemoryStore
 from argos.main import create_app
 from argos.mlx_models import ADVICE, CHAT_CATALOG, MANIFEST
 from argos.models import ModelProvider
+from argos.prompt_memo import MIN_TOKENS, PromptMemo
 from argos.providers import make_llm_factory
 from argos.runtime import (
     GREEDY,
@@ -101,6 +104,7 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
         "Ornith 1.5 9B",
         "LFM3-1.7B",
         "LFM3-VL-2B",
+        "Qwen4-35B-A3B",
     }
     # Keys, repos and revisions downloads and saved connections already point at.
     assert {k: (m.repo, m.revision) for k, m in CHAT_CATALOG.items()}.items() >= {
@@ -124,7 +128,7 @@ def test_ornith_is_selectable_with_the_expected_memory_warning(
     install(app, key)
     model = CHAT_CATALOG[key]
     assert model.repo == "ornith-ai/Ornith-1.5-9B-MLX-4bit"
-    assert [mlx_models.fit(model.size, n * 1024**3) for n in (8, 16)] == ["tight", "ok"]
+    assert [mlx_models.fit(model, n * 1024**3) for n in (8, 16)] == ["tight", "ok"]
     # Its 8-bit copy is the pick once it fits comfortably.
     picks = {n: mlx_models.recommended(CHAT_CATALOG, n * 1024**3) for n in (16, 32)}
     assert key in picks[16] and f"{key}-8bit" in picks[32]
@@ -182,6 +186,79 @@ def test_a_chat_model_downloads_verified_into_its_own_folder(
     client.post(f"{API}/mlx/models/{TEV}/download")
     assert wait_download(client, TEV)["state"] == "absent"
     assert not [p for p in folder.parent.iterdir() if p.name.startswith(".")]
+
+
+class Breaks(httpx2.AsyncByteStream):
+    """A connection that breaks off in the middle of a file."""
+
+    def __init__(self, sent: bytes) -> None:
+        self.sent = sent
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.sent
+        raise httpx2.ReadError("connection lost")
+
+
+@pytest.mark.parametrize("ending", ["goes on", "stays broken", "starts over"])
+def test_a_broken_download_goes_on_where_it_broke(
+    mlx_app: tuple[Any, TestClient],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    ending: str,
+) -> None:
+    app, client = mlx_app
+    monkeypatch.setattr(mlx_models, "RETRY_WAITS", (0, 0))
+    key, mib = "qwen4-35b", 1 << 20
+    monkeypatch.setitem(CHAT_CATALOG, key, replace(CHAT_CATALOG[key], size=5 * mib))
+    experts = bytes(range(256)) * (5 * mib // 256)
+    files = FILES | {"experts.bin": experts, "other.bin": b"not for this engine"}
+    hub, _ = fake_hub(files)
+    asked: list[str | None] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if not request.url.path.endswith("/experts.bin"):
+            return hub.handler(request)
+        asked.append(request.headers.get("range"))
+        start = int((asked[-1] or "bytes=0-")[6:-1])
+        if len(asked) > 1 and ending == "starts over":  # ignores what was asked for
+            return httpx2.Response(200, content=experts)
+        if len(asked) < 5 or ending == "stays broken":  # more often than the waits, but it moves
+            sent = experts[start : start + mib + 7] if len(asked) < 5 else b""
+            return httpx2.Response(206 if start else 200, stream=Breaks(sent))
+        return httpx2.Response(206, content=experts[start:])
+
+    app.state.mlx_models.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{key}/download")
+    state = wait_download(client, key)["state"]
+    root = settings.data_dir / "models" / "mlx"
+    if ending == "goes on":
+        assert state == "ready" and (root / key / "experts.bin").read_bytes() == experts
+        assert asked == [None, *(f"bytes={n * mib}-" for n in (1, 2, 3, 4))]
+        assert not (root / key / "other.bin").exists()
+    else:
+        assert state == "absent" and list(root.iterdir()) == []
+        assert len(asked) == (2 if ending == "starts over" else 6)
+
+
+def test_experts_without_a_checksum_are_refused(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    hub, _ = fake_hub(FILES | {"experts.bin": b"weights"})
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        answer = hub.handler(request)
+        if "/api/models/" not in request.url.path:
+            return answer
+        listed = answer.json()
+        for file in listed["siblings"]:
+            if file["rfilename"] == "experts.bin":
+                del file["lfs"]
+        return httpx2.Response(200, json=listed)
+
+    app.state.mlx_models.transport = httpx2.MockTransport(handler)
+    client.post(f"{API}/mlx/models/{QWEN}/download")
+    assert wait_download(client, QWEN)["state"] == "absent"
+    job = client.get(f"{API}/jobs", params={"kind": "download"}).json()[0]
+    assert "no published checksum" in job["error"]
 
 
 def test_delete_waits_out_a_download_and_a_cancel_leaves_nothing(
@@ -346,6 +423,115 @@ def test_each_model_is_sampled_as_its_maker_advises_or_as_measured(
     assert pick(qwen, False, False) == GREEDY
 
 
+class Recorder:
+    """A loaded model that notes how each call was made: thinking, with the chat's cache,
+    sampled. It reads a token per letter, into the cache it was given."""
+
+    memo: PromptMemo | None = None
+    stop: Any = None
+    sampling = GREEDY
+
+    def __init__(self, calls: list[tuple[bool, bool, bool]]) -> None:
+        self.calls = calls
+        self.read = 0  # the length of the last prompt
+
+    def generate(self, messages: Any, tools: Any, thinking: bool = True) -> Iterator[str]:
+        self.calls.append((thinking, self.memo is not None, self.sampling != GREEDY))
+        tokens = [ord(c) for m in messages for c in m["content"]]
+        self.read = len(tokens)
+        if self.memo is not None:
+            root = len(messages[0]["content"])
+            self.memo.cache_for("m", tokens, root, list[int], list[int].extend)
+        yield "네"
+
+
+def test_qwen4_thinks_in_chat_turns_unless_told_not_to_and_never_in_side_calls(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    calls: list[tuple[bool, bool, bool]] = []
+
+    def load(_model: str) -> Recorder:
+        return Recorder(calls)
+
+    app.state.mlx.loader = load
+    made: dict[str, str] = {}
+    for key in ("qwen4-35b", QWEN):
+        install(app, key)
+        template = app.state.mlx_models.model_dir(key) / "chat_template.jinja"
+        template.write_text("{{ enable_thinking }}")
+        made[key] = provider(client, "mlx_local", CHAT_CATALOG[key].repo)["id"]
+    qwen4 = made["qwen4-35b"]
+    space = client.post(f"{API}/spaces", json={"name": "w", "slug": "w"}).json()["id"]
+
+    def turn(body: str = "안녕", **extra: Any) -> list[tuple[bool, bool, bool]]:
+        calls.clear()
+        posted = client.post(f"{API}/spaces/{space}/messages", json={"body": body, **extra})
+        assert wait_run(client, posted.json()["run"]["id"])["status"] == "done"
+        return list(calls)
+
+    on, off, side = (True, True, True), (False, True, True), (False, False, False)
+    assert turn(provider_id=qwen4) == [on]
+    assert turn(provider_id=qwen4, effort="off") == [off]
+    assert turn(provider_id=qwen4, effort="on") == [on]
+    assert turn(provider_id=made[QWEN]) == [off]
+    bot = {"name": "b", "display_name": "봇", "provider_id": qwen4}
+    assert turn(bot_id=client.post(f"{API}/bots", json=bot).json()["id"]) == [on]
+
+    # Qwen4 as the router, and as the model it routes to.
+    tiers = {t: {"provider_id": qwen4} for t in ("fast_local", "balanced", "strong_cloud")}
+    config = {"adapter": "custom_model", "provider_id": qwen4, "tiers": tiers}
+    assert client.put(f"{API}/router", json=config).status_code == 200
+    assert turn() == [side, on]
+
+    calls.clear()
+    client.post(f"{API}/voice/polish", json={"text": "음 내일 회의"})
+    assert calls == [side]
+    # The weekly summary and dreaming are sampled as the maker advises.
+    client.post(f"{API}/tasks", json={"title": "과제", "space_id": space, "status": "done"})
+    calls.clear()
+    client.post(f"{API}/review/weekly/summarize")
+    client.post(f"{API}/today/dream")
+    assert calls == [(False, False, True)] * 2
+
+    # A conversation over its budget: summarised by a side call, then answered.
+    assert turn("가" * 5000, provider_id=qwen4) == [side, on]
+
+
+@pytest.mark.parametrize("key", ["qwen4-35b", QWEN])
+@pytest.mark.parametrize("path", ["review/weekly/summarize", "today/dream"])
+def test_a_long_review_or_dream_leaves_what_the_chat_kept(
+    mlx_app: tuple[Any, TestClient], key: str, path: str
+) -> None:
+    app, client = mlx_app
+    install(app, key)
+    calls: list[tuple[bool, bool, bool]] = []
+    model = Recorder(calls)
+
+    def load(_model: str) -> Recorder:
+        return model
+
+    app.state.mlx.loader = load
+    provider(client, "mlx_local", CHAT_CATALOG[key].repo)
+    space = client.post(f"{API}/spaces", json={"name": "w", "slug": "w"}).json()["id"]
+    for i in range(20):
+        body = {"title": f"{i} {'긴 과제 ' * 20}", "space_id": space}
+        client.post(f"{API}/tasks", json=body)
+        client.post(f"{API}/tasks", json={**body, "status": "done"})
+    posted = client.post(f"{API}/spaces/{space}/messages", json={"body": "가" * 1500})
+    assert wait_run(client, posted.json()["run"]["id"])["status"] == "done"
+    memo = app.state.mlx.memo
+    kept = list(memo.kept)
+    assert len(kept) == 2
+
+    calls.clear()
+    assert client.post(f"{API}/{path}").status_code == 200
+    assert len(calls) == 1 and model.read >= MIN_TOKENS
+    assert len(memo.kept) == 2 and all(a is b for a, b in zip(memo.kept, kept, strict=True))
+    maker = app.state.mlx.sampling(str(app.state.mlx_models.model_dir(key)), False, False)
+    assert model.sampling == maker != GREEDY
+
+
 def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -> None:
     app, client = mlx_app
     install(app, QWEN)
@@ -412,9 +598,11 @@ def test_a_model_with_its_own_tool_format_is_read_with_its_parser() -> None:
 
 def test_the_fit_warning_follows_the_macs_memory() -> None:
     gib = 1024**3
-    gemma, small = CHAT_CATALOG["gemma-4-12b"].size, CHAT_CATALOG[QWEN].size
+    gemma, small = CHAT_CATALOG["gemma-4-12b"], CHAT_CATALOG[QWEN]
     assert [mlx_models.fit(gemma, n * gib) for n in (8, 16, 32)] == ["too_big", "tight", "ok"]
     assert mlx_models.fit(small, 8 * gib) == "ok"
+    on_ssd = CHAT_CATALOG["qwen4-35b"]  # 33 GB of files, most of which stay there
+    assert [mlx_models.fit(on_ssd, n * gib) for n in (8, 16, 24)] == ["too_big", "tight", "ok"]
 
 
 def test_the_recommended_variant_is_the_best_one_that_fits_comfortably() -> None:
@@ -450,7 +638,7 @@ def test_the_catalog_says_which_models_see(mlx_app: tuple[Any, TestClient]) -> N
     app, client = mlx_app
     listed = client.get(f"{API}/mlx/models").json()["models"]
     assert {m["family"] for m in listed if m["vision"]} == {
-        *("Qwen3.5-2B", "Qwen3.5-4B", "Gemma 4 12B", "LFM3-VL-2B")
+        *("Qwen3.5-2B", "Qwen3.5-4B", "Gemma 4 12B", "Qwen4-35B-A3B", "LFM3-VL-2B")
     }
     install(app, QWEN)  # once downloaded its files decide: these hold no vision part
     assert not model_state(client, QWEN)["vision"]
@@ -487,7 +675,7 @@ def test_a_link_that_appears_during_a_download_never_gets_its_target_written(
     hub, _ = fake_hub(FILES)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path.endswith("/config.json"):  # while the response is awaited
+        if "/api/models/" in request.url.path:  # while the list is awaited
             (store.root() / f".partial-{QWEN}" / "config.json").symlink_to(victim)
         return hub.handler(request)
 
@@ -557,3 +745,106 @@ def test_a_user_file_that_appears_mid_download_keeps_the_older_copy_whole(
     wait_download(client, QWEN)
     assert (folder / "model.safetensors").read_bytes() == b"weights"
     assert json.loads((folder / MANIFEST).read_text())["revision"] == "0" * 40
+
+
+QWEN4 = "qwen4-35b"
+
+
+def advice(app: Any, client: TestClient, level: int | None, key: str = QWEN4) -> int:
+    """How many notices one turn on `key` brings to an open screen, at that pressure."""
+    runtime, hub = app.state.mlx, app.state.hub
+    if not app.state.mlx_models.downloaded(key):
+        install(app, key)
+        if key == QWEN4:
+            (app.state.mlx_models.model_dir(key) / "experts.bin").touch()
+        hub.subscribe()
+    polls: list[None] = []
+    told: list[Any] = []
+
+    def pressure() -> int | None:
+        polls.append(None)
+        return level
+
+    class Slow:
+        def generate(self, messages: Any, tools: Any, thinking: bool = True) -> Iterator[str]:
+            end = time.monotonic() + 0.3
+            while len(polls) < 5 and not told and time.monotonic() < end:
+                time.sleep(0.001)
+            yield "ok"
+
+    def load(_model: str) -> Slow:
+        return Slow()
+
+    def publish(message: dict[str, Any]) -> None:
+        if message["type"] == "mlx.memory_short":
+            told.append(message)
+
+    runtime.unload()
+    runtime.loader, runtime.pressure, runtime.pressure_interval = load, pressure, 0.001
+    real, hub.publish = hub.publish, publish
+    try:
+        used = provider(client, "mlx_local", CHAT_CATALOG[key].repo)
+        space = client.get(f"{API}/spaces").json()[0]["id"]
+        body = {"body": "안녕", "provider_id": used["id"]}
+        run = client.post(f"{API}/spaces/{space}/messages", json=body).json()["run"]
+        assert wait_run(client, run["id"])["status"] == "done"
+    finally:
+        hub.publish = real
+    seen = len(polls)
+    assert key == QWEN4 or not seen
+    time.sleep(0.02)
+    assert len(polls) <= seen + 1  # only while it loads or answers
+    return len(told)
+
+
+def test_the_smaller_pool_is_advised_once_when_memory_is_critical(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    assert advice(app, client, 2) == 0  # a warning is not enough
+    assert advice(app, client, None) == 0  # not a Mac
+    assert advice(app, client, 4) == 1
+    assert advice(app, client, 4) == 0  # once per start
+    # Argos never switches by itself.
+    assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
+
+
+@pytest.mark.parametrize("setting", [{"qwen4_pool": "3.0"}, {"pool_notice_closed": True}])
+def test_no_advice_with_the_smaller_pool_or_after_closing_it(
+    mlx_app: tuple[Any, TestClient], setting: dict[str, Any]
+) -> None:
+    app, client = mlx_app
+    assert client.put(f"{API}/mlx/settings", json=setting).status_code == 200
+    assert advice(app, client, 4) == 0
+
+
+def test_no_advice_for_other_models(mlx_app: tuple[Any, TestClient]) -> None:
+    assert advice(*mlx_app, 4, QWEN) == 0
+
+
+def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("argos.api_agents.ram_bytes", lambda: 16 * 1024**3)
+    with TestClient(create_app(settings)) as client:
+        assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
+        shown = model_state(client, QWEN4)
+        assert shown["fit"] == "tight" and "약 8GB" in shown["note"]
+        assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
+        assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"}).status_code == 200
+        shown = model_state(client, QWEN4)
+        assert shown["fit"] == "ok" and "약 6.5GB" in shown["note"]
+    app = create_app(settings)
+    with TestClient(app):
+        assert app.state.mlx.pool == "3.0"
+
+
+def test_a_change_of_the_pool_unloads_an_idle_qwen4(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    runtime = app.state.mlx
+    assert advice(app, client, 1) == 0
+    assert runtime.model_id is not None
+    client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048})
+    assert runtime.model_id is not None  # the pool is the same
+    client.put(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"})
+    assert runtime.model_id is None

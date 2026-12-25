@@ -88,6 +88,11 @@ def test_only_a_model_with_vision_weights_sees(tmp_path: Path) -> None:
     (folder / "config.json").write_text(json.dumps({"vision_config": {}}))
     (folder / "model.safetensors").write_bytes(b"\xff" * 64)
     assert not runtime.takes_images(str(folder))
+    # Qwen4: another program reads it, which is not installed off a Mac either.
+    weights(folder, "model.visual.blocks.0.attn.proj.weight")
+    (folder / "experts.bin").touch()
+    here = importlib.util.find_spec("dotori") is not None
+    assert runtime.takes_images(str(folder)) is here
 
 
 async def test_a_screenshot_goes_into_its_tool_result_and_the_vision_part_stays(
@@ -329,6 +334,8 @@ def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
     assert client.get(f"{API}/mlx/settings").json() == {
         "answer_tokens": 8192,
         "stop_repeats": True,
+        "qwen4_pool": "4.5",
+        "pool_notice_closed": False,
     }
     for wrong in (1023, 32769, "lots"):
         assert client.put(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422

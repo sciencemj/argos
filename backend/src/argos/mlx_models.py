@@ -29,8 +29,8 @@ import shutil
 import stat
 import sys
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -39,7 +39,17 @@ import httpx2
 from argos import services
 from argos.config import Settings
 from argos.files import replace_with, write_new
-from argos.runtime import GREEDY, VISION, LLMError, MlxLocalRuntime, Sampling, takes_images
+from argos.runtime import (
+    EXPERTS,
+    GREEDY,
+    POOL,
+    VISION,
+    LLMError,
+    MlxLocalRuntime,
+    Pool,
+    Sampling,
+    takes_images,
+)
 from argos.supervisor import Job, JobSupervisor
 
 log = logging.getLogger(__name__)
@@ -50,8 +60,11 @@ Role = Literal["chat", "router"]
 
 # Weights, configs, tokenizer and feature normalisation (SenseVoice's am.mvn): never code
 # (some repos ship modeling_*.py), README or licences.
-WANTED_SUFFIXES = (".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken", ".mvn")
-WEIGHTS_SUFFIX = ".safetensors"
+WEIGHTS = (".safetensors", EXPERTS)
+WANTED_SUFFIXES = (*WEIGHTS, ".json", ".jinja", ".txt", ".model", ".tiktoken", ".mvn")
+# Seconds before a broken download goes on from where it broke, starting over whenever some
+# of it came; about a minute, for a Mac that wakes up without its network.
+RETRY_WAITS = (1, 2, 4, 8, 16, 32)
 MANIFEST = "argos-manifest.json"
 # Marks a hidden working folder (`.partial-<key>`, `.moving-<key>`) as made by Argos.
 SCRATCH_MARK = ".argos-scratch"
@@ -84,6 +97,10 @@ class ChatModel(Entry):
     # Its repository holds vision weights (read from the files of the revision, not taken
     # from the model family: the Ornith builds and LFM3-1.7B have none).
     vision: bool = False
+    # Bytes it takes while it runs, for one that does not hold all its weights in memory.
+    memory: int = 0
+    # Thinks in a chat turn unless the composer turns it off. Side calls never do.
+    thinks: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,6 +138,10 @@ ADVICE: dict[str, Advice] = {
     "Ornith 1.5 9B": Advice(Sampling(1.0, 0.95, 20, presence_penalty=1.5)),
     # https://huggingface.co/google/gemma-4-12B-it ("across all use cases")
     "Gemma 4 12B": Advice(Sampling(1.0, 0.95, 64)),
+    # https://huggingface.co/Qwen/Qwen4-35B-A3B
+    "Qwen4-35B-A3B": Advice(
+        Sampling(0.7, 0.8, 20, presence_penalty=1.5), thinking=Sampling(1.0, 0.95, 20)
+    ),
     # https://huggingface.co/microsoft/Phi-4-mini-instruct: no advice, both examples use 0
     "Phi-4-mini-instruct": Advice(GREEDY),
     # https://huggingface.co/LiquidAI/LFM3-1.7B ("general": chat, tool use, agents, coding)
@@ -287,6 +308,25 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             verified=False,
             vision=True,
         ),
+        # Runs in its own engine (dotori). `size` counts its vision weights (read only while it
+        # looks at a picture) and draft weights; `memory`: with the longest prompt it is given
+        # (context_window.MLX_PROMPT).
+        ChatModel(
+            key="qwen4-35b",
+            label="Qwen4-35B-A3B",
+            repo="sciencemj/Qwen4-35B-A3B-4bit-on-ssd",
+            revision="c17e8bf3afde8bd1135e4bdd6c086b6d8e8a506c",
+            size=32_662_624_429,
+            memory=8_500_000_000,
+            thinks=True,
+            license="Apache-2.0",
+            note="큰 모델(35B)을 메모리 약 8GB로 써요. 사진도 읽어요. 답하는 동안 SSD에서 읽어요",
+            role="chat",
+            family="Qwen4-35B-A3B",
+            variant="4비트",
+            quality="큰 모델이라 받는 데 오래 걸려요",
+            vision=True,
+        ),
         ChatModel(
             key="phi-4-mini",
             label="Phi-4-mini-instruct",
@@ -403,9 +443,18 @@ def ram_bytes() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
 
 
-def fit(size: int, ram: int) -> Fit:
-    """Whether a model of `size` bytes of weights sits well in `ram` of unified memory.
-    The GPU may hold about 3/4 of it, and the K/V cache and macOS need room too."""
+def with_pool(model: ChatModel, pool: Pool) -> ChatModel:
+    """What the list says of a model on the SSD (`memory` is with the default pool)."""
+    if not model.memory or pool == POOL:
+        return model
+    less = round((float(POOL) - float(pool)) * 1e9)
+    return replace(model, memory=model.memory - less, note=model.note.replace("8GB", "6.5GB"))
+
+
+def fit(model: ChatModel, ram: int) -> Fit:
+    """Whether a model sits well in `ram` of unified memory. The GPU may hold about 3/4 of
+    it, and the K/V cache and macOS need room too."""
+    size = model.memory or model.size
     if size > ram * 0.7:
         return "too_big"
     return "tight" if size > ram * 0.45 else "ok"
@@ -419,7 +468,7 @@ def recommended(catalog: dict[str, ChatModel], ram: int) -> set[str]:
         families.setdefault(model.family or model.label, []).append(model)
     picks: set[str] = set()
     for variants in families.values():
-        roomy = [m for m in variants if fit(m.size, ram) == "ok"]
+        roomy = [m for m in variants if fit(m, ram) == "ok"]
         picks.add((roomy[-1] if roomy else min(variants, key=lambda m: m.size)).key)
     return picks
 
@@ -452,7 +501,7 @@ def is_complete(folder: Path, model: Entry) -> bool:
         if manifest.get("revision") != model.revision:
             return False
         names = {str(f["name"]) for f in files}
-        weights = [f for f in files if str(f["name"]).endswith(WEIGHTS_SUFFIX)]
+        weights = [f for f in files if str(f["name"]).endswith(WEIGHTS)]
         if "config.json" not in names or not weights or not all(f.get("sha256") for f in weights):
             return False
         return all((folder / str(f["name"])).stat().st_size == int(f["size"]) for f in files)
@@ -625,6 +674,27 @@ async def _in_thread[T](fn: Callable[..., T], *args: Any) -> T:
         with contextlib.suppress(BaseException):
             await work
         raise
+
+
+async def _pieces(http: httpx2.AsyncClient, url: str, name: str) -> AsyncGenerator[bytes]:
+    """A file's bytes, taken up where they stopped when the connection breaks: one file of a
+    model can be 18 GB."""
+    size, waits = 0, iter(RETRY_WAITS)
+    while True:
+        try:
+            rest = {"Range": f"bytes={size}-"} if size else {}
+            async with http.stream("GET", url, headers=rest) as response:
+                if response.status_code >= 400 or (size and response.status_code != 206):
+                    raise LLMError(f"{name}: HTTP {response.status_code}")
+                async for piece in response.aiter_bytes(1 << 20):
+                    size, waits = size + len(piece), iter(RETRY_WAITS)
+                    yield piece
+                return
+        except httpx2.TransportError as exc:
+            if (wait := next(waits, None)) is None:
+                raise
+            log.info("%s broke off after %d bytes (%r): again in %d s", name, size, exc, wait)
+            await asyncio.sleep(wait)
 
 
 def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile]) -> None:
@@ -852,7 +922,8 @@ class MlxDownloads[E: Entry]:
                 follow_redirects=True,  # files are served from Hugging Face's CDN
                 timeout=httpx2.Timeout(30, read=120),
                 transport=self.transport,
-                headers={"User-Agent": "Argos"},
+                # Files as they are: a compressed one could not go on where it broke.
+                headers={"User-Agent": "Argos", "Accept-Encoding": "identity"},
             ) as http:
                 files = await self._list(http, endpoint, model)
                 total = sum(f.size for f in files) or model.size
@@ -866,13 +937,11 @@ class MlxDownloads[E: Entry]:
                     await _in_thread(_make_parent, path)
                     digest = hashlib.sha256()
                     size = 0
-                    async with http.stream("GET", url) as response:
-                        if response.status_code >= 400:
-                            raise LLMError(f"{file.name}: HTTP {response.status_code}")
-                        # Never through a file or link that appeared meanwhile.
-                        handle = await _in_thread(path.open, "xb")
-                        try:
-                            async for piece in response.aiter_bytes(1 << 20):
+                    # Never through a file or link that appeared meanwhile.
+                    handle = await _in_thread(path.open, "xb")
+                    try:
+                        async with contextlib.aclosing(_pieces(http, url, file.name)) as pieces:
+                            async for piece in pieces:
                                 await _in_thread(handle.write, piece)
                                 digest.update(piece)
                                 size += len(piece)
@@ -881,8 +950,8 @@ class MlxDownloads[E: Entry]:
                                 if done + size > limit:
                                     raise LLMError("the download is larger than the model")
                                 progress(min(done + size, total - 1), total)
-                        finally:
-                            await _in_thread(handle.close)
+                    finally:
+                        await _in_thread(handle.close)
                     if file.size and size != file.size:
                         raise LLMError(f"{file.name} was cut short")
                     if file.sha256 is not None and digest.hexdigest() != file.sha256:
@@ -915,7 +984,7 @@ class MlxDownloads[E: Entry]:
             lfs: dict[str, Any] = sibling.get("lfs") or {}
             sha = lfs.get("sha256")
             files.append(RemoteFile(name, int(sibling.get("size") or 0), str(sha) if sha else None))
-        weights = [f for f in files if f.name.endswith(WEIGHTS_SUFFIX)]
+        weights = [f for f in files if f.name.endswith(WEIGHTS)]
         if not any(f.name == "config.json" for f in files) or not weights:
             raise LLMError("the model has no config or weights")
         if any(f.sha256 is None for f in weights):  # nothing to check them against
@@ -973,6 +1042,13 @@ class MlxChatModels(MlxDownloads[ChatModel]):
         hub: Any = importlib.import_module("huggingface_hub")
         found = hub.try_to_load_from_cache(model_id, name)
         return advised(Path(found) if isinstance(found, str) else None)
+
+    def thinks(self, model_id: str) -> bool:
+        """Whether a chat turn thinks when the composer says nothing, for what `resolve` gave."""
+        return any(
+            m.thinks and model_id in (m.repo, str(self.root() / m.key))
+            for m in self.catalog.values()
+        )
 
     def is_router(self, model_id: str) -> bool:
         """A decision model: it picks a letter and cannot chat."""

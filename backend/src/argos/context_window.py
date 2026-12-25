@@ -15,7 +15,7 @@ from argos import services
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
-from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec
+from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec, on_ssd
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +113,10 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
 
 def mlx_prompt(folder: str, answer: int, ram: int) -> int:
     low, high = MLX_PROMPT
+    # The whole server, with the prompts kept: 8.1 GB at 6,000 tokens; at 12,300 it was 7.0 GB
+    # with a pool of 3.0 GB, so about 8.5 with dotori's 4.5 (experiments/qwen4/README.md).
+    if on_ssd(folder):
+        return low
     try:
         raw: Any = json.loads((Path(folder) / "config.json").read_text())
         config: dict[str, Any] = raw.get("text_config") or raw

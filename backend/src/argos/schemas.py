@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, Effort
+from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, POOL, Effort, Pool
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -896,12 +896,15 @@ class DeleteModelsIn(BaseModel):
 class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
     thinking budget comes on top), and whether one that repeats itself endlessly is
-    stopped. Other connection kinds keep their own limits."""
+    stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
+    memory. `pool_notice_closed`: the user closed the advice to take the smaller one."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
     )
     stop_repeats: bool = True
+    qwen4_pool: Pool = POOL
+    pool_notice_closed: bool = False
 
 
 class VoiceConfig(BaseModel):

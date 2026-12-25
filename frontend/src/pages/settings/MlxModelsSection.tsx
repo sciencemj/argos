@@ -233,6 +233,37 @@ function AnswerLimit({ settings }: { settings: MlxSettings }) {
   );
 }
 
+const POOLS: Option<NonNullable<MlxSettings["qwen4_pool"]>>[] = [
+  { value: "4.5", label: "4.5 GB (기본)" },
+  { value: "3.0", label: "3.0 GB" },
+];
+
+/** How much of Qwen4, whose weights stay on the SSD, is kept in memory. */
+function Qwen4Pool({ settings }: { settings: MlxSettings }) {
+  const put = usePutMlxSettings();
+  return (
+    <div className="flex flex-col gap-2 border-t border-line-soft pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={label}>Qwen4를 담아 둘 메모리</span>
+        <SelectMenu
+          label="Qwen4를 담아 둘 메모리"
+          value={settings.qwen4_pool ?? "4.5"}
+          options={POOLS}
+          onChange={(qwen4_pool) => put.mutate({ ...settings, qwen4_pool })}
+          pill
+        />
+      </div>
+      <p className="m-0 text-[12px] text-meta">
+        SSD에 있는 Qwen4에서 자주 쓰는 부분을 담아 두는 크기예요. 3.0 GB로
+        줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은
+        그대로예요. 바꾸면 답하는 중이 아닐 때 모델을 내리고, 다음 답부터 새
+        크기로 써요.
+      </p>
+      <ErrorText error={put.error} />
+    </div>
+  );
+}
+
 /** Whether an in-app answer that repeats itself endlessly is stopped. */
 function StopRepeats({ settings }: { settings: MlxSettings }) {
   const put = usePutMlxSettings();
@@ -377,6 +408,10 @@ export function MlxModelsSection() {
       </ul>
       {settings && <AnswerLimit settings={settings} />}
       {settings && <StopRepeats settings={settings} />}
+      {settings &&
+        data?.models.some(
+          (m) => m.key === "qwen4-35b" && m.state === "ready",
+        ) && <Qwen4Pool settings={settings} />}
       <Unload />
     </section>
   );

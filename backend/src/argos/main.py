@@ -3,6 +3,7 @@ import math
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -47,8 +48,13 @@ from argos.perception import MacReader
 from argos.providers import LocalityProbe, make_llm_factory
 from argos.push import MacNotifier, Notifier, PushSender
 from argos.runner import Runner
-from argos.runtime import MlxLocalRuntime, subprocess_runner
-from argos.schemas import JobOut, MessageIn
+from argos.runtime import (
+    MLX_CHAT_SETTING,
+    MlxLocalRuntime,
+    memory_pressure,
+    subprocess_runner,
+)
+from argos.schemas import JobOut, MessageIn, MlxChatConfig
 from argos.supervisor import Job, JobSupervisor, restarting
 from argos.ws import Hub
 
@@ -104,6 +110,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.mlx_models = MlxChatModels(config, supervisor, mlx, location=location)
         mlx.resolve = app.state.mlx_models.resolve
         mlx.sampling = app.state.mlx_models.sampling_for
+        mlx.thinks = app.state.mlx_models.thinks
         # In-app MLX speech models; tests swap its check/loader and give it a transport.
         app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx, location=location)
         knowledge = Knowledge(
@@ -204,10 +211,26 @@ def create_app(config: Settings | None = None) -> FastAPI:
 
         mlx.busy = in_app_work
 
+        async def mlx_chat_config() -> MlxChatConfig:
+            async with sessionmaker() as session:
+                saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+            return MlxChatConfig.model_validate(saved or {})
+
+        async def advise_smaller_pool() -> bool:
+            """Once per start, on the screens that are open; never after the user closed it."""
+            if (await mlx_chat_config()).pool_notice_closed:
+                return True
+            hub.publish({"type": "mlx.memory_short"})
+            return hub.clients > 0
+
+        mlx.pressure = memory_pressure
+        mlx.short_of_memory = advise_smaller_pool
+
         try:
             async with sessionmaker() as session:
                 await services.seed_defaults(session, hub)
                 policy = await budgets.global_policy(session, hub)
+            mlx.pool = (await mlx_chat_config()).qwen4_pool
             await runner.gate.set_limit(policy.max_concurrent_jobs)
             await runner.recover()
             supervisor.start(

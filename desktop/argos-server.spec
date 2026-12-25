@@ -72,6 +72,8 @@ if importlib.util.find_spec("mlx"):
     if importlib.util.find_spec("mlx_lm"):
         hidden += [*collect_submodules("mlx_lm"), *collect_submodules("mlx_lm.models")]
         dists.append("mlx-lm")
+    if importlib.util.find_spec("dotori"):  # runtime.py, for a model on the SSD
+        hidden += ["dotori.engine", "dotori.lm", "dotori.pictures"]
     if importlib.util.find_spec("mlx_embeddings"):
         hidden += collect_submodules("mlx_embeddings")
         dists.append("mlx-embeddings")

@@ -1,9 +1,12 @@
 import asyncio
+import base64
 import json
 import re
+import sys
 import threading
 import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -568,7 +571,7 @@ async def test_mlx_cancelled_queued_call_never_loads_its_model() -> None:
     assert not runtime.lock.locked()
 
 
-async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
+async def test_mlx_chat_thinks_when_the_composer_or_the_models_default_says_so() -> None:
     model = FakeMlx(["정리한 글"])
     runtime = MlxLocalRuntime(lambda _m: model)
     llm = MlxChatLLM(runtime, "m")
@@ -576,6 +579,13 @@ async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
     apply_effort(llm, "on")
     await complete(llm, [Msg("user", "b")])
     assert model.thinking == [False, True]
+    model.thinking.clear()
+    for thinks in (False, True):
+        runtime.thinks = lambda _m, default=thinks: default
+        for effort in (None, "off", "on"):
+            apply_effort(llm, effort)
+            await complete(llm, [Msg("user", "c")])
+    assert model.thinking == [False, False, True, True, False, True]
 
 
 def states(events: list[Any]) -> list[tuple[str, str | None]]:
@@ -683,6 +693,9 @@ class KVCache:
 class Chunk(list[int]):
     def __getitem__(self, _key: Any) -> Any:
         return self  # mx.array(chunk)[None]: a batch of one
+
+    def tolist(self) -> list[int]:
+        return list(self)
 
 
 def fake_mlx_lm(
@@ -853,10 +866,16 @@ class Ids(list[int]):
         ([0, 0, 0, 1], STUCK, [3, 2, 4, 0]),
     ],
 )
+@pytest.mark.parametrize("guesses", [[], [0], [0, 0, 0], [2, 0, 1], [1, 1, 1]])
 def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
-    monkeypatch: pytest.MonkeyPatch, wants: list[int], budget: int, picked: list[int]
+    monkeypatch: pytest.MonkeyPatch,
+    wants: list[int],
+    budget: int,
+    picked: list[int],
+    guesses: list[int],
 ) -> None:
-    """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line, 4 the blank line."""
+    """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line, 4 the blank line.
+    `guesses`: what dotori also asks about at each step and then takes back."""
 
     class Arange:
         def __init__(self, _size: int) -> None: ...
@@ -881,6 +900,8 @@ def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
     tokens, got = Ids([9, 9]), list[int]()
     for want in wants:  # the model's own pick at each step
         logits = process(tokens, Logits([1.0 if i == want else 0.0 for i in range(5)]))
+        for n in range(len(guesses)):
+            process(Ids([*tokens, *guesses[: n + 1]]), Logits([1.0] * 5))
         got.append(next(i for i, v in enumerate(logits) if v == max(logits)))
         tokens = Ids([*tokens, got[-1]])
     assert got == picked
@@ -976,6 +997,279 @@ def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
     assert fed and fed[-1] == [ord(c) for c in "hello world, hello"][-runtime_module.TAIL :]
     with pytest.raises(ValueError, match="not supported"):  # a repo name: nothing to fall back on
         runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
+
+
+class SsdEngine:
+    """Stands in for dotori.engine.Engine: remembers what it was given to read, and answers
+    "a" for as long as it is asked to."""
+
+    picture_id = ord("#")
+
+    def __init__(self, folder: str, pool_gb: float) -> None:
+        self.folder, self.closed, self.answering = folder, False, False
+        self.pool_gb = pool_gb
+        self.read: list[Any] = []  # since the test last cleared it
+        self.heard: list[list[Any]] = []  # the whole prompt of each answer
+        self.rules: list[list[Any]] = []
+
+    def state(self) -> Any:
+        return SimpleNamespace(words=None, layers={}, tokens=[])
+
+    def read_all(self, ids: list[Any], state: Any, stop: Callable[[], bool]) -> None:
+        for i in range(0, len(ids), 2048):
+            if stop():
+                return
+            state.tokens += ids[i : i + 2048]
+            self.read += ids[i : i + 2048]
+
+    def stream(
+        self, ids: list[Any], state: Any, count: int, pick: Any, processors: list[Any]
+    ) -> Iterator[int]:
+        self.read_all(ids, state, lambda: False)
+        self.heard.append(list(state.tokens))
+        self.rules.append(list(processors))
+        self.answering = True
+        try:
+            for _ in range(count):
+                state.tokens.append(ord("a"))
+                yield ord("a")
+        finally:
+            self.answering = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class SsdModel:
+    """Stands in for dotori.lm.Model."""
+
+    def __init__(self, engine: SsdEngine) -> None:
+        self.engine = engine
+
+    def make_cache(self) -> list[Any]:
+        return [SimpleNamespace(held=self.engine.state(), state=[])]
+
+
+class Letters:
+    """A streaming detokenizer: one letter per token."""
+
+    last_segment = ""
+
+    def add_token(self, token: int) -> None:
+        self.last_segment = chr(token)
+
+    def finalize(self) -> None:
+        self.last_segment = ""
+
+
+@dataclass(frozen=True)
+class Shown:
+    """Stands in for dotori.pictures.Picture: three tokens, equal when its file is."""
+
+    data: bytes
+
+    @classmethod
+    def open(cls, data: bytes) -> "Shown":
+        return cls(data)
+
+
+def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine]:
+    """A model folder that stays on the SSD, and the engines opened for it."""
+    (folder / "experts.bin").touch()
+    (folder / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
+    engines: list[SsdEngine] = []
+
+    def engine(source: str, pool_gb: float) -> SsdEngine:
+        engines.append(SsdEngine(source, pool_gb))
+        return engines[-1]
+
+    def load_tokenizer(_folder: Path, eos_token_ids: Any = None) -> Any:
+        def text(content: Any) -> str:
+            if isinstance(content, str):
+                return content
+            return "".join("#" if p["type"] == "image" else p["text"] for p in content)
+
+        def render(chat: list[dict[str, Any]], **_: Any) -> str:
+            return "".join(text(m["content"]) for m in chat)
+
+        def encode(text: str, **_: Any) -> list[int]:
+            return [ord(c) for c in text]
+
+        return SimpleNamespace(
+            has_thinking=False,
+            has_tool_calling=False,
+            bos_token=None,
+            apply_chat_template=render,
+            encode=encode,
+            get_vocab=dict[str, int],
+            detokenizer=Letters(),
+        )
+
+    def no_stray_chinese(_vocab: dict[str, int]) -> str:
+        return "no stray Chinese"
+
+    def asked_in_chinese(messages: list[dict[str, Any]]) -> bool:
+        return "漢字" in messages[-1]["content"]
+
+    def place(ids: list[int], pictures: list[Shown], mark: int) -> list[Any]:
+        left, out = iter(pictures), list[Any]()
+        for i in ids:
+            picture = next(left) if i == mark else None
+            out += [(picture, n) for n in range(3)] if picture else [i]
+        return out
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    def new_cache(model: Any) -> list[Any]:
+        return model.make_cache()
+
+    fakes = {
+        "mlx_lm": SimpleNamespace(),
+        "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
+        "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
+        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+        "dotori.engine": SimpleNamespace(Engine=engine),
+        "dotori.lm": SimpleNamespace(
+            Model=SsdModel, no_stray_chinese=no_stray_chinese, asked_in_chinese=asked_in_chinese
+        ),
+        "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
+    }
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    return engines
+
+
+async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens = 2
+
+    async def ask(text: str) -> str:
+        done = [e async for e in llm.stream([Msg("user", text)], []) if isinstance(e, Completion)]
+        return done[0].text
+
+    def heard() -> str:
+        return "".join(map(chr, engines[0].heard[-1]))
+
+    first = "x" * 3000
+    assert await ask(first) == "aa"
+    (used,) = engines
+    assert used.folder == str(tmp_path) and heard() == first and not used.answering
+    used.read.clear()
+    # What was read before is not read again, and the answer did not get into it.
+    assert await ask(first + "y" * 100) == "aa" and heard() == first + "y" * 100
+    assert len(used.read) == 100 + runtime_module.TAIL
+    # A long side call reads its own prompt, and the chat still goes on from what it had.
+    llm.keep_prompt = False
+    assert await ask("z" * 3000) == "aa" and heard() == "z" * 3000
+    llm.keep_prompt = True
+    used.read.clear()
+    longer = first + "y" * 100 + "w" * 50
+    assert await ask(longer) == "aa" and heard() == longer
+    assert len(used.read) == 50 + runtime_module.TAIL
+    used.rules.clear()
+    await ask("한국어")
+    await ask("漢字의 뜻은?")
+    assert used.rules == [["no stray Chinese"], []]
+    held = weakref.ref(used)
+    runtime.unload()
+    assert used.closed and len(engines) == 1
+    engines.clear()
+    del used
+    assert held() is None  # its memory is back, without another collection
+
+
+async def test_an_answer_from_the_ssd_engine_ends_at_once_when_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens = 1 << 40  # would never end by itself
+    stream = llm.stream([Msg("user", "x" * 2000)], [])
+    async for event in stream:
+        if isinstance(event, TextDelta):
+            break
+    await cast(Any, stream).aclose()
+    async with runtime.lock:  # the thread ended too
+        pass
+    assert not engines[0].answering
+    assert len(runtime.memo.kept) == 1  # and the next question goes on from what it read
+
+
+async def test_another_pool_waits_for_the_answer_and_keeps_what_was_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens = 2
+    first = "x" * 3000
+
+    async def ask(text: str) -> None:
+        async for _ in llm.stream([Msg("user", text)], []):
+            pass
+
+    await ask(first)
+    assert engines[0].pool_gb == 4.5
+    runtime.apply_pool()  # the same pool: nothing to do
+    assert not engines[0].closed
+
+    runtime.pool = "3.0"
+    async with runtime.lock:  # an answer is being written
+        runtime.apply_pool()
+    runtime.busy = lambda: True  # and a turn between two answers
+    runtime.apply_pool()
+    await ask(first)
+    assert len(engines) == 1 and not engines[0].closed
+
+    runtime.busy = lambda: False
+    runtime.apply_pool()
+    assert engines[0].closed and runtime.model_id is None
+    await ask(first + "y" * 100)
+    assert engines[1].pool_gb == 3.0
+    assert len(engines[1].read) == 100 + runtime_module.TAIL  # the rest it knew
+
+
+def test_memory_pressure_is_read_on_macos_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform == "darwin":
+        assert runtime_module.memory_pressure() in (1, 2, 4)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert runtime_module.memory_pressure() is None
+
+
+async def test_the_ssd_engine_sees_pictures_and_knows_them_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens, llm.takes_images = 1, True
+    photo = tmp_path / "photo.jpg"
+    photo.write_bytes(b"photo")
+    shot = base64.b64encode(b"screen").decode()
+    asked = [Msg("user", "x" * 2000), Msg("user", "y" * 20, pictures=[str(photo)])]
+    result = Msg("tool", "z" * 20, tool_call_id="1", images=[shot])
+
+    def tokens(data: bytes) -> list[Any]:
+        return [(Shown(data), n) for n in range(3)]
+
+    await collect(llm.stream(asked, []))
+    (used,) = engines
+    x, y, z = ([ord(c)] * n for c, n in (("x", 2000), ("y", 20), ("z", 20)))
+    assert used.heard == [[*x, *tokens(b"photo"), *y]]
+    used.read.clear()
+    await collect(llm.stream([*asked, result], []))
+    assert used.heard[-1] == [*x, *tokens(b"photo"), *y, *z, *tokens(b"screen")]
+    assert len(used.read) == runtime_module.TAIL + 20 + 3  # not the photo again
+    photo.write_bytes(b"other")  # another picture in the same place is not taken for it
+    await collect(llm.stream([*asked, result], []))
+    assert used.heard[-1][2000:2003] == tokens(b"other")
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert len(engines) == 1 and runtime.model_id == str(tmp_path)  # words and pictures alike
 
 
 class Replies:
@@ -1147,9 +1441,11 @@ async def test_a_chat_is_sampled_and_a_side_call_is_not() -> None:
     await collect(llm.stream([Msg("user", "hi")], []))
     llm.thinking = True
     await collect(llm.stream([Msg("user", "hi")], []))
-    llm.keep_prompt = False  # the router, a summary, a rewrite
+    llm.keep_prompt = False  # the weekly summary, dreaming
     await collect(llm.stream([Msg("user", "hi")], []))
-    assert picked == [Sampling(0.9), Sampling(0.6), GREEDY]
+    llm.greedy = True  # the router, a summary, a rewrite
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert picked == [Sampling(0.9), Sampling(0.6), Sampling(0.6), GREEDY]
 
 
 def test_the_presence_penalty_counts_what_was_written_not_the_prompt(

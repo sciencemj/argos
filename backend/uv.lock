@@ -109,6 +109,7 @@ dependencies = [
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "anthropic" },
+    { name = "dotori", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "fastapi" },
     { name = "icalendar" },
     { name = "keyring" },
@@ -148,6 +149,7 @@ requires-dist = [
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "anthropic", specifier = ">=2.17.0" },
+    { name = "dotori", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.3.1" },
     { name = "fastapi" },
     { name = "icalendar", specifier = ">=7.3.0" },
     { name = "keyring", specifier = ">=25.7.0" },
@@ -415,6 +417,21 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e0/4d/f332313098c1de1b2d2ff91cf2674415cc7cddab2ca1b01ae29774bd5fdf/docstring_parser-0.18.0.tar.gz", hash = "sha256:292510982205c12b1248696f44959db3cdd1740237a968ea1e2e7a900eeb2015", size = 29341, upload-time = "2026-04-14T04:09:19.867Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/5f/ed01f9a3cdffbd5a008556fc7b2a08ddb1cc6ace7effa7340604b1d16699/docstring_parser-0.18.0-py3-none-any.whl", hash = "sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b", size = 22484, upload-time = "2026-04-14T04:09:18.638Z" },
+]
+
+[[package]]
+name = "dotori"
+version = "0.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "huggingface-hub" },
+    { name = "mlx" },
+    { name = "mlx-lm" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/47/7564fbefd98dda7194dc0c549999d1a6000e9a28f7958de8a5262e4393f0/dotori-0.3.1.tar.gz", hash = "sha256:7aa9c112910d84f0a1b3d9ecfb0442e7bb43719d180b50b889634a8224d75539", size = 53671, upload-time = "2026-12-25T09:06:50.418Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/b6/a21607c61059ff00e96b547da9d40b64dc82e1abb46a9c251b426da15a03/dotori-0.3.1-py3-none-any.whl", hash = "sha256:288e25aaf48501d7d37c8d288c82307ae0176486e2853c02053600e7a4f83cfc", size = 58757, upload-time = "2026-12-25T09:06:49.323Z" },
 ]
 
 [[package]]
