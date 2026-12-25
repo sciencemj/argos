@@ -27,7 +27,10 @@ def test_mlx_lm_gets_the_same_words_from_it_in_any_thread(tmp_path: Path):
         with ThreadPoolExecutor(1) as thread:
             return thread.submit(work).result()
 
-    engine = elsewhere(lambda: qwen4_engine.Engine(tmp_path, pool_gb=0.001))
+    def load() -> Any:
+        return qwen4_engine.Engine(tmp_path, pool_gb=0.001)
+
+    engine = elsewhere(load)
     model = runtime._SsdModel(engine)  # pyright: ignore[reportPrivateUsage]
 
     def begin() -> Any:
@@ -54,3 +57,6 @@ def test_mlx_lm_gets_the_same_words_from_it_in_any_thread(tmp_path: Path):
     words = elsewhere(directly)
     assert elsewhere(go_on) == words and elsewhere(go_on) == words
     engine.close()
+    model.engine = elsewhere(load)  # another model was in between: what was read is still good
+    assert elsewhere(go_on) == words
+    model.engine.close()
