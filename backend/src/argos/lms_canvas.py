@@ -22,6 +22,7 @@ from argos.connectors import (
     string_map,
     upsert_task,
 )
+from argos.i18n import t
 from argos.models import Space
 
 KEY = "canvas"
@@ -40,11 +41,14 @@ def _dicts(items: list[Any]) -> list[dict[str, Any]]:
 
 class CanvasConnector:
     key = KEY
-    label = "학교 LMS (Canvas)"
     default_interval = 15
 
     def __init__(self, client_factory: ClientFactory | None = None) -> None:
         self.client_factory: ClientFactory = client_factory or canvas_client
+
+    @property
+    def label(self) -> str:
+        return t("학교 LMS (Canvas)", "School LMS (Canvas)")
 
     def validate(self, config: dict[str, Any]) -> dict[str, Any]:
         url = str(config.get("url") or "").strip()
@@ -54,7 +58,7 @@ class CanvasConnector:
         }
 
     def missing(self, config: dict[str, Any]) -> str | None:
-        return None if config.get("url") else "LMS 주소를 적어 주세요"
+        return None if config.get("url") else t("LMS 주소를 적어 주세요", "Enter the LMS address")
 
     async def sync(self, ctx: SyncContext) -> dict[str, int]:
         counts = {"courses": 0, "created": 0, "updated": 0, "notices": 0}
@@ -62,7 +66,9 @@ class CanvasConnector:
         try:
             me = await client.get("/api/v1/users/self")
             if not isinstance(me, dict):
-                raise ConnectorError("LMS 계정 정보를 읽지 못했어요")
+                raise ConnectorError(
+                    t("LMS 계정 정보를 읽지 못했어요", "Couldn't read the LMS account")
+                )
             ctx.found["account"] = str(me.get("name") or me.get("short_name") or "")  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
             courses = _dicts(
                 await client.pages(
@@ -86,8 +92,12 @@ class CanvasConnector:
         finally:
             await client.aclose()
         ctx.note(
-            f"과목 {counts['courses']} · 과제 새로 {counts['created']} · "
-            f"바뀜 {counts['updated']} · 공지 {counts['notices']}"
+            t(
+                f"과목 {counts['courses']} · 과제 새로 {counts['created']} · "
+                f"바뀜 {counts['updated']} · 공지 {counts['notices']}",
+                f"Courses: {counts['courses']} · new assignments: {counts['created']} · "
+                f"updated: {counts['updated']} · announcements: {counts['notices']}",
+            )
         )
         return counts
 
@@ -116,7 +126,7 @@ class CanvasConnector:
                 source=KEY,
                 external_id=f"assignment:{item['id']}",
                 space_id=space_id,
-                title=str(item.get("name") or "과제"),
+                title=str(item.get("name") or t("과제", "Untitled assignment")),
                 due_at=parse_time(item.get("due_at")),
                 notes=notes or None,
                 container=cid,
@@ -136,7 +146,8 @@ class CanvasConnector:
             if "id" not in item:
                 continue
             text = html_text(item.get("message"), 3000)
-            body = f"[공지 · {course['name']}] {item.get('title') or ''}\n\n{text}"
+            tag = t(f"공지 · {course['name']}", f"Announcement · {course['name']}")
+            body = f"[{tag}] {item.get('title') or ''}\n\n{text}"
             if url := item.get("html_url"):
                 body = f"{body}\n\n{url}"
             posted = await post_once(

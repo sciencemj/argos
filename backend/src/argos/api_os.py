@@ -22,6 +22,7 @@ from argos.api_agents import (
     wait_on_run,
 )
 from argos.dreaming import Dreamer
+from argos.i18n import t
 from argos.models import (
     Bot,
     Draft,
@@ -525,7 +526,8 @@ async def run_command(
         posted = await start_turn(
             request, session, hub, runner, space_id, MessageIn(body=body.text, new_thread=True)
         )
-        return CommandOut(kind="agent", space_id=space_id, posted=posted, action="Argos에게 보냄")
+        sent = t("Argos에게 보냄", "Sent to Argos")
+        return CommandOut(kind="agent", space_id=space_id, posted=posted, action=sent)
     created: Any
     if slash.command == "task":
         created = await services.create(session, hub, Task, slash.data, USER)

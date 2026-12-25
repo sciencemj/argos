@@ -51,11 +51,13 @@ from argos import privacy, services
 from argos.connectors import (
     ConnectorError,
     SyncContext,
+    as_hashed,
     get_state,
     personal_space,
     put_state,
     string_map,
 )
+from argos.i18n import t
 from argos.models import UNKNOWN, Event, EventLog, SourceLink, Space, Task
 from argos.ws import Hub
 
@@ -137,15 +139,23 @@ def _multistatus(response: httpx2.Response) -> ET.Element:
     except ET.ParseError:
         root = None
     if root is None or root.tag != "{DAV:}multistatus":
-        raise ConnectorError("캘린더 서버가 아닌 곳에서 답이 왔어요")
+        raise ConnectorError(
+            t(
+                "캘린더 서버가 아닌 곳에서 답이 왔어요",
+                "Something other than the calendar server answered",
+            )
+        )
     return root
 
 
 def _expect(response: httpx2.Response, *codes: int) -> None:
     if response.status_code not in codes:
+        what = f"({response.request.method} {response.status_code})"
         raise ConnectorError(
-            f"캘린더 서버가 알 수 없는 답을 했어요 "
-            f"({response.request.method} {response.status_code})"
+            t(
+                f"캘린더 서버가 알 수 없는 답을 했어요 {what}",
+                f"The calendar server gave an unexpected answer {what}",
+            )
         )
 
 
@@ -219,7 +229,12 @@ class CalDAVClient:
         follow_redirects: bool = True,
     ) -> httpx2.Response:
         if urlsplit(url).scheme != "https":
-            raise ConnectorError("캘린더 서버 주소는 https여야 해요")
+            raise ConnectorError(
+                t(
+                    "캘린더 서버 주소는 https여야 해요",
+                    "The calendar server's address must start with https",
+                )
+            )
         self._check(url)
         try:
             request = self._http.build_request(method, url, content=body, headers=headers or {})
@@ -231,26 +246,56 @@ class CalDAVClient:
                 if follow is None:
                     break
                 if follow.url.scheme != "https":
-                    raise ConnectorError("캘린더 서버가 https가 아닌 곳으로 보냈어요")
+                    raise ConnectorError(
+                        t(
+                            "캘린더 서버가 https가 아닌 곳으로 보냈어요",
+                            "The calendar server redirected to an address without https",
+                        )
+                    )
                 self._check(str(follow.url))
                 # A login page asked with GET says nothing about what was to be done.
                 if not follow_redirects or method not in self.READS or follow.method != method:
                     raise ConnectorError(
-                        "캘린더 서버가 다른 주소로 보냈어요 (로그인 화면일 수 있어요)"
+                        t(
+                            "캘린더 서버가 다른 주소로 보냈어요 (로그인 화면일 수 있어요)",
+                            "The calendar server redirected elsewhere (maybe to a sign-in page)",
+                        )
                     )
                 request = follow
             else:
-                raise ConnectorError("캘린더 서버가 너무 여러 번 다른 주소로 보냈어요")
+                raise ConnectorError(
+                    t(
+                        "캘린더 서버가 너무 여러 번 다른 주소로 보냈어요",
+                        "The calendar server redirected too many times",
+                    )
+                )
         except httpx2.HTTPError as exc:
-            raise Unreachable(f"캘린더 서버에 연결하지 못했어요 ({type(exc).__name__})") from None
+            why = type(exc).__name__
+            raise Unreachable(
+                t(
+                    f"캘린더 서버에 연결하지 못했어요 ({why})",
+                    f"Couldn't connect to the calendar server ({why})",
+                )
+            ) from None
         if response.status_code == 401:
-            raise AuthError("애플 ID나 앱 전용 암호가 맞지 않아요")
+            raise AuthError(
+                t(
+                    "애플 ID나 앱 전용 암호가 맞지 않아요",
+                    "The Apple Account or the app-specific password is wrong",
+                )
+            )
         if response.status_code == 412:
-            raise PreconditionFailed("캘린더에서 그사이 바뀌었어요")
+            raise PreconditionFailed(
+                t("캘린더에서 그사이 바뀌었어요", "It changed in the calendar in the meantime")
+            )
         gone = response.status_code in (404, 410) and method in ("GET", "DELETE")
         if response.status_code >= 400 and not gone:
+            what = f"({method} {response.status_code})"
             raise ConnectorError(
-                f"캘린더 서버가 요청을 거절했어요 ({method} {response.status_code})"
+                t(
+                    f"캘린더 서버가 요청을 거절했어요 {what}",
+                    f"The calendar server refused the request {what}",
+                )
             )
         return response
 
@@ -271,7 +316,12 @@ class CalDAVClient:
 
     def _check(self, url: str) -> None:
         if not self.allowed(url):
-            raise ConnectorError("캘린더 서버가 허용된 주소 밖을 가리켜요 (보내지 않았어요)")
+            raise ConnectorError(
+                t(
+                    "캘린더 서버가 허용된 주소 밖을 가리켜요 (보내지 않았어요)",
+                    "The calendar server points outside the allowed address (nothing was sent)",
+                )
+            )
 
     async def _propfind(
         self, url: str, props: str, depth: str, *, follow_redirects: bool = True
@@ -290,12 +340,19 @@ class CalDAVClient:
             root, where = await self._propfind(self._base, "<d:current-user-principal/>", "0")
             href = root.findtext(".//d:current-user-principal/d:href", namespaces=NS)
             if not href:
-                raise ConnectorError("CalDAV 사용자 정보를 찾지 못했어요")
+                raise ConnectorError(
+                    t("CalDAV 사용자 정보를 찾지 못했어요", "Couldn't find the CalDAV user")
+                )
             principal = urljoin(where, href)
             root, where = await self._propfind(principal, "<c:calendar-home-set/>", "0")
             home = root.findtext(".//c:calendar-home-set/d:href", namespaces=NS)
             if not home:
-                raise ConnectorError("캘린더 목록 위치를 찾지 못했어요")
+                raise ConnectorError(
+                    t(
+                        "캘린더 목록 위치를 찾지 못했어요",
+                        "Couldn't find where the calendars are listed",
+                    )
+                )
             self._home = urljoin(where, home)
         return self._home
 
@@ -366,7 +423,12 @@ class CalDAVClient:
             calendar_url, "<d:resourcetype/>", "0", follow_redirects=False
         )
         if root.find(".//d:resourcetype/c:calendar", NS) is None:
-            raise ConnectorError("캘린더 서버가 캘린더를 보여 주지 않았어요")
+            raise ConnectorError(
+                t(
+                    "캘린더 서버가 캘린더를 보여 주지 않았어요",
+                    "The calendar server didn't show the calendar",
+                )
+            )
 
     async def put(
         self, calendar_url: str, uid: str, ics: bytes, href: str | None, etag: str | None
@@ -386,7 +448,9 @@ class CalDAVClient:
         response = await self._send("DELETE", href, None, {"If-Match": etag})
         _expect(response, 200, 204, 404, 410)
         if response.status_code == 200 and await self.read(href) is not None:
-            raise ConnectorError("캘린더 서버가 지우지 않았어요")
+            raise ConnectorError(
+                t("캘린더 서버가 지우지 않았어요", "The calendar server didn't delete it")
+            )
 
     async def rename(self, url: str, name: str) -> None:
         body = _xml(
@@ -415,7 +479,8 @@ class Fields:
     exdates: list[str] | None = None  # cancelled or moved occurrences of a series
 
     def digest(self) -> str:
-        return hashlib.sha256(json.dumps(self.to_json(), sort_keys=True).encode()).hexdigest()
+        data = {**self.to_json(), "title": as_hashed(self.title)}
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     def to_json(self) -> dict[str, Any]:
         data = {k: v.isoformat() if isinstance(v, date) else v for k, v in asdict(self).items()}
@@ -510,7 +575,7 @@ def parse(ics: bytes, tz: ZoneInfo) -> tuple[str, Fields] | None:
         if start is None:
             continue
         fields = Fields(
-            title=str(item.get("SUMMARY", "")).strip() or "(제목 없음)",
+            title=str(item.get("SUMMARY", "")).strip() or t("(제목 없음)", "(No title)"),
             location=str(item["LOCATION"]) if item.get("LOCATION") else None,
             rrule=_text(item["RRULE"].to_ical()) if "RRULE" in item else None,
         )
@@ -863,7 +928,12 @@ class Gate:
         """What the calendars hold now: an event may be back, or in another one."""
         calendars = await self.server.calendars()
         if not calendars:
-            raise ConnectorError("캘린더 목록이 비어 있어요. 아무것도 바꾸지 않았어요")
+            raise ConnectorError(
+                t(
+                    "캘린더 목록이 비어 있어요. 아무것도 바꾸지 않았어요",
+                    "The list of calendars is empty. Nothing was changed.",
+                )
+            )
         start, end = self.now - PAST, self.now + FUTURE
         self.present = {
             uid_of(item)
@@ -879,11 +949,26 @@ class Gate:
         if item is None:
             return
         if not self.writable(calendar_url) or not _inside(href, calendar_url):
-            raise Unproven("Argos가 쓰는 캘린더가 아니라서 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "Argos가 쓰는 캘린더가 아니라서 지우지 않았어요",
+                    "Not deleted: Argos doesn't write to this calendar",
+                )
+            )
         if not uid or uid_of(item) != uid:
-            raise Unproven("그 주소에 다른 일정이 있어 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "그 주소에 다른 일정이 있어 지우지 않았어요",
+                    "Not deleted: another event is at that address",
+                )
+            )
         if not etag:
-            raise Unproven("캘린더의 어느 내용을 지울지 몰라서 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "캘린더의 어느 내용을 지울지 몰라서 지우지 않았어요",
+                    "Not deleted: it isn't known which version to delete",
+                )
+            )
         await self.server.delete(href, etag)
 
     async def delete_here(self, link: SourceLink, actor: str, version: str | None = None) -> None:
@@ -894,28 +979,53 @@ class Gate:
         session, asked = self.session, version is not None
         known = bool(link.uid and link.etag)  # the calendar had it once
         if self.present is None or link.uid in self.present or not (asked or known):
-            raise Unproven("캘린더에 있는 일정일 수 있어 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "캘린더에 있는 일정일 수 있어 지우지 않았어요",
+                    "Not deleted: the event may still be in a calendar",
+                )
+            )
         item = await self.server.read(_address(link))
         other = uid_of(item) if item is not None else None
         if item is not None and (not asked or other in (None, link.uid)):
-            raise Unproven("캘린더에 있는 일정이라 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "캘린더에 있는 일정이라 지우지 않았어요",
+                    "Not deleted: the event is still in the calendar",
+                )
+            )
         if any(c.url == link.container for c in self.calendars):
             await self.server.prove(link.container)
         elif not asked:
-            raise Unproven("일정의 캘린더가 보이지 않아 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "일정의 캘린더가 보이지 않아 지우지 않았어요",
+                    "Not deleted: the event's calendar isn't listed",
+                )
+            )
         if not asked and not _inside(_address(link), link.container):
-            raise Unproven("일정의 캘린더를 알 수 없어 지우지 않았어요")
+            raise Unproven(
+                t(
+                    "일정의 캘린더를 알 수 없어 지우지 않았어요",
+                    "Not deleted: the event's calendar isn't known",
+                )
+            )
         async with services.write_lock(session):
             link = await session.get_one(SourceLink, link.id, populate_existing=True)
             event = await session.get(Event, link.object_id, populate_existing=True)
             if event is None or link.object_type != "event":
-                raise Unproven("이미 정리된 일정이에요")
+                raise Unproven(t("이미 정리된 일정이에요", "The event is already dealt with"))
             if asked:
                 newer = version_of(event, link) != version
             else:
                 newer = link.conflict is not None or _unsent(event, link)
             if newer:
-                raise Unproven("Argos에서 바뀐 일정이라 지우지 않았어요")
+                raise Unproven(
+                    t(
+                        "Argos에서 바뀐 일정이라 지우지 않았어요",
+                        "Not deleted: the event changed in Argos",
+                    )
+                )
             link.object_type, link.conflict = GONE, None
             await services.delete(session, self.hub, Event, event.id, actor)
 
@@ -933,18 +1043,38 @@ class Gate:
         seen (`latest`: as it is now, or again if it is gone). Returns its address and ETag
         only once it is certainly there."""
         if not self.writable(calendar_url):
-            raise Unproven("Argos가 쓰는 캘린더가 아니라서 올리지 않았어요")
+            raise Unproven(
+                t(
+                    "Argos가 쓰는 캘린더가 아니라서 올리지 않았어요",
+                    "Not sent: Argos doesn't write to this calendar",
+                )
+            )
         before = None
         if href is not None:
             if not _inside(href, calendar_url):
-                raise Unproven("일정의 캘린더를 알 수 없어 올리지 않았어요")
+                raise Unproven(
+                    t(
+                        "일정의 캘린더를 알 수 없어 올리지 않았어요",
+                        "Not sent: the event's calendar isn't known",
+                    )
+                )
             before = await self.server.read(href)
             if before is not None and uid_of(before) != uid:
-                raise Unproven("그 주소에 다른 일정이 있어 올리지 않았어요")
+                raise Unproven(
+                    t(
+                        "그 주소에 다른 일정이 있어 올리지 않았어요",
+                        "Not sent: another event is at that address",
+                    )
+                )
             if latest:
                 etag = before.etag if before is not None else None
             elif before is None:
-                raise Unproven("캘린더에서 그사이 사라졌어요")
+                raise Unproven(
+                    t(
+                        "캘린더에서 그사이 사라졌어요",
+                        "It disappeared from the calendar in the meantime",
+                    )
+                )
         href, written = await self.server.put(calendar_url, uid, ics, href, etag)
         if written is None:  # no proof in the answer: see what is there
             there = await self.server.read(href)
@@ -955,7 +1085,12 @@ class Gate:
                 or (ours[0], ours[1].digest()) != (found[0], found[1].digest())
                 or (before is not None and there.etag == before.etag)
             ):
-                raise ConnectorError("캘린더에 올라갔는지 확인하지 못했어요")
+                raise ConnectorError(
+                    t(
+                        "캘린더에 올라갔는지 확인하지 못했어요",
+                        "Couldn't confirm that it reached the calendar",
+                    )
+                )
             written = there.etag
         return href, written
 
@@ -995,7 +1130,12 @@ class Syncer:
         if not calendars and await session.scalar(
             select(SourceLink.id).where(SourceLink.source == SOURCE).limit(1)
         ):
-            raise ConnectorError("캘린더 목록이 비어 있어요. 아무것도 바꾸지 않았어요")
+            raise ConnectorError(
+                t(
+                    "캘린더 목록이 비어 있어요. 아무것도 바꾸지 않았어요",
+                    "The list of calendars is empty. Nothing was changed.",
+                )
+            )
         name = self.options.calendar_name
         target = next((c for c in calendars if c.name == name), None)
         if target is None:
@@ -1504,7 +1644,7 @@ async def _resolve(gate: Gate, link_id: str, version: str, keep: str, calendar_n
         link = await session.get(SourceLink, link_id, populate_existing=True)
         event = link and await session.get(Event, link.object_id, populate_existing=True)
         if not link or not event or not link.conflict or version_of(event, link) != version:
-            raise Unproven("그사이 바뀐 일정이에요")
+            raise Unproven(t("그사이 바뀐 일정이에요", "The event changed in the meantime"))
         return link, event
 
     link, event = await shown()
@@ -1596,7 +1736,6 @@ def _https_origin(value: str) -> str:
 
 class CalDAVConnector:
     key = KEY
-    label = "iCloud 캘린더"
     default_interval = 10
 
     def __init__(self, server_factory: ServerFactory | None = None) -> None:
@@ -1604,6 +1743,10 @@ class CalDAVConnector:
         self.server_factory: ServerFactory = server_factory or (
             lambda url, user, password: CalDAVClient(url, user, password)
         )
+
+    @property
+    def label(self) -> str:
+        return t("iCloud 캘린더", "iCloud Calendar")
 
     def validate(self, config: dict[str, Any]) -> dict[str, Any]:
         username = str(config.get("username") or "").strip()
@@ -1622,7 +1765,11 @@ class CalDAVConnector:
         return out
 
     def missing(self, config: dict[str, Any]) -> str | None:
-        return None if config.get("username") else "애플 ID를 적어 주세요"
+        return (
+            None
+            if config.get("username")
+            else t("애플 ID를 적어 주세요", "Enter your Apple Account")
+        )
 
     async def sync(self, ctx: SyncContext) -> dict[str, int]:
         options = Options(
@@ -1655,23 +1802,45 @@ class CalDAVConnector:
         finally:
             await server.aclose()
         ctx.note(
-            f"가져옴 {result.created} · 바뀜 {result.updated} · 올림 {result.pushed} · "
-            f"지움 {result.deleted} · 충돌 {result.conflicts} · 남겨 둠 {result.kept}"
+            t(
+                f"가져옴 {result.created} · 바뀜 {result.updated} · 올림 {result.pushed} · "
+                f"지움 {result.deleted} · 충돌 {result.conflicts} · 남겨 둠 {result.kept}",
+                f"Imported: {result.created} · updated: {result.updated} · sent: {result.pushed} · "
+                f"deleted: {result.deleted} · conflicts: {result.conflicts} · kept: {result.kept}",
+            )
         )
         notices: list[str] = []
-        if result.kept:
+        if n := result.kept:
             notices.append(
-                f"캘린더에서 사라진 일정 {result.kept}개를 지우지 않고 남겨 뒀어요. "
-                "설정에서 지울지 남길지 골라 주세요."
+                t(
+                    f"캘린더에서 사라진 일정 {n}개를 지우지 않고 남겨 뒀어요. "
+                    "설정에서 지울지 남길지 골라 주세요.",
+                    "Argos kept 1 event that is gone from the calendar. "
+                    "Choose in Settings whether to delete or keep it."
+                    if n == 1
+                    else f"Argos kept {n} events that are gone from the calendar. "
+                    "Choose in Settings whether to delete or keep them.",
+                )
             )
-        if result.returned:
+        if n := result.returned:
             notices.append(
-                f"Argos에서 지운 일정 {result.returned}개는 캘린더에 그대로 뒀어요. "
-                "Argos가 쓰지 않는 캘린더에 있거나 그사이 캘린더에서 바뀐 일정이에요."
+                t(
+                    f"Argos에서 지운 일정 {n}개는 캘린더에 그대로 뒀어요. "
+                    "Argos가 쓰지 않는 캘린더에 있거나 그사이 캘린더에서 바뀐 일정이에요.",
+                    "1 event you deleted in Argos is still in the calendar. Argos doesn't write "
+                    "to its calendar, or it changed there in the meantime."
+                    if n == 1
+                    else f"{n} events you deleted in Argos are still in the calendar. Argos "
+                    "doesn't write to their calendar, or they changed there in the meantime.",
+                )
             )
         if notices:
             try:
-                await ctx.notify("캘린더 동기화", " ".join(notices), "/settings?tab=knowledge")
+                await ctx.notify(
+                    t("캘린더 동기화", "Calendar sync"),
+                    " ".join(notices),
+                    "/settings?tab=knowledge",
+                )
             except Exception:
                 log.exception("calendar notice failed")
         return result.counts()

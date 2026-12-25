@@ -64,7 +64,9 @@ HANGUL = re.compile("[\u3131-\u318e\uac00-\ud7a3]")
 ALLOWED: dict[str, list[tuple[str, str]]] = {
     "src/argos/agent_browser.py": [(r"\(node, risky\) => .*", "reads what web pages say")],
     "src/argos/command.py": [("오늘|내일|모레", "days as the user types them")],
-    "src/argos/compaction.py": [(r"Korean \(한국어\)", "a language's own name")],
+    "src/argos/connectors.py": [
+        (r"\(제목 없음\)|과제|리뷰 요청 · ", "Argos's own words as stored hashes hold them")
+    ],
     "src/argos/perception.py": [("키체인 접근|암호", "names of macOS apps")],
 }
 

@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from test_caldav import API, HOME, NOW, FakeCalDAV, connect, events, resolve, space, sync, vevent
 
-from argos import caldav_sync, services
+from argos import caldav_sync, i18n, services
 from argos.caldav_sync import CalDAVClient, PreconditionFailed, parse, too_many
 from argos.config import Settings
 from argos.main import create_app
@@ -309,6 +309,27 @@ def test_a_calendar_that_is_not_listed_keeps_its_events(
     server.calendars_.pop(f"{HOME}home/")
     sync(client)
     assert len(titles(client)) == 8 and [c["gone"] for c in conflicts(client)] == [True, True]
+
+
+@pytest.mark.parametrize(
+    ("count", "said"), [(1, "1 event that is gone"), (2, "2 events that are gone")]
+)
+def test_the_notice_in_english(
+    app: tuple[Any, TestClient], server: DavServer, count: int, said: str
+) -> None:
+    application, client = app
+    told: list[str] = []
+
+    async def notify(title: str, body: str, _path: str) -> None:
+        told.append(f"{title}: {body}")
+
+    application.state.connectors.notify = notify
+    fill(server, count)
+    connect(client)
+    server.calendars_.pop(f"{HOME}home/")
+    i18n.set_language("en")
+    sync(client)
+    assert len(told) == 1 and told[0].startswith(f"Calendar sync: Argos kept {said}")
 
 
 def test_an_unsent_change_is_kept_when_the_event_is_gone(

@@ -21,6 +21,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import budgets, outgoing, privacy, services
+from argos.i18n import t
 from argos.models import UNKNOWN, AgentRun, ModelProvider, Space, utcnow
 from argos.privacy import SENSITIVE
 from argos.providers import LLMFactory, LocalityProbe, ollama_root, price
@@ -108,13 +109,13 @@ class RuleRouterAdapter:
         sensitive = bool(SENSITIVE.search(text))
         tools = bool(TOOLISH.search(text))
         if HARD.search(text) or len(text) > 600:
-            complexity, tier, reason = "high", "strong_cloud", "복잡한 요청"
+            complexity, tier, reason = "high", "strong_cloud", t("복잡한 요청", "Complex request")
         elif len(text) < 80 and not tools:
-            complexity, tier, reason = "low", "fast_local", "짧은 대화"
+            complexity, tier, reason = "low", "fast_local", t("짧은 대화", "Short chat")
         else:
-            complexity, tier, reason = "medium", "balanced", "일반 요청"
+            complexity, tier, reason = "medium", "balanced", t("일반 요청", "Regular request")
         if sensitive:
-            tier, reason = "fast_local", "민감한 내용"
+            tier, reason = "fast_local", t("민감한 내용", "Sensitive content")
         return Classification(
             intent="tool" if tools else "chat",
             complexity=complexity,
@@ -289,16 +290,19 @@ TEV_QUESTIONS: dict[str, dict[str, Any]] = {
         },
     },
 }
-TIER_REASON: dict[Tier, str] = {
-    "fast_local": "짧은 대화",
-    "balanced": "일반 요청",
-    "strong_cloud": "복잡한 요청",
-}
 TIER_COMPLEXITY: dict[Tier, Literal["low", "medium", "high"]] = {
     "fast_local": "low",
     "balanced": "medium",
     "strong_cloud": "high",
 }
+
+
+def tier_reason(tier: Tier) -> str:
+    return {
+        "fast_local": t("짧은 대화", "Short chat"),
+        "balanced": t("일반 요청", "Regular request"),
+        "strong_cloud": t("복잡한 요청", "Complex request"),
+    }[tier]
 
 
 def decision_messages(
@@ -383,7 +387,7 @@ class TevRouterAdapter:
             privacy="sensitive" if sensitive else "normal",
             needs_tools=tools,
             target_tier=tier,
-            reason="민감한 내용" if sensitive else TIER_REASON[tier],
+            reason=t("민감한 내용", "Sensitive content") if sensitive else tier_reason(tier),
         )
 
 
@@ -521,7 +525,7 @@ async def route(
             model_id=pinned_model,
             locality=pinned_where,
             private=private,
-            reason="직접 고른 모델",
+            reason=t("직접 고른 모델", "Picked by you"),
             local_only=private or sensitive,
         )
     else:

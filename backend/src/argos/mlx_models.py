@@ -39,6 +39,7 @@ import httpx2
 from argos import services
 from argos.config import Settings
 from argos.files import replace_with, write_new
+from argos.i18n import t
 from argos.runtime import (
     EXPERTS,
     GREEDY,
@@ -71,15 +72,30 @@ SCRATCH_MARK = ".argos-scratch"
 LOCATION_FILE = "models-location.json"
 
 
-@dataclass(frozen=True)
+class Wording:
+    """A text of a catalog entry, given as it is or as `lambda: t(ko, en)`: read in the
+    app's language of that moment, not the one at import."""
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    def __get__(self, entry: "Entry | None", owner: type) -> str:
+        text = vars(entry)[self.name] if entry else ""  # no entry: the field's default
+        return text if isinstance(text, str) else text()
+
+    def __set__(self, entry: "Entry", text: str | Callable[[], str]) -> None:
+        vars(entry)[self.name] = text
+
+
+@dataclass(frozen=True, kw_only=True)
 class Entry:
     key: str
-    label: str
+    label: Wording = Wording()
     repo: str
     revision: str  # a commit: the files and hashes checked are exactly these
     size: int  # bytes of the files kept (disk check, progress, byte cap)
-    license: str
-    note: str
+    license: Wording = Wording()
+    note: Wording = Wording()
 
 
 @dataclass(frozen=True)
@@ -89,8 +105,8 @@ class ChatModel(Entry):
     # One model in several quantizations: the entries sharing `family` (its display name;
     # empty: the label) are its variants, listed from lowest to highest quality.
     family: str = ""
-    variant: str = ""  # "4비트", ...
-    quality: str = ""  # a short note on what the variant gives up or gains
+    variant: Wording = Wording()  # "4비트", ...
+    quality: Wording = Wording()  # a short note on what the variant gives up or gains
     # Loaded and answered in a real run here; the others share a verified variant's
     # architecture and plain affine quantization but were not run (memory limits).
     verified: bool = True
@@ -165,6 +181,24 @@ def advised(config: Path | None) -> Sampling:
     return Sampling(**values)
 
 
+def four_bit() -> str:
+    return t("4비트", "4-bit")
+
+
+def eight_bit() -> str:
+    return t("8비트", "8-bit")
+
+
+def light() -> str:
+    return t("가볍고 빨라요", "Light and fast")
+
+
+def close() -> str:
+    return t(
+        "원본에 가까운 품질, 그만큼 크고 느려요", "Close to the original, but larger and slower"
+    )
+
+
 # Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
 # 2026-12-01; Qwen3.5-4B and Phi-4-mini 2026-12-12;
 # Gemma 4 12B and Ornith 1.5 9B 2026-12-24).
@@ -181,25 +215,31 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="674aaa7240b91e8012fcad5d791b7dfe5ba90207",
             size=1_749_079_691,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+            note=lambda: t(
+                "한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+                "Korean chat, tool calls and pictures. Light enough for Macs with little memory",
+            ),
             role="chat",
             family="Qwen3.5-2B",
-            variant="4비트",
-            quality="가볍고 빨라요",
+            variant=four_bit,
+            quality=light,
             vision=True,
         ),
         ChatModel(
             key="qwen3.5-2b-8bit",
-            label="Qwen3.5-2B 8비트",
+            label=lambda: t("Qwen3.5-2B 8비트", "Qwen3.5-2B 8-bit"),
             repo="mlx-community/Qwen3.5-2B-8bit",
             revision="562fb8ea19bbe7565a3ddf5b7d49899ea2c88d2b",
             size=2_689_718_309,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+            note=lambda: t(
+                "한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+                "Korean chat, tool calls and pictures. Light enough for Macs with little memory",
+            ),
             role="chat",
             family="Qwen3.5-2B",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
             vision=True,
         ),
@@ -210,25 +250,31 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="32f3e8ecf65426fc3306969496342d504bfa13f3",
             size=3_061_129_077,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+            note=lambda: t(
+                "한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+                "Korean chat, tool calls and pictures. More accurate than 2B (recommended)",
+            ),
             role="chat",
             family="Qwen3.5-4B",
-            variant="4비트",
-            quality="가볍고 빨라요",
+            variant=four_bit,
+            quality=light,
             vision=True,
         ),
         ChatModel(
             key="qwen3.5-4b-8bit",
-            label="Qwen3.5-4B 8비트",
+            label=lambda: t("Qwen3.5-4B 8비트", "Qwen3.5-4B 8-bit"),
             repo="mlx-community/Qwen3.5-4B-8bit",
             revision="1704583a86670ba531b7f2c92530a2f725cfd45b",
             size=5_163_524_489,
             license="Apache-2.0",
-            note="한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+            note=lambda: t(
+                "한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+                "Korean chat, tool calls and pictures. More accurate than 2B (recommended)",
+            ),
             role="chat",
             family="Qwen3.5-4B",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
             vision=True,
         ),
@@ -240,40 +286,55 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             repo="ornith-ai/Ornith-1.5-9B-MLX-4bit",
             revision="a48173b246ac705be75c05bedf1a0666db522d53",
             size=5_058_243_519,
-            license="원본 MIT · MLX판 별도 표기 없음",
-            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+            license=lambda: t(
+                "원본 MIT · MLX판 별도 표기 없음", "Original: MIT · MLX version: not stated"
+            ),
+            note=lambda: t(
+                "Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+                "Based on Qwen3.5, with a chat template for tool calls and thinking on or off",
+            ),
             role="chat",
             family="Ornith 1.5 9B",
-            variant="4비트",
-            quality="가볍고 빨라요",
+            variant=four_bit,
+            quality=light,
             verified=False,
         ),
         ChatModel(
             key="ornith-1.5-9b-8bit",
-            label="Ornith 1.5 9B 8비트",
+            label=lambda: t("Ornith 1.5 9B 8비트", "Ornith 1.5 9B 8-bit"),
             repo="ornith-ai/Ornith-1.5-9B-MLX-8bit",
             revision="b4b70543d60c81e7c418a001b74cd4352212bd44",
             size=9_534_628_340,
-            license="원본 MIT · MLX판 별도 표기 없음",
-            note="Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+            license=lambda: t(
+                "원본 MIT · MLX판 별도 표기 없음", "Original: MIT · MLX version: not stated"
+            ),
+            note=lambda: t(
+                "Qwen3.5 기반, 도구 호출과 생각 켜기·끄기를 지원하는 대화 템플릿",
+                "Based on Qwen3.5, with a chat template for tool calls and thinking on or off",
+            ),
             role="chat",
             family="Ornith 1.5 9B",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
         ),
         ChatModel(
             key="gemma-4-12b-4bit",
-            label="Gemma 4 12B 4비트",
+            label=lambda: t("Gemma 4 12B 4비트", "Gemma 4 12B 4-bit"),
             repo="mlx-community/gemma-4-12B-it-4bit",
             revision="73bcf09092aa277861d5a191b989b666f7f32e8f",
             size=6_773_371_194,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요. 사진도 읽어요",
+            note=lambda: t(
+                "가장 똑똑하지만 커요. 사진도 읽어요", "The smartest, but large. Reads pictures too"
+            ),
             role="chat",
             family="Gemma 4 12B",
-            variant="4비트",
-            quality="가장 작은 판, QAT 판보다 답이 조금 거칠어요",
+            variant=four_bit,
+            quality=lambda: t(
+                "가장 작은 판, QAT 판보다 답이 조금 거칠어요",
+                "The smallest version. Its answers are a little rougher than the QAT version's",
+            ),
             verified=False,
             vision=True,
         ),
@@ -286,25 +347,32 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="5fbb5d97b1219b5e12735cc0e865bae1dd8e8fce",
             size=9_036_397_453,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요. 사진도 읽어요",
+            note=lambda: t(
+                "가장 똑똑하지만 커요. 사진도 읽어요", "The smartest, but large. Reads pictures too"
+            ),
             role="chat",
             family="Gemma 4 12B",
-            variant="QAT 4비트 (혼합)",
-            quality="4비트에 맞춰 학습한 판, 대부분 층은 4비트·일부는 8비트",
+            variant=lambda: t("QAT 4비트 (혼합)", "QAT 4-bit (mixed)"),
+            quality=lambda: t(
+                "4비트에 맞춰 학습한 판, 대부분 층은 4비트·일부는 8비트",
+                "Trained for 4-bit. Most layers are 4-bit, some are 8-bit",
+            ),
             vision=True,
         ),
         ChatModel(
             key="gemma-4-12b-8bit",
-            label="Gemma 4 12B 8비트",
+            label=lambda: t("Gemma 4 12B 8비트", "Gemma 4 12B 8-bit"),
             repo="mlx-community/gemma-4-12B-it-8bit",
             revision="200bb6db075e137a4deb08838865ac4ddb86292e",
             size=12_748_534_397,
             license="Apache-2.0",
-            note="가장 똑똑하지만 커요. 사진도 읽어요",
+            note=lambda: t(
+                "가장 똑똑하지만 커요. 사진도 읽어요", "The smartest, but large. Reads pictures too"
+            ),
             role="chat",
             family="Gemma 4 12B",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
             vision=True,
         ),
@@ -320,11 +388,17 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             memory=8_500_000_000,
             thinks=True,
             license="Apache-2.0",
-            note="큰 모델(35B)을 메모리 약 8GB로 써요. 사진도 읽어요. 답하는 동안 SSD에서 읽어요",
+            note=lambda: t(
+                "큰 모델(35B)을 메모리 약 8GB로 써요. 사진도 읽어요. 답하는 동안 SSD에서 읽어요",
+                "A large model (35B) in about 8 GB of memory. Reads pictures too. "
+                "Reads from the SSD while it answers",
+            ),
             role="chat",
             family="Qwen4-35B-A3B",
-            variant="4비트",
-            quality="큰 모델이라 받는 데 오래 걸려요",
+            variant=four_bit,
+            quality=lambda: t(
+                "큰 모델이라 받는 데 오래 걸려요", "A large model, so the download takes a while"
+            ),
             vision=True,
         ),
         ChatModel(
@@ -334,24 +408,30 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="ac1c269cb4222a4e136a3d09edad301056c1f36a",
             size=2_179_993_199,
             license="MIT",
-            note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+            note=lambda: t(
+                "작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+                "A small chat model, strong at reasoning and coding (mostly English)",
+            ),
             role="chat",
             family="Phi-4-mini-instruct",
-            variant="4비트",
-            quality="가볍고 빨라요",
+            variant=four_bit,
+            quality=light,
         ),
         ChatModel(
             key="phi-4-mini-8bit",
-            label="Phi-4-mini-instruct 8비트",
+            label=lambda: t("Phi-4-mini-instruct 8비트", "Phi-4-mini-instruct 8-bit"),
             repo="mlx-community/Phi-4-mini-instruct-8bit",
             revision="93b273a5497a4fcdcfb7ac00143565506b4f72e4",
             size=4_097_904_475,
             license="MIT",
-            note="작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+            note=lambda: t(
+                "작은 크기로 추론·코딩에 강한 대화 모델 (영어 위주)",
+                "A small chat model, strong at reasoning and coding (mostly English)",
+            ),
             role="chat",
             family="Phi-4-mini-instruct",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
         ),
         ChatModel(
@@ -361,24 +441,30 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="91f34088d6946482cbcae11b85d4657093618c34",
             size=991_059_565,
             license="LFM Open License v1.0",
-            note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+            note=lambda: t(
+                "작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+                "A small, fast model for chat and tool calls. Suits Macs with little memory",
+            ),
             role="chat",
             family="LFM3-1.7B",
-            variant="4비트",
-            quality="가볍고 빨라요",
+            variant=four_bit,
+            quality=light,
         ),
         ChatModel(
             key="lfm3-1.7b-8bit",
-            label="LFM3-1.7B 8비트",
+            label=lambda: t("LFM3-1.7B 8비트", "LFM3-1.7B 8-bit"),
             repo="LiquidAI/LFM3-1.7B-MLX-8bit",
             revision="a796259df26f811fd81532417a069dff105a47bd",
             size=1_855_267_319,
             license="LFM Open License v1.0",
-            note="작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+            note=lambda: t(
+                "작고 빠른 대화·도구 호출 모델, 메모리가 적은 Mac에 알맞아요",
+                "A small, fast model for chat and tool calls. Suits Macs with little memory",
+            ),
             role="chat",
             family="LFM3-1.7B",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
         ),
         ChatModel(
@@ -388,25 +474,31 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             revision="831b59a48ce5185dd1bb3b88bc9ed96df2ec5f7d",
             size=1_608_948_866,
             license="LFM Open License v1.0",
-            note="사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
+            note=lambda: t(
+                "사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
+                "A small model that reads pictures too (but is poor at tool calls alongside them)",
+            ),
             role="chat",
             family="LFM3-VL-2B",
-            variant="4비트",
-            quality="가볍고 빨라요",
+            variant=four_bit,
+            quality=light,
             vision=True,
         ),
         ChatModel(
             key="lfm3-vl-2b-8bit",
-            label="LFM3-VL-2B 8비트",
+            label=lambda: t("LFM3-VL-2B 8비트", "LFM3-VL-2B 8-bit"),
             repo="LiquidAI/LFM3-VL-2B-MLX-8bit",
             revision="6f87926d335c4f28198685a25df40c88601f0e50",
             size=2_234_057_652,
             license="LFM Open License v1.0",
-            note="사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
+            note=lambda: t(
+                "사진도 읽는 작은 모델이에요 (사진과 함께면 도구 호출은 잘 못해요)",
+                "A small model that reads pictures too (but is poor at tool calls alongside them)",
+            ),
             role="chat",
             family="LFM3-VL-2B",
-            variant="8비트",
-            quality="원본에 가까운 품질, 그만큼 크고 느려요",
+            variant=eight_bit,
+            quality=close,
             verified=False,
             vision=True,
         ),
@@ -418,8 +510,13 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             repo="SirSahOl/Tev1-0.8B-experimental-chat-mlx-8bit",
             revision="93f8a6f58c82fc7ee044ce8207f23adb6ff83c89",
             size=820_036_687,
-            license="실험판 (바탕 Qwen3.5: Apache-2.0)",
-            note="요청을 어느 모델에 보낼지 빠르게 고르는 라우터 (추천)",
+            license=lambda: t(
+                "실험판 (바탕 Qwen3.5: Apache-2.0)", "Experimental (based on Qwen3.5: Apache-2.0)"
+            ),
+            note=lambda: t(
+                "요청을 어느 모델에 보낼지 빠르게 고르는 라우터 (추천)",
+                "A router that quickly picks which model gets a request (recommended)",
+            ),
             role="router",
         ),
         ChatModel(
@@ -428,8 +525,12 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             repo="SirSahOl/Tev1-4B-experimental-chat-mlx-8bit",
             revision="79ff1476394114d756ad5aaa61cfe2de7c371525",
             size=4_489_716_896,
-            license="실험판 (바탕 Qwen3.5: Apache-2.0)",
-            note="더 정확한 라우터, 메모리를 더 써요",
+            license=lambda: t(
+                "실험판 (바탕 Qwen3.5: Apache-2.0)", "Experimental (based on Qwen3.5: Apache-2.0)"
+            ),
+            note=lambda: t(
+                "더 정확한 라우터, 메모리를 더 써요", "A more accurate router. Uses more memory"
+            ),
             role="router",
         ),
     )
@@ -448,7 +549,8 @@ def with_pool(model: ChatModel, pool: Pool) -> ChatModel:
     if not model.memory or pool == POOL:
         return model
     less = round((float(POOL) - float(pool)) * 1e9)
-    return replace(model, memory=model.memory - less, note=model.note.replace("8GB", "6.5GB"))
+    note = model.note.replace("8GB", "6.5GB").replace("8 GB", "6.5 GB")
+    return replace(model, memory=model.memory - less, note=note)
 
 
 def fit(model: ChatModel, ram: int) -> Fit:
@@ -871,7 +973,7 @@ class MlxDownloads[E: Entry]:
             raise services.ConflictError("not enough disk space", "disk_full")
         holder: list[Job] = []
         job = self.supervisor.start(
-            f"모델 받기: {model.label}",
+            t(f"모델 받기: {model.label}", f"Model download: {model.label}"),
             self._download(
                 model,
                 lambda line: self.supervisor.note(holder[0], line),
@@ -927,7 +1029,8 @@ class MlxDownloads[E: Entry]:
             ) as http:
                 files = await self._list(http, endpoint, model)
                 total = sum(f.size for f in files) or model.size
-                note(f"파일 {len(files)}개 · {total / 1e6:.0f} MB")
+                n, mb = len(files), f"{total / 1e6:.0f} MB"
+                note(t(f"파일 {n}개 · {mb}", f"{n} {'file' if n == 1 else 'files'} · {mb}"))
                 limit = int(model.size * 1.25)
                 done = 0
                 progress(0, total)
@@ -964,7 +1067,7 @@ class MlxDownloads[E: Entry]:
                 await _in_thread(_install, partial, target, model, files)
             if not await _in_thread(self.downloaded, model.key):
                 raise LLMError("the downloaded files did not check out")
-            note("완료: 검증한 파일만 설치")
+            note(t("완료: 검증한 파일만 설치", "Done: only verified files installed"))
         finally:
             # A failed or cancelled download leaves nothing (a folder not its own stays).
             with contextlib.suppress(OSError, LLMError):

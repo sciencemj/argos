@@ -12,6 +12,7 @@ from argos import caldav_sync, legacy, services
 from argos.api import SETUP_DONE, USER, HubDep, Session
 from argos.api_agents import Secrets
 from argos.connectors import ConnectorError, Connectors, secret_key
+from argos.i18n import t
 from argos.keychain import provider_key
 from argos.models import ModelProvider, SourceLink, utcnow
 from argos.providers import locality
@@ -86,10 +87,19 @@ async def _import_connector(
         return ImportResult(item=key, label=label, ok=ok, message=message)
 
     if await connectors.secrets.get(secret_key(key)):
-        return result(False, "이미 연결 정보가 있어 그대로 뒀어요")
+        return result(
+            False,
+            t("이미 연결 정보가 있어 그대로 뒀어요", "Already set up, so nothing was changed"),
+        )
     secret = await request.app.state.legacy_keys.get(service, account)
     if not secret:
-        return result(False, "키체인에서 암호를 읽지 못했어요. 직접 입력해 주세요")
+        return result(
+            False,
+            t(
+                "키체인에서 암호를 읽지 못했어요. 직접 입력해 주세요",
+                "Couldn't read the password from the keychain. Enter it yourself.",
+            ),
+        )
     async with connectors.lock:
         await connectors.save(
             session,
@@ -100,7 +110,7 @@ async def _import_connector(
             secret=secret,
             actor_name=USER,
         )
-    return result(True, "가져왔어요")
+    return result(True, t("가져왔어요", "Imported"))
 
 
 @router.post("/import")
@@ -128,7 +138,7 @@ async def import_legacy(
                 session,
                 connectors,
                 caldav_sync.KEY,
-                "iCloud 캘린더",
+                t("iCloud 캘린더", "iCloud Calendar"),
                 legacy.CALDAV_SERVICE,
                 old.caldav_username,
                 settings,
@@ -141,7 +151,7 @@ async def import_legacy(
                 session,
                 connectors,
                 "canvas",
-                "학교 LMS",
+                t("학교 LMS", "School LMS"),
                 legacy.LMS_SERVICE,
                 old.lms_url,
                 {"url": old.lms_url},
@@ -154,7 +164,7 @@ async def import_legacy(
             continue
         item = f"provider:{found.id}"
         if found.name in names:
-            message = "같은 이름의 연결이 있어요"
+            message = t("같은 이름의 연결이 있어요", "There's already a connection with this name")
             results.append(ImportResult(item=item, label=found.name, ok=False, message=message))
             continue
         data = {
@@ -166,13 +176,16 @@ async def import_legacy(
         }
         provider = await services.create(session, hub, ModelProvider, data, USER)
         names.add(found.name)
-        message = "가져왔어요"
+        message = t("가져왔어요", "Imported")
         if found.has_key:
             key = await request.app.state.legacy_keys.get(legacy.PROVIDER_SERVICE, found.id)
             if key:
                 await secrets.set(provider_key(provider.id), key)
             else:
-                message = "가져왔지만 API 키는 다시 입력해 주세요"
+                message = t(
+                    "가져왔지만 API 키는 다시 입력해 주세요",
+                    "Imported, but enter its API key again",
+                )
         results.append(ImportResult(item=item, label=found.name, ok=True, message=message))
     return ImportOut(results=results)
 

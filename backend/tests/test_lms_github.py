@@ -10,6 +10,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from argos import i18n
 from argos.config import Settings
 from argos.connectors import ConnectorError, JsonApi
 from argos.github_sync import github_client
@@ -338,6 +339,48 @@ def test_github_assigned_and_review_requests_become_tasks(app: tuple[Any, TestCl
     tasks = {t["title"]: t for t in client.get(f"{API}/tasks").json()}
     assert tasks["버그 고치기"]["status"] == "todo"
     assert len(client.get(f"{API}/spaces/{dev['id']}/messages").json()) == 1
+
+
+def test_a_new_language_is_no_change_outside(app: tuple[Any, TestClient]) -> None:
+    application, client = app
+    recorder = Recorder(github_routes(), GH_TOKEN)
+    use(application, "github", recorder)
+    settings = {"space_id": space(client, "Dev")["id"]}
+    client.patch(
+        f"{API}/connectors/github",
+        json={"enabled": True, "secret": GH_TOKEN, "settings": settings},
+    )
+    wait_idle(client, "github")
+    task = next(t for t in client.get(f"{API}/tasks").json() if t["title"] == "새 기능")
+    mine = {"title": "내가 바꾼 제목", "notes": "내 메모"}
+    client.patch(f"{API}/tasks/{task['id']}", json=mine)
+
+    i18n.set_language("en")
+    more = {**github_routes()["/search/issues"]["items"][0], "id": 3, "number": 9, "title": "New"}
+    recorder.routes["/search/issues"]["items"].append(more)
+    recorder.routes["/search/issues"]["total_count"] = 2
+    counts = sync(client, "github")["status"]["counts"]
+    assert (counts["created"], counts["updated"]) == (1, 0)
+    tasks = {t["title"]: t for t in client.get(f"{API}/tasks").json()}
+    assert tasks["내가 바꾼 제목"]["notes"] == "내 메모"
+    assert tasks["New"]["notes"].startswith("Review request · o/r#9")
+    i18n.set_language("ko")
+    assert sync(client, "github")["status"]["counts"]["updated"] == 0
+
+
+def test_a_new_language_leaves_an_unnamed_assignment_alone(app: tuple[Any, TestClient]) -> None:
+    application, client = app
+    routes = canvas_routes()
+    routes["/api/v1/courses/101/assignments"][0]["name"] = None
+    use(application, "canvas", Recorder(routes, TOKEN))
+    settings = {"url": LMS, "course_spaces": {"101": space(client, "Algo")["id"]}}
+    client.patch(
+        f"{API}/connectors/canvas", json={"enabled": True, "secret": TOKEN, "settings": settings}
+    )
+    wait_idle(client, "canvas")
+    assert [t["title"] for t in client.get(f"{API}/tasks").json()] == ["과제"]
+    i18n.set_language("en")
+    assert sync(client, "canvas")["status"]["counts"]["updated"] == 0
 
 
 def test_github_enterprise_stays_under_its_api_path() -> None:

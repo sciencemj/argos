@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
 from argos.config import Settings
+from argos.i18n import t
 from argos.keychain import SecretStore, provider_key
 from argos.models import (
     KnowledgeChunk,
@@ -467,7 +468,9 @@ class Knowledge:
         if pending is None:
             return report
         holder: list[Job] = []
-        job = self.supervisor.start("지식 색인", self._index_job(report, holder), kind="indexing")
+        job = self.supervisor.start(
+            t("지식 색인", "Knowledge indexing"), self._index_job(report, holder), kind="indexing"
+        )
         holder.append(job)
         return await asyncio.shield(job.task)
 
@@ -520,9 +523,20 @@ class Knowledge:
                 self.supervisor.note(holder[0], line)
 
         async with self._index_lock:  # one indexer at a time; a second finds less to do
-            note(f"찾음: 새 {report.added} · 바뀜 {report.changed} · 지움 {report.removed}")
+            note(
+                t(
+                    f"찾음: 새 {report.added} · 바뀜 {report.changed} · 지움 {report.removed}",
+                    f"Found: {report.added} new · {report.changed} changed · "
+                    f"{report.removed} removed",
+                )
+            )
             await self._index_pending(report, note)
-            note(f"끝: 색인 {report.indexed} · 실패 {report.failed}")
+            note(
+                t(
+                    f"끝: 색인 {report.indexed} · 실패 {report.failed}",
+                    f"Done: {report.indexed} indexed · {report.failed} failed",
+                )
+            )
         return report
 
     async def _sources(self) -> list[Source]:
@@ -622,14 +636,30 @@ class Knowledge:
                 raise
             except Exception as exc:
                 log.warning("embedding model failed: %s", exc)
-                note(f"임베딩 모델을 쓸 수 없음 ({str(exc)[:120]}): 글자 검색만 색인")
+                why = str(exc)[:120]
+                note(
+                    t(
+                        f"임베딩 모델을 쓸 수 없음 ({why}): 글자 검색만 색인",
+                        f"Can't use the embedding model ({why}): indexing for text search only",
+                    )
+                )
                 embedder = None
         else:
-            note("임베딩 모델 없음: 글자 검색만 색인")
+            note(
+                t(
+                    "임베딩 모델 없음: 글자 검색만 색인",
+                    "No embedding model: indexing for text search only",
+                )
+            )
         for number, doc in enumerate(pending, start=1):
             async with self.sessionmaker() as session:
                 if await config(session) != snapshot:
-                    note("임베딩 설정이 바뀜: 남은 문서는 새 설정으로 다시 색인")
+                    note(
+                        t(
+                            "임베딩 설정이 바뀜: 남은 문서는 새 설정으로 다시 색인",
+                            "Embedding settings changed: the rest is indexed again with them",
+                        )
+                    )
                     break
             root = (
                 uploads_dir(self.settings, doc.space_id)
@@ -641,7 +671,8 @@ class Knowledge:
                 continue  # removed meanwhile
             report.indexed += ok
             report.failed += not ok
-            note(f"{number}/{len(pending)} {doc.rel_path} · {'완료' if ok else '실패'}")
+            outcome = t("완료", "done") if ok else t("실패", "failed")
+            note(f"{number}/{len(pending)} {doc.rel_path} · {outcome}")
 
     async def _index_one(
         self,

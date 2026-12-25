@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import privacy, services
 from argos.context_window import Room, clip, tokens
+from argos.i18n import t
 from argos.models import ContextSummary, Message, utcnow
 from argos.runtime import LLMError
 
@@ -181,7 +182,11 @@ def _request(messages: list[tuple[Message, str]], limit: int) -> str:
 
 def _asking(text: str) -> str:
     # Said last and by name: a small model otherwise drifts into English.
-    language = "Korean (한국어)" if HANGUL.search(text) else "the language of the conversation"
+    language = (
+        t("Korean (한국어)", "English")
+        if HANGUL.search(text)
+        else "the language of the conversation"
+    )
     return (
         f"<conversation>\n{text}\n</conversation>\n\n"
         f"Write the summary of this conversation as a list, in {language}."
