@@ -282,7 +282,7 @@ function anywhere(t) {
   tl.fromTo("#day .laptop", { scale: 0 }, { scale: 1, duration: 0.45, ease: "back.out(2)" }, t + 4.5);
   // What the connections brought, and where it went.
   cut("anywhere.synced", column(214), t + 5.8);
-  f.line("links", t + 5.9);
+  f.head("links", 0, t + 5.9);
   cut("anywhere.tasks", PAGE, t + 7.9);
   const rows = find("anywhere.tasks", "main ul > li");
   enter("anywhere.tasks", [rows[2], rows[4]], t + 8.2, { y: 12 }, 0.4);
