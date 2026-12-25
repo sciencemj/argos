@@ -39,7 +39,7 @@ export function ModelsLocationRow() {
       <div className="flex min-h-9 flex-wrap items-center gap-2">
         <span className={label}>저장 위치</span>
         {data.is_default && <Chip>기본</Chip>}
-        <span className="min-w-0 flex-1 break-all font-mono text-[12px] text-text-2">
+        <span className="min-w-0 grow basis-60 break-all font-mono text-[12px] text-text-2">
           {data.path}
         </span>
         {!editing && (

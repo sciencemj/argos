@@ -64,10 +64,10 @@ def test_alembic_upgrade_creates_and_records_the_schema(
     command.upgrade(_alembic(monkeypatch, db), "head")
     with sqlite3.connect(db) as connection:
         version = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert version == [("dc772ae73191",)]
+    assert version == [("1ff9cb7b54ee",)]
     assert {"space", "task", "event_log", "agent_run", "model_provider"} <= _tables(db)
     assert {"source_link", "automation_rule", "push_subscription", "runtime_state"} <= _tables(db)
-    assert "artifact_state" in _tables(db)
+    assert {"artifact_state", "context_summary"} <= _tables(db)
 
 
 def test_alembic_refuses_a_v03_database_untouched(

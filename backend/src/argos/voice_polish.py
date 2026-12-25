@@ -7,8 +7,9 @@ import asyncio
 import logging
 import re
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from argos import outgoing, privacy
 from argos.dreaming import pick_local
 from argos.providers import LLMFactory, LocalityProbe
 from argos.runtime import MlxChatLLM, Msg, complete
@@ -35,7 +36,11 @@ _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 async def polish(
-    session: AsyncSession, text: str, where: LocalityProbe, llm_factory: LLMFactory
+    session: AsyncSession,
+    text: str,
+    where: LocalityProbe,
+    llm_factory: LLMFactory,
+    sessionmaker: async_sessionmaker[AsyncSession],
 ) -> VoiceTextOut:
     raw = text.strip()
     if not raw:
@@ -47,13 +52,13 @@ async def polish(
         )
     provider, model_id = found
     try:
-        llm = await llm_factory(provider, model_id)
-        if isinstance(llm, MlxChatLLM):
-            llm.thinking = False
-            llm.keep_prompt = False
-        answer = await asyncio.wait_for(
-            complete(llm, [Msg("system", SYSTEM), Msg("user", raw)]), TIMEOUT
-        )
+        local = {privacy.LOCAL}
+        llm = await outgoing.connect(llm_factory, provider, model_id, where, sessionmaker, local)
+        if isinstance(llm.inner, MlxChatLLM):
+            llm.inner.thinking = False
+            llm.inner.keep_prompt = False
+        messages = [Msg("system", SYSTEM, sources=set()), Msg("user", raw, sources=local)]
+        answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)
     except Exception as exc:  # model down or slow: the dictation is still there
         log.info("voice polish failed: %s", type(exc).__name__)
         return VoiceTextOut(

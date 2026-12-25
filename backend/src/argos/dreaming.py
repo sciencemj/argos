@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import outgoing, privacy, services
 from argos.config import Settings
 from argos.models import DreamSuggestion, Memory, ModelProvider, Space, Task, utcnow
 from argos.providers import LLMFactory, LocalityProbe
@@ -31,7 +31,7 @@ from argos.runtime import Msg, complete
 from argos.schemas import DreamOut, DreamRunOut
 from argos.supervisor import Job, JobSupervisor
 from argos.today import events_on
-from argos.tools import shareable_memory, usable_memory
+from argos.tools import usable_memory
 from argos.ws import Hub
 
 log = logging.getLogger(__name__)
@@ -171,12 +171,22 @@ class Dreamer:
                 self._note("이 Mac이나 내 네트워크의 모델이 없어 건너뜀")
                 return DreamRunOut(created=[], skipped="no_local_provider")
             provider, model_id = found
-            snapshot = await self.snapshot(session)
+            snapshot, sources = await self.snapshot(session)
             known = set(await session.scalars(select(DreamSuggestion.fingerprint)))
         self._note(f"{provider.name} · {model_id}")
         try:
-            llm = await self.llm_factory(provider, model_id)
-            messages = [Msg("system", SYSTEM), Msg("user", snapshot)]
+            llm = await outgoing.connect(
+                self.llm_factory,
+                provider,
+                model_id,
+                self.where,
+                self.sessionmaker,
+                sources={privacy.LOCAL},
+            )
+            messages = [
+                Msg("system", SYSTEM, sources=set()),
+                Msg("user", snapshot, sources=sources),
+            ]
             answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)
             ideas = parse(answer.text)
         except Exception as exc:  # model down, timeout, bad JSON: try again next time
@@ -200,6 +210,7 @@ class Dreamer:
                         "body": idea.body,
                         "prompt": idea.prompt,
                         "expires_at": utcnow() + LIFETIME,
+                        "sources": sources,
                     },
                     ACTOR,
                 )
@@ -219,9 +230,9 @@ class Dreamer:
                 session, self.hub, DreamSuggestion, suggestion_id, changes, "system"
             )
 
-    async def snapshot(self, session: AsyncSession) -> str:
-        """No private space's tasks, events or memories: an accepted suggestion becomes a
-        #today turn that may go to a cloud model."""
+    async def snapshot(self, session: AsyncSession) -> tuple[str, set[str]]:
+        """The text and where it came from. Only what a cloud model may see now: an accepted
+        suggestion becomes a #today turn that may go to one."""
         tz = ZoneInfo(self.settings.timezone)
         now = utcnow()
         today = now.astimezone(tz).date()
@@ -236,31 +247,36 @@ class Dreamer:
             return value.astimezone(tz).strftime("%m-%d %H:%M") if value else "-"
 
         # Privacy is filtered inside each reading query; `names` only labels.
-        public_tasks = select(Task).join(Space, Space.id == Task.space_id)
-        public_tasks = public_tasks.where(Space.private.is_(False))
+        public_tasks = select(Task).where(privacy.visible(Task))
+        sources: set[str] = set()
+
+        def seen[T](item: T) -> T:
+            sources.update(privacy.of(item))
+            return item
+
         lines = [f"Now: {now.astimezone(tz):%Y-%m-%d %H:%M (%a)}", "", "Open tasks:"]
         tasks = await session.scalars(
             public_tasks.where(Task.status != "done").order_by(Task.due_at).limit(30)
         )
         lines += [
             f"- [{t.status}] {t.title} (due {when(t.due_at)}, {names.get(t.space_id)})"
-            for t in tasks
+            for t in map(seen, tasks)
         ]
         lines += ["", "Events in the next 7 days:"]
         for offset in range(7):
             day = today + timedelta(days=offset)
-            for e in await events_on(session, day, self.settings.timezone, public_only=True):
+            for e in await events_on(session, day, self.settings.timezone, public=sources):
                 at = when(e.starts_at) if e.starts_at else f"{day:%m-%d} all day"
                 lines.append(f"- {at} {e.title} ({names.get(e.space_id)})")
         done = await session.scalars(
             public_tasks.where(Task.status == "done").order_by(Task.updated_at.desc()).limit(10)
         )
-        lines += ["", "Recently done:", *(f"- {t.title}" for t in done)]
+        lines += ["", "Recently done:", *(f"- {t.title}" for t in map(seen, done))]
         memories = await session.scalars(
             select(Memory)
-            .where(shareable_memory(), usable_memory())
+            .where(privacy.visible(Memory), usable_memory())
             .order_by(Memory.created_at.desc())
             .limit(10)
         )
-        lines += ["", "Memories:", *(f"- {m.content}" for m in memories)]
-        return "\n".join(lines)
+        lines += ["", "Memories:", *(f"- {m.content}" for m in map(seen, memories))]
+        return "\n".join(lines), sources

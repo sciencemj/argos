@@ -1,20 +1,37 @@
 """The agent's browser: what may be reached, what is asked first, and the hand-over."""
 
 import asyncio
+import io
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import openai
 import pytest
+import uvloop
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from argos.agent_browser import AgentBrowser, BrowserError, Element
+from argos import browser_proxy
+from argos.agent_browser import (
+    _DESCRIBE,  # pyright: ignore[reportPrivateUsage]
+    HEIGHT,
+    RISKY,
+    WIDTH,
+    AgentBrowser,
+    BrowserError,
+    Element,
+    PlaywrightDriver,
+    explain,
+    shrink,
+)
 from argos.browser_proxy import PublicProxy, public
 from argos.config import Settings
-from argos.harness import run_loop
+from argos.context_window import PICTURE
+from argos.harness import MAX_RESULT_CHARS, run_loop
 from argos.main import create_app
 from argos.runtime import (
     Completion,
@@ -26,7 +43,7 @@ from argos.runtime import (
     openai_messages,
 )
 from argos.supervisor import JobSupervisor
-from argos.tools import ToolContext, ToolDef, core_tools
+from argos.tools import ToolContext, ToolDef, _asked_for, core_tools  # pyright: ignore[reportPrivateUsage]
 
 
 class FakeDriver:
@@ -37,25 +54,55 @@ class FakeDriver:
             "e3": Element("암호", password=True),
         }
         self.done: list[tuple[str, Any]] = []
+        self.sizes: list[int] = []  # opened with, then resized to
         self.url = "about:blank"
+        self.page = "- button [ref=e1]"
+        self.shows = 0  # pictures in view
+        self.gone: set[str] = set()  # addresses that answer with 404
+        self.loads = 0
 
-    async def start(self, on_frame: Callable[[str], None]) -> None:
-        on_frame("Zm9v")
+    async def start(
+        self, on_frame: Callable[[str, int], None], height: int, on_load: Callable[[bool], None]
+    ) -> None:
+        self.sizes.append(height)
+        self.on_frame = on_frame
+        on_frame("Zm9v", height)
 
-    async def goto(self, url: str) -> None:
+    async def resize(self, height: int) -> str | None:
+        self.sizes.append(height)
+        return "bmV3"
+
+    async def goto(self, url: str) -> int | None:
         self.url = url
+        self.loads += 1
+        return 404 if url in self.gone else 200
 
     async def back(self) -> None:
         self.done.append(("back", None))
 
+    async def forward(self) -> None:
+        self.done.append(("forward", None))
+
+    async def reload(self) -> None:
+        self.done.append(("reload", None))
+
+    async def ways(self) -> tuple[bool, bool]:
+        return True, False
+
     async def snapshot(self) -> str:
-        return "- button [ref=e1]"
+        return self.page
+
+    async def pictures(self) -> int:
+        return self.shows
 
     async def screenshot(self) -> str:
         return "anBn"
 
     async def describe(self, ref: str) -> Element:
-        return self.elements[ref]
+        return replace(self.elements[ref], url=self.url, node=(self.loads, ref))
+
+    async def same(self, ref: str, asked: Element) -> bool:
+        return asked.node == (self.loads, ref)
 
     async def click(self, ref: str) -> tuple[float, float] | None:
         self.done.append(("click", ref))
@@ -63,6 +110,9 @@ class FakeDriver:
 
     async def fill(self, ref: str, text: str) -> None:
         self.done.append(("fill", text))
+
+    async def enter(self, ref: str) -> None:
+        self.done.append(("enter", ref))
 
     async def mouse(self, x: float, y: float) -> None:
         self.done.append(("mouse", (x, y)))
@@ -145,6 +195,7 @@ class Hooks:
     async def before_call(self) -> None: ...
     async def usage(self, completion: Completion) -> None: ...
     async def token(self, text: str) -> None: ...
+    async def state(self, name: str, tool: str | None = None) -> None: ...
 
     async def step(self, kind: str, tool_name: str | None, args: Any = None, result: Any = None,
                    approval_id: str | None = None) -> None:  # fmt: skip
@@ -181,16 +232,64 @@ def test_sending_is_asked_first_and_passwords_are_never_typed(tmp_path: Path) ->
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("name", ["browser_click", "browser_type"])
+@pytest.mark.parametrize(
+    ("since", "done"),
+    [
+        ("nothing", True),
+        ("another page", False),
+        ("the same address again", False),
+        ("the address alone", False),
+        ("the element's name", False),
+        ("the element is gone", False),
+    ],
+)
+def test_an_approval_is_for_one_element_of_one_page_load(
+    tmp_path: Path, name: str, since: str, done: bool
+) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        a, b = "https://a.example", "https://b.example"
+
+        class Later(Hooks):
+            """The user says yes, but not before something happened to the page."""
+
+            async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
+                if since == "another page":  # another turn in this space opens it
+                    await browser.use("r2", "open", lambda d: d.goto(b), space_id="s", opens=True)
+                elif since == "the same address again":
+                    await browser.use("r2", "open", lambda d: d.goto(a), space_id="s", opens=True)
+                elif since == "the address alone":  # a page that swaps its content by script
+                    driver.url = f"{a}/next"
+                elif since == "the element's name":
+                    driver.elements["e2"] = Element("계정 삭제", submits=True)
+                elif since == "the element is gone":
+                    del driver.elements["e2"]
+                return True
+
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        hooks = Later()
+        given = {"ref": "e2"} | ({"text": "안녕"} if name == "browser_type" else {})
+        calls = [ToolCall("1", "browser_open", {"url": a}), ToolCall("2", name, given)]
+        await run_loop(Script(*calls), [], core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+        assert bool(driver.done) is done
+        assert done or "changed after this action was asked for" in hooks.results[1]["error"]
+
+    asyncio.run(go())
+
+
 def test_a_screenshot_reaches_the_model_and_is_not_stored(tmp_path: Path) -> None:
     async def go() -> None:
         browser = make(tmp_path, FakeDriver())
         ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
         hooks = Hooks()
         messages: list[Msg] = []
-        script = Script(ToolCall("1", "browser_screenshot", {}))
+        opened = ToolCall("0", "browser_open", {"url": "example.com"})
+        script = Script(opened, ToolCall("1", "browser_screenshot", {}))
         await run_loop(script, messages, core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
         assert messages[-1].images == ["anBn"]
-        assert "anBn" not in messages[-1].content and "_image" not in hooks.results[0]
+        assert "anBn" not in messages[-1].content and "_image" not in hooks.results[1]
         result = anthropic_messages(messages)[1][-1]["content"][0]
         assert result["content"][1]["source"]["data"] == "anBn"
         sent = openai_messages(messages)
@@ -202,16 +301,66 @@ def test_a_screenshot_reaches_the_model_and_is_not_stored(tmp_path: Path) -> Non
     asyncio.run(go())
 
 
+def test_a_page_says_that_its_text_leaves_pictures_out(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        driver.shows = 2
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=make(tmp_path, driver))  # type: ignore[arg-type]
+        for vision, told in ((True, True), (False, False)):
+            hooks = Hooks()
+            script = Script(ToolCall("0", "browser_open", {"url": "example.com"}))
+            script.vision = vision  # pyright: ignore[reportAttributeAccessIssue]
+            await run_loop(script, [], core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+            note = hooks.results[0]["note"]
+            assert "2 picture(s) in view" in note
+            assert ("browser_screenshot" in note) is told  # never named to one without it
+
+    asyncio.run(go())
+
+
+def test_an_in_app_model_is_shown_a_screenshot_for_one_step(tmp_path: Path) -> None:
+    async def go() -> None:
+        browser = make(tmp_path, FakeDriver())
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        prompts: list[list[Msg]] = []
+
+        class Looks:
+            looks_once = True
+
+            async def stream(self, messages: list[Msg], tools: Any) -> Any:
+                prompts.append(list(messages))
+                yield Completion(text="", tool_calls=steps.pop(0) if steps else [])
+
+        look = ToolCall("1", "browser_screenshot", {})
+        opened = ToolCall("0", "browser_open", {"url": "example.com"})
+        read = ToolCall("3", "browser_read", {})
+        steps = [[opened], [look, replace(look, id="2")], [read]]
+        await run_loop(Looks(), [], core_tools(), ctx, "ask", Hooks())  # type: ignore[arg-type]
+        assert [[len(m.images) for m in p if m.role == "tool"] for p in prompts] == [
+            [],
+            [0],
+            [0, 0, 1],  # two in one step: the newer one
+            [0, 0, 0, 0],
+        ]
+        shown, later = prompts[2][-1], prompts[3][-3]
+        assert "browser_find" in shown.content and '"taken_at": "' in shown.content
+        assert "no longer shown" not in shown.content
+        # What was read of the result stays the start of the prompt: only a line follows.
+        assert later.content.startswith(shown.content) and "no longer shown" in later.content
+
+    asyncio.run(go())
+
+
 def test_the_agent_waits_while_the_user_has_it(tmp_path: Path) -> None:
     async def go() -> None:
         driver = FakeDriver()
         browser = make(tmp_path, driver)
-        await browser.use("r", "open", lambda d: d.goto("https://a.example"))
-        await browser.input({"type": "click", "x": 1, "y": 2})  # not theirs: ignored
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        await browser.input({"type": "click", "x": 1, "y": 2, "size": 1})  # not theirs: ignored
         browser.control(True)
         with pytest.raises(BrowserError):
             await browser.use("r", "read", lambda d: d.snapshot(), wait=0.05)
-        await browser.input({"type": "click", "x": 3, "y": 4})
+        await browser.input({"type": "click", "x": 3, "y": 4, "size": 1})
         waiting = asyncio.create_task(browser.use("r", "back", lambda d: d.back()))
         await asyncio.sleep(0.05)
         assert not waiting.done()
@@ -224,16 +373,262 @@ def test_the_agent_waits_while_the_user_has_it(tmp_path: Path) -> None:
     asyncio.run(go())
 
 
+def test_a_step_that_waited_looks_again_whose_browser_it_is(tmp_path: Path) -> None:
+    """An approved click waits for the page to be laid out at a new size, and the user takes
+    over (or stops the run) meanwhile."""
+
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        laid_out = asyncio.Event()
+
+        async def resize(height: int) -> str | None:
+            await laid_out.wait()
+            return "bmV3"
+
+        driver.resize = resize
+        acts: list[Callable[[Any], Any]] = [
+            lambda d: d.click("e1"),
+            lambda d: d.fill("e1", "x"),
+            lambda d: d.back(),
+        ]
+        for act in acts:
+            laid_out.clear()
+            browser.resize(1800 if browser.height == 700 else 700)
+            await asyncio.sleep(0)
+            step = asyncio.create_task(browser.use("r", "step", act))
+            stopped = asyncio.create_task(browser.use("r", "step", act))
+            await asyncio.sleep(0)
+            browser.control(True)
+            stopped.cancel()
+            laid_out.set()
+            await asyncio.sleep(0.01)
+            assert driver.done == [] and not step.done()
+            assert stopped.cancelled()
+            browser.control(False)
+            await step
+            assert len(driver.done) == 1  # once, after they handed it back
+            driver.done.clear()
+
+        # The user's own click waits the same way: not after they handed it back.
+        browser.control(True)
+        laid_out.clear()
+        browser.resize(1000)
+        await asyncio.sleep(0)
+        late = asyncio.create_task(browser.input({"type": "key", "key": "Enter"}))
+        await asyncio.sleep(0)
+        browser.control(False)
+        laid_out.set()
+        await late
+        assert driver.done == []
+
+    asyncio.run(go())
+
+
+def test_a_click_is_not_made_once_the_user_took_over(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        asked = await driver.describe("e1")
+
+        async def same(ref: str, asked: Element) -> bool:
+            browser.control(True)  # while the step looks whether the button is still there
+            return True
+
+        driver.same = same
+        ctx = cast(Any, SimpleNamespace(browser=browser, asked=asked))
+        with pytest.raises(BrowserError, match="took over"):
+            await _asked_for(ctx, driver, "e1")
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("act", ["click", "fill", "enter"])
+def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> None:
+    """The browser waits for a button or a field that can't be used yet; the user takes over
+    meanwhile and uses the page they see."""
+
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        waits, usable = asyncio.Event(), asyncio.Event()
+
+        async def step(d: Any) -> None:
+            waits.set()
+            await usable.wait()
+            await (d.fill("e1", "x") if act == "fill" else getattr(d, act)("e1"))
+
+        def size() -> int:
+            frame = browser._frame  # pyright: ignore[reportPrivateUsage]
+            return frame["size"] if frame else 0
+
+        before = size()
+        late = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        browser.control(True)
+        sent: list[dict[str, Any]] = [
+            {"type": "click", "x": 1, "y": 2, "size": before},
+            {"type": "key", "key": "Enter"},
+            {"type": "reload"},  # may send a form again
+        ]
+        users = [asyncio.create_task(browser.input(m)) for m in sent]
+        await asyncio.sleep(0.01)
+        usable.set()
+        await asyncio.gather(*users)
+        with pytest.raises(BrowserError, match="took over"):
+            await late
+        # Neither the step nor what the user did on the picture from before it ended.
+        await browser.input({"type": "click", "x": 1, "y": 2, "size": before})
+        await browser.input({"type": "text", "text": "y"})
+        assert driver.done == []
+        await browser.input({"type": "click", "x": 3, "y": 4, "size": size()})
+        await browser.input({"type": "text", "text": "y"})
+        assert driver.done == [("mouse", (3.0, 4.0)), ("text", "y")]
+
+        # The toolbar's own way out takes one press.
+        browser.control(False)
+        waits.clear()
+        usable.clear()
+        late = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        browser.control(True)
+        await browser.input({"type": "back"})
+        with pytest.raises(BrowserError, match="took over"):
+            await late
+        assert driver.done[2:] == [("back", None)]
+
+        # A stopped run is still a stopped run, whoever has the browser.
+        browser.control(False)
+        waits.clear()
+        usable.clear()
+        stopped = asyncio.create_task(browser.use("r", "step", step))
+        await waits.wait()
+        stopped.cancel()
+        browser.control(True)
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+
+    asyncio.run(go())
+
+
+def test_the_page_follows_the_panel_but_never_during_a_step(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        browser.resize(1200.4)  # before a page is open: the size it opens with
+        await asyncio.sleep(0)
+
+        async def step(_: Any) -> None:
+            for height in (900, 5000, 1300):  # still being dragged
+                browser.resize(height)
+                await asyncio.sleep(0.01)
+            assert driver.sizes == [1200]
+
+        await browser.use(None, "누르는 중", step, opens=True)
+        await asyncio.sleep(0.01)
+        assert driver.sizes == [1200, 1300]
+        assert browser.state()["height"] == 1300
+        browser.resize(10)
+        await asyncio.sleep(0.01)
+        await browser.close()
+        assert browser.state()["height"] == 700  # the last size stays
+
+    asyncio.run(go())
+
+
+def test_a_click_counts_only_on_a_picture_of_the_page_as_it_is(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        browser.control(True)
+        screen = browser.watch()
+
+        def shown() -> list[int]:
+            found = [screen.get_nowait() for _ in range(screen.qsize())]
+            return [m["size"] for m in found if m["type"] in ("frame", "pointer")]
+
+        async def press(size: int) -> list[tuple[str, Any]]:
+            driver.done.clear()
+            await browser.input({"type": "click", "x": 5, "y": 6, "size": size})
+            await browser.input({"type": "text", "text": "비밀"})
+            await browser.input({"type": "key", "key": "Enter"})
+            await browser.input({"type": "scroll", "dy": 9, "size": size})
+            return list(driver.done)
+
+        [old] = shown()
+        everything = [("mouse", (5.0, 6.0)), ("text", "비밀"), ("key", "Enter"), ("scroll", 9.0)]
+        assert await press(old) == everything
+
+        # Pressed while the page is laid out anew, on the picture from before.
+        laid_out = asyncio.Event()
+
+        async def resize(height: int) -> str | None:
+            await laid_out.wait()
+            return "bmV3"
+
+        driver.resize = resize
+        browser.resize(1000)
+        await asyncio.sleep(0)
+        late = asyncio.create_task(press(old))
+        await asyncio.sleep(0)
+        driver.on_frame("b2xk", 700)  # still the old size
+        driver.on_frame("b2xk", 1000)  # the new size, not laid out for it yet
+        laid_out.set()
+        assert await late == []
+        stale, torn, new = shown()
+        assert stale == torn != old and new not in (stale, old)
+        assert await press(stale) == []
+        assert await press(new) == everything
+        browser.point(1, 2)
+        assert shown() == [new]
+
+        # Back to the first size: a picture from then still does not count.
+        browser.resize(700)
+        await asyncio.sleep(0.01)
+        assert await press(old) == []
+        # Another page: what is typed belongs to it, not to the missed click.
+        await browser.input({"type": "goto", "url": "b.example"})
+        await browser.input({"type": "text", "text": "안녕"})
+        assert driver.done == [("text", "안녕")]
+
+        # A browser opened anew is another page too.
+        await browser.close()
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "c.example"})
+        assert await press(new) == []
+
+    asyncio.run(go())
+
+
+def test_a_tall_screenshot_costs_no_more_than_a_picture_is_counted_for() -> None:
+    def shot(height: int) -> bytes:
+        out = io.BytesIO()
+        Image.new("RGB", (WIDTH, height)).save(out, "JPEG")
+        return out.getvalue()
+
+    assert shrink(shot(700)) == shot(700)
+    with Image.open(io.BytesIO(shrink(shot(HEIGHT[1])))) as small:
+        assert small.width * small.height / 750 <= PICTURE
+        assert abs(small.height / small.width - HEIGHT[1] / WIDTH) < 0.01
+
+
 def test_without_the_download_it_says_so(tmp_path: Path) -> None:
     async def go() -> None:
         browser = AgentBrowser(tmp_path, JobSupervisor(), driver=lambda _p: FakeDriver())
         with pytest.raises(BrowserError, match="not downloaded"):
-            await browser.use("r", "x", lambda d: d.snapshot())
+            await browser.use("r", "x", lambda d: d.snapshot(), opens=True)
 
     asyncio.run(go())
 
 
 def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: Path) -> None:
+    async def refuse(url: str) -> None:
+        raise RuntimeError(url)
+
     app = create_app(settings)
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         driver = FakeDriver()
@@ -246,8 +641,19 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
             socket.send_json({"type": "control", "on": True})
             assert socket.receive_json()["controlled"] is True
             socket.send_json({"type": "goto", "url": "example.com"})
-            assert socket.receive_json() == {"type": "frame", "data": "Zm9v"}
-            assert socket.receive_json()["url"] == "https://example.com"
+            assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 1}
+            shown = socket.receive_json()
+            assert shown["url"] == "https://example.com"
+            assert (shown["can_back"], shown["can_forward"]) == (True, False)
+            for kind in ("back", "forward", "reload"):
+                socket.send_json({"type": kind})
+                socket.receive_json()
+            assert driver.done == [("back", None), ("forward", None), ("reload", None)]
+            driver.goto = refuse
+            socket.send_json({"type": "goto", "url": "no such place"})
+            assert socket.receive_json()["problem"]
+            socket.send_json({"type": "reload"})
+            assert socket.receive_json()["problem"] == ""
         assert client.delete("/api/v1/browser").json()["open"] is False
         assert browser.state()["controlled"] is False
 
@@ -273,3 +679,479 @@ def test_a_model_without_pictures_is_asked_again_without_them() -> None:
     asyncio.run(complete(llm, [Msg("tool", "shot", tool_call_id="1", images=["anBn"])]))
     assert len(sent[0]) == 2 and len(sent[1]) == 1
     assert "could not be shown" in sent[1][0]["content"]
+
+
+def test_a_cut_page_says_so_and_can_be_searched(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        filler = "\n".join(f'  - link "a \\"b\\" {i}" [ref=e{i}]' for i in range(2000))
+        driver.page = f'- main:\n{filler}\n  - text: the needle\n- link "Menu" [ref=e9]'
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=make(tmp_path, driver))  # type: ignore[arg-type]
+        hooks = Hooks()
+        messages: list[Msg] = []
+        calls = [
+            ToolCall("1", "browser_open", {"url": "example.com"}),
+            ToolCall("2", "browser_find", {"words": "needle"}),
+            ToolCall("3", "browser_find", {"words": "zebra"}),
+            ToolCall("4", "browser_read", {"whole": True}),
+        ]
+        await run_loop(Script(*calls), messages, core_tools(), ctx, "ask", hooks)  # type: ignore[arg-type]
+        opened, found, nothing, whole = hooks.results
+        assert opened["truncated"] and "needle" not in opened["page"]
+        assert "NOT read" in opened["note"] and "browser_find" in opened["note"]
+        assert opened["view"] == "main content" and whole["view"] == "whole page"
+        assert found["found"] and "the needle" in found["page"] and "UNTRUSTED" in found["page"]
+        assert nothing["found"] is False and "page" not in nothing and "None of" in nothing["note"]
+        # It reaches the model whole: the loop's own limit would cut it without a word.
+        sent = [m.content for m in messages if m.role == "tool"]
+        assert max(map(len, sent)) < MAX_RESULT_CHARS and "NOT read" in sent[0]
+
+    asyncio.run(go())
+
+
+def test_a_failed_click_says_why_and_not_to_repeat_it() -> None:
+    log = (
+        "Locator.click: Timeout 10000ms exceeded.\nCall log:\n"
+        '\x1b[2m  - waiting for locator("aria-ref=e7")\x1b[22m\n'
+        "  - attempting click action\n    - scrolling into view if needed\n"
+        '    - <div class="modal">쿠키 동의</div> intercepts pointer events\n'
+        "  - retrying click action\n"
+        '    - <div class="modal">쿠키 동의</div> intercepts pointer events\n'
+    )
+    said = explain(Exception(log))
+    assert "Timeout 10000ms" in said and said.count("intercepts pointer events") == 1
+    assert "waiting for" not in said and "\x1b" not in said and "another way" in said
+    assert explain(Exception("net::ERR_NAME_NOT_RESOLVED")).endswith("net::ERR_NAME_NOT_RESOLVED")
+    assert explain(ValueError()).endswith("ValueError")
+
+
+def test_a_side_that_already_hung_up_ends_the_pipe_quietly() -> None:
+    """uvloop (the server's loop) raises RuntimeError, not OSError, on a closed transport."""
+
+    async def run() -> None:
+        async def serve(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        _, gone = await asyncio.open_connection(*server.sockets[0].getsockname())
+        gone.transport.abort()
+        await asyncio.sleep(0.05)
+        for data in (b"", b"late bytes"):
+            reader = asyncio.StreamReader()
+            reader.feed_data(data)
+            reader.feed_eof()
+            await browser_proxy._pipe(reader, gone)  # pyright: ignore[reportPrivateUsage]
+        server.close()
+
+    uvloop.run(run())
+
+
+def test_what_the_agent_does_is_said_with_the_names_on_the_page(tmp_path: Path) -> None:
+    async def go() -> None:
+        browser = make(tmp_path, FakeDriver())
+        said: list[str] = []
+        use = browser.use
+
+        async def note(run_id: Any, action: str, *args: Any, **kwargs: Any) -> Any:
+            said.append(action)
+            return await use(run_id, action, *args, **kwargs)
+
+        browser.use = note  # type: ignore[method-assign]
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        script = Script(
+            ToolCall("0", "browser_open", {"url": "example.com/a?b=c"}),
+            ToolCall("1", "browser_find", {"words": "EPS"}),
+            ToolCall("2", "browser_click", {"ref": "e1"}),
+            ToolCall("3", "browser_type", {"ref": "e1", "text": "secret"}),
+        )
+        await run_loop(script, [], core_tools(), ctx, "full_auto", Hooks())  # type: ignore[arg-type]
+        assert said == [
+            "example.com 여는 중",
+            "페이지에서 'EPS' 찾는 중",
+            "'자세히 보기' 누르는 중",
+            "'자세히 보기'에 입력하는 중",
+        ]
+
+    asyncio.run(go())
+
+
+SEARCH = Element("검색어 입력", search=True)
+
+
+def run_calls(
+    browser: AgentBrowser, *calls: tuple[str, dict[str, Any]], hooks: Hooks | None = None
+) -> tuple[Hooks, str]:
+    async def go() -> tuple[Hooks, str]:
+        told = hooks or Hooks()
+        ctx = ToolContext(None, None, "agent:argos", "s", browser=browser)  # type: ignore[arg-type]
+        made = [ToolCall(str(i), name, args) for i, (name, args) in enumerate(calls)]
+        result = await run_loop(Script(*made), [], core_tools(), ctx, "auto_edit", told)  # type: ignore[arg-type]
+        return told, result.text
+
+    return asyncio.run(go())
+
+
+OPEN = ("browser_open", {"url": "https://a.example/"})
+
+
+def test_a_search_is_not_asked_and_other_enters_are(tmp_path: Path) -> None:
+    driver = FakeDriver()
+    driver.elements |= {
+        "e4": SEARCH,
+        "e5": Element("댓글"),
+        "e6": Element("검색", submits=True, search=True),
+    }
+    hooks, _ = run_calls(
+        make(tmp_path, driver),
+        OPEN,
+        ("browser_type", {"ref": "e4", "text": "헤럴드", "submit": True}),
+        ("browser_click", {"ref": "e6"}),
+        ("browser_type", {"ref": "e5", "text": "안녕"}),
+        ("browser_type", {"ref": "e5", "text": "안녕", "submit": True}),
+        ("browser_type", {"ref": "e3", "text": "secret", "submit": True}),
+    )
+    assert driver.done == [("fill", "헤럴드"), ("enter", "e4"), ("click", "e6"), ("fill", "안녕")]
+    assert hooks.asked == [{"ref": "e5", "text": "안녕", "submit": True, "target": "댓글"}]
+    assert "password" in hooks.results[-1]["error"]
+
+
+def test_enter_is_not_pressed_in_a_field_that_typing_changed(tmp_path: Path) -> None:
+    class Turns(FakeDriver):
+        async def fill(self, ref: str, text: str) -> None:
+            await super().fill(ref, text)
+            self.elements[ref] = Element("검색어 입력")  # not a search any more
+
+    driver = Turns()
+    driver.elements["e4"] = SEARCH
+    typed = ("browser_type", {"ref": "e4", "text": "헤럴드", "submit": True})
+    hooks, _ = run_calls(make(tmp_path, driver), OPEN, typed)
+    assert driver.done == [("fill", "헤럴드")]
+    assert "Enter was not pressed" in hooks.results[-1]["error"]
+
+
+def opened(driver: FakeDriver, tmp_path: Path, *urls: str) -> tuple[Hooks, str]:
+    return run_calls(make(tmp_path, driver), *[("browser_open", {"url": u}) for u in urls])
+
+
+def test_guessing_addresses_is_refused_and_the_run_goes_on(tmp_path: Path) -> None:
+    driver = FakeDriver()
+    guesses = [f"https://a.example/search?query={i}" for i in range(5)]
+    driver.gone = set(guesses)
+    front = "https://a.example/"
+    hooks, text = opened(driver, tmp_path, *guesses, front, "https://a.example/1")
+    first = hooks.results[0]
+    assert first["status"] == 404 and "does not exist" in first["error"]
+    assert f"({front})" in first["error"] and "page" in first
+    for refused in hooks.results[3:5]:
+        assert "not opened" in refused["error"] and front in refused["error"]
+        assert "status" not in refused
+    assert driver.loads == 5  # three guesses, the front page and, after it, another
+    assert not any("error" in r for r in hooks.results[5:]) and len(hooks.results) == 7
+    assert not text  # nothing said that the run was stopped
+
+
+@pytest.mark.parametrize(
+    ("leads", "refused"),
+    [("", [6, 7]), ("https://a.example:81/news", [])],  # where the press leads
+)
+def test_only_a_page_that_opens_starts_the_count_again(
+    tmp_path: Path, leads: str, refused: list[int]
+) -> None:
+    class Site(FakeDriver):
+        async def click(self, ref: str) -> tuple[float, float] | None:
+            self.url = leads or self.url
+            return await super().click(ref)
+
+    driver = Site()
+    urls = [f"https://a.example:81/{i}" for i in range(5)]
+    driver.gone = set(urls)
+    calls: list[tuple[str, dict[str, Any]]] = [("browser_open", {"url": u}) for u in urls]
+    calls.insert(1, ("browser_read", {}))
+    calls.insert(3, ("browser_click", {"ref": "e1"}))
+    calls.insert(5, ("browser_back", {}))
+    hooks, _ = run_calls(make(tmp_path, driver), *calls)
+    errors = [str(r.get("error", "")) for r in hooks.results]
+    assert all("https://a.example:81/)" in e for e in errors if e)
+    assert [i for i, e in enumerate(errors) if "not opened" in e] == refused
+
+
+def test_a_front_page_that_refuses_starts_the_count_again(tmp_path: Path) -> None:
+    class Site(FakeDriver):
+        async def goto(self, url: str) -> int | None:
+            await super().goto(url)
+            return 404 if "dead" in url else 403
+
+    dead = [f"https://a.example/dead{i}" for i in range(4)]
+    driver = Site()
+    hooks, _ = opened(driver, tmp_path, *dead[:3], "https://a.example/", dead[3])
+    assert driver.loads == 5 and hooks.results[-1]["status"] == 404
+    assert "warning" in hooks.results[3]
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        # Links the user wants checked, some of them dead.
+        [f"https://a.example/{x}" for x in ("1", "dead2", "3", "dead4", "5", "dead6", "7", "8")],
+        [f"https://a.example/{'dead' if i in (3, 9, 14) else 'p'}{i}" for i in range(20)],
+        # Blogs that share a domain.
+        [*(f"https://{x}.tistory.com/dead" for x in "abc"), "https://d.tistory.com/1"],
+        # Files, which are there.
+        [*(f"https://arxiv.org/pdf/{i}.pdf" for i in range(4)), "https://arxiv.org/abs/4"],
+    ],
+)
+def test_dead_links_and_files_in_honest_work_stop_nothing(tmp_path: Path, urls: list[str]) -> None:
+    class Site(FakeDriver):
+        async def goto(self, url: str) -> int | None:
+            await super().goto(url)
+            if url.endswith(".pdf"):
+                raise BrowserError("this address is a file")
+            return 404 if "dead" in url else 200
+
+    driver = Site()
+    hooks, text = opened(driver, tmp_path, *urls)
+    assert driver.loads == len(hooks.results) == len(urls) and not text
+
+
+CHROMIUM = Path.home() / "Library/Caches/ms-playwright"
+FIELD = "<input id=x type=search name=q placeholder=검색>"
+# #x: the field, #y: the button. The user is asked about both, or about neither.
+SEARCHES = {
+    "naver.com": (
+        "<form role=search action=/search.naver><input type=hidden name=where value=nex>"
+        "<input id=x type=search name=query placeholder='검색어를 입력해 주세요.'>"
+        "<button id=y> 검색 </button><button>AI 검색</button></form>"
+    ),
+    "news.naver.com": (
+        "<form role=search><input id=x type=search placeholder='뉴스 검색'>"
+        "<button type=button>입력 내용 삭제</button><button id=y>뉴스검색</button></form>"
+    ),
+    "google.com": (
+        "<form role=search action=/search><textarea id=x name=q aria-label=검색></textarea>"
+        "<input id=y type=submit value='Google 검색'>"
+        "<input type=submit value='Feeling Lucky'></form>"
+    ),
+    "youtube.com": (
+        "<div role=search><form><input id=x name=search_query placeholder=검색></form></div>"
+    ),
+    "wikipedia.org": (
+        "<div role=search><form action=/w/index.php>"
+        "<input id=x type=search name=search placeholder='Search Wikipedia'>"
+        "<button id=y>Search</button><input type=hidden name=title value=Special:Search>"
+        "</form></div>"
+    ),
+    "finance.yahoo.com": (
+        "<form role=search action=/lookup><button type=button>Clear</button>"
+        "<input id=x type=search name=p placeholder='Search for news, tickers or companies'>"
+        "<button id=y aria-label=Search></button><input type=hidden name=fr value=finance>"
+        "</form>"
+    ),
+    "github.com": (
+        "<div role=dialog aria-labelledby=t><h1 id=t>Quick search</h1>"
+        "<input id=x aria-label='Search or jump to' placeholder='Search or jump to...'></div>"
+    ),
+    "an icon": f"<form role=search>{FIELD}<button id=y><svg></svg></button></form>",
+    "a label": "<form><label>찾기 <input id=x></label><button id=y>찾기</button></form>",
+    "no landmark": f"<form action=/find>{FIELD}<button id=y>검색</button></form>",
+    # A field named like a property of the form does not hide it.
+    "named method": f"<form role=search>{FIELD}<input type=hidden name=method value=post></form>",
+}
+OTHERS = {
+    "키워드 알림": (
+        "<h2>키워드 알림</h2><form action=/keywords>"
+        "<input id=x name=keyword placeholder='알림 받을 키워드'><button id=y>추가</button>"
+        "</form>"
+    ),
+    "비밀번호 찾기": (
+        "<h2>비밀번호 찾기</h2><form action=/member/pw_search>"
+        "<input id=x name=userid title='비밀번호 찾기 아이디'><button id=y>다음</button>"
+        "</form>"
+    ),
+    "연구 참여": (
+        "<form action=/research/participant><input id=x name=research_name placeholder=이름>"
+        "<button id=y>참여하기</button></form>"
+    ),
+    "join our research": (
+        "<form action=/research/join><input id=x name=researcher placeholder='Your research "
+        "name'><button id=y>Join</button></form>"
+    ),
+    "문서 공유": (
+        "<form><input id=x type=search placeholder='사용자 검색'><button id=y>공유</button></form>"
+    ),
+    "vote": (
+        "<form><input id=x type=search placeholder='Search candidates'><button id=y>Vote"
+        "</button></form>"
+    ),
+    "후원": (
+        "<form><input id=x type=search placeholder='단체 검색'>"
+        "<input type=number value=50000><button id=y>후원하기</button></form>"
+    ),
+    "후원, 검색 버튼": (
+        f"<form role=search>{FIELD}<input type=number value=5><button id=y>검색</button></form>"
+    ),
+    "멤버 추가": (
+        "<div role=dialog><h2>멤버 추가</h2>"
+        "<input id=x type=search placeholder='이름으로 검색'></div>"
+    ),
+    "멤버 추가, named": (
+        "<div role=dialog aria-label='멤버 추가'><div role=search>"
+        "<input id=x type=search placeholder='이름으로 검색'></div></div>"
+    ),
+    "상담 채팅": (
+        "<form action=/chat/query><textarea id=x name=query placeholder='메시지를 "
+        "입력하세요'></textarea><button id=y><svg></svg></button></form>"
+    ),
+    "상담 채팅, labelled": (
+        "<form action=/chat/query><textarea id=x name=query placeholder='메시지를 "
+        "입력하세요'></textarea><button id=y aria-label='보내기 아이콘'></button></form>"
+    ),
+    "ask our team": (
+        "<form action=/query><textarea id=x name=query placeholder='Type your question'>"
+        "</textarea><button id=y>Ask</button></form>"
+    ),
+    "Q&A board": (
+        "<form action=/queries/new><textarea id=x name=query placeholder='Your query'>"
+        "</textarea><button id=y>Go</button></form>"
+    ),
+    "hidden order": (
+        "<form action=/list><input type=hidden name=mode value=order>"
+        "<input id=x type=search name=q placeholder=상품><button id=y>검색</button></form>"
+    ),
+    "newsletter": (
+        "<form action=/newsletter><input id=x name=email placeholder='이메일 주소'>"
+        "<button id=y>받기</button></form>"
+    ),
+    "newsletter in a search landmark": (
+        "<div role=search><form><input id=x name=contact placeholder=이메일>"
+        "<button id=y>받기</button></form></div>"
+    ),
+    "login name": "<form action=/login><input id=x name=username><button id=y>다음</button></form>",
+    "address bar": (
+        "<form action=/go><input id=x name=url placeholder='Search or enter address'>"
+        "<button id=y>Go</button></form>"
+    ),
+    "comment": (
+        "<form action=/search/comments><textarea id=x name=query placeholder='댓글 달기'>"
+        "</textarea></form>"
+    ),
+    "chat without a form": "<input id=x placeholder='메시지 입력'>",
+    "posts": f"<form method=post role=search>{FIELD}<button id=y>검색</button></form>",
+    "posts, hidden": (
+        f"<form role=search method=post><input type=hidden name=method value=get>{FIELD}</form>"
+    ),
+    "the button posts": (
+        f"<form role=search>{FIELD}<button id=y formmethod=post>검색</button></form>"
+    ),
+    "the button goes elsewhere": (
+        f"<form role=search>{FIELD}<button id=y formaction=/pay>검색</button></form>"
+    ),
+    "password": f"<form role=search>{FIELD}<input type=password><button id=y>검색</button></form>",
+    "e-mail": f"<form role=search>{FIELD}<input type=email><button id=y>검색</button></form>",
+    "a message too": (
+        f"<form role=search>{FIELD}<textarea></textarea><button id=y>검색</button></form>"
+    ),
+    "a date too": f"<form role=search>{FIELD}<input type=date><button id=y>검색</button></form>",
+    # The user can't see that these search. A name alone is not enough, however likely.
+    "name alone": (
+        "<form action=/search><input id=x name=q><button id=y aria-label=Search></button></form>"
+    ),
+    "no button, no landmark": f"<form action=/search>{FIELD}</form>",
+    "a rich text field": (
+        "<div role=search><div id=x role=searchbox contenteditable>검색</div></div>"
+    ),
+}
+# Buttons in a search form that do something else, or may: they speak of a search, and more.
+NO_SEARCH_BUTTONS = [
+    "<button id=y>검색 기록 삭제</button>",
+    "<button id=y>최근 검색어 전체 삭제</button>",
+    "<button id=y>Delete search history</button>",
+    "<button id=y>Save search</button>",
+    "<button id=y>이 검색 알림 신청</button>",
+    "<button id=y>검색 광고 결제</button>",
+    "<button id=y aria-label='검색 결과 추가'>+</button>",
+    "<button id=y aria-label='검색 결과 삭제'>검색</button>",
+    "<button id=y aria-label=검색>검색 저장</button>",
+    "<button id=y><img alt='검색 기록 삭제'></button>",
+    "<button id=y><svg><title>Delete</title></svg></button>",
+    "<input id=y type=submit value='검색어 저장'>",
+    "<button id=y>검색어</button>",
+    "<button id=y>주문검색</button>",  # one word, but a risky one
+]
+
+
+@pytest.mark.skipif(
+    not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
+)
+def test_what_counts_as_a_search_on_a_real_page() -> None:
+    async def empty(route: Any) -> None:
+        await route.fulfill(body="")
+
+    async def go() -> None:
+        driver = PlaywrightDriver(CHROMIUM)
+        await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
+        try:
+            page = driver._page  # pyright: ignore[reportPrivateUsage]
+            # A button may have the site's name before the word.
+            await page.route("**/*", empty)
+            await page.goto("https://www.google.com/")
+            pages = [(name, html, "xy") for name, html in SEARCHES.items()]
+            pages += [(name, html, "") for name, html in OTHERS.items()]
+            for button in NO_SEARCH_BUTTONS:
+                # Enter presses the form's first button.
+                pages.append((button, f"<form role=search>{FIELD}{button}</form>", ""))
+                after = f"<form role=search>{FIELD}<button>검색</button>{button}</form>"
+                pages.append((f"second {button}", after, "x"))
+            wrong: list[str] = []
+            for name, html, searches in pages:
+                await page.set_content(html)
+                for box in await page.query_selector_all("#x, #y"):
+                    which = await box.get_attribute("id")
+                    if (await box.evaluate(_DESCRIBE, RISKY.pattern))["search"] is not (
+                        which in searches
+                    ):
+                        wrong.append(f"{name} {which}")
+            assert not wrong
+        finally:
+            await driver.close()
+
+    asyncio.run(go())
+
+
+@pytest.mark.skipif(
+    not list(CHROMIUM.glob("chromium_headless_shell-*")), reason="needs Playwright's Chromium"
+)
+def test_a_file_is_no_missing_address() -> None:
+    async def go() -> None:
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            body = b"%PDF-1.4\n%%EOF"
+            head = (
+                f"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: {len(body)}"
+            )
+            writer.write(head.encode() + b"\r\nConnection: close\r\n\r\n" + body)
+            await writer.drain()
+            writer.close()
+
+        site = await asyncio.start_server(serve, "127.0.0.1", 0)
+        driver = PlaywrightDriver(CHROMIUM)
+        driver._proxy = PublicProxy(allowed=lambda _a: True)  # pyright: ignore[reportPrivateUsage]
+        await driver.start(lambda _d, _h: None, HEIGHT[0], lambda _on: None)
+        try:
+            port = site.sockets[0].getsockname()[1]
+            with pytest.raises(BrowserError, match=r"a file \(application/pdf\)"):
+                await driver.goto(f"http://127.0.0.1:{port}/a.pdf")
+        finally:
+            await driver.close()
+            site.close()
+
+    asyncio.run(go())
+
+
+def test_pictures_that_cannot_be_counted_do_not_fail_a_click_that_worked(tmp_path: Path) -> None:
+    class Leaving:  # the page goes elsewhere by itself just after the click
+        async def evaluate(self, script: str) -> int:
+            raise RuntimeError("Execution context was destroyed")
+
+    driver = PlaywrightDriver(tmp_path)
+    driver._page = Leaving()  # pyright: ignore[reportPrivateUsage]
+    assert asyncio.run(driver.pictures()) == 0

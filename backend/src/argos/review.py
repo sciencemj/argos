@@ -12,8 +12,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from argos import outgoing, privacy
 from argos.dreaming import pick_local
 from argos.models import Approval, FollowUp, Memory, Task
 from argos.providers import LLMFactory, LocalityProbe
@@ -121,6 +122,7 @@ async def summarize(
     review: WeeklyReviewOut,
     where: LocalityProbe,
     llm_factory: LLMFactory,
+    sessionmaker: async_sessionmaker[AsyncSession],
 ) -> WeeklySummaryOut:
     if is_empty(review):
         return WeeklySummaryOut(summary=None, skipped="empty")
@@ -130,8 +132,13 @@ async def summarize(
     provider, model_id = found
     label = f"{provider.name} · {model_id}"
     try:
-        llm = await llm_factory(provider, model_id)
-        messages = [Msg("system", SYSTEM), Msg("user", review_text(review))]
+        # The whole week, private spaces too: for this Mac or the user's network only.
+        local = {privacy.LOCAL}
+        llm = await outgoing.connect(llm_factory, provider, model_id, where, sessionmaker, local)
+        messages = [
+            Msg("system", SYSTEM, sources=set()),
+            Msg("user", review_text(review), sources=local),
+        ]
         answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)
     except Exception as exc:  # model down or slow: the timeline is still there
         log.info("weekly summary failed: %s", type(exc).__name__)

@@ -14,12 +14,21 @@ from typing import Any, Protocol, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from argos import connectors, services
-from argos.models import AgentRun, AgentRunStep, Approval, ArtifactState, EventLog, Message, utcnow
+from argos.models import (
+    AgentRun,
+    AgentRunStep,
+    Approval,
+    ArtifactState,
+    ContextSummary,
+    EventLog,
+    Message,
+    utcnow,
+)
 from argos.ws import Hub
 
 SETTING = "perception"
@@ -252,6 +261,9 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
         ids = [m.id for m in replies]
         for message in replies:
             message.body = CLEARED_REPLY
+        await session.execute(  # they may have been summarised for later turns
+            delete(ContextSummary).where(ContextSummary.space_id.in_({m.space_id for m in replies}))
+        )
         first = aliased(AgentRunStep)
         first_read = (
             select(func.min(first.seq))

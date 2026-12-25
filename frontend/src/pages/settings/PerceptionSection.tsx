@@ -17,6 +17,7 @@ import {
   field,
   formatTime,
   label,
+  SectionTitle,
 } from "../../ui";
 
 const SOURCES = [
@@ -174,14 +175,17 @@ export function PerceptionSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="perception"
     >
-      <h2 id="perception" className="m-0 text-[15px] font-medium text-ink">
-        맥락 감지
-      </h2>
-      <p className="m-0 text-[12px] text-meta">
-        모두 꺼져 있으면 아무것도 읽지 않아요. 읽은 내용은
-        키·토큰·비밀번호·연락처를 가린 뒤 이 Mac에만 두고, 클라우드 모델과
-        MCP로는 보내지 않아요.
-      </p>
+      <SectionTitle
+        id="perception"
+        title="맥락 감지"
+        hint={
+          <>
+            모두 꺼져 있으면 아무것도 읽지 않아요. 읽은 내용은
+            키·토큰·비밀번호·연락처를 가린 뒤 이 Mac에만 두고, 클라우드 모델과
+            MCP로는 보내지 않아요.
+          </>
+        }
+      />
       <ErrorText error={error} />
       {data && (
         <>

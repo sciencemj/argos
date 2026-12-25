@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import command, drafts, dreaming, follow_ups, review, services, today
+from argos import command, drafts, dreaming, follow_ups, privacy, review, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import (
     RunnerDep,
@@ -32,6 +32,7 @@ from argos.models import (
     ModelProvider,
     Space,
     Task,
+    new_id,
     utcnow,
 )
 from argos.runtime import MlxLocalRuntime, efforts_for, images_for
@@ -187,6 +188,7 @@ async def update_memory(
                 "expires_at": changes.get("expires_at", memory.expires_at),
                 "source_message_id": memory.source_message_id,
                 "source_space_id": memory.source_space_id,
+                "sources": memory.sources,
             }
             result = await services.create(session, hub, Memory, data, USER)
             await services.update(
@@ -217,7 +219,9 @@ async def summarize_week(
     """A short narrative, only from a model on this Mac or the user's network."""
     week = await review.weekly(session, utcnow(), space_id)
     state = request.app.state
-    return await review.summarize(session, week, state.locality, state.llm_factory)
+    return await review.summarize(
+        session, week, state.locality, state.llm_factory, state.sessionmaker
+    )
 
 
 @router.get("/follow-ups")
@@ -263,10 +267,25 @@ async def update_follow_up(
         if body.status == "snoozed":
             changes["due_at"] = body.due_at or utcnow() + timedelta(days=1)
             follow_ups.check_due(changes["due_at"])
+        # Answered where it was asked; before it was asked, in a conversation of its own.
+        early = None
+        if body.status == "answered" and row.asked_message_id is None:
+            changes["asked_message_id"] = early = new_id()
         row = await services.update(session, hub, FollowUp, follow_up_id, changes, USER)
     if body.status == "answered":
         text = follow_ups.answer_text(row.prompt, answer)
-        await post_answer(request.app.state, session, hub, runner, row.space_id, text)
+        thread = None if early else await thread_of(session, row.asked_message_id, row.space_id)
+        await post_answer(
+            request.app.state,
+            session,
+            hub,
+            runner,
+            row.space_id,
+            text,
+            thread_id=thread,
+            new_thread_id=early,
+            sources=privacy.of(row),
+        )
     return FollowUpOut.model_validate(row)
 
 
@@ -340,7 +359,14 @@ async def comment_draft(
         text = drafts.revision_request(draft, row)
         thread = await thread_of(session, draft.source_message_id, draft.space_id)
         await post_answer(
-            request.app.state, session, hub, runner, draft.space_id, text, thread_id=thread
+            request.app.state,
+            session,
+            hub,
+            runner,
+            draft.space_id,
+            text,
+            thread_id=thread,
+            sources=privacy.of(draft) | privacy.of(row),
         )
     return DraftCommentOut.model_validate(row)
 
@@ -386,7 +412,9 @@ async def handoff_draft(
     text = drafts.handoff_text(draft, bot, body.instruction)
     thread = await thread_of(session, draft.source_message_id, space.id)
     message = MessageIn(body=text, bot_id=bot.id, thread_id=thread)
-    posted = await begin_turn(state, session, hub, runner, space.id, message)
+    posted = await begin_turn(
+        state, session, hub, runner, space.id, message, sources=privacy.of(draft)
+    )
     if body.include_task and draft.task_id:
         await wait_on_run(session, hub, draft.task_id, posted.run.id)
     return posted
@@ -441,15 +469,22 @@ async def _resolve_dream(session: Session, hub: HubDep, dream_id: str, status: s
 async def accept_dream(
     dream_id: str, request: Request, session: Session, hub: HubDep, runner: RunnerDep
 ) -> AcceptedDream:
-    """Sends its prompt as a #today turn. Claimed first (so two clicks start one turn),
+    """Sends its prompt as a new #today conversation. Claimed first (so two clicks start one turn),
     back to pending if the turn is refused (budget, no model, ...)."""
     space_id = await today.today_space_id(session)
     if space_id is None:
         raise services.NotFoundError("the #today space is gone", "no_today")
     suggestion = await _resolve_dream(session, hub, dream_id, "accepted")
+    made = await session.get_one(DreamSuggestion, dream_id)
     try:
         posted = await start_turn(
-            request, session, hub, runner, space_id, MessageIn(body=suggestion.prompt)
+            request,
+            session,
+            hub,
+            runner,
+            space_id,
+            MessageIn(body=suggestion.prompt, new_thread=True),
+            sources=privacy.of(made),
         )
     except BaseException:  # refused or cancelled: the suggestion can be accepted again
 
@@ -476,7 +511,7 @@ async def run_command(
     body: CommandIn, request: Request, session: Session, hub: HubDep, runner: RunnerDep
 ) -> CommandOut:
     """run=false: search hits and what Enter would do (no writes). run=true: a slash command
-    creates its item; any other text starts an agent turn in the given space or #today."""
+    creates its item; any other text starts a conversation in the given space or #today."""
     settings = request.app.state.settings
     space_id = body.space_id or await today.today_space_id(session)
     if space_id is None or await session.get(Space, space_id) is None:
@@ -488,7 +523,7 @@ async def run_command(
         return CommandOut(kind="preview", hits=await command.search(session, body.text))
     if slash is None:
         posted = await start_turn(
-            request, session, hub, runner, space_id, MessageIn(body=body.text)
+            request, session, hub, runner, space_id, MessageIn(body=body.text, new_thread=True)
         )
         return CommandOut(kind="agent", space_id=space_id, posted=posted, action="Argos에게 보냄")
     created: Any

@@ -3,13 +3,24 @@ tasks due by tonight (overdue first), what got done, what waits for the user, me
 
 import re
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos.models import Approval, DreamSuggestion, Event, FollowUp, Memory, Space, Task, utcnow
+from argos import privacy
+from argos.models import (
+    AgentRun,
+    Approval,
+    DreamSuggestion,
+    Event,
+    FollowUp,
+    Memory,
+    Space,
+    Task,
+    utcnow,
+)
 from argos.schemas import (
     ApprovalOut,
     DreamOut,
@@ -18,15 +29,9 @@ from argos.schemas import (
     TaskOut,
     TodayOut,
 )
-from argos.tools import memories_out, usable_memory
+from argos.tools import day_bounds, memories_out, usable_memory
 
 DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
-
-
-def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
-    """The local day as a UTC [start, end) range."""
-    start = datetime.combine(day, time(), ZoneInfo(timezone))
-    return start.astimezone(UTC), (start + timedelta(days=1)).astimezone(UTC)
 
 
 def _rule(rrule: str) -> dict[str, str]:
@@ -91,14 +96,14 @@ def _sort_key(event: EventOut) -> tuple[int, datetime]:
 
 
 async def events_on(
-    session: AsyncSession, day: date, timezone: str, *, public_only: bool = False
+    session: AsyncSession, day: date, timezone: str, *, public: set[str] | None = None
 ) -> list[EventOut]:
-    """All-day events first, then timed ones by start (series included). `public_only`
-    leaves private spaces out in the same query (no window for a flip to private)."""
+    """All-day events first, then timed ones by start (series included). With `public`, only
+    what a cloud model may see, and where that came from is added to it."""
     start, end = day_bounds(day, timezone)
     query = select(Event)
-    if public_only:
-        query = query.join(Space, Space.id == Event.space_id).where(Space.private.is_(False))
+    if public is not None:
+        query = query.where(privacy.visible(Event))
     rows = await session.scalars(
         query.where(
             or_(
@@ -127,18 +132,28 @@ async def events_on(
             found.append(event)
         elif (moved := occurrence(event, day, timezone)) is not None:
             found.append(moved)
+        else:
+            continue
+        if public is not None:
+            public |= privacy.of(row)
     return sorted(found, key=_sort_key)
 
 
 async def approvals_out(session: AsyncSession, rows: Iterable[Approval]) -> list[ApprovalOut]:
-    """Approvals as listed, a decision with its linked task's current title."""
+    """Approvals as listed, with the message each was asked from and a decision's linked
+    task's current title."""
     approvals = list(rows)
     ids = {a.payload_json.get("task_id") for a in approvals} - {None}
     titles = {t.id: t.title for t in await session.scalars(select(Task).where(Task.id.in_(ids)))}
+    asked = select(AgentRun.id, AgentRun.message_id).where(
+        AgentRun.id.in_({a.run_id for a in approvals} - {None})
+    )
+    messages = {run_id: message_id for run_id, message_id in await session.execute(asked)}
     out: list[ApprovalOut] = []
     for approval in approvals:
         item = ApprovalOut.model_validate(approval)
         item.task_title = titles.get(approval.payload_json.get("task_id") or "")
+        item.message_id = messages.get(approval.run_id or "")
         out.append(item)
     return out
 

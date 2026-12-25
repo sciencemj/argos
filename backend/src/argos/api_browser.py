@@ -42,8 +42,10 @@ async def close_browser(browser: BrowserDep) -> BrowserOut:
 
 @router.websocket("/ws/browser")
 async def browser_socket(websocket: WebSocket) -> None:
-    """Out: {type: state|frame}. In: control, and while the user has the browser, click,
-    key, text, scroll and goto."""
+    """Out: {type: state|frame|pointer}. In: control, size (the panel's), and while the
+    user has the browser, click, key, text, scroll, goto, back, forward and
+    reload. A frame has the number of its page's size (`size`), a click and a scroll the
+    number of the frame they were made on."""
     extra: list[str] = websocket.app.state.settings.ws_allowed_origins
     if not origin_allowed(websocket.headers.get("origin"), extra):
         await websocket.close(code=1008)
@@ -69,6 +71,9 @@ async def browser_socket(websocket: WebSocket) -> None:
                 browser.control(took)
                 continue
             try:
+                if message.get("type") == "size":
+                    browser.resize(float(message["height"]))
+                    continue
                 await browser.input(message)
             except Exception:  # a page that moved on, a bad address: keep the screen up
                 log.info("browser input failed", exc_info=True)

@@ -67,7 +67,10 @@ export interface paths {
         /** List Tasks */
         get: operations["list_tasks_api_v1_tasks_get"];
         put?: never;
-        /** Create Task */
+        /**
+         * Create Task
+         * @description `source_step_id`: the artifact that asked for it (its words, not the user's).
+         */
         post: operations["create_task_api_v1_tasks_post"];
         delete?: never;
         options?: never;
@@ -392,7 +395,8 @@ export interface paths {
         };
         /**
          * Get Mlx Settings
-         * @description In-app models' answer length limit (tokens; thinking comes on top).
+         * @description In-app models' answer length limit (tokens; thinking comes on top) and whether an
+         *     answer that repeats itself is stopped.
          */
         get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
         /**
@@ -401,6 +405,43 @@ export interface paths {
          */
         put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Mlx Memory */
+        get: operations["get_mlx_memory_api_v1_mlx_memory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/unload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unload Mlx
+         * @description Gives the memory back now; the next use loads the model again.
+         */
+        post: operations["unload_mlx_api_v1_mlx_unload_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -520,6 +561,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Message
+         * @description One message, so a link to it can open its conversation.
+         */
+        get: operations["get_message_api_v1_messages__message_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spaces/{space_id}/messages": {
         parameters: {
             query?: never;
@@ -529,12 +590,15 @@ export interface paths {
         };
         /**
          * List Messages
-         * @description The latest `limit` messages of one conversation (`thread`, else the default one),
-         *     oldest first.
+         * @description The latest `limit` messages of one conversation (`thread`; left out or "default":
+         *     the one of messages without a thread), oldest first.
          */
         get: operations["list_messages_api_v1_spaces__space_id__messages_get"];
         put?: never;
-        /** Post Message */
+        /**
+         * Post Message
+         * @description `source_step_id`: the artifact that asked for it (its words, not the user's).
+         */
         post: operations["post_message_api_v1_spaces__space_id__messages_post"];
         delete?: never;
         options?: never;
@@ -551,7 +615,8 @@ export interface paths {
         };
         /**
          * List Threads
-         * @description The space's conversations, the one written in last first.
+         * @description The space's conversations, the one written in last first. Messages without a
+         *     thread are one conversation, "default".
          */
         get: operations["list_threads_api_v1_spaces__space_id__threads_get"];
         put?: never;
@@ -607,7 +672,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Runs */
+        /**
+         * List Runs
+         * @description The latest runs; `thread` keeps those asked in one conversation (with space_id).
+         */
         get: operations["list_runs_api_v1_runs_get"];
         put?: never;
         post?: never;
@@ -1030,7 +1098,7 @@ export interface paths {
         put?: never;
         /**
          * Accept Dream
-         * @description Sends its prompt as a #today turn. Claimed first (so two clicks start one turn),
+         * @description Sends its prompt as a new #today conversation. Claimed first (so two clicks start one turn),
          *     back to pending if the turn is refused (budget, no model, ...).
          */
         post: operations["accept_dream_api_v1_today_dream__dream_id__accept_post"];
@@ -1069,7 +1137,7 @@ export interface paths {
         /**
          * Run Command
          * @description run=false: search hits and what Enter would do (no writes). run=true: a slash command
-         *     creates its item; any other text starts an agent turn in the given space or #today.
+         *     creates its item; any other text starts a conversation in the given space or #today.
          */
         post: operations["run_command_api_v1_command_post"];
         delete?: never;
@@ -1354,24 +1422,8 @@ export interface paths {
         /** Calendar Conflicts */
         get: operations["calendar_conflicts_api_v1_connectors_caldav_conflicts_get"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/connectors/caldav/conflicts/{link_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resolve Conflict */
-        post: operations["resolve_conflict_api_v1_connectors_caldav_conflicts__link_id__post"];
+        /** Resolve Conflicts */
+        post: operations["resolve_conflicts_api_v1_connectors_caldav_conflicts_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1639,7 +1691,7 @@ export interface paths {
         /**
          * Shortcut
          * @description From a macOS Shortcut: the text (redacted like any capture) becomes a task, a note,
-         *     or a turn in #today or the given space.
+         *     or a new conversation in #today or the given space.
          */
         post: operations["shortcut_api_v1_perception_shortcut_post"];
         delete?: never;
@@ -1810,7 +1862,8 @@ export interface paths {
         put?: never;
         /**
          * Delete Duplicates
-         * @description Deletes from the calendar, only entries the list above would show.
+         * @description Deletes from the calendar, only entries the list above would show, in a calendar that
+         *     is still v0.3's or Argos's own.
          */
         post: operations["delete_duplicates_api_v1_setup_duplicates_delete_post"];
         delete?: never;
@@ -1902,6 +1955,8 @@ export interface components {
             resolved_at: string | null;
             /** Task Title */
             task_title?: string | null;
+            /** Message Id */
+            message_id?: string | null;
         };
         /** ApprovalResolve */
         ApprovalResolve: {
@@ -2161,6 +2216,16 @@ export interface components {
             run_id: string | null;
             /** Space Id */
             space_id: string | null;
+            /** Height */
+            height: number;
+            /** Can Back */
+            can_back: boolean;
+            /** Can Forward */
+            can_forward: boolean;
+            /** Loading */
+            loading: boolean;
+            /** Problem */
+            problem: string;
         };
         /** BudgetOut */
         BudgetOut: {
@@ -2234,6 +2299,12 @@ export interface components {
             app_title: string;
             /** Calendar Title */
             calendar_title: string;
+            /** Gone */
+            gone: boolean;
+            /** Read Only */
+            read_only: boolean;
+            /** Version */
+            version: string;
         };
         /** CalendarRef */
         CalendarRef: {
@@ -2313,6 +2384,22 @@ export interface components {
              * @enum {string}
              */
             keep: "app" | "calendar";
+            /** Rows */
+            rows: components["schemas"]["ConflictRow"][];
+        };
+        /** ConflictRow */
+        ConflictRow: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: string;
+        };
+        /** ConflictsResolved */
+        ConflictsResolved: {
+            /** Done */
+            done: number;
+            /** Kept */
+            kept: number;
         };
         /** ConnectorOut */
         ConnectorOut: {
@@ -2415,6 +2502,8 @@ export interface components {
         DeadlineDeleted: {
             /** Deleted */
             deleted: number;
+            /** Kept */
+            kept: number;
         };
         /** DeadlineOut */
         DeadlineOut: {
@@ -3232,7 +3321,8 @@ export interface components {
         /**
          * MlxChatConfig
          * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
-         *     thinking budget comes on top). Other connection kinds keep their own limits.
+         *     thinking budget comes on top), and whether one that repeats itself endlessly is
+         *     stopped. Other connection kinds keep their own limits.
          */
         MlxChatConfig: {
             /**
@@ -3240,6 +3330,11 @@ export interface components {
              * @default 8192
              */
             answer_tokens?: number;
+            /**
+             * Stop Repeats
+             * @default true
+             */
+            stop_repeats?: boolean;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {
@@ -3271,6 +3366,18 @@ export interface components {
             unavailable: ("mlx_platform" | "mlx_missing") | null;
             /** Models */
             models: components["schemas"]["MlxEmbeddingModelOut"][];
+        };
+        /**
+         * MlxMemoryOut
+         * @description What in-app MLX holds now: a chat, router, embedding or speech model.
+         */
+        MlxMemoryOut: {
+            /** Model */
+            model: string | null;
+            /** Bytes */
+            bytes: number;
+            /** Busy */
+            busy: boolean;
         };
         /**
          * MlxModelOut
@@ -3309,6 +3416,8 @@ export interface components {
             license: string;
             /** Note */
             note: string;
+            /** Vision */
+            vision: boolean;
             /**
              * State
              * @enum {string}
@@ -3542,6 +3651,11 @@ export interface components {
              * @default false
              */
             images?: boolean;
+            /**
+             * Vision
+             * @default false
+             */
+            vision?: boolean;
         };
         /** ProviderModels */
         ProviderModels: {
@@ -4335,7 +4449,9 @@ export interface operations {
     };
     create_task_api_v1_tasks_post: {
         parameters: {
-            query?: never;
+            query?: {
+                source_step_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5120,6 +5236,46 @@ export interface operations {
             };
         };
     };
+    get_mlx_memory_api_v1_mlx_memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxMemoryOut"];
+                };
+            };
+        };
+    };
+    unload_mlx_api_v1_mlx_unload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxMemoryOut"];
+                };
+            };
+        };
+    };
     list_mlx_models_api_v1_mlx_models_get: {
         parameters: {
             query?: never;
@@ -5318,6 +5474,37 @@ export interface operations {
             };
         };
     };
+    get_message_api_v1_messages__message_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_messages_api_v1_spaces__space_id__messages_get: {
         parameters: {
             query?: {
@@ -5354,7 +5541,9 @@ export interface operations {
     };
     post_message_api_v1_spaces__space_id__messages_post: {
         parameters: {
-            query?: never;
+            query?: {
+                source_step_id?: string | null;
+            };
             header?: never;
             path: {
                 space_id: string;
@@ -5477,6 +5666,7 @@ export interface operations {
                 space_id?: string | null;
                 limit?: number;
                 steps?: boolean;
+                thread?: string | null;
             };
             header?: never;
             path?: never;
@@ -7012,13 +7202,11 @@ export interface operations {
             };
         };
     };
-    resolve_conflict_api_v1_connectors_caldav_conflicts__link_id__post: {
+    resolve_conflicts_api_v1_connectors_caldav_conflicts_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                link_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -7033,7 +7221,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventOut"];
+                    "application/json": components["schemas"]["ConflictsResolved"];
                 };
             };
             /** @description Validation Error */

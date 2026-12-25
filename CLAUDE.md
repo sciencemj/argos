@@ -80,11 +80,16 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   한 트랜잭션에 남기고 커밋 뒤 `/ws`로 `object.*`를 보낸다. `event_log`는 감사·되돌리기 원장이자 이벤트 버스다.
   잠금은 중첩 가능하고 가장 바깥에서 커밋하므로, 긴 작업은 바깥 잠금을 잡지 말고 묶음으로 나눈다
   (다른 쓰기가 5초 안에 못 잡으면 `database is locked`). 예외: `agent_run`/`agent_run_step`/`automation_run`(실행 기록),
-  `runtime_state`, 지식 조각·FTS(파생 데이터)는 원장에 남기지 않는다.
+  `runtime_state`, 지식 조각·FTS와 대화 요약 `context_summary`(파생 데이터)는 원장에 남기지 않는다.
 - **`main.py`**: 앱 조립과 수명 주기. 백그라운드 작업은 모두 `supervisor.py`의 `JobSupervisor`로 시작한다. 주기
   타이머는 `restarting(x.loop)`로 감싸 예외가 나도 다시 돈다.
 - **`runner.py`**: 채팅 턴. 메시지를 라우팅해 `agent_run`으로 남기고 작업으로 실행하며 `agent.token|step|status|done|error`를
   스트리밍, 답은 `services`로 저장.
+- **`privacy.py`·`outgoing.py`**: 글마다 출처(`sources`: 스페이스 id와 `local`·`unknown`)가 함께 저장되고, 클라우드로 보내도 되는지는
+  보낼 때 `outgoing`의 관문 하나가 지금의 스페이스로 정한다. 모델은 `outgoing.connect`로만 얻는다. 글을 담는 새 테이블에는 `sources`를 두고,
+  항목을 돌려주는 새 도구는 `ctx.came(...)`으로 출처를 말하고, 새 `Msg`에는 `sources=`를 준다. 빠뜨리면 `tests/test_sources.py`가 실패한다.
+- **`compaction.py`·`context_window.py`**: 모델에 보내는 대화를 창 크기에서 정한 토큰 예산으로 고르고, 넘친 앞부분만 요약해 저장한다
+  (클라우드용·로컬용 따로). 도구 루프가 한 턴에서 커지는 것도 여기서 막는다(`bound`).
 - **`router.py`**: 턴마다 연결·모델 선택(Tev1 기본, 고른 모델, 규칙). 비공개 스페이스와 민감한 내용은 클라우드로
   가지 않고, 모델을 직접 골라도 보호 규칙은 그대로.
 - **`providers.py`·`runtime.py`**: 모델 연결(`openai`·`ollama`·`anthropic`·`mlx_local`·`claude_code`·`codex`, 키는 키체인만,

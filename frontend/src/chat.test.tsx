@@ -104,7 +104,7 @@ test("streams a running reply and shows its approval inline", async () => {
   });
   const { queryClient } = renderApp("/s/s-algo");
   expect(await screen.findByText("클라우드 · 대체")).toHaveClass("text-warn");
-  expect(screen.getByText("답을 쓰는 중…")).toBeInTheDocument();
+  expect(screen.getByText("승인을 기다리는 중…")).toBeInTheDocument();
   act(() => {
     handleMessage(queryClient, {
       type: "agent.token",
@@ -692,6 +692,22 @@ test("a long list leaves room for the other connections until it is searched", a
   expect(screen.getByRole("option", { name: "m-20" })).toBeInTheDocument();
 });
 
+test("the model menu marks the models that see", async () => {
+  const listed = listOf(["qwen3", "device"], ["gemma4", "device"]);
+  stubApi({
+    ...withModels,
+    "GET /api/v1/providers/p-local/models": {
+      ...listed,
+      models: listed.models.map((m) => ({ ...m, vision: m.id === "gemma4" })),
+    },
+  });
+  renderApp("/s/s-algo");
+  fireEvent.click(await modelButton());
+  const sees = await screen.findByRole("option", { name: /gemma4/ });
+  expect(within(sees).getByText("비전")).toBeInTheDocument();
+  expect(screen.getAllByText("비전")).toHaveLength(1);
+});
+
 test.each([
   ["gemma4", true],
   ["qwen3", false],
@@ -724,6 +740,31 @@ test.each([
   },
 );
 
+test.each([
+  ["cancelled", "중지함"],
+  ["error", "답이 여기서 끊겼어요. 모델 연결을 확인해 주세요."],
+] as const)(
+  "an answer that ended early (%s) stays with a mark",
+  async (status, mark) => {
+    stubApi({
+      ...base,
+      "GET /api/v1/spaces/s-algo/messages": chat,
+      "GET /api/v1/runs": [
+        {
+          ...doneRun,
+          status,
+          error_text: status === "error" ? "timeout" : null,
+        },
+      ],
+    });
+    renderApp("/s/s-algo");
+    expect(await screen.findByText(mark)).toBeInTheDocument();
+    expect(screen.getByText("한 일: 할 일 추가")).toBeInTheDocument();
+    expect(screen.queryByText("중지했어요.")).toBeNull();
+    expect(screen.queryByText(/답을 만들지 못했어요/)).toBeNull();
+  },
+);
+
 test("a turn whose tool call stayed cut off says so, not a connection problem", async () => {
   stubApi({
     ...base,
@@ -740,6 +781,25 @@ test("a turn whose tool call stayed cut off says so, not a connection problem", 
   renderApp("/s/s-algo");
   expect(
     await screen.findByText(/도구 호출을 끝까지 쓰지 못해 아무것도 실행하지/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
+});
+
+test("an answer stopped for repeating itself says so under what it wrote", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        status: "error",
+        error_text: "answer_repeated: the model kept writing the same text",
+      },
+    ],
+  });
+  renderApp("/s/s-algo");
+  expect(
+    await screen.findByText("같은 말이 반복되어 멈췄어요."),
   ).toBeInTheDocument();
   expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
 });

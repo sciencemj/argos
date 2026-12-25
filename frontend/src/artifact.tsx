@@ -398,7 +398,12 @@ export function ArtifactView({
     setPending(null);
     if (action.name === "create_task")
       createTask.mutate(
-        { space_id: spaceId, title: action.title, due_at: action.due_at },
+        {
+          space_id: spaceId,
+          title: action.title,
+          due_at: action.due_at,
+          sourceStepId: stepId,
+        },
         {
           onSuccess: () => setNote(`할 일 '${action.title}'을 만들었어요.`),
           onError: (e) => setNote(e.message),
@@ -406,7 +411,7 @@ export function ArtifactView({
       );
     else
       send.mutate(
-        { body: action.text },
+        { body: action.text, sourceStepId: stepId },
         {
           onSuccess: () => setNote("메시지를 보냈어요."),
           onError: (e) => setNote(e.message),

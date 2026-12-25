@@ -1,4 +1,10 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useState,
+  type WheelEvent,
+} from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useSetup, useSpaces } from "../api";
 import { BrowserPanel } from "../browserPanel";
@@ -7,7 +13,7 @@ import { dragRegion, inDesktopApp, onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
 import { Toaster } from "../toast";
-import { btn } from "../ui";
+import { btn, Overlay } from "../ui";
 import { Sidebar } from "./Sidebar";
 
 const COLLAPSED_KEY = "argos.sidebarCollapsed";
@@ -85,6 +91,47 @@ function ConnectionBanner() {
 }
 
 /** Sidebar 224px (foldable) · main. Phones (≤767px): top bar and the sidebar in a drawer. */
+/** A page: its scroller, and the layer above it for what does not scroll. */
+function Page() {
+  const [layer] = useState(() => {
+    const el = document.createElement("div");
+    el.className = "pointer-events-none absolute inset-0";
+    return el;
+  });
+  const attach = useCallback(
+    (el: HTMLElement | null) => el?.append(layer),
+    [layer],
+  );
+  // The wheel over the composer still scrolls the conversation behind it.
+  const onWheel = (event: WheelEvent<HTMLElement>) => {
+    if (event.ctrlKey || !layer.contains(event.target as Node)) return;
+    for (
+      let el = event.target as Element | null;
+      el && el !== layer;
+      el = el.parentElement
+    )
+      if (
+        el.scrollHeight > el.clientHeight &&
+        /auto|scroll/.test(getComputedStyle(el).overflowY)
+      )
+        return; // a long text or list scrolls itself
+    event.currentTarget.scrollBy(0, event.deltaY);
+  };
+  return (
+    <Overlay value={layer}>
+      <div ref={attach} className="view-in h-full">
+        <div
+          data-scroller
+          onWheel={onWheel}
+          className="relative h-full overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"
+        >
+          <Outlet />
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 export function Shell() {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
@@ -112,12 +159,12 @@ export function Shell() {
         data-testid="sidebar-slot"
         aria-hidden={collapsed}
         inert={collapsed}
-        className={`min-h-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
+        className={`min-h-0 overflow-x-clip transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
           collapsed ? "w-0" : "w-[224px]"
         }`}
       >
         <div
-          className={`h-full w-[224px] transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
+          className={`to-window-top relative h-full w-[224px] before:border-r transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
             collapsed ? "-translate-x-6 opacity-0" : "translate-x-0 opacity-100"
           }`}
         >
@@ -126,7 +173,7 @@ export function Shell() {
       </div>
       <header
         data-tauri-drag-region={dragRegion()}
-        className="hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
+        className="to-window-top relative hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
       >
         <button
           type="button"
@@ -149,7 +196,7 @@ export function Shell() {
       </header>
       <main
         data-folded={(collapsed && inDesktopApp()) || undefined}
-        className="relative min-h-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+        className="relative min-h-0 overflow-hidden"
       >
         {collapsed && (
           <button
@@ -157,14 +204,13 @@ export function Shell() {
             aria-label="사이드바 펼치기"
             title="사이드바 펼치기 (⌘\)"
             onClick={toggleCollapsed}
-            className="fixed top-3 left-3 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
+            className="fixed top-3 left-3 z-30 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
           >
             <PanelLeftIcon />
           </button>
         )}
-        <div key={pathname} className="view-in h-full">
-          <Outlet />
-        </div>
+        {/* A new scroller for each page, so none opens where the last one was scrolled to. */}
+        <Page key={pathname} />
       </main>
       <BrowserPanel />
       <ConnectionBanner />

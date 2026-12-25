@@ -7,12 +7,11 @@ import {
   usePatchBudget,
 } from "../../api";
 import { CheckIcon } from "../../icons";
-import { btn, card, ErrorText, field, label } from "../../ui";
+import { btn, card, ErrorText, field, label, SectionTitle } from "../../ui";
 
 type Field =
   | "daily_token_limit"
   | "monthly_cost_usd_limit"
-  | "idle_unload_minutes"
   | "max_concurrent_jobs";
 
 const FIELDS: [Field, string, string][] = [
@@ -21,11 +20,6 @@ const FIELDS: [Field, string, string][] = [
     "monthly_cost_usd_limit",
     "한 달 클라우드 비용 한도 ($)",
     "비우면 제한 없음",
-  ],
-  [
-    "idle_unload_minutes",
-    "앱 안 모델 내리기 (분)",
-    "쓰지 않으면 메모리에서 내림, 기본 5분",
   ],
   ["max_concurrent_jobs", "동시에 실행할 작업 수", "비우면 제한 없음"],
 ];
@@ -134,15 +128,16 @@ export function BudgetSection() {
       aria-labelledby="budgets"
       className={`${card} flex flex-col gap-4 p-5`}
     >
-      <div className="flex flex-col gap-1">
-        <h2 id="budgets" className="m-0 text-[15px] font-medium text-ink">
-          예산과 자원
-        </h2>
-        <p className="m-0 text-[12px] text-meta">
-          클라우드 한도를 넘으면 빠른 로컬 모델로 바꿔 답합니다. 로컬 모델은
-          세지 않아요.
-        </p>
-      </div>
+      <SectionTitle
+        id="budgets"
+        title="예산과 자원"
+        hint={
+          <>
+            클라우드 한도를 넘으면 빠른 로컬 모델로 바꿔 답합니다. 로컬 모델은
+            세지 않아요.
+          </>
+        }
+      />
       {usage && (
         <div className="flex flex-col gap-3">
           <Meter

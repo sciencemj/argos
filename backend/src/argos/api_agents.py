@@ -3,16 +3,28 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
+from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, images, knowledge, mlx_voice, model_move, services, today
+from argos import (
+    budgets,
+    call_markup,
+    drafts,
+    images,
+    knowledge,
+    mlx_voice,
+    model_move,
+    privacy,
+    services,
+    today,
+)
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.keychain import SecretStore, provider_key
@@ -50,7 +62,13 @@ from argos.router import (
     save_config,
 )
 from argos.runner import Runner
-from argos.runtime import MLX_CHAT_SETTING, MlxLocalRuntime, efforts_for, images_for
+from argos.runtime import (
+    MLX_CHAT_SETTING,
+    VISION,
+    MlxLocalRuntime,
+    efforts_for,
+    images_for,
+)
 from argos.schemas import (
     AntStatus,
     ApprovalOut,
@@ -66,6 +84,7 @@ from argos.schemas import (
     MessageIn,
     MessageOut,
     MlxChatConfig,
+    MlxMemoryOut,
     MlxModelOut,
     MlxModelsOut,
     ModelsLocationIn,
@@ -225,8 +244,8 @@ async def _models_out(
             raise
         listed, error = [], exc.code
     if default is not None and not state.mlx_models.is_router(default):
-        label = next((text for name, text in listed if name == default), default)
-        listed = [(default, label)] + [row for row in listed if row[0] != default]
+        first = next((row for row in listed if row[0] == default), (default, default, False))
+        listed = [first] + [row for row in listed if row[0] != default]
     await state.locality.refresh([provider])
     return ProviderModels(
         models=[
@@ -236,8 +255,9 @@ async def _models_out(
                 locality=state.locality(provider, name),
                 efforts=efforts_for(provider.kind, name, state.mlx),
                 images=images_for(provider.kind, name, state.mlx),
+                vision=vision,
             )
-            for name, label in listed
+            for name, label, vision in listed
         ],
         complete=error is None and provider.kind not in PARTIAL_KINDS,
         error=error,
@@ -380,6 +400,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 recommended=m.key in picks,
                 license=m.license,
                 note=m.note,
+                vision=store.sees(m),
                 state=store.state(m.key),
                 in_use=_in_use(m.repo, mine, config, bot_models),
                 provider_id=mine[0].id if mine else None,
@@ -505,7 +526,8 @@ async def delete_downloaded_models(
 
 @router.get("/mlx/settings")
 async def get_mlx_settings(session: Session) -> MlxChatConfig:
-    """In-app models' answer length limit (tokens; thinking comes on top)."""
+    """In-app models' answer length limit (tokens; thinking comes on top) and whether an
+    answer that repeats itself is stopped."""
     return MlxChatConfig.model_validate(await services.get_setting(session, MLX_CHAT_SETTING) or {})
 
 
@@ -514,6 +536,32 @@ async def put_mlx_settings(body: MlxChatConfig, session: Session, hub: HubDep) -
     """Applies from the next turn on (read when each run starts)."""
     await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
     return body
+
+
+def _mlx_memory(request: Request, runtime: MlxLocalRuntime) -> MlxMemoryOut:
+    held = runtime.model_id
+    # "<kind>:<folder>" or a chat model's "<folder>#vision": the folder is a catalog key.
+    key = Path((held or "").removesuffix(VISION)).name
+    entry = next((s.catalog[key] for s in _stores(request) if key in s.catalog), None)
+    return MlxMemoryOut(
+        model=held and (entry.label if entry else key),
+        bytes=runtime.memory(),
+        busy=runtime.lock.locked() or runtime.busy(),
+    )
+
+
+@router.get("/mlx/memory")
+async def get_mlx_memory(request: Request, runtime: RuntimeDep) -> MlxMemoryOut:
+    return _mlx_memory(request, runtime)
+
+
+@router.post("/mlx/unload")
+async def unload_mlx(request: Request, runtime: RuntimeDep) -> MlxMemoryOut:
+    """Gives the memory back now; the next use loads the model again."""
+    if runtime.lock.locked() or runtime.busy():
+        raise services.ConflictError("the in-app model is being used", "mlx_busy")
+    runtime.unload()
+    return _mlx_memory(request, runtime)
 
 
 @router.get("/mlx/models")
@@ -661,40 +709,72 @@ async def budget_usage(
 # Chat -------------------------------------------------------------------------------------
 
 
+# The conversation of messages without a thread: every message from before conversations.
+DEFAULT_THREAD = "default"
+
+
+def _in_thread(thread: str) -> ColumnElement[bool]:
+    return Message.thread_id == (None if thread == DEFAULT_THREAD else thread)
+
+
+@router.get("/messages/{message_id}")
+async def get_message(message_id: str, session: Session) -> MessageOut:
+    """One message, so a link to it can open its conversation."""
+    message = await session.get(Message, message_id)
+    if message is None:
+        raise services.NotFoundError(f"message {message_id} not found")
+    return MessageOut.model_validate(message)
+
+
 @router.get("/spaces/{space_id}/messages")
 async def list_messages(
     space_id: str,
     session: Session,
+    request: Request,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     thread: str | None = None,
 ) -> list[MessageOut]:
-    """The latest `limit` messages of one conversation (`thread`, else the default one),
-    oldest first."""
+    """The latest `limit` messages of one conversation (`thread`; left out or "default":
+    the one of messages without a thread), oldest first."""
     rows = await session.scalars(
         select(Message)
-        .where(Message.space_id == space_id, Message.thread_id == thread)
+        .where(Message.space_id == space_id, _in_thread(thread or DEFAULT_THREAD))
         .order_by(Message.created_at.desc())
         .limit(limit)
     )
-    return [MessageOut.model_validate(m) for m in list(rows)[::-1]]
+    messages = list(rows)[::-1]
+    tools = request.app.state.runner.registry.tools
+    plain = await call_markup.plain_bodies(session, messages, tools)
+    return [
+        out.model_copy(update={"body": plain.get(out.id, out.body)})
+        for out in map(MessageOut.model_validate, messages)
+    ]
 
 
 @router.get("/spaces/{space_id}/threads")
 async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
-    """The space's conversations, the one written in last first."""
+    """The space's conversations, the one written in last first. Messages without a
+    thread are one conversation, "default"."""
     last = (
         select(Message.thread_id, func.max(Message.created_at).label("at"))
-        .where(Message.space_id == space_id, Message.thread_id.is_not(None))
+        .where(Message.space_id == space_id)
         .group_by(Message.thread_id)
         .subquery()
     )
     rows = await session.execute(
-        select(Message.id, Message.body, last.c.at)
-        .join(last, last.c.thread_id == Message.id)
+        select(last.c.thread_id, func.substr(Message.body, 1, 200), last.c.at)
+        .select_from(last)
+        .outerjoin(Message, last.c.thread_id == Message.id)
         .order_by(last.c.at.desc())
-        .limit(100)
     )
-    return [ThreadOut(id=i, title=" ".join(body.split())[:60], last_at=at) for i, body, at in rows]
+    return [
+        ThreadOut(
+            id=root or DEFAULT_THREAD,
+            title=" ".join(body.split())[:60] if root else "기본 대화",
+            last_at=at,
+        )
+        for root, body, at in rows
+    ]
 
 
 _IMAGE_BODY: dict[str, Any] = {
@@ -756,8 +836,11 @@ async def post_message(
     session: Session,
     hub: HubDep,
     runner: RunnerDep,
+    source_step_id: str | None = None,
 ) -> PostedOut:
-    return await start_turn(request, session, hub, runner, space_id, body)
+    """`source_step_id`: the artifact that asked for it (its words, not the user's)."""
+    sources = await drafts.artifact_sources(session, source_step_id)
+    return await start_turn(request, session, hub, runner, space_id, body, sources)
 
 
 async def fresh_write(
@@ -779,10 +862,13 @@ async def start_turn(
     runner: Runner,
     space_id: str,
     body: MessageIn,
+    sources: Set[str] = frozenset(),
 ) -> PostedOut:
     """Routes the message (before saving it, so a refused turn leaves nothing behind),
     saves it and starts the agent run that answers it. Also the command bar's agent turn."""
-    return await begin_turn(request.app.state, session, hub, runner, space_id, body)
+    return await begin_turn(
+        request.app.state, session, hub, runner, space_id, body, sources=sources
+    )
 
 
 async def begin_turn(
@@ -796,10 +882,12 @@ async def begin_turn(
     actor: str = USER,
     force_mode: str | None = None,
     message_id: str | None = None,
+    sources: Set[str] = frozenset(),
 ) -> PostedOut:
     """start_turn without a request (`state` is app.state): automations post as
-    `actor`, `force_mode` ("ask") makes every write of the run wait for approval, and
-    `message_id` names the message so a restart can tell whether it was posted."""
+    `actor`, `force_mode` ("ask") makes every write of the run wait for approval,
+    `message_id` names the message so a restart can tell whether it was posted, and
+    `sources` is where the text came from (privacy.py) when it is not the user's own."""
     space = await session.get(Space, space_id)
     if space is None:
         raise services.NotFoundError(f"space {space_id} not found")
@@ -819,6 +907,7 @@ async def begin_turn(
     missing = [i for i in body.images if not images.exists(settings.data_dir, i)]
     if missing:
         raise services.NotFoundError("a picture was not uploaded", "no_image")
+    came = {space.id, *sources, *privacy.typed(body.body)}
     decision = await route(
         session,
         hub,
@@ -831,7 +920,10 @@ async def begin_turn(
         timezone=settings.timezone,
         where=state.locality,
         sessionmaker=state.sessionmaker,
+        sources=came,
     )
+    if decision.classification is not None and decision.classification.privacy == "sensitive":
+        came.add(privacy.LOCAL)
     if body.images:
         await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
@@ -839,6 +931,7 @@ async def begin_turn(
         if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
             decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
+    data["sources"] = came
     if body.images:
         data["images_json"] = body.images
     data["thread_id"] = body.thread_id
@@ -873,7 +966,9 @@ async def list_runs(
     space_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     steps: bool = True,
+    thread: str | None = None,
 ) -> list[RunOut]:
+    """The latest runs; `thread` keeps those asked in one conversation (with space_id)."""
     query = (
         select(AgentRun)
         .where(AgentRun.kind == "turn")
@@ -882,6 +977,8 @@ async def list_runs(
     )
     if space_id is not None:
         query = query.where(AgentRun.space_id == space_id)
+    if thread is not None:
+        query = query.join(Message, Message.id == AgentRun.message_id).where(_in_thread(thread))
     runs = list(await session.scalars(query))
     found: dict[str, list[StepOut]] = {r.id: [] for r in runs}
     if steps:
@@ -1004,11 +1101,14 @@ async def post_answer(
     text: str,
     bot_id: str | None = None,
     thread_id: str | None = None,
+    new_thread_id: str | None = None,
+    sources: Set[str] = frozenset(),
 ) -> str | None:
     """The user's answer (to a decision card or a follow-up question) as their message in
-    `space_id`, starting a fresh turn (with `bot_id` if it still exists). If no turn can
-    start (no model, refused), the message is still posted. Returns the run's id, if any;
-    nothing when the space is gone."""
+    `space_id` (in `thread_id`, or as `new_thread_id`, the first of a new one), starting a
+    fresh turn (with `bot_id` if it still exists). If no turn can start (no model, refused),
+    the message is still posted. Returns the run's id, if any; nothing when the space is
+    gone."""
     if await session.get(Space, space_id) is None:
         return None
     if bot_id and await session.get(Bot, bot_id) is None:
@@ -1020,11 +1120,18 @@ async def post_answer(
             hub,
             runner,
             space_id,
-            MessageIn(body=text, bot_id=bot_id, thread_id=thread_id),
+            MessageIn(
+                body=text, bot_id=bot_id, thread_id=thread_id, new_thread=new_thread_id is not None
+            ),
+            message_id=new_thread_id,
+            sources=sources,
         )
         return posted.run.id
     except services.KernelError:
-        data = {"space_id": space_id, "role": "user", "body": text, "thread_id": thread_id}
+        data: dict[str, Any] = {"space_id": space_id, "role": "user", "body": text}
+        data |= {"thread_id": thread_id, "sources": sources | privacy.typed(text)}
+        if new_thread_id is not None:
+            data["id"] = data["thread_id"] = new_thread_id
         await services.create(session, hub, Message, data, USER)
         return None
 
@@ -1062,6 +1169,7 @@ async def _follow_up(
             text,
             payload.get("bot_id"),
             thread,
+            sources=privacy.of(approval),
         )
     task_id: str | None = payload.get("task_id")
     if task_id is not None:
@@ -1105,7 +1213,7 @@ async def resolve_approval(
         sessionmaker = request.app.state.sessionmaker
         tracked = request.app.state.approval_work
         await carry_out(approval, sessionmaker, hub, runner.registry, tracked)
-    return ApprovalOut.model_validate(approval)
+    return (await today.approvals_out(session, [approval]))[0]
 
 
 # Artifacts (render_artifact mini apps) -----------------------------------------------------

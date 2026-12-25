@@ -41,6 +41,16 @@ class UTCDateTime(TypeDecorator[datetime]):
         return value.replace(tzinfo=UTC) if value is not None else None
 
 
+# The source of a text nobody recorded one for (privacy.py).
+UNKNOWN = "unknown"
+
+
+def _sources() -> Mapped[list[str]]:
+    """Where the row's text came from: space ids and the marks of privacy.py. Not given
+    means unknown, never public by omission. `services` fills it in on every write."""
+    return mapped_column(JSON, default=lambda: [UNKNOWN], server_default=f'["{UNKNOWN}"]')
+
+
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -97,6 +107,7 @@ class Task(Record):
     artifact_step_id: Mapped[str | None] = mapped_column(String(36))
     # Who acts next, apart from the board column: none | user (a decision waits) | bot.
     waiting_on: Mapped[str] = mapped_column(String(10), default="none", server_default="none")
+    sources: Mapped[list[str]] = _sources()
 
 
 class Event(Record):
@@ -117,6 +128,7 @@ class Event(Record):
     # Cancelled or moved occurrences (EXDATE / RECURRENCE-ID): ISO dates for all-day
     # series, UTC ISO times for timed ones.
     exdates: Mapped[list[str] | None] = mapped_column(JSON)
+    sources: Mapped[list[str]] = _sources()
 
 
 class Memory(Record):
@@ -137,6 +149,7 @@ class Memory(Record):
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # The correction that replaced it (정정); a replaced memory is no longer used.
     superseded_by_id: Mapped[str | None] = mapped_column(String(36))
+    sources: Mapped[list[str]] = _sources()
 
 
 class Message(Base):
@@ -152,7 +165,24 @@ class Message(Base):
     images_json: Mapped[list[str] | None] = mapped_column(JSON)
     # The agent_run that wrote this assistant reply.
     run_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    sources: Mapped[list[str]] = _sources()
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class ContextSummary(Base):
+    """What a model is told in place of the oldest messages of a conversation (compaction.py),
+    one for cloud and one for local models. Derived from the messages: not in event_log."""
+
+    __tablename__ = "context_summary"
+
+    id: Mapped[str] = mapped_column(String(50), primary_key=True)  # <thread or space>:<cloud|local>
+    space_id: Mapped[str] = mapped_column(ForeignKey("space.id", ondelete="CASCADE"), index=True)
+    from_at: Mapped[datetime] = mapped_column(UTCDateTime)  # the first message it covers
+    count: Mapped[int] = mapped_column(Integer)  # how many it covers from there
+    fingerprint: Mapped[str] = mapped_column(String(64))  # of those messages
+    body: Mapped[str] = mapped_column(Text)
+    sources: Mapped[list[str]] = _sources()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class FollowUp(Record):
@@ -170,6 +200,7 @@ class FollowUp(Record):
     # What it follows up on (a task, event or message id), for dedupe.
     target_ref: Mapped[str | None] = mapped_column(String(100))
     asked_message_id: Mapped[str | None] = mapped_column(String(36))
+    sources: Mapped[list[str]] = _sources()
 
 
 class Draft(Record):
@@ -187,6 +218,7 @@ class Draft(Record):
     source_step_id: Mapped[str | None] = mapped_column(String(36), index=True)
     source_message_id: Mapped[str | None] = mapped_column(String(36), index=True)
     task_id: Mapped[str | None] = mapped_column(String(36))
+    sources: Mapped[list[str]] = _sources()
 
 
 class DraftComment(Record):
@@ -204,6 +236,7 @@ class DraftComment(Record):
     body: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="open")
     proposed_text: Mapped[str | None] = mapped_column(Text)
+    sources: Mapped[list[str]] = _sources()
 
 
 class Bot(Record):
@@ -231,6 +264,7 @@ class Approval(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     # A tool approval's agent_run (action="tool").
     run_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    sources: Mapped[list[str]] = _sources()
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
@@ -281,6 +315,8 @@ class AgentRun(Base):
     # Tokens this run sent to or got from cloud models: what budgets count.
     cloud_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error_text: Mapped[str | None] = mapped_column(Text)
+    # Of everything that was ever in its prompts; what it writes gets them (runner.py).
+    sources: Mapped[list[str]] = _sources()
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
@@ -338,6 +374,7 @@ class DreamSuggestion(Record):
     prompt: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    sources: Mapped[list[str]] = _sources()
 
 
 class KnowledgeSource(Record):

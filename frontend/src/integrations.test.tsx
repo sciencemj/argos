@@ -345,3 +345,81 @@ test("OS perception starts off, shows the shortcut token once and clears capture
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
   );
 });
+
+test("an edit Argos can't send may stay as a new event", async () => {
+  const row = {
+    calendar: "Home",
+    app_title: "앱",
+    calendar_title: "폰",
+    gone: false,
+    version: "v",
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/connectors": [
+      connector({
+        key: "caldav",
+        label: "iCloud 캘린더",
+        enabled: true,
+        status: { state: "ok", conflicts: 2 },
+      }),
+    ],
+    "GET /api/v1/connectors/caldav/conflicts": [
+      { ...row, id: "a", read_only: true },
+      { ...row, id: "b", read_only: false },
+    ],
+    "POST /api/v1/connectors/caldav/conflicts": { done: 1, kept: 0 },
+  });
+  renderApp("/settings?tab=knowledge");
+  expect(
+    await screen.findByRole("button", { name: "앱 쪽 남기기" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "앱 쪽을 새 일정으로" }));
+  await vi.waitFor(async () =>
+    expect(
+      await bodies(requests, "POST /api/v1/connectors/caldav/conflicts"),
+    ).toEqual([{ keep: "app", rows: [{ id: "a", version: "v" }] }]),
+  );
+});
+
+test("events gone from the calendar are kept until the user decides", async () => {
+  const gone = (id: string) => ({
+    id,
+    calendar: "Home",
+    app_title: `일정 ${id}`,
+    calendar_title: "",
+    gone: true,
+    read_only: true,
+    version: `v-${id}`,
+  });
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/connectors": [
+      connector({
+        key: "caldav",
+        label: "iCloud 캘린더",
+        enabled: true,
+        status: { state: "ok", conflicts: 2, counts: { kept: 2 } },
+      }),
+    ],
+    "GET /api/v1/connectors/caldav/conflicts": [gone("a"), gone("b")],
+    "POST /api/v1/connectors/caldav/conflicts": { done: 1, kept: 1 },
+  });
+  renderApp("/settings?tab=knowledge");
+  expect(await screen.findByText(/2개는 캘린더에서 사라졌어요/)).toBeVisible();
+  expect(screen.getByText(/지우지 않고 둠 2/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "모두 지우기" }));
+  // Once, for exactly the rows shown and as they were shown.
+  expect(await screen.findByText(/1개는 그대로 뒀어요/)).toBeVisible();
+  expect(
+    await bodies(requests, "POST /api/v1/connectors/caldav/conflicts"),
+  ).toEqual([
+    {
+      keep: "calendar",
+      rows: [
+        { id: "a", version: "v-a" },
+        { id: "b", version: "v-b" },
+      ],
+    },
+  ]);
+});

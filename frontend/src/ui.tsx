@@ -1,12 +1,15 @@
 import {
+  createContext,
   type KeyboardEvent,
   type ReactNode,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { dragRegion } from "./desktop";
 import { CheckIcon, ChevronDownIcon } from "./icons";
 import { formatWhen } from "./when";
@@ -34,17 +37,73 @@ export const field =
 
 export const label = "text-[12px] font-medium text-meta";
 
-export function Chip({ children }: { children: ReactNode }) {
+/** The top of a settings card: its title, what stands beside it and what the card is for.
+ * A button beside it is taller than the title, but takes no more room than it. */
+export function SectionTitle({
+  id,
+  as: Heading = "h2",
+  title,
+  note,
+  action,
+  hint,
+}: {
+  id: string;
+  as?: "h2" | "h3";
+  title: string;
+  note?: ReactNode;
+  action?: ReactNode;
+  hint?: ReactNode;
+}) {
   return (
-    <span className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2">
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Heading id={id} className="m-0 text-[15px] font-medium text-ink">
+          {title}
+        </Heading>
+        {note}
+        {action && (
+          <div className="-my-2 ml-auto flex items-center gap-2">{action}</div>
+        )}
+      </div>
+      {hint && <p className="m-0 text-[12px] text-meta">{hint}</p>}
+    </div>
+  );
+}
+
+export function Chip({
+  children,
+  title,
+}: {
+  children: ReactNode;
+  title?: string;
+}) {
+  return (
+    <span
+      title={title}
+      className="rounded-full bg-inset px-[9px] py-0.5 text-[12px] font-medium whitespace-nowrap text-text-2"
+    >
       {children}
     </span>
   );
 }
 
+/** On a model that takes pictures. */
+export const VisionChip = () => (
+  <Chip title="사진과 화면을 볼 수 있어요">비전</Chip>
+);
+
 /** Every page sits in this one column, so titles never jump between screens. */
-export const page =
-  "mx-auto flex w-full max-w-[840px] flex-col px-10 pt-10 max-md:px-4 max-md:pt-6";
+export const column =
+  "mx-auto flex w-full max-w-[840px] flex-col px-10 max-md:px-4";
+export const page = `${column} pt-10 max-md:pt-6`;
+
+/** The layer over a page's scroller. What must stand still lives there: inside the
+ * scroller, even a sticky element moves with the bounce at either end. */
+export const Overlay = createContext<HTMLElement | null>(null);
+export function Floating({ children }: { children: ReactNode }) {
+  const layer = useContext(Overlay);
+  return layer && createPortal(children, layer);
+}
 
 /** The page's title line; `children` is the quiet slot on its right. */
 export function PageHeader({
@@ -343,6 +402,7 @@ export function SelectMenu<T extends string>({
   disabled,
   pill = false,
   up = false,
+  end = false,
 }: {
   value: T | undefined;
   options: Option<T>[];
@@ -354,6 +414,8 @@ export function SelectMenu<T extends string>({
   pill?: boolean;
   /** Opens above the button (controls pinned to the bottom of the screen). */
   up?: boolean;
+  /** Lines its list up with the button's right edge (controls on the right of a row). */
+  end?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -455,7 +517,7 @@ export function SelectMenu<T extends string>({
           aria-activedescendant={`${listId}-${active}`}
           tabIndex={-1}
           onKeyDown={onKey}
-          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} left-0 z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} ${end ? "right-0" : "left-0"} z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
         >
           {options.map((option, index) => {
             const selected = option.value === value;

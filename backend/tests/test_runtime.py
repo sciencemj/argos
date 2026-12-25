@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import threading
+import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from argos.models import ModelProvider
 from argos.prompt_memo import PromptMemo
 from argos.providers import LocalityProbe, locality, make_llm_factory, price
 from argos.runtime import (
+    GREEDY,
     AnthropicLLM,
     ClaudeCodeAdapter,
     CodexAdapter,
@@ -28,6 +30,8 @@ from argos.runtime import (
     Msg,
     OpenAIChatLLM,
     Reasoning,
+    Sampling,
+    State,
     TextDelta,
     ToolCall,
     ToolSpec,
@@ -38,7 +42,9 @@ from argos.runtime import (
     efforts_for,
     prefill,
     read_tool_calls,
+    sampling_options,
 )
+from argos.supervisor import JobSupervisor
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TOOL = ToolSpec("list_tasks", "List tasks", {"type": "object", "properties": {}})
@@ -239,6 +245,8 @@ async def test_anthropic_streams_text_tool_use_and_usage() -> None:
     )
     llm = AnthropicLLM(client, "m")
     messages = [Msg("system", "be brief"), Msg("user", "hi")]
+    events = [e async for e in llm.stream(messages, [TOOL])]
+    assert State("tool_prep", "list_tasks") in events
     text, final = await collect(llm.stream(messages, [TOOL]))
     assert text == "Hi"
     assert final.tool_calls == [ToolCall("tu_1", "list_tasks", {"status": "todo"})]
@@ -366,6 +374,23 @@ async def test_mlx_keeps_one_model_and_unloads_when_idle() -> None:
     assert runtime.unload_if_idle(60) and runtime.model_id is None
     await runtime.run("b", lambda m: m)
     assert loads == ["a", "b", "b"]  # loaded again on use
+
+
+async def test_idle_time_starts_after_the_work_around_the_calls() -> None:
+    """A turn waiting for an approval, or indexing between two batches, still needs it."""
+    clock = Clock()
+    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]), clock)
+    busy = True
+    runtime.busy = lambda: busy
+    await runtime.run("a", lambda m: m)
+    clock.now = 1000
+    assert not runtime.unload_if_idle(60)
+    busy = False
+    clock.now = 1059
+    assert not runtime.unload_if_idle(60)  # counted from the end of that work
+    clock.now = 1060
+    assert not runtime.unload_if_idle(float("inf"))  # "never"
+    assert runtime.unload_if_idle(60) and runtime.model_id is None
 
 
 async def test_mlx_idle_timer_unloads_through_the_loop() -> None:
@@ -551,6 +576,53 @@ async def test_mlx_chat_thinks_only_when_the_composer_turns_it_on() -> None:
     apply_effort(llm, "on")
     await complete(llm, [Msg("user", "b")])
     assert model.thinking == [False, True]
+
+
+def states(events: list[Any]) -> list[tuple[str, str | None]]:
+    """The states in order, each once until it changes."""
+    said: list[tuple[str, str | None]] = []
+    for e in events:
+        now = ("text", None) if isinstance(e, TextDelta) else None
+        now = (e.name, e.tool) if isinstance(e, State) else now
+        if now and said[-1:] != [now]:
+            said.append(now)
+    return said
+
+
+async def test_an_in_app_model_says_what_it_is_doing() -> None:
+    call = '<tool_call>{"name": "list_tasks", "arguments": {}}</tool_call>'
+    model = Replies(list(f"볼게요. {call[:-20]}"), list(call), list("네"))
+    llm = MlxChatLLM(MlxLocalRuntime(lambda _m: model), "m")
+    first = [e async for e in llm.stream([Msg("user", "할 일?")], [TOOL])]
+    assert states(first) == [
+        ("loading", None),
+        ("reading", None),
+        ("text", None),
+        ("tool_prep", None),  # before its name is written
+        ("tool_prep", "list_tasks"),
+        ("redo", None),
+        ("text", None),
+        # The second try stays "redo".
+    ]
+    second = [e async for e in llm.stream([Msg("user", "고마워")], [TOOL])]
+    assert states(second) == [("reading", None), ("text", None)]  # already loaded
+
+
+async def test_a_server_that_sends_reasoning_and_tool_calls_is_told_of() -> None:
+    call = {"index": 0, "id": "c", "function": {"name": "list_tasks", "arguments": "{}"}}
+    body = sse(
+        _chunk({"content": None, "reasoning": "hm"}),
+        _chunk({"content": "네"}),
+        _chunk({"tool_calls": [call]}),
+    )
+    reply = httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+    client = AsyncOpenAI(
+        api_key="k",
+        base_url="http://test/v1",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _r: reply)),
+    )
+    events = [e async for e in OpenAIChatLLM(client, "m").stream([Msg("user", "hi")], [TOOL])]
+    assert states(events) == [("thinking", None), ("text", None), ("tool_prep", "list_tasks")]
 
 
 async def test_mlx_side_calls_do_not_replace_the_kept_prompt_cache() -> None:
@@ -746,11 +818,17 @@ async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
     assert text.strip() == final.text == "볼게요" and [c.name for c in final.tool_calls] == [
         "list_tasks"
     ]
+    seen = states([e async for e in llm.stream([Msg("user", "할 일?")], [TOOL])])
+    assert seen[:2] == [("reading", None), ("thinking", None)] and ("text", None) in seen
+    assert seen.index(("thinking", None)) < seen.index(("text", None))
     assert "".join(map(chr, prompts[0])).endswith("<think>\n")
 
 
 class Logits(list[float]):
     shape = (1, 5)
+
+
+STUCK = 1000
 
 
 class Ids(list[int]):
@@ -771,9 +849,11 @@ class Ids(list[int]):
         ([1] + [0] * 6, 6, [1, 0, 3, 2, 2, 4, 0]),
         # Closed by itself, then opened again: the budget counts both blocks.
         ([0, 2, 1, 0, 0, 0, 0], 6, [0, 2, 1, 3, 2, 4, 0]),
+        # In a loop: at once, with most of the budget left.
+        ([0, 0, 0, 1], STUCK, [3, 2, 4, 0]),
     ],
 )
-def test_reasoning_past_its_budget_is_closed_by_force_within_it(
+def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
     monkeypatch: pytest.MonkeyPatch, wants: list[int], budget: int, picked: list[int]
 ) -> None:
     """Token ids: 0 reasoning, 1 start, 2 end, 3 the wrap-up line, 4 the blank line."""
@@ -792,7 +872,12 @@ def test_reasoning_past_its_budget_is_closed_by_force_within_it(
 
     mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
     monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)
-    process = close_reasoning([1], [2], [3], [4], inside=True, offset=2, budget=budget)
+    stuck = threading.Event()
+    if budget == STUCK:
+        stuck.set()
+    process = close_reasoning(
+        [1], [2], [3], [4], inside=True, offset=2, budget=budget, enough=stuck
+    )
     tokens, got = Ids([9, 9]), list[int]()
     for want in wants:  # the model's own pick at each step
         logits = process(tokens, Logits([1.0 if i == want else 0.0 for i in range(5)]))
@@ -985,7 +1070,7 @@ async def test_a_tool_call_cut_off_every_time_ends_the_turn_with_its_code() -> N
     with pytest.raises(LLMError, match=r"^tool_call_cut:"):
         async for event in llm.stream([Msg("user", "할 일?")], [TOOL]):
             assert not isinstance(event, Completion)  # nothing to run or save
-            shown.append(event.text)
+            shown.append(event.text if isinstance(event, TextDelta) else "")
     assert len(model.seen) == 1 + runtime_module.TOOL_RETRIES
     assert "<" not in "".join(shown)
 
@@ -997,6 +1082,112 @@ async def test_the_answer_limit_reaches_the_in_app_model() -> None:
     llm.answer_tokens = 2048
     await collect(llm.stream([Msg("user", "hi")], []))
     assert model.limits == [2048]
+
+
+@pytest.mark.parametrize("ends", ["stopped while it reads", "stopped while it writes", "failed"])
+async def test_nothing_holds_a_model_after_its_unload(ends: str) -> None:
+    """The process list keeps ended jobs, and a job its error with every frame below it."""
+    begun = threading.Event()
+
+    class Model:
+        stop: threading.Event | None = None
+        memo: Any = None
+
+        def generate(self, *_: Any, **__: Any) -> Iterator[str]:
+            begun.set()
+            if ends == "failed":
+                raise ValueError("no memory left")
+            if ends == "stopped while it writes":
+                while True:
+                    yield "음 "
+            stop = self.stop
+            assert stop is not None and stop.wait(5)
+
+            def read() -> None:  # a frame keeps its function, and that what it closes over
+                assert self.stop is stop
+                runtime_module.prefill([1], lambda _chunk: None, stop)
+
+            read()
+
+    alive: list[weakref.ref[Model]] = []
+
+    def load(_model_id: str) -> Model:
+        model = Model()
+        alive.append(weakref.ref(model))
+        return model
+
+    runtime = MlxLocalRuntime(load)
+    jobs = JobSupervisor()
+    job = jobs.start("Argos", collect(MlxChatLLM(runtime, "m").stream([Msg("user", "hi")], [])))
+    assert await asyncio.to_thread(begun.wait, 5)
+    if ends != "failed":
+        jobs.cancel(job.id)
+    await asyncio.wait([job.task])
+    async with runtime.lock:  # the thread ended too
+        pass
+    assert job.status == ("failed" if ends == "failed" else "cancelled")
+    runtime.unload()
+    assert [ref() for ref in alive] == [None]
+
+
+async def test_a_chat_is_sampled_and_a_side_call_is_not() -> None:
+    picked: list[Sampling] = []
+
+    class Model(Replies):
+        sampling = GREEDY
+
+        def generate(self, *args: Any, **kw: Any) -> Iterator[str]:
+            picked.append(self.sampling)
+            return super().generate(*args, **kw)
+
+    model = Model(["ok"])
+    runtime = MlxLocalRuntime(lambda _m: model)
+    runtime.sampling = lambda _m, thinking, _p: Sampling(0.6 if thinking else 0.9)
+    llm = MlxChatLLM(runtime, "m")
+    await collect(llm.stream([Msg("user", "hi")], []))
+    llm.thinking = True
+    await collect(llm.stream([Msg("user", "hi")], []))
+    llm.keep_prompt = False  # the router, a summary, a rewrite
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert picked == [Sampling(0.9), Sampling(0.6), GREEDY]
+
+
+def test_the_presence_penalty_counts_what_was_written_not_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def make_sampler(*args: Any, **kw: Any) -> Any:
+        return args, kw
+
+    def make_logits_processors(**kw: Any) -> list[Any]:
+        return [kw]
+
+    class Logits:
+        """One row of zeros, as far as `logits[:, ids] -= penalty` goes."""
+
+        def __init__(self) -> None:
+            self.row: dict[int, float] = {}
+
+        def __getitem__(self, _key: Any) -> float:
+            return 0.0
+
+        def __setitem__(self, key: tuple[slice, list[int]], value: float) -> None:
+            self.row |= dict.fromkeys(key[1], value)
+
+    utils = SimpleNamespace(
+        make_sampler=make_sampler, make_logits_processors=make_logits_processors
+    )
+    fakes = {"mlx_lm.sample_utils": utils}
+    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    assert sampling_options(GREEDY, 0) == ({}, [])
+    options, penalties = sampling_options(
+        Sampling(0.7, 0.8, 20, presence_penalty=1.5, repetition_penalty=1.1), 2
+    )
+    assert options == {"sampler": ((0.7, 0.8, 0.0), {"top_k": 20})}
+    assert penalties[0] == {"repetition_penalty": 1.1}
+    for offset in (2, None):  # pictures: the prompt's length is known at the first call
+        _, [presence] = sampling_options(Sampling(presence_penalty=1.5), offset)
+        rows = [presence([7, 8, *wrote], Logits()).row for wrote in ([], [5], [5, 6, 5])]
+        assert rows == [{}, {5: -1.5}, {5: -1.5, 6: -1.5}]
 
 
 async def test_with_thinking_on_a_cut_off_call_after_the_reasoning_is_asked_again(
@@ -1407,3 +1598,13 @@ async def test_a_call_cut_off_at_its_start_stops_the_whole_one_before_it(kind: s
     text, final = await collect(llm.stream([Msg("user", "추가")], [CREATE_TASK]))
     assert text.strip() == final.text == "볼게요."
     assert [c.arguments for c in final.tool_calls] == [{"title": "A"}] and len(model.seen) == 2
+
+
+def test_errors_that_cause_each_other_do_not_hang_an_unload() -> None:
+    one, two = ValueError("one"), ValueError("two")
+    one.__cause__, two.__cause__ = two, one
+    try:
+        raise one
+    except ValueError:
+        runtime_module._drop_traceback(one)  # pyright: ignore[reportPrivateUsage]
+    assert one.__traceback__ is None

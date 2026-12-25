@@ -12,9 +12,11 @@ from sqlalchemy import Date, DateTime, func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from argos import privacy
 from argos.db import Base
 from argos.models import (
     MODELS,
+    UNKNOWN,
     Approval,
     AppSetting,
     Event,
@@ -288,9 +290,40 @@ async def _get[T: Base](session: AsyncSession, model: type[T], object_id: str) -
     return obj
 
 
+# session.info key: the live set of what a run was told (its ToolContext.sources). Every
+# text written through such a session came from it.
+SOURCES = "argos_sources"
+# Changes that carry no text of the prompt: moving a card marks nothing.
+STATE = frozenset(
+    ("status", "position", "priority", "waiting_on", "run_id", "bot_id", "artifact_step_id")
+)
+
+
+def _by_hand(actor: str) -> bool:
+    """Written by the user or brought in from outside: it comes from where it is put."""
+    return actor in ("user", "shortcut") or actor.startswith("connector:")
+
+
+def _sources(session: AsyncSession, obj: Any, changes: dict[str, Any], actor: str) -> list[str]:
+    kept, was = set(obj.sources), privacy.place(obj)
+    fields = {k: getattr(obj, k, None) for k in ("space_id", "source_space_id", "scope")}
+    now = privacy.place({**fields, **changes})
+    if actor == "user":  # moving it to another space is the user's decision
+        kept -= was - now
+    if any(k not in STATE and getattr(obj, k, None) != v for k, v in changes.items()):
+        kept |= session.info.get(SOURCES, set())
+    return sorted(kept | now | set(changes.get("sources") or ()))
+
+
 async def create[T: Base](
     session: AsyncSession, hub: Hub, model: type[T], data: dict[str, Any], actor: str
 ) -> T:
+    if hasattr(model, "sources"):
+        run: set[str] | None = session.info.get(SOURCES)
+        given = data.get("sources")
+        if given is None:
+            given = () if run is not None or _by_hand(actor) else (UNKNOWN,)
+        data = {**data, "sources": sorted({*given, *(run or ()), *privacy.place(data)})}
     obj = model(**data)
     async with write_lock(session):
         await _create(session, hub, obj, actor)
@@ -307,6 +340,8 @@ async def update[T: Base](
 ) -> T:
     async with write_lock(session):
         obj = await _get(session, model, object_id)
+        if hasattr(model, "sources"):
+            changes = {**changes, "sources": _sources(session, obj, changes, actor)}
         await _update(session, hub, obj, changes, actor)
     return obj
 
@@ -334,7 +369,10 @@ async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> Ev
             raise InvalidError(f"cannot undo {entry.object_type}", "undo_unsupported")
         current = await session.get(model, entry.object_id, populate_existing=True)
         # updated_at is left out: an update that was itself undone leaves only that behind.
-        if _content(current) != _content(entry.after_json):
+        now, then = _content(current), _content(entry.after_json)
+        if now and then and "sources" not in then:  # logged before there were any: the row
+            now.pop("sources", None)  # keeps those it has now
+        if now != then:
             raise ConflictError(
                 "the object changed since; undo the later changes first", "undo_stale"
             )

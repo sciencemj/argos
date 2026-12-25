@@ -2,6 +2,7 @@
 macOS) and database backups."""
 
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import delete, func, select
@@ -11,7 +12,7 @@ from argos.api import USER, HubDep, Session
 from argos.automation import Automations
 from argos.backup import SETTING as BACKUP_SETTING
 from argos.backup import Backups
-from argos.connectors import Connectors, secret_key
+from argos.connectors import ConnectorError, Connectors, secret_key
 from argos.models import AutomationRule, AutomationRun, Bot, PushSubscription, Space, utcnow
 from argos.push import SETTING as NOTIFY_SETTING
 from argos.push import Notifier, endpoint_allowed
@@ -25,10 +26,10 @@ from argos.schemas import (
     BackupsOut,
     CalendarConflictOut,
     ConflictResolve,
+    ConflictsResolved,
     ConnectorOut,
     ConnectorPatch,
     ConnectorStatus,
-    EventOut,
     NotificationConfig,
     NotificationsOut,
     NotifyTestOut,
@@ -122,14 +123,10 @@ async def calendar_conflicts(session: Session) -> list[CalendarConflictOut]:
     return [CalendarConflictOut(**c) for c in await caldav_sync.conflicts(session)]
 
 
-@router.post("/connectors/caldav/conflicts/{link_id}")
-async def resolve_conflict(
-    link_id: str,
-    body: ConflictResolve,
-    session: Session,
-    hub: HubDep,
-    connectors: ConnectorsDep,
-) -> EventOut:
+@router.post("/connectors/caldav/conflicts")
+async def resolve_conflicts(
+    body: ConflictResolve, session: Session, hub: HubDep, connectors: ConnectorsDep
+) -> ConflictsResolved:
     module = connectors.module(caldav_sync.KEY)
     assert isinstance(module, caldav_sync.CalDAVConnector)
     config = await connectors.config(session, caldav_sync.KEY)
@@ -139,10 +136,21 @@ async def resolve_conflict(
     url = config.get("server_url") or connectors.settings.caldav_url
     server = module.server_factory(url, config["username"], password)
     try:
-        event = await caldav_sync.resolve(session, hub, server, link_id, body.keep, utcnow())
+        done, kept = await caldav_sync.resolve(
+            session,
+            hub,
+            server,
+            {row.id: row.version for row in body.rows},
+            body.keep,
+            calendar_name=config.get("calendar_name") or "Argos",
+            now=utcnow(),
+            tz=ZoneInfo(connectors.settings.timezone),
+        )
+    except ConnectorError as exc:
+        raise services.InvalidError(str(exc), "calendar_unreachable") from None
     finally:
         await server.aclose()
-    return EventOut.model_validate(event)
+    return ConflictsResolved(done=done, kept=kept)
 
 
 # Automations -----------------------------------------------------------------------------

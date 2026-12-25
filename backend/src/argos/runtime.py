@@ -5,6 +5,7 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 
 import ast
 import asyncio
+import difflib
 import gc
 import importlib
 import importlib.util
@@ -15,14 +16,16 @@ import re
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+import traceback
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from markdown_it import MarkdownIt
-
+from argos import call_markup
+from argos.call_markup import code_spans, tool_named
 from argos.prompt_memo import TAIL, PromptMemo, common_prefix
+from argos.repetition import looped
 
 if TYPE_CHECKING:
     from anthropic import AsyncAnthropic
@@ -65,11 +68,34 @@ class Msg:
     # Files of the pictures the user attached (images.py); only an in-app model that
     # takes images (`MlxChatLLM.takes_images`) is ever given them.
     pictures: list[str] = field(default_factory=list[str])
+    # Where all of it came from (privacy.py). None: nobody said, so it counts as unknown.
+    sources: Set[str] | None = None
 
 
 @dataclass
 class TextDelta:
     text: str
+
+
+# What a run is doing, for the status line. A provider that cannot tell says nothing, and
+# the screen shows "preparing".
+RunState = Literal[
+    "preparing",  # a model call started, nothing heard yet
+    "loading",  # the in-app model, into memory
+    "reading",  # the conversation, before the first token
+    "thinking",
+    "tool_prep",  # writing a tool call
+    "tool",  # running it
+    "redo",  # writing a cut-off or misformatted call again
+    "writing",
+    "summarizing",  # older messages, before the model call
+]
+
+
+@dataclass
+class State:
+    name: RunState
+    tool: str | None = None
 
 
 @dataclass
@@ -83,7 +109,7 @@ class Completion:
     raw: Any = None
 
 
-Event = TextDelta | Completion
+Event = TextDelta | State | Completion
 
 
 class LLM(Protocol):
@@ -98,11 +124,43 @@ async def complete(llm: LLM, messages: list[Msg]) -> Completion:
     raise LLMError("the model returned nothing")
 
 
+CALL_CUT = "the call was cut off before it ended and was not run: write it again, shorter"
+# A string (Gemma's, JSON's) or a comma after nothing is kept; a comma before a closing
+# bracket is dropped.
+_TRAILING = re.compile(r'(<\|"\|>.*?<\|"\|>|"(?:[^"\\]|\\.)*"|[{\[,]\s*,)|,(?=\s*[}\]])', re.S)
+
+
+def _tidy(raw: str) -> str:
+    return _TRAILING.sub(lambda m: m[1] or "", raw)
+
+
+def _loads(raw: str) -> Any:
+    """JSON, small slips allowed: trailing commas and raw control characters. Nothing is
+    ever closed for the model, so what was cut off still fails."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        try:
+            return json.loads(_tidy(raw), strict=False)
+        except json.JSONDecodeError:
+            raise exc from None
+
+
+def closest_tool(name: str, names: Iterable[str]) -> str | None:
+    """The offered tool a wrong name most likely meant, if one is close."""
+    plain = {re.sub(r"[^a-z0-9]", "", n.lower()): n for n in names}
+    for wanted in (name, re.split(r"[./:]", name)[-1]):  # also without "functions."
+        key = re.sub(r"[^a-z0-9]", "", wanted[:100].lower())
+        if found := difflib.get_close_matches(key, plain, n=1, cutoff=0.7):
+            return plain[found[0]]
+    return None
+
+
 def _parse_args(raw: str) -> tuple[dict[str, Any], str | None]:
     if not raw.strip():
         return {}, None
     try:
-        value = json.loads(raw)
+        value = _loads(raw)
     except json.JSONDecodeError as exc:
         return {}, f"invalid JSON arguments: {exc}"
     if not isinstance(value, dict):
@@ -198,6 +256,7 @@ class OpenAIChatLLM:
         text: list[str] = []
         slots: dict[int, dict[str, str]] = {}
         usage = (0, 0)
+        cut = False  # stopped at the length limit
 
         try:
             try:
@@ -219,7 +278,12 @@ class OpenAIChatLLM:
                 if chunk.usage is not None:
                     usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
                 for choice in chunk.choices:
+                    cut = cut or choice.finish_reason == "length"
                     delta = choice.delta
+                    # Not in OpenAI's own API: how Ollama, vLLM and others send reasoning.
+                    extra = delta.model_extra or {}
+                    if extra.get("reasoning") or extra.get("reasoning_content"):
+                        yield State("thinking")
                     if delta.content:
                         text.append(delta.content)
                         yield TextDelta(delta.content)
@@ -229,6 +293,7 @@ class OpenAIChatLLM:
                             slot["id"] = call.id
                         if call.function is not None:
                             slot["name"] += call.function.name or ""
+                            yield State("tool_prep", slot["name"] or None)
                             slot["args"] += call.function.arguments or ""
         except openai.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
@@ -236,6 +301,9 @@ class OpenAIChatLLM:
         for index in sorted(slots):
             slot = slots[index]
             args, error = _parse_args(slot["args"])
+            # Only the last call can be the one cut off; no arguments yet looks like none.
+            if cut and index == max(slots) and (error or not args):
+                error = CALL_CUT
             calls.append(ToolCall(slot["id"] or f"call_{index}", slot["name"], args, error))
         yield Completion("".join(text), calls, usage[0], usage[1])
 
@@ -307,8 +375,14 @@ class AnthropicLLM:
             ]
         try:
             async with self.client.messages.stream(**params) as stream:
-                async for text in stream.text_stream:
-                    yield TextDelta(text)
+                async for event in stream:
+                    if event.type == "text":
+                        yield TextDelta(event.text)
+                    elif event.type == "content_block_start":
+                        if event.content_block.type == "thinking":
+                            yield State("thinking")
+                        elif event.content_block.type == "tool_use":
+                            yield State("tool_prep", event.content_block.name)
                 final = await stream.get_final_message()
         except anthropic.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
@@ -320,6 +394,10 @@ class AnthropicLLM:
             for b in final.content
             if b.type == "tool_use"
         ]
+        # The SDK closes a cut-off call's arguments itself, so they look whole.
+        if final.stop_reason == "max_tokens" and final.content[-1:]:
+            if final.content[-1].type == "tool_use":
+                calls[-1].error = CALL_CUT
         raw = [b.model_dump(exclude_none=True) for b in final.content]
         usage = final.usage
         yield Completion(text, calls, usage.input_tokens, usage.output_tokens, raw=raw)
@@ -370,13 +448,27 @@ VISION = "#vision"
 
 
 def takes_images(folder: str) -> bool:
-    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm."""
+    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm. Its
+    weights say so too: a text-only model may keep the config of the one it came from."""
     config = Path(folder) / "config.json"
     try:
-        has_vision = "vision_config" in json.loads(config.read_text())
+        has_vision = "vision_config" in json.loads(config.read_text()) and any(
+            re.search("vision|visual", name)
+            for file in Path(folder).glob("*.safetensors")
+            for name in _tensors(file)
+        )
     except (OSError, ValueError):
         return False
     return has_vision and importlib.util.find_spec("mlx_vlm") is not None
+
+
+def _tensors(file: Path) -> list[str]:
+    """The names in a safetensors file, from its header: eight bytes of length, then JSON."""
+    with file.open("rb") as f:
+        length = int.from_bytes(f.read(8), "little")
+        if length > 100_000_000:  # the format's own limit: this is something else
+            raise ValueError("not a safetensors file")
+        return list(json.loads(f.read(length)))
 
 
 def thinking_switch(folder: str) -> bool:
@@ -423,6 +515,15 @@ class Reasoning:
         return rest
 
 
+class RepeatedError(LLMError):
+    """An in-app model got stuck in a loop. `text` is what it wrote with the repeated part
+    once; the last `extra` characters it had shown are repeats."""
+
+    def __init__(self, text: str = "", extra: int = 0) -> None:
+        super().__init__("answer_repeated: the model kept writing the same text")
+        self.text, self.extra = text, extra
+
+
 def close_reasoning(
     start: list[int],
     end: list[int],
@@ -431,12 +532,13 @@ def close_reasoning(
     inside: bool,
     offset: int | None,
     budget: int,
+    enough: threading.Event | None = None,
 ) -> Callable[[Any, Any], Any]:
     """An mlx-lm logits processor: reasoning, counted over every block of the generation,
     that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
     `tail` (counted inside the budget); after that, reasoning cannot open again.
     `offset`: prompt tokens at the head of what it is shown (None: all it is shown the
-    first time, which comes before any generated token)."""
+    first time, which comes before any generated token). `enough`: set to end it now."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
     closing: list[int] = []
@@ -463,7 +565,8 @@ def close_reasoning(
             close = [*wrap, *end * depth, *tail]
             if state["forced"]:  # the budget is spent: no new reasoning
                 return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
-            if not depth or state["used"] + len(close) < budget:
+            stuck = enough is not None and enough.is_set()
+            if not depth or (state["used"] + len(close) < budget and not stuck):
                 return logits
             state["forced"] = True
             closing.extend(close)
@@ -471,6 +574,49 @@ def close_reasoning(
         return mx.where(forced, logits, -mx.inf)
 
     return process
+
+
+@dataclass(frozen=True)
+class Sampling:
+    """How the next token is picked. `mlx_models.sampling_for` has each maker's values."""
+
+    temperature: float = 1.0  # 0: always the most likely token
+    top_p: float = 1.0
+    top_k: int = 0
+    min_p: float = 0.0
+    presence_penalty: float = 0.0  # over all it wrote, as in the servers the makers mean
+    repetition_penalty: float = 1.0  # over mlx-lm's own window (the last 20 tokens)
+
+
+GREEDY = Sampling(temperature=0.0)
+
+
+def sampling_options(sampling: Sampling, offset: int | None) -> tuple[dict[str, Any], list[Any]]:
+    """The sampler argument and the penalties (logits processors) for mlx-lm and mlx-vlm.
+    `offset`: as in `close_reasoning`."""
+    options: dict[str, Any] = {}
+    penalties: list[Any] = []
+    if sampling == GREEDY:  # what mlx-lm does when told nothing
+        return options, penalties
+    utils: Any = importlib.import_module("mlx_lm.sample_utils")
+    if sampling.temperature:
+        options["sampler"] = utils.make_sampler(
+            sampling.temperature, sampling.top_p, sampling.min_p, top_k=sampling.top_k
+        )
+    if sampling.repetition_penalty != 1.0:
+        penalties += utils.make_logits_processors(repetition_penalty=sampling.repetition_penalty)
+    if sampling.presence_penalty:
+        head = [offset]
+
+        def presence(tokens: Any, logits: Any) -> Any:
+            if head[0] is None:
+                head[0] = len(tokens)
+            if len(wrote := tokens[head[0] :]):
+                logits[:, wrote] -= sampling.presence_penalty
+            return logits
+
+        penalties.append(presence)
+    return options, penalties
 
 
 class MlxModel(Protocol):
@@ -486,6 +632,13 @@ class _TextModel:
     def __init__(self, language_model: Any) -> None:
         self.lm = language_model
         self.layers = language_model.layers
+
+    def plain_positions(self) -> None:
+        """Before text is read: Qwen keeps the positions of the last picture on the model and
+        would go on from them, also in a cache that never held it."""
+        if hasattr(self.lm, "_rope_deltas"):
+            self.lm._position_ids = None
+            self.lm._rope_deltas = importlib.import_module("mlx.core").zeros((1, 1))
 
     def __call__(self, inputs: Any, cache: Any = None, **_: Any) -> Any:
         out = self.lm(inputs, cache=cache)
@@ -516,7 +669,7 @@ def _vlm_load(folder: Path) -> tuple[Any, Any, Any, Any]:
 
 
 def _pictures(messages: list[dict[str, Any]]) -> list[str]:
-    """The files of the picture parts in template messages, in prompt order."""
+    """The picture parts in template messages, in prompt order: files, or data URIs."""
     return [
         str(part["path"])
         for m in messages
@@ -579,6 +732,9 @@ def _mlx_load(model_id: str) -> MlxModel:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
         answer_tokens = ANSWER_TOKENS  # set per call from the setting (MlxChatLLM)
+        sampling = GREEDY  # set per call (MlxChatLLM)
+        stop_repeats = False  # set per call from the setting (MlxChatLLM)
+        say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -606,33 +762,43 @@ def _mlx_load(model_id: str) -> MlxModel:
                 add = bos is None or not text.startswith(bos)
                 return tokenizer.encode(text, add_special_tokens=add)
 
-            prompt = render(messages)
-            if pictures := _pictures(messages):
-                yield from self.read_pictures(prompt, pictures, thinking)
-                return
-            tokens = encode(messages)
-            cache: list[Any] = caches.make_prompt_cache(model)
-            done = 0
-            if self.memo is not None:
+            def kept(tokens: list[int]) -> tuple[list[Any], int]:
                 # Where the tools and system prompt end: the same for every conversation.
                 system = [m for m in messages if m["role"] == "system"]
                 root = common_prefix(
                     *(encode([*system, {"role": "user", "content": c}]) for c in ("a", "b"))
                 )
-                cache, done = self.memo.cache_for(
+                assert self.memo is not None
+                # Not shared with the same model loaded without (or with) its vision part:
+                # mlx-lm and mlx-vlm have their own cache classes.
+                return self.memo.cache_for(
                     model_id,
                     tokens,
                     root,
                     lambda: caches.make_prompt_cache(model),
                     lambda cache, part: feed(cache, part, self.stop),
                 )
+
+            if vlm is not None:
+                model.plain_positions()
+            prompt = render(messages)
+            if pictures := _pictures(messages):
+                reuse = kept if self.memo is not None else None
+                yield from self.read_pictures(prompt, pictures, thinking, reuse)
+                return
+            tokens = encode(messages)
+            cache: list[Any] = caches.make_prompt_cache(model)
+            done = 0
+            if self.memo is not None:
+                cache, done = kept(tokens)
             else:  # nothing kept, but quantized and stopped like the chat's own reads
                 done = max(len(tokens) - TAIL, 0)
                 feed(cache, tokens[:done], self.stop)
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
-            extra: dict[str, Any] = {}
+            extra, processors = sampling_options(self.sampling, len(tokens) - done)
             limit = self.answer_tokens
+            enough = threading.Event() if hidden and thinking else None
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -644,32 +810,43 @@ def _mlx_load(model_id: str) -> MlxModel:
                     bool(hidden.depth),
                     len(tokens) - done,
                     THINK_TOKENS,
+                    enough,
                 )
-                extra = {"logits_processors": [closer]}
+                processors.append(closer)  # last: what it forces is not penalised
                 # All reasoning with its forced close, and slack for a block opened just as
                 # the close begins (its opening and one more end marker).
                 limit += len(start) + THINK_TOKENS + len(end)
+            if processors:
+                extra["logits_processors"] = processors
             yield from _answer(
                 mlx_lm.stream_generate(
                     model, tokenizer, tokens[done:], max_tokens=limit, prompt_cache=cache, **extra
                 ),
                 hidden,
                 self.answer_tokens,
+                self.say,
+                self.stop_repeats,
+                enough,
             )
 
-        def read_pictures(self, prompt: str, pictures: list[str], thinking: bool) -> Iterator[str]:
+        def read_pictures(
+            self,
+            prompt: str,
+            pictures: list[str],
+            thinking: bool,
+            kept: Callable[[list[int]], tuple[list[Any], int]] | None,
+        ) -> Iterator[str]:
             """A prompt with pictures, through mlx-vlm's own generation (it expands each
-            picture into its image tokens and positions). Greedy like the text path."""
-            # shortcut: no kept prompt here: a picture's tokens are the same ids whatever
-            # the picture, so the token-keyed memo could hand back another picture's K/V.
-            # Every call reads its whole prompt; key the memo on picture hashes and feed
-            # embeddings by position if picture conversations need to be faster.
+            picture into its image tokens and positions). The text before the first picture
+            comes from what was `kept`; the rest is read anew: a picture's tokens are the
+            same ids whatever the picture, so nothing after it can be found by its tokens."""
             if vlm is None:
                 raise LLMError("this model was loaded without its vision part")
             generate: Any = importlib.import_module("mlx_vlm").stream_generate
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
-            extra: dict[str, Any] = {}
+            extra, processors = sampling_options(self.sampling, None)
             limit = self.answer_tokens
+            enough = threading.Event() if hidden and thinking else None
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -681,44 +858,117 @@ def _mlx_load(model_id: str) -> MlxModel:
                     bool(hidden.depth),
                     None,  # the expanded prompt's length: known at the first call
                     THINK_TOKENS,
+                    enough,
                 )
-                extra = {"logits_processors": [closer]}
+                processors.append(closer)
                 limit += len(start) + THINK_TOKENS + len(end)
+            if processors:
+                extra["logits_processors"] = processors
 
             vision_model, processor = vlm
+            given: dict[str, Any] = {"image": pictures}
+            # shortcut: only for models that take their positions from outside (Qwen); the
+            # others read the whole prompt. Extend it when one of them can be tried.
+            if kept is not None and hasattr(vision_model.language_model, "get_rope_index"):
+                given = after_kept(vision_model, processor, prompt, pictures, kept)
 
             def responses() -> Iterator[Any]:
                 for response in generate(
                     vision_model,
                     processor,
                     prompt,
-                    image=pictures,
+                    **given,
                     max_tokens=limit,
-                    temperature=0.0,
+                    temperature=0.0,  # without a sampler; not the checkpoint's own default
                     **extra,
                 ):
                     if self.stop is not None and self.stop.is_set():
                         raise _Skipped
                     yield response
 
-            yield from _answer(responses(), hidden, self.answer_tokens)
+            yield from _answer(
+                responses(), hidden, self.answer_tokens, self.say, self.stop_repeats, enough
+            )
 
     return _Loaded()
 
 
-def _answer(responses: Iterator[Any], hidden: Reasoning | None, limit: int) -> Iterator[str]:
+def after_kept(
+    model: Any,
+    processor: Any,
+    prompt: str,
+    pictures: list[str],
+    kept: Callable[[list[int]], tuple[list[Any], int]],
+) -> dict[str, Any]:
+    """What mlx-vlm needs to go on from the text read before the first picture: the rest of
+    the prompt, and the positions of all of it (they count a picture by rows and columns)."""
+    utils: Any = importlib.import_module("mlx_vlm.utils")
+    image = model.config.image_token_index
+    inputs = utils.prepare_inputs(
+        processor,
+        images=pictures,
+        prompts=prompt,
+        image_token_index=image,
+        add_special_tokens=False,  # as the chat template wrote it
+    )
+    ids = inputs["input_ids"]
+    tokens: list[int] = ids[0].tolist()
+    cache, done = kept(tokens[: tokens.index(image)])
+    grid = inputs["image_grid_thw"]
+    positions, deltas = model.language_model.get_rope_index(ids, grid)
+    return {
+        "input_ids": ids[:, done:],
+        "pixel_values": inputs["pixel_values"],
+        "image_grid_thw": grid,
+        "prompt_cache": cache,
+        "position_ids": positions,
+        "rope_deltas": deltas,
+    }
+
+
+def _answer(
+    responses: Iterator[Any],
+    hidden: Reasoning | None,
+    limit: int,
+    say: Callable[[RunState], None] | None = None,
+    stop_repeats: bool = False,
+    enough: threading.Event | None = None,
+) -> Iterator[str]:
     """The streamed text without reasoning, ended once the answer itself (one token per
     response, outside reasoning) reaches `limit`: thinking it did not use is not added to
-    the answer's own limit."""
+    the answer's own limit. Reasoning stuck in a loop is ended by setting `enough`, and
+    without it the answer is; a loop in the answer itself is the caller's to see."""
     answered = 0
+    thought = ""
+    thinking = False
     for response in responses:
         text = str(response.text)
         yield hidden.feed(text) if hidden else text
+        if say and hidden and bool(hidden.depth) != thinking:
+            thinking = not thinking
+            say("thinking" if thinking else "preparing")
+        if stop_repeats and hidden and hidden.depth:
+            thought += text
+            if looped(thought) is not None:
+                if enough is None:
+                    raise RepeatedError
+                enough.set()
         answered += not (hidden and hidden.depth)
         if answered >= limit:
             break
     if hidden:
         yield hidden.flush()
+
+
+def _drop_traceback(exc: BaseException | None) -> None:
+    """An ended job is kept with its error, and the frames in an error's traceback hold the
+    model and its prompt cache: gigabytes that an unload would not give back. (Clearing the
+    frames is not enough: each keeps its function, and that what it closes over.)"""
+    seen: set[int] = set()  # causes can go round in a circle
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        exc.__traceback__ = None
+        exc = exc.__cause__ or exc.__context__
 
 
 class _Skipped(Exception):
@@ -756,7 +1006,12 @@ class MlxLocalRuntime:
         # A chat model id -> what mlx-lm loads: a downloaded catalog repo's verified folder
         # (set to MlxChatModels.resolve at startup).
         self.resolve: Callable[[str], str] = lambda model_id: model_id
+        # (what `resolve` gave, thinking, with pictures) -> how the chat model picks tokens
+        # (set to MlxChatModels.sampling_for at startup).
+        self.sampling: Callable[[str, bool, bool], Sampling] = lambda _m, _t, _p: GREEDY
         self.last_used = 0.0
+        # Whether something between two calls still counts as use (set at startup).
+        self.busy: Callable[[], bool] = lambda: False
         self.lock = asyncio.Lock()  # held for each load + generation
         # What the chat model already read; outlives a swap to the router or embeddings.
         self.memo = PromptMemo()
@@ -791,7 +1046,14 @@ class MlxLocalRuntime:
                 self.unload(keep_prompts=True)
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
-            return work(self._model)
+            try:
+                return work(self._model)
+            except BaseException as exc:
+                if not isinstance(exc, _Skipped):
+                    # As text: a kept log record would hold the traceback too.
+                    log.warning("an in-app MLX call failed\n%s", traceback.format_exc())
+                _drop_traceback(exc)
+                raise
 
         task = asyncio.ensure_future(asyncio.to_thread(job))
 
@@ -818,7 +1080,14 @@ class MlxLocalRuntime:
         if (mx := sys.modules.get("mlx.core")) is not None:
             mx.clear_cache()
 
+    def memory(self) -> int:
+        """Bytes MLX holds: weights, kept prompts and its buffer cache."""
+        mx = sys.modules.get("mlx.core")
+        return mx.get_active_memory() + mx.get_cache_memory() if mx else 0
+
     def unload_if_idle(self, idle_seconds: float) -> bool:
+        if self.busy():
+            self.last_used = self.clock()
         if (
             (self._model is None and not self.memo.kept)
             or self.lock.locked()
@@ -841,7 +1110,15 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
         parsed, error = _parse_args(body)
     else:
         try:
-            parsed, error = parser(body, specs), None
+            try:
+                parsed, error = parser(body, specs), None
+            except json.JSONDecodeError:
+                if _kind(parser) == "json_tools":
+                    parsed, error = _loads(body), None
+                elif _kind(parser) == "gemma4":
+                    parsed, error = parser(_tidy(body), specs), None
+                else:
+                    raise
         except json.JSONDecodeError as exc:  # its values, never the text itself
             parsed, error = {}, f"a value is not valid ({exc.msg})"
         except Exception:  # each mlx-lm parser fails in its own way
@@ -855,8 +1132,10 @@ def _mlx_calls(body: str, parser: Any, specs: list[dict[str, Any]]) -> list[Tool
 
 def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     """OpenAI-shaped messages for a chat template, which wants arguments as an object. A
-    user message with pictures becomes picture parts (each with its file) and its text."""
-    # Without tool screenshots (not offered here), one template message per message.
+    user message with pictures becomes picture parts (each with its file) and its text; a
+    tool result with a screenshot its text and the picture, inside the result: the form all
+    templates here know."""
+    # Without the screenshots, which that form puts elsewhere: one template message each.
     out = openai_messages([replace(m, images=[]) for m in messages])
     for message, m in zip(out, messages, strict=True):
         for call in message.get("tool_calls", []):
@@ -864,6 +1143,9 @@ def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
         if m.pictures:
             parts = [{"type": "image", "path": f} for f in m.pictures]
             message["content"] = [*parts, {"type": "text", "text": message["content"]}]
+        if m.images:
+            shots = [{"type": "image", "path": f"data:image/jpeg;base64,{i}"} for i in m.images]
+            message["content"] = [{"type": "text", "text": message["content"]}, *shots]
     return out
 
 
@@ -872,18 +1154,22 @@ class MlxChatLLM:
     own format (`tool_syntax`), else the Qwen/Hermes way:
     <tool_call>{"name": …, "arguments": …}</tool_call>."""
 
-    vision = False  # screenshot tools are not offered (their pictures go in tool results)
+    # A screenshot is read anew at every step it is in the prompt: shown for one only.
+    looks_once = True
 
     def __init__(self, runtime: MlxLocalRuntime, model: str) -> None:
         self.runtime = runtime
         self.model = model
-        # Pictures the user attached can be shown to it (`Msg.pictures`).
-        self.takes_images = takes_images(model)
+        # Pictures the user attached can be shown to it (`Msg.pictures`), and `vision`: the
+        # screenshot tool is offered.
+        self.takes_images = self.vision = takes_images(model)
         # Off unless the composer turns it on; its reasoning is never shown or saved.
         self.thinking = False
-        # Off for side calls (router, rewrites): they must not replace the chat's kept cache.
+        # Off for side calls (router, rewrites): they must not replace the chat's kept cache,
+        # and they always take the most likely token.
         self.keep_prompt = True
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
+        self.stop_repeats = False  # likewise: a loop ends the answer (RepeatedError)
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -897,17 +1183,21 @@ class MlxChatLLM:
             }
             for t in tools
         ]
-        if any(m.pictures for m in messages) and not self.takes_images:
+        if any(m.pictures or m.images for m in messages) and not self.takes_images:
             raise LLMError("this model cannot read pictures")
         before = ""  # what earlier tries showed: their text before a cut-off call
         asked = messages
-        for _ in range(TOOL_RETRIES + 1):
+        for attempt in range(TOOL_RETRIES + 1):
             got: list[str] = []
             syntax: list[ToolSyntax] = []
             if before:
                 yield TextDelta("\n\n")
             shown = 0
             async for delta in self._generate(asked, specs, got, syntax):
+                if isinstance(delta, State):
+                    if not attempt:  # a second try is "redo" until it writes text
+                        yield delta
+                    continue
                 shown += len(delta)
                 yield TextDelta(delta)
             answer, calls, problem = read_tool_calls("".join(got), syntax[0], specs)
@@ -922,6 +1212,7 @@ class MlxChatLLM:
             # Nothing of the broken call ran or was shown: the model writes it again, told
             # what was wrong (never its own broken text) and shown the right form.
             log.info("in-app model %s wrote a broken tool call: %s", self.model, problem[0])
+            yield State("redo")
             before = answer
             redo = [Msg("assistant", before)] if before else []
             asked = [*messages, *redo, Msg("user", redo_prompt(problem, syntax[0], specs))]
@@ -933,30 +1224,48 @@ class MlxChatLLM:
         specs: list[dict[str, Any]],
         got: list[str],
         syntax: list[ToolSyntax],
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[str | State]:
         """One generation: its pieces collected in `got`, the model's tool syntax in
         `syntax`; yields the text before any tool call as it comes, holding back what may
-        be the start of one."""
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        be the start of one, and what the engine is doing."""
+        queue: asyncio.Queue[str | State | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
         syntax.append(HERMES_TOOLS)
+        pictures = any(m.pictures or m.images for m in messages)
+
+        def say(state: RunState) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, State(state))
+
+        def load(model_id: str) -> MlxModel:  # called only when it is not in memory yet
+            say("loading")
+            return self.runtime.loader(model_id)
 
         def produce(loaded: MlxModel) -> None:
+            say("reading")
             syntax[0] = getattr(loaded, "tool_syntax", None) or HERMES_TOOLS  # before any piece
             if hasattr(loaded, "memo"):
                 setattr(loaded, "memo", self.runtime.memo if self.keep_prompt else None)  # noqa: B010
                 setattr(loaded, "stop", stop)  # noqa: B010
+            if hasattr(loaded, "say"):
+                setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
+            if hasattr(loaded, "stop_repeats"):
+                setattr(loaded, "stop_repeats", self.stop_repeats)  # noqa: B010
+            if hasattr(loaded, "sampling"):
+                pick = self.runtime.sampling(self.model, self.thinking, pictures)
+                setattr(loaded, "sampling", pick if self.keep_prompt else GREEDY)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break
                 loop.call_soon_threadsafe(queue.put_nowait, piece)
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
-        model_id = self.model + VISION if any(m.pictures for m in messages) else self.model
-        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop))
+        # Once it is, text goes there too: the next step need not load the model again.
+        seeing = self.model + VISION
+        model_id = seeing if pictures or self.runtime.model_id == seeing else self.model
+        worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
         def finished(task: asyncio.Future[None]) -> None:
             queue.put_nowait(None)  # ends the loop below, also when loading failed
@@ -964,16 +1273,27 @@ class MlxChatLLM:
                 task.exception()  # retrieved even if this stream was abandoned
 
         worker.add_done_callback(finished)
+        names = [s["function"]["name"] for s in specs]
         shown = 0
         try:
             while (piece := await queue.get()) is not None:
+                if isinstance(piece, State):
+                    yield piece
+                    continue
                 got.append(piece)
                 text = "".join(got)
                 # Show text up to a tool call; hold back what may be the start of one.
-                safe = _shown_length(text, syntax[0])
+                safe = _shown_length(text, syntax[0], names)
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
+                if self.stop_repeats and (end := looped(text)) is not None:
+                    log.info("in-app model %s was stopped: it repeated itself", self.model)
+                    raise RepeatedError(text[:end], max(shown - end, 0))
+                held = text[safe:]
+                if held.startswith((syntax[0][0], *call_markup.CLOSER)):
+                    tool = tool_named(held)
+                    yield State("tool_prep", tool if tool in names else None)
             await worker
         finally:
             stop.set()  # a queued call ends without loading; a prefill stops at its next chunk
@@ -993,42 +1313,16 @@ _LITERAL_NODES = (
     *(ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set),
     *(ast.UnaryOp, ast.USub, ast.UAdd, ast.Load),
 )
-_TOOL_NAME = re.compile(r'<function=([\w.-]+)|"name"\s*:\s*"([\w.-]+)"|call:([\w-]+)|\[([\w.]+)\(')
 
 
 # What a call starts with, in the formats of the models offered here. The tag with anything
 # else after it is prose that names the tag.
 _BEGINS = ("{", "[", "call:", "<function=", "<parameter=")
 _KNOWN = ("", "json_tools", "qwen3_coder", "gemma4", "pythonic")
-_MARKDOWN = MarkdownIt("commonmark")
-_TICKS = re.compile(r"\\`|`+")
 
 
 def _kind(parser: Any) -> str:
     return getattr(parser, "__module__", "").rsplit(".", 1)[-1] if parser else ""
-
-
-def _code(text: str) -> list[tuple[int, int]]:
-    """Where `text` is code as CommonMark reads it: fenced and indented blocks, `spans`."""
-    lines = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", text)), len(text)]
-    found: list[tuple[int, int]] = []
-    for token in _MARKDOWN.parse(text):
-        if token.map is None or token.type not in ("fence", "code_block", "inline"):
-            continue
-        start, end = lines[token.map[0]], lines[min(token.map[1], len(lines) - 1)]
-        if token.type != "inline":
-            found.append((start, end))
-            continue
-        ticks = [m for m in _TICKS.finditer(text, start, end)]
-        while ticks:  # a run of backticks closes with the next run of the same length
-            m = ticks.pop(0)
-            close = next(
-                (i for i, t in enumerate(ticks) if t.group().lstrip("\\") == m.group()), None
-            )
-            if m.group()[0] == "`" and close is not None:
-                found.append((m.start(), ticks[close].end()))
-                del ticks[: close + 1]
-    return found
 
 
 def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) -> int:
@@ -1042,7 +1336,7 @@ def _next_call(text: str, at: int, syntax: ToolSyntax, writing: bool = False) ->
     def in_code(i: int) -> bool:
         nonlocal code
         if code is None:
-            code = [(a + at, b + at) for a, b in _code(text[at:])]
+            code = [(a + at, b + at) for a, b in code_spans(text[at:])]
         return any(a <= i < b for a, b in code)
 
     def cut_here(i: int) -> bool:
@@ -1074,12 +1368,13 @@ def _tag_begun(text: str, start: str) -> int:
     return next((k for k in range(len(start) - 1, 0, -1) if text.endswith(start[:k])), 0)
 
 
-def _shown_length(text: str, syntax: ToolSyntax) -> int:
+def _shown_length(text: str, syntax: ToolSyntax, tools: list[str]) -> int:
     """How much of a reply still being written can be shown: up to a call or the possible
-    start of one."""
+    start of one, in the model's own syntax or another's."""
+    other = call_markup.shown_length(text, tools, syntax[0])
     if (call := _next_call(text, 0, syntax, writing=True)) >= 0:
-        return call
-    return len(text) - _tag_begun(text, syntax[0])
+        return min(call, other)
+    return min(len(text) - _tag_begun(text, syntax[0]), other)
 
 
 def read_tool_calls(
@@ -1087,8 +1382,10 @@ def read_tool_calls(
 ) -> tuple[str, list[ToolCall], Problem | None]:
     """The answer text and the tool calls in `text`, or, when one was left open or cannot
     be read whole, what was wrong: then none of the calls may run, and the answer is only
-    the text before the first call. A call shown in code, or a tag only named, is text."""
+    the text before the first call. A call shown in code, or a tag only named, is text;
+    a call in the middle of a sentence, or in another model's syntax, is asked for again."""
     start, end, parser = syntax
+    own: list[tuple[int, int]] = []
     calls: list[ToolCall] = []
     rest, at = "", 0
     first = _next_call(text, 0, syntax)
@@ -1097,7 +1394,7 @@ def read_tool_calls(
         close = text.find(end, i + len(start))
         if close < 0:  # opened and never closed
             body = text[i + len(start) :]
-            tool = _tool_named(body)
+            tool = tool_named(body)
             missing = ", ".join([*_unbalanced(body.replace(start, ""))[0], end])
             why = f"it is missing {missing}" + _unknown(tool, specs)
             problem = f"Your last reply ended in the middle of {_call(tool)}: {why}.", tool
@@ -1106,10 +1403,26 @@ def read_tool_calls(
             found = _mlx_calls(body, parser, specs)
             problem = _broken(body.replace(start, ""), found, parser, end, specs)
             calls += found
+            if problem is None and call_markup.in_sentence(text, i, close + len(end), at):
+                # An example or a real call? Only the model knows.
+                tool = found[0].name
+                problem = (
+                    f"Your last reply had {_call(tool)} in the middle of a sentence. If it was "
+                    "only an example, give your whole answer again with the example in a code "
+                    "block. If you meant it, put the call on its own line, last.",
+                    tool,
+                )
         if problem is not None:
             return text[:first].strip(), [], problem
         rest += text[at:i]
         at = close + len(end)
+        own.append((i, at))
+    names = [s["function"]["name"] for s in specs]
+    if other := call_markup.find(text, names, start, own):
+        tool = other[0].tool
+        cut = min(other[0].start, first if first >= 0 else len(text))
+        said = f"Your last tool call ({_call(tool)}) was not in this model's tool call format."
+        return text[:cut].strip(), [], (said, tool)
     return (rest + text[at:]).strip(), calls, None
 
 
@@ -1157,7 +1470,7 @@ def _broken(
     bad = next((c for c in found if c.error or not c.name), None)
     if bad is None and _whole(body, _kind(parser)):
         return None
-    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or _tool_named(body)
+    tool = (bad or (found[0] if found else ToolCall("", "", {}))).name or tool_named(body)
     missing, stray = _unbalanced(body)
     if missing:
         why = f"it is missing {', '.join(missing)} before {end}"
@@ -1178,18 +1491,15 @@ def _broken(
 
 
 def _unknown(tool: str | None, specs: list[dict[str, Any]]) -> str:
-    if tool is None or tool in {s["function"]["name"] for s in specs}:
+    names = [s["function"]["name"] for s in specs]
+    if tool is None or tool in names:
         return ""
-    return f", and there is no tool named {tool}"
+    close = closest_tool(tool, names)
+    return f", and there is no tool named {tool}" + (f" (the closest is {close})" if close else "")
 
 
 def _call(tool: str | None) -> str:
     return f"a call to {tool}" if tool else "a tool call"
-
-
-def _tool_named(body: str) -> str | None:
-    m = _TOOL_NAME.search(body)
-    return next((g for g in m.groups() if g), None) if m else None
 
 
 def _unbalanced(body: str) -> tuple[list[str], list[str]]:
@@ -1243,8 +1553,9 @@ def _close(events: list[str | None]) -> tuple[list[str], list[str], list[str]]:
 
 
 def tool_example(syntax: ToolSyntax, specs: list[dict[str, Any]], tool: str | None) -> str:
-    """One correct call in the model's own syntax: to `tool` if it is offered, else to the
-    first tool, with placeholder values from its schema. Empty without tools."""
+    """One correct call in the model's own syntax: to `tool` (or the closest one offered), else
+    to the first tool, with placeholder values from its schema. Empty without tools."""
+    tool = closest_tool(tool, [s["function"]["name"] for s in specs]) if tool else None
     spec = next((s for s in specs if s["function"]["name"] == tool), specs[0] if specs else None)
     if spec is None:
         return ""
@@ -1410,6 +1721,8 @@ class ClaudeCodeAdapter:
             if event.get("type") == "stream_event":
                 inner = _obj(event.get("event"))
                 delta = _obj(inner.get("delta"))
+                if _obj(inner.get("content_block")).get("type") == "thinking":
+                    yield State("thinking")
                 if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
                     text.append(delta.get("text", ""))
                     yield TextDelta(delta.get("text", ""))

@@ -14,14 +14,16 @@ import {
 import { ApprovalCard, SpaceChat } from "../chat";
 import { FollowUpCard } from "../followUps";
 import { MemoryRow } from "../memories";
-import { calm } from "../motion";
+import { calm, usePassed } from "../motion";
 import { DayRibbon } from "../ribbon";
 import type { Ask } from "../tray";
 import {
   btn,
   Count,
+  column,
   DueLabel,
   ErrorText,
+  Floating,
   PageHeader,
   page,
   Skeleton,
@@ -89,35 +91,29 @@ export function headline(
 /** Stays at the top once the headline has scrolled away; a click goes back up. */
 function SlimBar({ children }: { children: ReactNode }) {
   const mark = useRef<HTMLDivElement>(null);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    if (!mark.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) =>
-      setAway(!entry.isIntersecting && entry.boundingClientRect.top < 0),
-    );
-    observer.observe(mark.current);
-    return () => observer.disconnect();
-  }, []);
+  const [passed, away] = usePassed();
   return (
-    <>
-      <div ref={mark} aria-hidden="true" className="absolute top-24 h-px" />
-      <div className="sticky top-0 z-20 -mb-6 h-0">
-        <button
-          type="button"
-          hidden={!away}
-          title="맨 위로"
-          className="toast-motion absolute -inset-x-2 top-0 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
-          onClick={(event) => {
-            event.currentTarget.blur(); // hiding a focused button stops the scroll
-            mark.current
-              ?.closest("main")
-              ?.scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" });
-          }}
-        >
-          <span className="truncate">{children}</span>
-        </button>
-      </div>
-    </>
+    <div ref={mark} className="contents">
+      <div ref={passed} className="absolute top-24 h-px" />
+      <Floating>
+        <div className={`${column} absolute inset-x-0 top-0 z-10`}>
+          <button
+            type="button"
+            hidden={!away}
+            title="맨 위로"
+            className="toast-motion pointer-events-auto -mx-2 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
+            onClick={(event) => {
+              event.currentTarget.blur(); // hiding a focused button stops the scroll
+              mark.current
+                ?.closest("[data-scroller]")
+                ?.scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" });
+            }}
+          >
+            <span className="truncate">{children}</span>
+          </button>
+        </div>
+      </Floating>
+    </div>
   );
 }
 
@@ -371,7 +367,7 @@ export function TodayPage() {
         <SpaceChat
           space={todaySpace}
           asks={asks}
-          since={new Date(`${today.day}T00:00:00`).getTime()}
+          fromTop
           placeholder="Argos에게 말 걸기. 메모만 남겨도 정리해요"
           empty="일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
         />

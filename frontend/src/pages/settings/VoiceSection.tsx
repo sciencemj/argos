@@ -8,7 +8,14 @@ import {
   useVoiceSettings,
   type VoiceModel,
 } from "../../api";
-import { btn, Chip, ConfirmDialog, card, ErrorText } from "../../ui";
+import {
+  btn,
+  Chip,
+  ConfirmDialog,
+  card,
+  ErrorText,
+  SectionTitle,
+} from "../../ui";
 import { JobProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
@@ -133,15 +140,16 @@ export function VoiceSection() {
       aria-labelledby="voice-models"
       className={`${card} flex flex-col gap-3 p-5`}
     >
-      <div className="flex flex-col gap-1">
-        <h2 id="voice-models" className="m-0 text-[15px] font-medium text-ink">
-          음성 인식 (로컬 MLX)
-        </h2>
-        <p className="m-0 text-[12px] text-meta">
-          명령 창 마이크를 누르는 동안 녹음해 이 Mac 안에서 받아써요. 소리는
-          저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.
-        </p>
-      </div>
+      <SectionTitle
+        id="voice-models"
+        title="음성 인식 (로컬 MLX)"
+        hint={
+          <>
+            명령 창 마이크를 누르는 동안 녹음해 이 Mac 안에서 받아써요. 소리는
+            저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.
+          </>
+        }
+      />
       {data?.unavailable && (
         <p role="note" className="m-0 text-[12px] text-text-2">
           {UNAVAILABLE[data.unavailable]}

@@ -1,4 +1,5 @@
 import asyncio
+import math
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -102,6 +103,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # In-app MLX chat and router models; a downloaded catalog repo runs from its folder.
         app.state.mlx_models = MlxChatModels(config, supervisor, mlx, location=location)
         mlx.resolve = app.state.mlx_models.resolve
+        mlx.sampling = app.state.mlx_models.sampling_for
         # In-app MLX speech models; tests swap its check/loader and give it a transport.
         app.state.mlx_voice = MlxVoiceModels(config, supervisor, mlx, location=location)
         knowledge = Knowledge(
@@ -151,18 +153,28 @@ def create_app(config: Settings | None = None) -> FastAPI:
         app.state.perception_reader = MacReader()
 
         async def start_automation(
-            session: AsyncSession, rule: AutomationRule, body: str, message_id: str
+            session: AsyncSession,
+            rule: AutomationRule,
+            body: str,
+            message_id: str,
+            sources: set[str],
         ) -> tuple[str, str]:
+            # Each rule has one conversation: its next turn goes where its last one went.
+            last = await automations.last_message(session, rule.id, message_id)
+            thread = await api_agents.thread_of(session, last, rule.space_id)
             posted = await api_agents.begin_turn(
                 app.state,
                 session,
                 hub,
                 runner,
                 rule.space_id,
-                MessageIn(body=body, bot_id=rule.bot_id),
+                MessageIn(
+                    body=body, bot_id=rule.bot_id, thread_id=thread, new_thread=thread is None
+                ),
                 actor=actor_for(rule.id),
                 force_mode="ask" if rule.require_approval else None,
                 message_id=message_id,
+                sources=sources,
             )
             return posted.message.id, posted.run.id
 
@@ -171,6 +183,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # Tests swap push.transport (httpx MockTransport) and mac.run.
         notifier = Notifier(sessionmaker, hub, config, PushSender(secrets, config), MacNotifier())
         app.state.notifier = notifier
+        connectors.notify = notifier.send
         follow_up_timer = FollowUps(sessionmaker, hub, config, notifier.send)
         app.state.follow_ups = follow_up_timer
         backups = Backups(sessionmaker, supervisor, config)
@@ -181,7 +194,15 @@ def create_app(config: Settings | None = None) -> FastAPI:
         async def idle_seconds() -> float:
             async with sessionmaker() as session:
                 minutes = (await budgets.global_policy(session, hub)).idle_unload_minutes
-            return 60.0 * (5.0 if minutes is None else minutes)
+            minutes = 5.0 if minutes is None else minutes
+            return math.inf if minutes < 0 else 60.0 * minutes
+
+        def in_app_work() -> bool:
+            """Work that needs the model again: a turn, also one waiting for an approval,
+            and an indexing pass between two batches."""
+            return runner.uses_mlx() or bool(supervisor.list("running", "indexing"))
+
+        mlx.busy = in_app_work
 
         try:
             async with sessionmaker() as session:

@@ -178,7 +178,7 @@ function Delegation({ task }: { task: Task }) {
       )}
       {linked && (
         <Link
-          to={`/s/${task.space_id}?tab=chat`}
+          to={`/s/${task.space_id}${task.source_message_id ? `?m=${task.source_message_id}` : ""}`}
           className="forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink"
         >
           {task.artifact_step_id ? "초안 보기" : "대화 보기"}
@@ -751,7 +751,7 @@ export function SpacePage() {
                 <div
                   className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
                 >
-                  <SpaceChat space={space} />
+                  <SpaceChat space={space} beside={mobileView} />
                 </div>
                 <aside
                   aria-label="초안 패널"

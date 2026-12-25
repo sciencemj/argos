@@ -254,18 +254,36 @@ async def list_duplicates(
 
 @router.post("/duplicates/delete")
 async def delete_duplicates(
-    body: DeadlineDelete, request: Request, session: Session, connectors: ConnectorsDep
+    body: DeadlineDelete,
+    request: Request,
+    session: Session,
+    hub: HubDep,
+    connectors: ConnectorsDep,
 ) -> DeadlineDeleted:
-    """Deletes from the calendar, only entries the list above would show."""
+    """Deletes from the calendar, only entries the list above would show, in a calendar that
+    is still v0.3's or Argos's own."""
     server, found = await _old_duplicates(request, session, connectors)
+    chosen = [(d, etag) for d, etag in found if d.href in body.hrefs]
     deleted = 0
     try:
-        for deadline, etag in found:
-            if server is not None and deadline.href in body.hrefs:
-                await server.delete(deadline.href, etag)
-                deleted += 1
+        if server is not None and chosen:
+            tz = ZoneInfo(connectors.settings.timezone)
+            gate = caldav_sync.Gate(session, hub, server, now=utcnow(), tz=tz)
+            gate.calendars = await server.calendars()
+            theirs = {(d.calendar_url, d.calendar) for d, _ in chosen}
+            config = await connectors.config(session, caldav_sync.KEY)
+            name = config.get("calendar_name") or "Argos"
+            gate.owned = await caldav_sync.may_write(session, gate.calendars, name) | {
+                c.url for c in gate.calendars if (c.url, c.name) in theirs
+            }
+            for d, etag in chosen:
+                try:
+                    await gate.delete_there(d.calendar_url, d.href, d.uid, etag)
+                    deleted += 1
+                except caldav_sync.Unproven:
+                    pass
     except ConnectorError as exc:
         raise services.InvalidError(str(exc), "calendar_unreachable") from None
     finally:
         await _close(server)
-    return DeadlineDeleted(deleted=deleted)
+    return DeadlineDeleted(deleted=deleted, kept=len(chosen) - deleted)

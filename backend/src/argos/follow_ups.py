@@ -1,7 +1,8 @@
 """Follow-up questions Argos promised to ask later ("발표는 어땠어? 다음 할 일 정리할까?").
 
-One shot: a timer posts a due question into its space as an Argos message and marks it
-asked in the same transaction, so it is never posted twice. The user answers (the answer
+One shot: a timer posts a due question into its space as an Argos message (the first of a
+conversation of its own) and marks it asked in the same transaction, so it is never posted
+twice. The user answers (the answer
 starts a turn in that space), snoozes it (asked again later) or dismisses it. A promise
 is deduped by space, due time and target (or the question when there is no target), apart
 from Dreaming's suggestions."""
@@ -15,9 +16,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import privacy, services
 from argos.config import Settings
-from argos.models import FollowUp, Message, Space, utcnow
+from argos.models import FollowUp, Message, Space, new_id, utcnow
 from argos.ws import Hub
 
 log = logging.getLogger(__name__)
@@ -102,10 +103,16 @@ class FollowUps:
                 if await session.get(Space, follow_up.space_id) is None:
                     changes: dict[str, Any] = {"status": "dismissed"}
                 else:
+                    # Snoozed after it was asked: again in the same conversation.
+                    before = await session.get(Message, follow_up.asked_message_id or "")
+                    message_id = new_id()
                     data = {
+                        "id": message_id,
+                        "thread_id": before.thread_id if before else message_id,
                         "space_id": follow_up.space_id,
                         "role": "assistant",
                         "body": f"후속 질문: {follow_up.prompt}",
+                        "sources": privacy.of(follow_up),
                     }
                     message = await services.create(session, self.hub, Message, data, ACTOR)
                     changes = {"status": "asked", "asked_message_id": message.id}

@@ -201,7 +201,6 @@ test("shows budget usage and saves limits", async () => {
         scope: "global",
         daily_token_limit: 1000,
         monthly_cost_usd_limit: 20,
-        idle_unload_minutes: null,
       }),
     ]),
   );
@@ -229,6 +228,24 @@ test("settings come in four tabs; the tab lives in the address", async () => {
   expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
 });
 
+test("every settings card has a title of the same style, and none is a fieldset", async () => {
+  stubApi(base);
+  renderApp("/settings");
+  for (const tab of await screen.findAllByRole("tab")) {
+    fireEvent.click(tab);
+    const cards = [
+      ...document.querySelectorAll("main .rounded-3xl:not(dialog)"),
+    ];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card.tagName).toBe("SECTION"); // WebKit draws a legend on the border
+      const title = card.querySelector("h2");
+      expect(title).toHaveClass("text-[15px]", "font-medium", "text-ink");
+      expect(card).toHaveAttribute("aria-labelledby", title?.id);
+    }
+  }
+});
+
 test("in-app MLX models download, go to use in one click and delete after a confirm", async () => {
   const model = (over: Partial<MlxModel>): MlxModel => ({
     key: "qwen3.5-2b",
@@ -242,6 +259,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     quality: "",
     verified: true,
     recommended: false,
+    vision: false,
     license: "Apache-2.0",
     note: "한국어 대화",
     state: "ready",
@@ -335,6 +353,7 @@ test("a model's quantizations share a row: the picker shows the recommended one 
     variant: "4비트",
     quality: "가장 작은 판",
     verified: true,
+    vision: false,
     recommended: false,
     license: "Apache-2.0",
     note: "가장 똑똑하지만 커요",
@@ -354,6 +373,7 @@ test("a model's quantizations share a row: the picker shows the recommended one 
           variant: "QAT 4비트",
           size: 9e9,
           recommended: true,
+          vision: true,
         }),
         variant("g8", {
           variant: "8비트",
@@ -373,7 +393,12 @@ test("a model's quantizations share a row: the picker shows the recommended one 
   const row = rows[0].closest("li") as HTMLElement;
   expect(within(row).getByText("추천")).toBeInTheDocument();
   expect(within(row).getByText(/QAT 4비트: 가장 작은 판/)).toBeInTheDocument();
+  expect(within(row).getByText("비전")).toHaveAttribute(
+    "title",
+    "사진과 화면을 볼 수 있어요",
+  );
   await pickOption("Gemma 4 12B 양자화", "8비트");
+  expect(within(row).queryByText("비전")).toBeNull(); // each variant's own files
   expect(
     within(row).getByText(/아직 직접 돌려 보지 않았어요/),
   ).toBeInTheDocument();
@@ -507,6 +532,44 @@ test("speech models download, are put to use, and cleanup is a toggle", async ()
   );
 });
 
+test("an unused in-app model is unloaded after a chosen time, or now", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+    "GET /api/v1/mlx/settings": { answer_tokens: 8192 },
+    "GET /api/v1/mlx/memory": {
+      model: "Qwen3.5-2B",
+      bytes: 1_300_000_000,
+      busy: false,
+    },
+    "POST /api/v1/mlx/unload": { model: null, bytes: 0, busy: false },
+    "PATCH /api/v1/budgets": budget,
+  });
+  renderApp("/settings");
+  const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
+  expect(
+    await within(section).findByText(/Qwen3.5-2B · 1.3 GB/),
+  ).toBeInTheDocument();
+  // Never set: five minutes.
+  expect(
+    await within(section).findByRole("button", {
+      name: "안 쓰는 모델 내리기",
+    }),
+  ).toHaveTextContent("5분");
+  await pickOption("안 쓰는 모델 내리기", "끄지 않음");
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PATCH /api/v1/budgets")).toEqual([
+      { scope: "global", idle_unload_minutes: -1 },
+    ]),
+  );
+  fireEvent.click(within(section).getByRole("button", { name: "지금 내리기" }));
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.url.endsWith("/mlx/unload"))).toBe(true),
+  );
+  // Once only: no longer among the budgets.
+  expect(screen.queryByLabelText(/앱 안 모델 내리기/)).toBeNull();
+});
+
 test("the in-app answer limit is saved for in-app models only", async () => {
   const requests = stubApi({
     ...base,
@@ -533,4 +596,24 @@ test("the in-app answer limit is saved for in-app models only", async () => {
   expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
     { answer_tokens: 4096 },
   ]);
+});
+
+test("stopping an answer that repeats itself is on, and off with one click", async () => {
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+    "GET /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: true },
+    "PUT /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: false },
+  });
+  renderApp("/settings");
+  const box = await screen.findByRole("checkbox", {
+    name: "같은 말을 반복하면 멈추기",
+  });
+  expect(box).toBeChecked();
+  fireEvent.click(box);
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+      { answer_tokens: 4096, stop_repeats: false }, // the limit stays
+    ]),
+  );
 });

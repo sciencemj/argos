@@ -32,14 +32,14 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx2
 
 from argos import services
 from argos.config import Settings
 from argos.files import replace_with, write_new
-from argos.runtime import VISION, LLMError, MlxLocalRuntime
+from argos.runtime import GREEDY, VISION, LLMError, MlxLocalRuntime, Sampling, takes_images
 from argos.supervisor import Job, JobSupervisor
 
 log = logging.getLogger(__name__)
@@ -81,6 +81,67 @@ class ChatModel(Entry):
     # Loaded and answered in a real run here; the others share a verified variant's
     # architecture and plain affine quantization but were not run (memory limits).
     verified: bool = True
+    # Its repository holds vision weights (read from the files of the revision, not taken
+    # from the model family: the Ornith builds and LFM3-1.7B have none).
+    vision: bool = False
+
+
+@dataclass(frozen=True)
+class Advice:
+    """A maker's recommended sampling; what it does not tell apart is left out."""
+
+    text: Sampling
+    thinking: Sampling | None = None
+    pictures: Sampling | None = None
+    thinking_pictures: Sampling | None = None
+
+    def pick(self, thinking: bool, pictures: bool) -> Sampling:
+        text = self.thinking if thinking else None
+        shown = self.thinking_pictures if thinking else self.pictures
+        return (shown if pictures else None) or text or self.text
+
+
+# By `family`, as the maker's model card gives it (read 2026-12-24) unless noted. Separate values
+# for math or precise coding are left out: Argos does not know what a question is about.
+ADVICE: dict[str, Advice] = {
+    # https://huggingface.co/Qwen/Qwen3.5-2B, but without thinking 0.6 for 1.0 and no presence
+    # penalty (2.0; pictures 1.5): it broke tool calls (experiments/qwen-sampling.md).
+    "Qwen3.5-2B": Advice(
+        Sampling(0.6, 1.0, 20),
+        thinking=Sampling(1.0, 0.95, 20, presence_penalty=1.5),
+        pictures=Sampling(0.7, 0.8, 20),
+        thinking_pictures=Sampling(0.6, 0.95, 20),
+    ),
+    # https://huggingface.co/Qwen/Qwen3.5-4B ("general tasks"), without the penalty (1.5) as above
+    "Qwen3.5-4B": Advice(
+        Sampling(0.7, 0.8, 20),
+        thinking=Sampling(1.0, 0.95, 20, presence_penalty=1.5),
+    ),
+    # https://huggingface.co/ornith-ai/Ornith-1.5-9B ("general tasks")
+    "Ornith 1.5 9B": Advice(Sampling(1.0, 0.95, 20, presence_penalty=1.5)),
+    # https://huggingface.co/google/gemma-4-12B-it ("across all use cases")
+    "Gemma 4 12B": Advice(Sampling(1.0, 0.95, 64)),
+    # https://huggingface.co/microsoft/Phi-4-mini-instruct: no advice, both examples use 0
+    "Phi-4-mini-instruct": Advice(GREEDY),
+    # https://huggingface.co/LiquidAI/LFM3-1.7B ("general": chat, tool use, agents, coding)
+    "LFM3-1.7B": Advice(Sampling(0.1, top_k=50, repetition_penalty=1.1)),
+    # https://huggingface.co/LiquidAI/LFM3-VL-2B
+    "LFM3-VL-2B": Advice(Sampling(0.1, top_k=50, repetition_penalty=1.1)),
+}
+
+
+def advised(config: Path | None) -> Sampling:
+    """From a model's own generation_config.json; without one, temperature 1 alone."""
+    try:
+        raw: Any = json.loads(config.read_text()) if config else {}
+    except (OSError, ValueError):
+        raw = {}
+    given = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+    if given.get("do_sample") is False:
+        return GREEDY
+    names = ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty")
+    values = {n: given[n] for n in names if type(given.get(n)) in (int, float)}
+    return Sampling(**values)
 
 
 # Sizes: the files `wanted` keeps at the pinned revision (Hugging Face API,
@@ -104,6 +165,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             family="Qwen3.5-2B",
             variant="4비트",
             quality="가볍고 빨라요",
+            vision=True,
         ),
         ChatModel(
             key="qwen3.5-2b-8bit",
@@ -118,6 +180,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             variant="8비트",
             quality="원본에 가까운 품질, 그만큼 크고 느려요",
             verified=False,
+            vision=True,
         ),
         ChatModel(
             key="qwen3.5-4b",
@@ -131,6 +194,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             family="Qwen3.5-4B",
             variant="4비트",
             quality="가볍고 빨라요",
+            vision=True,
         ),
         ChatModel(
             key="qwen3.5-4b-8bit",
@@ -145,6 +209,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             variant="8비트",
             quality="원본에 가까운 품질, 그만큼 크고 느려요",
             verified=False,
+            vision=True,
         ),
         # Ornith's own MLX copies (Qwen3.5 architecture, plain affine quantization); its
         # 6-bit copy is left out like the others'. 9B: not run here (memory limits).
@@ -189,6 +254,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             variant="4비트",
             quality="가장 작은 판, QAT 판보다 답이 조금 거칠어요",
             verified=False,
+            vision=True,
         ),
         # Mixed 4/8-bit copy: the plain 4-bit one is 11 GB (the QAT source keeps more
         # layers wide), too much for a 16 GB Mac.
@@ -204,6 +270,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             family="Gemma 4 12B",
             variant="QAT 4비트 (혼합)",
             quality="4비트에 맞춰 학습한 판, 대부분 층은 4비트·일부는 8비트",
+            vision=True,
         ),
         ChatModel(
             key="gemma-4-12b-8bit",
@@ -218,6 +285,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             variant="8비트",
             quality="원본에 가까운 품질, 그만큼 크고 느려요",
             verified=False,
+            vision=True,
         ),
         ChatModel(
             key="phi-4-mini",
@@ -285,6 +353,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             family="LFM3-VL-2B",
             variant="4비트",
             quality="가볍고 빨라요",
+            vision=True,
         ),
         ChatModel(
             key="lfm3-vl-2b-8bit",
@@ -299,6 +368,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             variant="8비트",
             quality="원본에 가까운 품질, 그만큼 크고 느려요",
             verified=False,
+            vision=True,
         ),
         # Together AI's Tev1 decision models (fine-tuned Qwen3.5) as plain 8-bit
         # `mlx_lm.convert` copies; Together has published no MLX weights.
@@ -691,6 +761,12 @@ class MlxDownloads[E: Entry]:
         model = self.catalog.get(key)
         return model is not None and is_complete(self.root() / model.key, model)
 
+    def sees(self, model: ChatModel) -> bool:
+        """Whether it can be shown pictures: what the files hold, once they are here."""
+        if self.downloaded(model.key):
+            return takes_images(str(self.model_dir(model.key)))
+        return model.vision
+
     def runtime_id(self, path: Path) -> str:
         """The id the runtime holds this model under once loaded."""
         return str(path)
@@ -881,6 +957,22 @@ class MlxChatModels(MlxDownloads[ChatModel]):
             if model.repo == model_id:
                 return str(self.root() / model.key)
         return model_id
+
+    def sampling_for(self, model_id: str, thinking: bool, pictures: bool) -> Sampling:
+        """The maker's values for what `resolve` gave (a folder, or a Hub repo that mlx-lm
+        has fetched by now)."""
+        if self.settings.mlx_greedy:
+            return GREEDY
+        for model in self.catalog.values():
+            if model_id in (model.repo, str(self.root() / model.key)):
+                advice = ADVICE.get(model.family or model.label)
+                return advice.pick(thinking, pictures) if advice else GREEDY
+        name = "generation_config.json"
+        if Path(model_id).is_absolute():
+            return advised(Path(model_id) / name)
+        hub: Any = importlib.import_module("huggingface_hub")
+        found = hub.try_to_load_from_cache(model_id, name)
+        return advised(Path(found) if isinstance(found, str) else None)
 
     def is_router(self, model_id: str) -> bool:
         """A decision model: it picks a letter and cannot chat."""

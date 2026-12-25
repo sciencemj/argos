@@ -5,16 +5,27 @@ through services (so it is logged and undoable like any other write)."""
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Set
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, images, perception, services
+from argos import (
+    budgets,
+    call_markup,
+    compaction,
+    context_window,
+    images,
+    outgoing,
+    perception,
+    privacy,
+    services,
+    turn_record,
+)
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
@@ -31,9 +42,20 @@ from argos.models import (
     new_id,
     utcnow,
 )
+from argos.prompt import system_prompt
 from argos.providers import LLMFactory, LocalityProbe, price
-from argos.router import SENSITIVE, RouteDecision
-from argos.runtime import MLX_CHAT_SETTING, Completion, MlxChatLLM, Msg, ToolCall, apply_effort
+from argos.router import RouteDecision
+from argos.runtime import (
+    MLX_CHAT_SETTING,
+    Completion,
+    MlxChatLLM,
+    Msg,
+    RepeatedError,
+    RunState,
+    ToolCall,
+    apply_effort,
+    complete,
+)
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
@@ -41,7 +63,6 @@ from argos.ws import Hub
 
 log = logging.getLogger(__name__)
 
-HISTORY = 30  # earlier messages sent with a turn
 ACTIVE = ("queued", "running", "waiting_approval")
 
 
@@ -123,22 +144,6 @@ def now_note(timezone: str) -> str:
     return f"(Now: {now}, timezone {timezone})"
 
 
-def system_prompt(space: Space, bot: Bot | None) -> str:
-    base = (
-        bot.system_prompt
-        if bot and bot.system_prompt
-        else (
-            "You are Argos, the user's personal assistant for study and projects. "
-            "Answer in the user's language (usually Korean), briefly."
-        )
-    )
-    return (
-        f"{base}\n\nCurrent space: {space.name} "
-        f"(id {space.id}). Use the tools to read or change tasks and events instead of "
-        "guessing; times you pass need a timezone offset."
-    )
-
-
 class Runner:
     def __init__(
         self,
@@ -160,6 +165,8 @@ class Runner:
         self.settings = settings
         self.llm_factory = llm_factory
         self.registry = registry or core_tools()
+        self.states: dict[str, tuple[RunState, str | None]] = {}  # last told, by run
+        self.writing: dict[str, _Hooks] = {}  # what the active runs wrote so far, by run
         self.where = where or LocalityProbe()
         self.waits = ApprovalWaits()
         self.gate = Gate()
@@ -266,6 +273,7 @@ class Runner:
             provider_id=decision.provider_id,
             model_id=decision.model_id,
             router_decision_json=decision.model_dump(mode="json"),
+            sources=sorted(privacy.of(message)),
             status="queued",
             permission_mode=mode,
         )
@@ -294,11 +302,19 @@ class Runner:
             run = await fresh.get(AgentRun, run_id)
             queued = run is not None and run.status == "queued"
         if queued:
-            await self._finish_error(run_id, "error", exc)
+            await self._end(run_id, "error", exc)
+
+    def uses_mlx(self) -> bool:
+        return any(hooks.provider.kind == "mlx_local" for hooks in self.writing.values())
 
     def cancel(self, run_id: str) -> bool:
+        """False when the run has ended. One that is ending (stopped before, or saving its
+        answer) goes on to its end."""
         job_id = self.jobs.get(run_id)
-        return job_id is not None and self.supervisor.cancel(job_id)
+        if job_id is None:
+            return False
+        self.supervisor.cancel(job_id)
+        return True
 
     # Execution -------------------------------------------------------------------------
 
@@ -315,11 +331,27 @@ class Runner:
             }
         )
 
-    def _history_msg(self, message: Message, see: bool) -> Msg:
+    def report_state(self, run: AgentRun, name: RunState, tool: str | None = None) -> None:
+        """What a run is doing now, for the status line under its answer. Only told to the
+        open screens, never saved; the same state again is not sent."""
+        if self.states.get(run.id) == (name, tool):
+            return
+        self.states[run.id] = (name, tool)
+        self.hub.publish(
+            {
+                "type": "agent.state",
+                "run_id": run.id,
+                "space_id": run.space_id,
+                "state": name,
+                "tool": tool,
+            }
+        )
+
+    def _history_msg(self, message: Message, see: bool, plain: dict[str, str]) -> Msg:
         """A saved message for the model. Its pictures go only to a model that reads them
         (an in-app one); any other model is told they were there, never sent them."""
         if message.role != "user":
-            return Msg("assistant", message.body)
+            return Msg("assistant", plain.get(message.id, message.body))
         files = [images.path(self.settings.data_dir, i) for i in message.images_json or []]
         if not files:
             return Msg("user", message.body)
@@ -343,22 +375,73 @@ class Runner:
             return run
 
     async def execute(self, run_id: str) -> None:
+        answer, status, failed, stopped = "", "done", None, False
         try:
             async with self.gate.slot() as slot:
-                await self._execute(run_id, slot)
+                answer = await self._execute(run_id, slot)
         except asyncio.CancelledError:
-            await asyncio.shield(self._finish_error(run_id, "cancelled", None))
-            raise
+            status, stopped = "cancelled", True
         except Exception as exc:
             log.exception("agent run %s failed", run_id)
-            await self._finish_error(run_id, "error", exc)
+            status, failed = "error", exc
+        # A task of its own: a stop or a shutdown that comes now waits for it, and what the
+        # run came to first is what it ends as.
+        ending = asyncio.create_task(self._end(run_id, status, failed, answer))
+        failed = None  # its traceback would hold on to what the run used
+        try:
+            while not ending.done():
+                try:
+                    await asyncio.wait([ending])
+                except asyncio.CancelledError:
+                    stopped = True
+            ending.result()
         finally:
             self.jobs.pop(run_id, None)
+            self.states.pop(run_id, None)
+            self.writing.pop(run_id, None)
+        if stopped:
+            raise asyncio.CancelledError
 
-    async def _finish_error(self, run_id: str, status: str, exc: Exception | None) -> None:
-        code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
-        text = str(exc) if exc else None
-        async with self.sessionmaker() as session:  # its approvals can no longer act
+    async def _save_reply(
+        self, hooks: "_Hooks", body: str, status: str, error_text: str | None
+    ) -> str | None:
+        """The run's answer as a message, and the run's end, in one commit; the message's id.
+        If the run was stopped or failed, `body` is what was written before, and None is
+        returned (nothing saved) if it had its answer already."""
+        async with self.sessionmaker() as session, services.write_lock(session):
+            # Its OS context was cleared while it ran: the reply may quote it.
+            ran = await session.get(AgentRun, hooks.run_id, populate_existing=True)
+            cleared = ran is not None and await perception.read_then_cleared(
+                session, ran.router_decision_json
+            )
+            replied = select(Message.id).where(Message.run_id == hooks.run_id)
+            if status != "done" and await session.scalar(
+                replied.where(Message.role == "assistant")
+            ):
+                return None
+            if ran is not None:
+                ran.status, ran.error_text, ran.finished_at = status, error_text, utcnow()
+            reply = await services.create(
+                session,
+                self.hub,
+                Message,
+                {
+                    "thread_id": hooks.thread,
+                    "space_id": hooks.space_id,
+                    "role": "assistant",
+                    "body": perception.CLEARED_REPLY if cleared else body,
+                    "run_id": hooks.run_id,
+                    "sources": hooks.sources,
+                },
+                hooks.actor,
+            )
+        if ran is not None:
+            self._status(ran)
+        return reply.id
+
+    async def _void_approvals(self, run_id: str) -> None:
+        """Its approvals can no longer act."""
+        async with self.sessionmaker() as session:
             pending = list(
                 await session.scalars(
                     select(Approval.id).where(
@@ -370,20 +453,51 @@ class Runner:
             )
         for approval_id in pending:
             await self.expire(approval_id)
-        run = await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
-        await self.settle_tasks(run_id)
+
+    async def _end(
+        self, run_id: str, status: str, exc: Exception | None = None, answer: str = ""
+    ) -> None:
+        """A run's end: its answer (or what there is of it) and its final status. A part that
+        fails is logged and does not keep the rest from happening."""
+        hooks, done, text = self.writing.get(run_id), status == "done", str(exc) if exc else None
+        if not done:
+            try:
+                await self._void_approvals(run_id)
+            except Exception:
+                log.exception("the approvals of run %s were not voided", run_id)
+            written = "".join(hooks.written) if hooks else ""
+            if isinstance(exc, RepeatedError):
+                written = written[: len(written) - exc.extra]
+            answer = call_markup.without_unfinished(written, self.registry.tools)
+        reply_id = None
+        if hooks and answer:
+            try:
+                reply_id = await self._save_reply(hooks, answer, status, text)
+            except Exception as failed:  # its space may be gone: the run still has to end
+                log.exception("the answer of run %s was not saved", run_id)
+                if done:
+                    return await self._end(run_id, "error", failed)
+        if reply_id is None:
+            await self.set_run(run_id, status=status, error_text=text, finished_at=utcnow())
+        # After the status: a decision's follow-up marks its task "bot" only while the
+        # run is still active, so one of the two always clears it.
+        try:
+            await self.settle_tasks(run_id)
+        except Exception:
+            log.exception("the tasks of run %s were not settled", run_id)
+        async with self.sessionmaker() as session:
+            run = await session.get(AgentRun, run_id)
+        event: dict[str, Any] = {"run_id": run_id, "space_id": run.space_id if run else None}
+        if done:
+            self.hub.publish({"type": "agent.done", **event, "message_id": reply_id})
+            return
+        code = getattr(exc, "code", None) or ("cancelled" if status == "cancelled" else "error")
         self.hub.publish(
-            {
-                "type": "agent.error",
-                "run_id": run_id,
-                "space_id": run.space_id,
-                "status": status,
-                "code": code,
-                "message": text,
-            }
+            {"type": "agent.error", **event, "status": status, "code": code, "message": text}
         )
 
-    async def _execute(self, run_id: str, slot: Slot) -> None:
+    async def _execute(self, run_id: str, slot: Slot) -> str:
+        """The whole answer."""
         async with self.sessionmaker() as session:
             run = await session.get(AgentRun, run_id)
             assert run is not None
@@ -396,42 +510,105 @@ class Runner:
             # Where the model runs now: the connection may have changed since routing.
             await self.where.refresh([provider])
             cloud = self.where(provider, model_id) == "cloud"
-            if cloud and (space.private or local_only(run.router_decision_json)):
-                raise services.ForbiddenError(
-                    "this turn must stay local, but its model now runs in the cloud",
-                    "private_cloud_blocked",
-                )
             asked = await session.get(Message, run.message_id or "")
             thread = asked.thread_id if asked else None
-            rows = await session.scalars(
-                select(Message)
-                .where(
-                    Message.space_id == space.id,
-                    Message.thread_id == thread,
-                    Message.role.in_(("user", "assistant")),
-                )
-                .order_by(Message.created_at.desc())
-                .limit(HISTORY)
+            past = await compaction.load(session, space.id, thread, cloud)
+            # With the question that followed, so it never changes afterwards: what an in-app
+            # model has already read of the system prompt and tools stays valid.
+            recent = past.messages[max(past.covered - 20, 0) :]
+            done = await turn_record.records(session, recent, cloud)
+            # Raw call markup in an old answer would be copied. What ran is in the record.
+            plain = await call_markup.plain_bodies(
+                session, recent, self.registry.tools, results=False
             )
-            history = list(rows)[::-1]
-            if cloud:
-                history = await shareable(session, history)
         await self.set_run(run_id, status="running")
         actor = f"agent:{bot.name if bot else 'argos'}"
-        llm = await self.llm_factory(provider, model_id)
-        messages = [Msg("system", system_prompt(space, bot))]
-        see = bool(getattr(llm, "takes_images", False)) and not cloud
-        messages += [self._history_msg(m, see) for m in history]
-        for message in reversed(messages):
-            if message.role == "user":
-                message.content += f"\n\n{now_note(self.settings.timezone)}"
-                break
+        guarded = self.guarded_sessions(run_id)
+        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded, thread, actor)
+        self.writing[run_id] = hooks
+
+        async def connect() -> outgoing.Outgoing:
+            return await outgoing.connect(
+                self.llm_factory,
+                provider,
+                model_id,
+                self.where,
+                self.sessionmaker,
+                # The question may be left out of what a cloud model sees: then it is not
+                # asked at all.
+                sources=run.sources,
+                told=hooks.told,
+            )
+
+        gated = await connect()
+        llm = gated.inner
         apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
             async with self.sessionmaker() as session:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
-            llm.answer_tokens = MlxChatConfig.model_validate(saved or {}).answer_tokens
-        guarded = self.guarded_sessions(run_id)
+            chosen = MlxChatConfig.model_validate(saved or {})
+            llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
+        see = bool(getattr(llm, "takes_images", False)) and not cloud
+
+        def told(m: Message) -> Msg:
+            message = self._history_msg(m, see, plain)
+            message.sources = privacy.of(m)
+            if m.id in done:
+                record, came = done[m.id]
+                message.content = f"{record}\n\n{message.content}"
+                message.sources = message.sources | came
+            return message
+
+        async def summarise(system: str, text: str, came: Set[str]) -> str:
+            """By the turn's own model, which may see all of it: no one else is asked."""
+            writer = await connect()
+            if isinstance(writer.inner, MlxChatLLM):
+                writer.inner.keep_prompt = False
+                writer.inner.answer_tokens = compaction.SUMMARY_TOKENS
+                writer.inner.stop_repeats = getattr(llm, "stop_repeats", False)
+            self.report_state(run, "summarizing")
+            await hooks.before_call()
+            asked = [Msg("system", system, sources=came), Msg("user", text, sources=came)]
+            try:
+                written = await complete(writer, asked)
+            except RepeatedError as exc:
+                return exc.text
+            await hooks.usage(written)
+            return written.text
+
+        async def keep(covered: int, body: str, came: Set[str]) -> None:
+            part = past.messages[:covered]
+            await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body, came)
+
+        specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
+        system = system_prompt(space, bot, {s.name for s in specs})
+        words = context_window.tokens(system)
+        fixed = words + context_window.spec_tokens(specs)
+        room = await context_window.room(provider, model_id, llm, self.where, fixed)
+        room, specs = context_window.fitting(room, words, specs)
+        offered = {s.name for s in specs}
+        system = system_prompt(space, bot, offered)  # no rules for tools it does not get
+        registry = ToolRegistry([t for t in self.registry.tools.values() if t.name in offered])
+        view = await compaction.choose(
+            past,
+            lambda m: told(m).content,
+            lambda m: context_window.size(told(m)),
+            room,
+            lambda m: told(m).sources or set(),
+            summarise,
+            keep,
+        )
+        here = frozenset((space.id,))
+        messages = [Msg("system", system, sources=here), *map(told, view.messages)]
+        if view.note:  # with the first question kept, not in the system prompt (its cache)
+            if len(messages) < 2 or messages[1].role != "user":
+                messages.insert(1, Msg("user", sources=here))
+            messages[1].sources = view.sources | (messages[1].sources or set())
+            messages[1].content = f"{view.note}\n\n{messages[1].content}".strip()
+        for message in reversed(messages):
+            if message.role == "user":
+                message.content += f"\n\n{now_note(self.settings.timezone)}"
+                break
         ctx = ToolContext(
             guarded,
             self.hub,
@@ -443,67 +620,22 @@ class Runner:
             run_id=run.id,
             bot_id=run.bot_id,
             browser=self.browser,
+            sources=hooks.sources,
+            timezone=self.settings.timezone,
         )
-        hooks = _Hooks(self, run, provider, model_id, cloud, slot, guarded)
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
         result = await run_loop(
-            llm, messages, self.registry, ctx, mode, hooks, self.settings.max_tool_steps
+            gated,
+            messages,
+            registry,
+            ctx,
+            mode,
+            hooks,
+            self.settings.max_tool_steps,
+            prompt_tokens=room.prompt - context_window.spec_tokens(specs),
+            window=room.window,
         )
-        async with self.sessionmaker() as session, services.write_lock(session):
-            # Its OS context was cleared while it ran: the reply may quote it.
-            done = await session.get(AgentRun, run_id, populate_existing=True)
-            cleared = done is not None and await perception.read_then_cleared(
-                session, done.router_decision_json
-            )
-            reply = await services.create(
-                session,
-                self.hub,
-                Message,
-                {
-                    "thread_id": thread,
-                    "space_id": space.id,
-                    "role": "assistant",
-                    "body": perception.CLEARED_REPLY if cleared else result.text or "(빈 답변)",
-                    "run_id": run_id,
-                },
-                actor,
-            )
-        await self.set_run(run_id, status="done", finished_at=utcnow())
-        # After the status: a decision's follow-up marks its task "bot" only while the
-        # run is still active, so one of the two always clears it.
-        await self.settle_tasks(run_id)
-        self.hub.publish(
-            {"type": "agent.done", "run_id": run_id, "space_id": space.id, "message_id": reply.id}
-        )
-
-
-def local_only(decision: dict[str, Any] | None) -> bool:
-    """A turn routed as private or sensitive (older decisions lack the flag)."""
-    d = decision or {}
-    classification: dict[str, Any] = d.get("classification") or {}
-    return bool(
-        d.get("local_only") or d.get("private") or classification.get("privacy") == "sensitive"
-    )
-
-
-async def shareable(session: AsyncSession, history: list[Message]) -> list[Message]:
-    """History a cloud model may see: no message of a local-only turn (the user's message
-    or the reply to it) and no user message the rules call sensitive."""
-    ids = [m.id for m in history]
-    run_ids = [m.run_id for m in history if m.run_id]
-    runs = await session.scalars(
-        select(AgentRun).where(or_(AgentRun.message_id.in_(ids), AgentRun.id.in_(run_ids)))
-    )
-    blocked_runs = [r for r in runs if local_only(r.router_decision_json)]
-    blocked = {r.message_id for r in blocked_runs}
-    blocked_run_ids = {r.id for r in blocked_runs}
-    return [
-        m
-        for m in history
-        if m.id not in blocked
-        and m.run_id not in blocked_run_ids
-        and not (m.role == "user" and SENSITIVE.search(m.body))
-    ]
+        return result.text or "(빈 답변)"
 
 
 class _Hooks:
@@ -516,8 +648,17 @@ class _Hooks:
         cloud: bool,
         slot: Slot,
         guarded: async_sessionmaker[AsyncSession],
+        thread: str | None,
+        actor: str,
     ) -> None:
         self.runner = runner
+        self.thread = thread
+        self.actor = actor
+        self.written: list[str] = []  # the text shown so far, over all steps
+        # Where all that was in its prompts came from; ToolContext.sources is this set.
+        self.sources = set(run.sources)
+        self._stored = set(run.sources)
+        self.run = run
         self.guarded = guarded
         self.run_id = run.id
         self.space_id = run.space_id
@@ -529,7 +670,8 @@ class _Hooks:
         self.seq = 0
 
     async def before_call(self) -> None:
-        """Every cloud call is gated: a long tool loop stops at the budget too."""
+        """Before every cloud request, a summary's too: a long tool loop stops at the
+        budget. What may be sent is not looked at here but in `outgoing`, after this."""
         if not self.cloud:
             return
         runner = self.runner
@@ -537,8 +679,27 @@ class _Hooks:
             limit = await budgets.exceeded(
                 session, runner.settings.timezone, self.space_id, self.bot_id
             )
-        if limit is not None:
-            raise budgets.BudgetExceededError(f"cloud budget exceeded ({limit})")
+            if limit is not None:
+                raise budgets.BudgetExceededError(f"cloud budget exceeded ({limit})")
+
+    async def told(self, sources: Set[str]) -> None:
+        """What the next request is made from, stored before it is sent."""
+        self.sources |= sources
+        if not self.sources <= self._stored:
+            async with self.runner.sessionmaker() as session, services.write_lock(session):
+                await self._store(session)
+
+    async def _store(self, session: AsyncSession) -> None:
+        """On the run and on its question: without the answer it asks nothing, and with it it
+        may say what the answer is about. Not in event_log, like the run itself."""
+        now = sorted(self.sources)
+        run = await session.get(AgentRun, self.run_id, populate_existing=True)
+        if run is not None:
+            run.sources = now
+        asked = await session.get(Message, self.run.message_id or "", populate_existing=True)
+        if asked is not None:
+            asked.sources = sorted({*asked.sources, *now})
+        self._stored = set(now)
 
     async def usage(self, completion: Completion) -> None:
         """Metered per call, so budgets see a run's spending while it runs."""
@@ -566,7 +727,11 @@ class _Hooks:
             )
             await session.commit()
 
+    async def state(self, name: RunState, tool: str | None = None) -> None:
+        self.runner.report_state(self.run, name, tool)
+
     async def token(self, text: str) -> None:
+        self.written.append(text)
         self.runner.hub.publish(
             {"type": "agent.token", "run_id": self.run_id, "space_id": self.space_id, "text": text}
         )
@@ -580,6 +745,8 @@ class _Hooks:
         approval_id: str | None = None,
     ) -> None:
         self.seq += 1
+        if self.written and self.written[-1] != "\n\n":
+            self.written.append("\n\n")
         if tool_name == "os_context" and kind == "tool_result":
             # The captured OS context goes to the model only: never into agent_run_step or
             # /ws, so "최근 감지 맥락 지우기" leaves no copy behind.
@@ -593,17 +760,16 @@ class _Hooks:
             run = await session.get(AgentRun, self.run_id, populate_existing=True)
             decision: dict[str, Any] = (run.router_decision_json if run else None) or {}
             if run is not None and tool_name == "os_context" and kind == "tool_call":
-                # Its reply (and the question) may quote that context: keep the turn out
-                # of every later cloud history, like a private or sensitive turn. The first
-                # read is what a later "지우기" is measured against.
+                # The first read is what a later "지우기" is measured against.
                 run.router_decision_json = {
                     **decision,
-                    "local_only": True,
                     "os_context": True,
                     "os_context_at": decision.get("os_context_at") or utcnow().isoformat(),
                 }
             elif await perception.read_then_cleared(session, decision):
                 args, result = perception.scrub_step(kind, args, result)
+            if not self.sources <= self._stored:
+                await self._store(session)  # with the result they came with
             step = AgentRunStep(
                 run_id=self.run_id,
                 seq=self.seq,
@@ -639,13 +805,16 @@ class _Hooks:
     ) -> Literal["run", "ask", "refuse"]:
         """A run that read OS context: once that context is cleared it may not call any
         tool, and until then every write goes past the user first (it may carry the
-        context into a task, note or event)."""
+        context into a task, note or event). So does typing into a web page after reading
+        something private: what Argos stores keeps its sources, a website does not."""
         async with self.runner.sessionmaker() as session:
             run = await session.get(AgentRun, self.run_id, populate_existing=True)
             decision_json = (run.router_decision_json if run else None) or {}
             read = bool(decision_json.get("os_context_at"))
             if read and await perception.read_then_cleared(session, decision_json):
                 return "refuse"
+            if tool.name == "browser_type" and await privacy.hidden(session, self.sources):
+                return "ask"
         return "ask" if read and tool.kind != "read" else decision
 
     async def approve(self, call: ToolCall, tool: ToolDef) -> bool:
@@ -659,6 +828,7 @@ class _Hooks:
                     {
                         "action": "tool",
                         "run_id": self.run_id,
+                        "sources": self.sources,
                         "payload_json": {
                             "tool": tool.name,
                             "kind": tool.kind,

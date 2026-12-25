@@ -132,11 +132,15 @@ async def transcribe(request: Request, session: Session, store: StoreDep) -> Voi
             raw_text=raw, text=raw, polished=False, polish_skipped_reason="disabled"
         )
     state = request.app.state
-    return await voice_polish.polish(session, raw, state.locality, state.llm_factory)
+    return await voice_polish.polish(
+        session, raw, state.locality, state.llm_factory, state.sessionmaker
+    )
 
 
 @router.post("/voice/polish")
 async def polish(body: VoicePolishIn, request: Request, session: Session) -> VoiceTextOut:
     """Cleans a dictation (e.g. the browser's speech recognition) with a local model only."""
     state = request.app.state
-    return await voice_polish.polish(session, body.text, state.locality, state.llm_factory)
+    return await voice_polish.polish(
+        session, body.text, state.locality, state.llm_factory, state.sessionmaker
+    )

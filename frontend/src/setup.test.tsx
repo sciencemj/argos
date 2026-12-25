@@ -102,7 +102,7 @@ test("removes repeated deadlines only after a confirmation", async () => {
     ],
     "POST /api/v1/setup/duplicates/delete": async (request: Request) => {
       sent = await request.json();
-      return { deleted: 1 };
+      return { deleted: 0, kept: 1 };
     },
   });
   renderApp("/setup?step=cleanup");
@@ -113,4 +113,5 @@ test("removes repeated deadlines only after a confirmation", async () => {
     within(screen.getByRole("dialog")).getByRole("button", { name: "지우기" }),
   );
   await vi.waitFor(() => expect(sent).toEqual({ hrefs: ["h1"] }));
+  expect(await screen.findByText(/1개는 그사이 바뀌어서/)).toBeVisible();
 });

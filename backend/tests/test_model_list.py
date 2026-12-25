@@ -44,11 +44,15 @@ def ids(body: Any) -> list[str]:
 
 def test_an_openai_connection_lists_its_chat_models(app_client: tuple[Any, TestClient]) -> None:
     app, client = app_client
-    rows = [{"id": n} for n in ("gpt-5-mini", "gpt-5", "text-embedding-3-small", "whisper-1")]
+    rows: list[dict[str, Any]] = [
+        {"id": n} for n in ("gpt-5-mini", "gpt-5", "text-embedding-3-small", "whisper-1")
+    ]
+    rows[0]["architecture"] = {"input_modalities": ["text", "image"]}  # OpenRouter says so
     asked = serve(app, lambda _: httpx2.Response(200, json={"data": rows}))
     found = probe(client, kind="openai", api_key="sk-typed").json()
     assert ids(found) == ["gpt-5", "gpt-5-mini"]
     assert found["complete"] and found["models"][0]["locality"] == "cloud"
+    assert [m["vision"] for m in found["models"]] == [False, True]  # not said: not shown
     assert str(asked[0].url) == "https://api.openai.com/v1/models"
     assert asked[0].headers["authorization"] == "Bearer sk-typed"
 
@@ -116,6 +120,7 @@ def test_anthropic_lists_by_display_name(app_client: tuple[Any, TestClient]) -> 
         "display_name": "Claude Opus 5.6",
         "type": "model",
         "created_at": "2026-01-01T00:00:00Z",
+        "capabilities": {"image_input": {"supported": True}},
     }
     page = {"data": [row], "has_more": False, "first_id": None, "last_id": None}
     asked = serve(app, lambda _: httpx2.Response(200, json=page))
@@ -123,6 +128,7 @@ def test_anthropic_lists_by_display_name(app_client: tuple[Any, TestClient]) -> 
     assert [(m["id"], m["label"]) for m in found["models"]] == [
         ("claude-opus-5-6", "Claude Opus 5.6")
     ]
+    assert found["models"][0]["vision"]
     assert asked[0].url.path == "/v1/models" and "sk-ant" in asked[0].headers["authorization"]
     serve(app, lambda _: httpx2.Response(401, json={"type": "error", "error": {}}))
     assert probe(client, kind="anthropic", api_key="bad").json()["code"] == "models_auth"

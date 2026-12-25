@@ -1,13 +1,17 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type FormEvent,
   type KeyboardEvent,
+  type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useStreamText } from "./agentStream";
 import {
+  ACTIVE,
   type Approval,
   type ChatMessage,
   type Effort,
@@ -18,17 +22,19 @@ import {
   type Run,
   type RunStep,
   type Space,
+  threadRunsQuery,
+  threadsQuery,
   useApprovals,
   useBots,
   useCancelRun,
+  useMessageLink,
   useMessages,
   usePickOption,
   useProviders,
   useResolveApproval,
   useRouterConfig,
-  useRuns,
   useSendMessage,
-  useThread,
+  useThreadRuns,
   useThreads,
   useUpdateSpace,
   useUploadFiles,
@@ -36,6 +42,12 @@ import {
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
 import { BrowserMini, useBrowserMini } from "./browserPanel";
+import {
+  conversation,
+  openedAt,
+  setConversation,
+  useConversation,
+} from "./conversation";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import {
@@ -44,11 +56,13 @@ import {
   ImageIcon,
   MicIcon,
   PaperclipIcon,
+  PlusIcon,
   StopIcon,
 } from "./icons";
 import { Markdown } from "./markdown";
 import { ChatModelMenu, useChatModel } from "./modelPicker";
-import { useFollowEnd, useSmoothText } from "./motion";
+import { useFollowEnd, usePassed, useSmoothText } from "./motion";
+import { RunStatus } from "./runStatus";
 import {
   AnswerContext,
   type Answering,
@@ -61,8 +75,11 @@ import {
   botColor,
   btn,
   Chip,
+  column,
   ErrorText,
+  Floating,
   field,
+  formatTime,
   localityLabel,
   SelectMenu,
   Skeleton,
@@ -89,6 +106,7 @@ export const TOOL_LABEL: Record<string, string> = {
   propose_draft_edit: "초안 수정 제안",
   browser_open: "웹 열기",
   browser_read: "웹 읽기",
+  browser_find: "웹에서 찾기",
   browser_back: "웹 뒤로 가기",
   browser_screenshot: "웹 화면 보기",
   browser_click: "웹에서 누르기",
@@ -112,8 +130,6 @@ const ADAPTER_LABEL: Record<string, string> = {
   rule: "규칙",
   pinned: "직접 선택",
 };
-
-const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
 
 type Decision = {
   adapter?: string;
@@ -557,17 +573,9 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
   return (
     <div className="rise-in flex flex-col gap-2">
       <Byline run={run} />
-      {text ? (
-        <Markdown text={text} />
-      ) : (
-        <p
-          className="working-text m-0 self-start text-[13.5px] text-meta"
-          aria-live="polite"
-        >
-          {run.status === "queued" ? "차례를 기다리는 중…" : "답을 쓰는 중…"}
-        </p>
-      )}
+      {text && <Markdown text={text} />}
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
+      <RunStatus run={run} toolLabel={toolLabel} />
       {waiting.map((a) => (
         <div
           key={a.id}
@@ -617,6 +625,7 @@ function Reply({
     <div className="flex flex-col gap-2">
       {run && <Byline run={run} />}
       <Markdown text={message.body} />
+      {run && <Ended run={run} written />}
       {run && <Steps steps={run.steps ?? []} spaceId={run.space_id} />}
       <div className="flex flex-wrap items-start gap-1">
         {/* Only replies long enough to be a document, not every short answer. */}
@@ -633,19 +642,41 @@ function Reply({
   );
 }
 
+// By what the stored error starts with.
+const FAILURES: Record<string, string> = {
+  tool_call_cut:
+    "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요.",
+  answer_repeated: "같은 말이 반복되어 멈췄어요.",
+  context_too_small:
+    "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. 메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
+  became_private:
+    "답하는 동안 이 대화에 비공개 내용이 생겨 클라우드 모델로 더 보내지 않고 멈췄어요. 다시 보내면 로컬 모델이 답해요.",
+};
+
+/** How a run ended, if not with its whole answer. `written`: part of it is shown above. */
+function Ended({ run, written }: { run: Run; written?: boolean }) {
+  if (run.status === "cancelled")
+    return (
+      <p className="m-0 text-[13.5px] text-meta">
+        {written ? "중지함" : "중지했어요."}
+      </p>
+    );
+  if (run.status !== "error") return null;
+  return (
+    <p className="m-0 text-[13.5px] text-danger">
+      {FAILURES[run.error_text?.split(":")[0] ?? ""] ??
+        (written
+          ? "답이 여기서 끊겼어요. 모델 연결을 확인해 주세요."
+          : "답을 만들지 못했어요. 모델 연결을 확인해 주세요.")}
+    </p>
+  );
+}
+
 function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
   return (
     <div className="flex flex-col gap-2">
       <Byline run={run} />
-      <p
-        className={`m-0 text-[13.5px] ${run.status === "cancelled" ? "text-meta" : "text-danger"}`}
-      >
-        {run.status === "cancelled"
-          ? "중지했어요."
-          : run.error_text?.startsWith("tool_call_cut:")
-            ? "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요."
-            : "답을 만들지 못했어요. 모델 연결을 확인해 주세요."}
-      </p>
+      <Ended run={run} />
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <EscalateButton escalate={escalate} />
     </div>
@@ -668,6 +699,8 @@ function Composer({
   send,
   answering,
   onAnswering,
+  onHolding,
+  textareaRef,
 }: {
   space: Space;
   active?: Run;
@@ -681,6 +714,9 @@ function Composer({
   }) => Promise<unknown>;
   answering: Answering | null;
   onAnswering: (answering: Answering | null) => void;
+  /** Whether it holds something unsent: text, a picture, a file or voice on its way. */
+  onHolding: (holding: boolean) => void;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const cancel = useCancelRun();
   const updateSpace = useUpdateSpace();
@@ -753,7 +789,6 @@ function Composer({
     }
   };
   const [body, setBody] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [spoken, setSpoken] = useState<{
     before: string;
     raw: string;
@@ -773,7 +808,17 @@ function Composer({
   });
   useEffect(() => {
     if (answering) textareaRef.current?.focus();
-  }, [answering]);
+  }, [answering, textareaRef]);
+  const holding =
+    body.trim() !== "" ||
+    pictures.length > 0 ||
+    answering !== null ||
+    uploadImage.isPending ||
+    upload.isPending ||
+    voice.listening ||
+    voice.phase !== "idle";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the callback only sets a ref
+  useLayoutEffect(() => onHolding(holding), [holding]);
   const swapSpoken = () => {
     if (!spoken) return;
     const showRaw = !spoken.showRaw;
@@ -1197,43 +1242,121 @@ function Composer({
   );
 }
 
+/** A conversation unused for this long gives way to a new one when the user comes back. */
+const IDLE_MS = 6 * 60 * 60 * 1000;
+
+/** Starts a new conversation in place of an idle one, only at the moments the user comes
+ * to the space: it opens, or the window is shown or focused again. Never while `busy`
+ * (something unsent, voice, a link being opened) or while its run is not finished. */
+function useFreshAfterIdle(spaceId: string, busy: () => boolean) {
+  const queryClient = useQueryClient();
+  const isBusy = useRef(busy);
+  isBusy.current = busy;
+  useEffect(() => {
+    let left = false; // the page lost the focus to another window
+    let gone = false;
+    const check = async () => {
+      const id = conversation(spaceId);
+      const keep = () =>
+        gone ||
+        isBusy.current() ||
+        conversation(spaceId) !== id ||
+        Date.now() - openedAt(spaceId) <= IDLE_MS;
+      if (id === "new" || keep()) return;
+      try {
+        // Asked now: what is cached may be from before the window was hidden.
+        const [threads, runs] = await Promise.all([
+          queryClient.fetchQuery(threadsQuery(spaceId)),
+          queryClient.fetchQuery(threadRunsQuery(spaceId, id)),
+        ]);
+        const last = threads.find((t) => t.id === id)?.last_at;
+        if (keep() || runs.some((r) => ACTIVE.has(r.status))) return;
+        if (last && Date.now() - new Date(last).getTime() <= IDLE_MS) return;
+        setConversation(spaceId, "new");
+      } catch {
+        // The server did not answer: the conversation stays until the next look.
+      }
+    };
+    const onShow = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const onBlur = () => {
+      // Into an artifact's frame is still this page.
+      left = !(document.activeElement instanceof HTMLIFrameElement);
+    };
+    const onFocus = () => {
+      if (left) void check();
+      left = false;
+    };
+    void check();
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [spaceId, queryClient]);
+}
+
+/** Conversations listed under an empty new one; the menu has all of them. */
+const RECENT = 3;
+
 /** The space's conversation: messages, streaming replies, tool steps and approvals. */
 export function SpaceChat({
   space,
   placeholder = `#${space.name}에서 Argos에게 물어보거나 부탁해 보세요`,
   empty = "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
   asks,
-  since,
+  fromTop = false,
+  beside,
 }: {
   space: Space;
   placeholder?: string;
   empty?: string;
   /** What waits for the user above the composer; the space's own decisions if left out. */
   asks?: Ask[];
-  /** Folds the messages before this time away and starts at the top of the page. */
-  since?: number;
+  /** Starts at the top of the page, not at the last message. */
+  fromTop?: boolean;
+  /** Next to an open draft; which of the two a phone shows. */
+  beside?: "chat" | "draft";
 }) {
-  const { data: all = [], isLoading } = useMessages(space.id);
-  const [thread, setThread] = useThread();
-  const { data: threads = [] } = useThreads(space.id);
-  const [showAll, setShowAll] = useState(false);
-  const messages =
-    since === undefined || thread !== null || showAll
-      ? all
-      : all.filter((m) => new Date(m.created_at).getTime() >= since);
-  const earlier = all.length - messages.length;
-  const { data: runs = [] } = useRuns(space.id);
+  const linked = useMessageLink();
+  const { data: messages = [], isLoading } = useMessages(space.id);
+  const thread = useConversation(space.id);
+  const setThread = (id: string) => setConversation(space.id, id);
+  const { data: threads = [], isLoading: listing } = useThreads(space.id);
+  const { data: runs = [], isLoading: loadingRuns } = useThreadRuns(space.id);
   const { data: approvals = [] } = useApprovals();
   const { data: providers } = useProviders();
   const { data: router } = useRouterConfig();
   const send = useSendMessage(space.id);
   const [answering, setAnswering] = useState<Answering | null>(null);
-  const follow = useFollowEnd(since === undefined);
+  const holding = useRef(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  useFreshAfterIdle(
+    space.id,
+    () => linked || send.isPending || holding.current,
+  );
+  const follow = useFollowEnd(!fromTop);
+  const [rowMark, rowPassed] = usePassed();
+  // Another conversation (the menu, a link, an answer sent) opens at its last message.
+  const seen = useRef(linked ? "" : thread);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it changes
+  useEffect(() => {
+    if (linked) seen.current = "";
+    else if (seen.current !== thread) {
+      seen.current = thread;
+      follow.end();
+    }
+  }, [thread, linked]);
   const laptop = useBrowserMini(space.id);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
-  const replied = new Set(all.map((m) => m.run_id).filter(Boolean));
-  const here = new Set(all.map((m) => m.id));
+  const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
+  const here = new Set(messages.map((m) => m.id));
   const active = runs.find(
     (r) =>
       !replied.has(r.id) &&
@@ -1280,7 +1403,7 @@ export function SpaceChat({
       return undefined;
     if (strongProvider.locality === "cloud" && (space.private || d.private))
       return undefined;
-    const question = all.find((m) => m.id === run.message_id)?.body;
+    const question = messages.find((m) => m.id === run.message_id)?.body;
     if (!question) return undefined;
     return {
       label: `${strongProvider.name} · ${model}`,
@@ -1292,6 +1415,51 @@ export function SpaceChat({
         }).catch(() => {}),
     };
   };
+
+  // The conversation's column, for what is drawn over the page (`page` in SpacePage).
+  const chatColumn = beside
+    ? `${column.replace("max-w-[840px]", "max-w-[1440px]")} ${beside === "draft" ? "max-md:hidden" : ""}`
+    : column;
+  const half = beside ? "-mx-2 md:mr-0 md:w-1/2" : "-mx-2";
+  // On Today the slim bar is behind the row, so only its right end is painted there, or
+  // all of it when there is no room for both.
+  const rowBox = `pointer-events-none @container z-20 flex h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
+  const row = (
+    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 @max-xl:w-full @max-xl:bg-page">
+      <div className="min-w-0">
+        <SelectMenu
+          pill
+          end
+          label="대화"
+          placeholder="새 대화"
+          value={thread}
+          options={[
+            ...(thread === "new" ? [{ value: "new", label: "새 대화" }] : []),
+            ...threads.map((t) => ({
+              value: t.id,
+              label: t.title,
+              hint: formatTime(t.last_at),
+            })),
+          ]}
+          onChange={setThread}
+        />
+      </div>
+      {thread !== "new" && (
+        <button
+          type="button"
+          className={btn.outline}
+          onClick={() => {
+            setThread("new");
+            // What is typed stays, and now starts the new conversation.
+            setAnswering(null);
+            textarea.current?.focus({ preventScroll: true });
+          }}
+        >
+          <PlusIcon size={14} />새 대화
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -1317,49 +1485,55 @@ export function SpaceChat({
             </Link>
           </div>
         )}
-        {(threads.length > 0 || thread !== null || all.length > 0) && (
-          <div className="flex items-center justify-end gap-2">
-            {(threads.length > 0 || thread !== null) && (
-              <SelectMenu
-                pill
-                label="대화"
-                value={thread ?? ""}
-                options={[
-                  { value: "", label: "기본 대화" },
-                  ...(thread === "new"
-                    ? [{ value: "new", label: "새 대화" }]
-                    : []),
-                  ...threads.map((t) => ({ value: t.id, label: t.title })),
-                ]}
-                onChange={(id) => setThread(id || null)}
-              />
+        {threads.length > 0 && (
+          <>
+            <div ref={rowMark} aria-hidden="true" className="-mb-[17px] h-px" />
+            {/* Once at the top it is drawn in the layer that does not scroll; this one
+                keeps its place, and covers the frame until the layer has it. */}
+            <div
+              className={`${rowBox} sticky top-0 -mx-2 ${rowPassed ? "invisible" : ""}`}
+            >
+              {row}
+            </div>
+            {rowPassed && (
+              <Floating>
+                <div className={`${chatColumn} absolute inset-x-0 top-0 z-20`}>
+                  <div className={`${rowBox} relative ${half}`}>{row}</div>
+                </div>
+              </Floating>
             )}
-            {thread !== "new" && (
-              <button
-                type="button"
-                className={btn.ghost}
-                onClick={() => setThread("new")}
-              >
-                새 대화
-              </button>
-            )}
-          </div>
+          </>
         )}
-        {earlier > 0 && (
-          <button
-            type="button"
-            className={`${btn.ghost} self-center`}
-            onClick={() => setShowAll(true)}
-          >
-            지난 대화 {earlier}개 보기
-          </button>
-        )}
-        {isLoading ? (
+        {/* All at once: the row above and the replies' details would move the messages. */}
+        {isLoading || listing || loadingRuns || linked ? (
           <Skeleton />
         ) : messages.length === 0 ? (
-          <p className="content-in m-0 py-6 text-center text-[13.5px] text-meta">
-            {empty}
-          </p>
+          <div className="content-in flex flex-col items-center gap-4 py-6">
+            <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
+            {thread === "new" && threads.length > 0 && (
+              <section
+                aria-label="지난 대화"
+                className="flex w-full max-w-[420px] flex-col"
+              >
+                <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
+                  지난 대화
+                </h2>
+                {threads.slice(0, RECENT).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+                    onClick={() => setThread(t.id)}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                    <span className="shrink-0 text-[12px] text-meta">
+                      {formatTime(t.last_at)}
+                    </span>
+                  </button>
+                ))}
+              </section>
+            )}
+          </div>
         ) : (
           <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
             {messages.map((message) => {
@@ -1437,51 +1611,61 @@ export function SpaceChat({
         {/* Room under the last message for the laptop floating above the composer. */}
         {laptop && <div aria-hidden="true" className="h-40" />}
       </section>
-      {/* Pinned to the bottom of the page's scroller. Outside the conversation: inside, it
-          could not rise above where the conversation starts (a phone's first screen). The 2px
-          below the edge cover the sliver that shows when the page height is fractional. */}
+      {/* The room the composer takes at the end of the page. */}
       <div
-        ref={follow.dock}
-        className="sticky -bottom-0.5 z-10 -mx-2 -mt-2 flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-4 max-md:pb-3"
-      >
-        <BrowserMini spaceId={space.id} />
-        <button
-          type="button"
-          aria-label="맨 아래로"
-          title="맨 아래로"
-          hidden={!follow.away}
-          className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
-          onClick={(event) => {
-            // Chrome drops the smooth scroll when the focused button hides on the way.
-            event.currentTarget.blur();
-            follow.end();
-          }}
-        >
-          <span className="rotate-180">
-            <ArrowUpIcon size={16} />
-          </span>
-        </button>
-        <ErrorText error={send.error} />
-        <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
-          <AnswerContext value={setAnswering}>
-            <DecisionTray asks={waiting} />
-          </AnswerContext>
-          <Composer
-            space={space}
-            active={active}
-            placeholder={placeholder}
-            send={post}
-            answering={answering}
-            onAnswering={setAnswering}
-          />
+        aria-hidden="true"
+        className="-mt-2 h-[calc(var(--dock,0px)-env(safe-area-inset-bottom))] shrink-0"
+      />
+      <Floating>
+        <div className={`${chatColumn} absolute inset-x-0 bottom-0 z-10`}>
+          <div
+            ref={follow.dock}
+            className={`${half} pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
+          >
+            <BrowserMini spaceId={space.id} />
+            <button
+              type="button"
+              aria-label="맨 아래로"
+              title="맨 아래로"
+              hidden={!follow.away}
+              className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
+              onClick={(event) => {
+                // Chrome drops the smooth scroll when the focused button hides on the way.
+                event.currentTarget.blur();
+                follow.end();
+              }}
+            >
+              <span className="rotate-180">
+                <ArrowUpIcon size={16} />
+              </span>
+            </button>
+            <ErrorText error={send.error} />
+            <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+              <AnswerContext value={setAnswering}>
+                <DecisionTray asks={waiting} />
+              </AnswerContext>
+              <Composer
+                space={space}
+                active={active}
+                placeholder={placeholder}
+                send={post}
+                answering={answering}
+                onAnswering={setAnswering}
+                onHolding={(now) => {
+                  holding.current = now;
+                }}
+                textareaRef={textarea}
+              />
+            </div>
+            {elsewhere > 0 && (
+              <p className="m-0 px-2 text-[12px] text-meta">
+                승인을 기다리는 요청 {elsewhere}개 ·{" "}
+                <Link to="/approvals">승인 대기에서 보기</Link>
+              </p>
+            )}
+          </div>
         </div>
-        {elsewhere > 0 && (
-          <p className="m-0 px-2 text-[12px] text-meta">
-            승인을 기다리는 요청 {elsewhere}개 ·{" "}
-            <Link to="/approvals">승인 대기에서 보기</Link>
-          </p>
-        )}
-      </div>
+      </Floating>
     </>
   );
 }

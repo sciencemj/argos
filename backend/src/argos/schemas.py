@@ -267,6 +267,7 @@ class ProviderModel(BaseModel):
     locality: Locality
     efforts: list[Effort] = []
     images: bool = False  # an in-app model that reads the pictures attached to a message
+    vision: bool = False  # it can see: an in-app model with eyes, or the provider says so
 
 
 class ProviderModels(BaseModel):
@@ -289,7 +290,8 @@ class BudgetPatch(BaseModel):
     daily_token_limit: int | None = Field(default=None, ge=0)
     monthly_cost_usd_limit: float | None = Field(default=None, ge=0)
     max_concurrent_jobs: int | None = Field(default=None, ge=1, le=32)
-    idle_unload_minutes: float | None = Field(default=None, ge=0)
+    # Minutes until an unused in-app model leaves memory; None: 5, -1: never.
+    idle_unload_minutes: float | None = Field(default=None, ge=-1)
 
 
 class BudgetOut(Out):
@@ -336,6 +338,7 @@ class ImageOut(BaseModel):
 
 
 class ThreadOut(BaseModel):
+    # The first message's id, or "default" (messages without a thread).
     id: str
     title: str
     last_at: datetime
@@ -403,6 +406,8 @@ class ApprovalOut(Out):
     resolved_at: datetime | None
     # A decision's linked task, read when listed (the title may have changed since).
     task_title: str | None = None
+    # The message whose turn asked: a decision's answer goes to its conversation.
+    message_id: str | None = None
 
 
 class ApprovalResolve(BaseModel):
@@ -552,6 +557,7 @@ class FollowUpOut(Out):
     due_at: datetime
     status: FollowUpStatus
     target_ref: str | None
+    # The question as posted, or the answer given before it was due.
     asked_message_id: str | None
     created_at: datetime
 
@@ -821,6 +827,7 @@ class MlxModelOut(BaseModel):
     recommended: bool  # the best variant of its family that fits this Mac comfortably
     license: str
     note: str
+    vision: bool  # it can see pictures: from its files, before the download as listed
     state: Literal["absent", "downloading", "ready"]
     # An enabled connection serves it, or the router or a tier points at it: not deletable.
     in_use: bool
@@ -832,6 +839,14 @@ class MlxModelsOut(BaseModel):
     # Why in-app models cannot run here (not an Apple Silicon Mac; mlx-lm missing).
     unavailable: Literal["mlx_platform", "mlx_missing"] | None
     models: list[MlxModelOut]
+
+
+class MlxMemoryOut(BaseModel):
+    """What in-app MLX holds now: a chat, router, embedding or speech model."""
+
+    model: str | None  # its name; None: nothing is loaded
+    bytes: int  # weights, kept prompts and buffers
+    busy: bool  # it is being used: it cannot be unloaded now
 
 
 class ModelsLocationOut(BaseModel):
@@ -880,11 +895,13 @@ class DeleteModelsIn(BaseModel):
 
 class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
-    thinking budget comes on top). Other connection kinds keep their own limits."""
+    thinking budget comes on top), and whether one that repeats itself endlessly is
+    stopped. Other connection kinds keep their own limits."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
     )
+    stop_repeats: bool = True
 
 
 class VoiceConfig(BaseModel):
@@ -1013,10 +1030,25 @@ class CalendarConflictOut(BaseModel):
     calendar: str
     app_title: str
     calendar_title: str
+    gone: bool  # missing from the calendar: "app" keeps it here, "calendar" deletes it
+    # The calendar is not Argos's: "app" keeps the Argos version as a new event of its own.
+    read_only: bool
+    version: str  # of both sides as shown: sent back with the choice
+
+
+class ConflictRow(BaseModel):
+    id: str
+    version: str
 
 
 class ConflictResolve(BaseModel):
     keep: Literal["app", "calendar"]
+    rows: list[ConflictRow] = Field(min_length=1)
+
+
+class ConflictsResolved(BaseModel):
+    done: int
+    kept: int  # changed since they were shown, or there after all: left as they are
 
 
 class EventFilter(BaseModel):
@@ -1241,6 +1273,7 @@ class DeadlineDelete(BaseModel):
 
 class DeadlineDeleted(BaseModel):
     deleted: int
+    kept: int  # changed since, or not in a calendar of Argos's: left in the calendar
 
 
 # The agent's browser -------------------------------------------------------------------
@@ -1256,3 +1289,8 @@ class BrowserOut(BaseModel):
     controlled: bool
     run_id: str | None
     space_id: str | None
+    height: int  # of the page's view, 1000 wide
+    can_back: bool
+    can_forward: bool
+    loading: bool
+    problem: str  # why the address the user gave did not open

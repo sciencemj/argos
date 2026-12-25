@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import __version__, services
+from argos import __version__, drafts, services
 from argos.models import Event, EventLog, Space, Task
 from argos.schemas import (
     EventIn,
@@ -98,8 +98,12 @@ async def list_tasks(session: Session, space_id: str | None = None) -> list[Task
 
 
 @router.post("/tasks", status_code=201)
-async def create_task(body: TaskIn, session: Session, hub: HubDep) -> TaskOut:
-    task = await services.create(session, hub, Task, body.model_dump(), USER)
+async def create_task(
+    body: TaskIn, session: Session, hub: HubDep, source_step_id: str | None = None
+) -> TaskOut:
+    """`source_step_id`: the artifact that asked for it (its words, not the user's)."""
+    data = {**body.model_dump(), "sources": await drafts.artifact_sources(session, source_step_id)}
+    task = await services.create(session, hub, Task, data, USER)
     return TaskOut.model_validate(task)
 
 

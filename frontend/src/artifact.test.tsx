@@ -309,10 +309,25 @@ test("actions are confirmed first and anything else is refused", async () => {
       title: "복습하기",
       due_at: null,
     });
+    // Its words come from the artifact, not from the user.
+    expect(new URL(sent?.url ?? "").search).toBe("?source_step_id=a1");
   });
   expect(
     await within(view).findByText("할 일 '복습하기'을 만들었어요."),
   ).toBeVisible();
+
+  await host.send({
+    type: "action",
+    name: "send_message",
+    payload: { text: "정리해 줘" },
+  });
+  const ask = await screen.findByRole("dialog", { name: "아티팩트의 요청" });
+  fireEvent.click(within(ask).getAllByRole("button").at(-1) as HTMLElement);
+  await vi.waitFor(() =>
+    expect(
+      requests.some((r) => /messages\?source_step_id=a1$/.test(r.url)),
+    ).toBe(true),
+  );
 });
 
 const withArtifact = (kind: string, code: string) => ({

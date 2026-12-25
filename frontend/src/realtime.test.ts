@@ -1,5 +1,8 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import { act } from "react";
 import { expect, test, vi } from "vitest";
+import { useRunState } from "./agentStream";
 import { keys } from "./api";
 import { connectRealtime, handleMessage } from "./realtime";
 
@@ -147,5 +150,48 @@ test("a changed connection refreshes the bots, whose thinking menu follows its m
   });
   vi.advanceTimersByTime(100);
   expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.bots });
+  vi.useRealTimers();
+});
+
+test("a reconnect forgets what a run was doing until its next state", () => {
+  vi.useFakeTimers();
+  const sockets: {
+    onopen?: () => void;
+    onclose?: () => void;
+    onmessage?: (event: { data: string }) => void;
+  }[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      onopen?: () => void;
+      onclose?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      constructor() {
+        sockets.push(this);
+      }
+      close() {}
+    },
+  );
+  const stop = connectRealtime(new QueryClient());
+  const { result } = renderHook(() => useRunState("r-gap"));
+  const say = (socket: number, state: string) =>
+    act(() =>
+      sockets[socket]?.onmessage?.({
+        data: JSON.stringify({ type: "agent.state", run_id: "r-gap", state }),
+      }),
+    );
+  act(() => sockets[0]?.onopen?.());
+  say(0, "thinking");
+  expect(result.current?.name).toBe("thinking");
+  act(() => {
+    sockets[0]?.onclose?.();
+    vi.advanceTimersByTime(1000);
+    sockets[1]?.onopen?.();
+  });
+  expect(result.current).toBeUndefined();
+  say(1, "writing");
+  expect(result.current?.name).toBe("writing");
+  stop();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });

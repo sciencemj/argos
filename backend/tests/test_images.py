@@ -2,9 +2,12 @@
 routing to an in-app model that reads them (never a cloud or network one), what the
 model is given, and the in-app runtime loading the vision part for them. Fake models."""
 
+import importlib.util
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +21,7 @@ from argos import runtime
 from argos.config import Settings
 from argos.main import create_app
 from argos.mlx_models import CHAT_CATALOG
-from argos.runtime import VISION, LLMError, MlxChatLLM, MlxLocalRuntime, Msg
+from argos.runtime import VISION, LLMError, MlxChatLLM, MlxLocalRuntime, Msg, ToolCall
 
 
 def png(size: tuple[int, int] = (64, 48), exif: bool = False) -> bytes:
@@ -63,7 +66,120 @@ def vision_folder(tmp: Path) -> str:
     folder = tmp / "vision-model"
     folder.mkdir()
     (folder / "config.json").write_text(json.dumps({"vision_config": {}}))
+    weights(folder, "vision_tower.blocks.0.weight")
     return str(folder)
+
+
+def weights(folder: Path, *names: str) -> None:
+    header = json.dumps({"__metadata__": {}, **{n: {"dtype": "F16"} for n in names}}).encode()
+    body = len(header).to_bytes(8, "little") + header + b"..."
+    (folder / "model.safetensors").write_bytes(body)
+
+
+def test_only_a_model_with_vision_weights_sees(tmp_path: Path) -> None:
+    folder = Path(vision_folder(tmp_path))
+    here = importlib.util.find_spec("mlx_vlm") is not None  # not installed off a Mac
+    assert runtime.takes_images(str(folder)) is here
+    weights(folder, "language_model.model.layers.0.weight")  # LFM3-1.7B: the config stayed
+    assert not runtime.takes_images(str(folder))
+    weights(folder, "vision_tower.blocks.0.weight")
+    (folder / "config.json").write_text("{}")
+    assert not runtime.takes_images(str(folder))
+    (folder / "config.json").write_text(json.dumps({"vision_config": {}}))
+    (folder / "model.safetensors").write_bytes(b"\xff" * 64)
+    assert not runtime.takes_images(str(folder))
+
+
+async def test_a_screenshot_goes_into_its_tool_result_and_the_vision_part_stays(
+    tmp_path: Path,
+) -> None:
+    loaded: list[str] = []
+    seen: list[list[dict[str, Any]]] = []
+
+    class Model:
+        def generate(self, messages: list[dict[str, Any]], tools: Any, thinking: bool = True):
+            seen.append(messages)
+            yield "ok"
+
+    def loader(model_id: str) -> Model:
+        loaded.append(model_id)
+        return Model()
+
+    folder = vision_folder(tmp_path)
+    llm = MlxChatLLM(MlxLocalRuntime(loader=loader), folder)
+    llm.takes_images = True
+    result = Msg("tool", '{"url": 1}', tool_call_id="1", images=["anBn"])
+    asked = [Msg("user", "봐"), Msg("assistant", "", [ToolCall("1", "look", {})]), result]
+    async for _ in llm.stream(asked, []):
+        pass
+    async for _ in llm.stream([*asked[:2], replace(result, images=[])], []):
+        pass
+    assert seen[0][-1]["role"] == "tool" and len(seen[0]) == 3
+    assert seen[0][-1]["content"] == [
+        {"type": "text", "text": '{"url": 1}'},
+        {"type": "image", "path": "data:image/jpeg;base64,anBn"},
+    ]
+    assert seen[1][-1]["content"] == '{"url": 1}'
+    assert loaded == [folder + VISION]  # the next text step does not load it again
+
+
+def module(monkeypatch: pytest.MonkeyPatch, **names: Any) -> None:
+    """Whatever the runtime imports by name is this."""
+
+    def load(_name: str) -> Any:
+        return SimpleNamespace(**names)
+
+    monkeypatch.setattr(runtime.importlib, "import_module", load)
+
+
+def test_text_before_a_picture_comes_from_what_was_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Ids(list[list[int]]):
+        def __getitem__(self, at: Any) -> Any:
+            if isinstance(at, tuple):
+                return [row[at[1]] for row in list(self)]
+
+            def tolist() -> list[int]:
+                return [*super(Ids, self).__getitem__(at)]
+
+            return SimpleNamespace(tolist=tolist)
+
+    def prepare(*_: Any, **given: Any) -> dict[str, Any]:
+        assert given["images"] == ["data:x"] and given["prompts"] == "p"
+        return {"input_ids": Ids([[5, 6, 7, 9, 9, 8]]), "pixel_values": "px", "image_grid_thw": "g"}
+
+    def positions(ids: Any, grid: str) -> tuple[str, str]:
+        return f"{len(ids[0].tolist())} places, {grid}", "deltas"
+
+    def kept(tokens: list[int]) -> tuple[list[Any], int]:
+        assert tokens == [5, 6, 7]  # nothing of the picture: its tokens name any picture
+        return ["cache"], 2
+
+    module(monkeypatch, prepare_inputs=prepare)
+    model = SimpleNamespace(
+        config=SimpleNamespace(image_token_index=9),
+        language_model=SimpleNamespace(get_rope_index=positions),
+    )
+    assert runtime.after_kept(model, None, "p", ["data:x"], kept) == {
+        "input_ids": [[7, 9, 9, 8]],
+        "pixel_values": "px",
+        "image_grid_thw": "g",
+        "prompt_cache": ["cache"],
+        "position_ids": "6 places, g",  # of the whole prompt, also of what is not read again
+        "rope_deltas": "deltas",
+    }
+
+
+def test_text_after_a_picture_forgets_its_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    def zeros(shape: tuple[int, int]) -> tuple[str, tuple[int, int]]:
+        return "zeros", shape
+
+    module(monkeypatch, zeros=zeros)
+    qwen = SimpleNamespace(layers=[], _position_ids="a picture's", _rope_deltas="a picture's")
+    runtime._TextModel(qwen).plain_positions()  # pyright: ignore[reportPrivateUsage]
+    assert qwen._position_ids is None and qwen._rope_deltas == ("zeros", (1, 1))
+    other = SimpleNamespace(layers=[])
+    runtime._TextModel(other).plain_positions()  # pyright: ignore[reportPrivateUsage]
+    assert not hasattr(other, "_rope_deltas")
 
 
 def test_a_turn_with_pictures_goes_to_an_in_app_model_that_reads_them(
@@ -210,11 +326,14 @@ def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
     app.state.llm_factory = Factory(MlxChatLLM(MlxLocalRuntime(loader=lambda _id: Model()), folder))
     target = space(client, "limit")["id"]
 
-    assert client.get(f"{API}/mlx/settings").json() == {"answer_tokens": 8192}
+    assert client.get(f"{API}/mlx/settings").json() == {
+        "answer_tokens": 8192,
+        "stop_repeats": True,
+    }
     for wrong in (1023, 32769, "lots"):
         assert client.put(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422
     wait_run(client, post(client, target, "a", provider_id=mlx["id"]).json()["run"]["id"])
     assert client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048}).status_code == 200
-    assert client.get(f"{API}/mlx/settings").json() == {"answer_tokens": 2048}
+    assert client.get(f"{API}/mlx/settings").json()["answer_tokens"] == 2048
     wait_run(client, post(client, target, "b", provider_id=mlx["id"]).json()["run"]["id"])
     assert limits == [8192, 2048]  # the next turn, no restart

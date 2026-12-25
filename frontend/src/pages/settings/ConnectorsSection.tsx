@@ -17,6 +17,7 @@ import {
   field,
   formatTime,
   label,
+  SectionTitle,
   SelectMenu,
 } from "../../ui";
 
@@ -60,6 +61,8 @@ const COUNT: Record<string, string> = {
   pushed: "올림",
   deleted: "지움",
   conflicts: "충돌",
+  kept: "지우지 않고 둠",
+  returned: "캘린더에 둠",
   courses: "과목",
   notices: "공지·알림",
   closed: "닫힘",
@@ -145,10 +148,47 @@ function SpaceMap({
 function Conflicts() {
   const { data: conflicts = [] } = useCalendarConflicts(true);
   const resolve = useResolveConflict();
-  if (conflicts.length === 0) return null;
+  const left = resolve.data?.kept ?? 0;
+  if (conflicts.length === 0 && left === 0) return null;
+  const gone = conflicts.filter((c) => c.gone);
+  // Exactly the rows on screen, as they are on screen.
+  const choose = (keep: "app" | "calendar", rows: typeof conflicts) =>
+    resolve.mutate({
+      keep,
+      rows: rows.map(({ id, version }) => ({ id, version })),
+    });
   return (
     <div className="flex flex-col gap-1">
-      <span className={label}>양쪽에서 바뀐 일정</span>
+      <span className={label}>골라야 할 일정</span>
+      {gone.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-2 text-[12px] text-meta">
+          <span className="min-w-0 flex-1">
+            {gone.length}개는 캘린더에서 사라졌어요. 한꺼번에 사라졌거나,
+            캘린더가 보이지 않거나, Argos에서 고친 내용이 있어 지우지 않고 남겨
+            뒀어요. 캘린더에 다시 보이면 저절로 정리돼요.
+          </span>
+          {gone.length > 1 && (
+            <>
+              <button
+                type="button"
+                className={btn.ghost}
+                disabled={resolve.isPending}
+                onClick={() => choose("app", gone)}
+              >
+                모두 남기기
+              </button>
+              <button
+                type="button"
+                className={btn.ghost}
+                disabled={resolve.isPending}
+                onClick={() => choose("calendar", gone)}
+              >
+                모두 지우기
+              </button>
+            </>
+          )}
+        </p>
+      )}
       <ul className="m-0 flex list-none flex-col p-0">
         {conflicts.map((c) => (
           <li
@@ -156,27 +196,39 @@ function Conflicts() {
             className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0"
           >
             <span className="min-w-0 flex-1 text-[13.5px] text-text-2">
-              앱: {c.app_title} · 캘린더({c.calendar}): {c.calendar_title}
+              {c.gone
+                ? `${c.app_title} · 캘린더(${c.calendar})에서 사라짐`
+                : `앱: ${c.app_title} · 캘린더(${c.calendar}): ${c.calendar_title}`}
             </span>
             <button
               type="button"
               className={btn.ghost}
               disabled={resolve.isPending}
-              onClick={() => resolve.mutate({ id: c.id, keep: "app" })}
+              onClick={() => choose("app", [c])}
             >
-              앱 쪽 남기기
+              {c.gone
+                ? "남기기"
+                : c.read_only
+                  ? "앱 쪽을 새 일정으로"
+                  : "앱 쪽 남기기"}
             </button>
             <button
               type="button"
               className={btn.ghost}
               disabled={resolve.isPending}
-              onClick={() => resolve.mutate({ id: c.id, keep: "calendar" })}
+              onClick={() => choose("calendar", [c])}
             >
-              캘린더 쪽 남기기
+              {c.gone ? "지우기" : "캘린더 쪽 남기기"}
             </button>
           </li>
         ))}
       </ul>
+      {left > 0 && (
+        <p role="status" className="m-0 text-[12px] text-meta">
+          {left}개는 그대로 뒀어요. 그사이 내용이 바뀌었거나, 캘린더에 다시
+          있거나, 캘린더가 답하지 않았어요. 다음 동기화 뒤에 다시 확인해 주세요.
+        </p>
+      )}
       <ErrorText error={resolve.error} />
     </div>
   );
@@ -248,30 +300,32 @@ function ConnectorCard({ connector }: { connector: Connector }) {
 
   return (
     <li className="flex flex-col gap-3 border-b border-line-soft py-4 first:pt-0 last:border-b-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id={id} className="m-0 text-[15px] font-medium text-ink">
-          {connector.label}
-        </h3>
-        {status.account && <Chip>{status.account}</Chip>}
-        <span className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            className={btn.outline}
-            disabled={!connector.enabled || connector.running}
-            onClick={() => sync.mutate(key)}
-          >
-            {connector.running ? "동기화 중…" : "지금 동기화"}
-          </button>
-          <Check
-            checked={connector.enabled}
-            disabled={busy}
-            onChange={(enabled) => patch({ enabled })}
-          >
-            켜기
-          </Check>
-        </span>
-      </div>
-      <p className="m-0 text-[12px] text-meta">{DESCRIPTION[key]}</p>
+      <SectionTitle
+        id={id}
+        as="h3"
+        title={connector.label}
+        note={status.account && <Chip>{status.account}</Chip>}
+        action={
+          <>
+            <button
+              type="button"
+              className={btn.outline}
+              disabled={!connector.enabled || connector.running}
+              onClick={() => sync.mutate(key)}
+            >
+              {connector.running ? "동기화 중…" : "지금 동기화"}
+            </button>
+            <Check
+              checked={connector.enabled}
+              disabled={busy}
+              onChange={(enabled) => patch({ enabled })}
+            >
+              켜기
+            </Check>
+          </>
+        }
+        hint={DESCRIPTION[key]}
+      />
       <p
         className={`m-0 text-[12px] ${state === "error" ? "text-danger" : "text-text-2"}`}
         aria-live="polite"
@@ -426,9 +480,7 @@ export function ConnectorsSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="connectors"
     >
-      <h2 id="connectors" className="m-0 text-[15px] font-medium text-ink">
-        외부 연결
-      </h2>
+      <SectionTitle id="connectors" title="외부 연결" />
       <ul className="m-0 flex list-none flex-col p-0">
         {connectors.map((c) => (
           <ConnectorCard key={c.key} connector={c} />

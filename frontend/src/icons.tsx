@@ -67,6 +67,36 @@ export const SunIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
+export const ArrowLeftIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M19 12H5M11 6l-6 6 6 6" />
+  </Stroke>
+);
+
+export const ArrowRightIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Stroke>
+);
+
+export const ReloadIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6" />
+  </Stroke>
+);
+
+export const LockIcon = ({ size = 12 }: P) => (
+  <Stroke size={size} width={2.2}>
+    <path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
+  </Stroke>
+);
+
+export const ExternalIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </Stroke>
+);
+
 export const ChevronLeftIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <path d="m15 6-6 6 6 6" />
@@ -186,6 +216,13 @@ export const PanelLeftIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <rect x="3" y="4" width="18" height="16" rx="3" />
     <path d="M9 4v16" />
+  </Stroke>
+);
+
+export const PanelRightIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M15 4v16" />
   </Stroke>
 );
 

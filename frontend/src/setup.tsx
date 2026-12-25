@@ -268,6 +268,8 @@ function CleanupStep() {
       {remove.data && (
         <p className="pop-in m-0 text-[13.5px] text-text">
           {remove.data.deleted}개를 지웠어요.
+          {remove.data.kept > 0 &&
+            ` ${remove.data.kept}개는 그사이 바뀌어서 그대로 뒀어요.`}
         </p>
       )}
       {!list.length && !found.error && (

@@ -1,6 +1,6 @@
 [project]
 name = "argos"
-version = "0.4.2"
+version = "0.4.3"
 description = "Personal AI OS: local-first kernel for spaces, tasks, events and agents"
 requires-python = ">=3.13"
 dependencies = [
@@ -62,6 +62,7 @@ typeCheckingMode = "strict"
 testpaths = ["tests"]
 pythonpath = ["tests"]
 asyncio_mode = "auto"
+markers = ["unknown_sources: rows without a known source are written on purpose (conftest.py)"]
 asyncio_default_fixture_loop_scope = "function"
 timeout = 60
 timeout_method = "thread"

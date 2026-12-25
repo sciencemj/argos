@@ -1,5 +1,6 @@
 """The models a connection can run, asked of the provider when needed (never stored).
-Answers (id, label) pairs. Failures are InvalidError with a code the screens translate."""
+Answers (id, label, whether it says the model sees pictures). Failures are InvalidError
+with a code the screens translate."""
 
 import asyncio
 import json
@@ -14,7 +15,7 @@ from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, locality, ollama_root
 from argos.runtime import CliRunner, LLMError
 
-Listed = list[tuple[str, str]]
+Listed = list[tuple[str, str, bool]]
 
 # `claude` has no command that lists models: the aliases `claude --help` (2.1) and its docs
 # name. A full model name still works, typed.
@@ -72,7 +73,14 @@ async def _anthropic(
             page = await client.models.list(limit=1000)
         except (AuthenticationError, PermissionDeniedError) as exc:
             raise services.InvalidError("the provider refused the key", "models_auth") from exc
-    return [(m.id, m.display_name or m.id) for m in page.data]
+    return [
+        (
+            m.id,
+            m.display_name or m.id,
+            bool(m.capabilities and m.capabilities.image_input.supported),
+        )
+        for m in page.data
+    ]
 
 
 async def _codex(runner: CliRunner) -> Listed:
@@ -81,10 +89,16 @@ async def _codex(runner: CliRunner) -> Listed:
 
     rows = _obj(json.loads(await asyncio.wait_for(read(), CLI_TIMEOUT)))["models"]
     return [
-        (str(m["slug"]), str(m.get("display_name") or m["slug"]))
+        (str(m["slug"]), str(m.get("display_name") or m["slug"]), False)  # sent text only
         for m in (_obj(row) for row in rows)
         if m.get("visibility", "list") == "list"
     ]
+
+
+def _sees(row: dict[str, Any]) -> bool:
+    """Ollama lists `capabilities`; OpenRouter and others `architecture.input_modalities`."""
+    told = row.get("capabilities"), _obj(row.get("architecture")).get("input_modalities")
+    return any(isinstance(t, list) and ("vision" in t or "image" in t) for t in told)
 
 
 async def list_models(
@@ -97,10 +111,10 @@ async def list_models(
 ) -> Listed:
     kind = provider.kind
     if kind == "claude_code":
-        return [(name, name) for name in CLAUDE_CODE_ALIASES]
+        return [(name, name, False) for name in CLAUDE_CODE_ALIASES]
     if kind == "mlx_local":
         return [
-            (m.repo, m.label)
+            (m.repo, m.label, mlx.sees(m))
             for m in mlx.catalog.values()
             if m.role == "chat" and mlx.downloaded(m.key)
         ]
@@ -113,12 +127,13 @@ async def list_models(
             return await _anthropic(provider, key, transport)
         if kind == "ollama":
             rows = await _get(f"{ollama_root(provider.base_url)}/api/tags", transport, {})
-            names = [str(r["name"]) for r in rows]
+            found = {str(r["name"]): _sees(r) for r in rows}
         else:
             base = (provider.base_url or DEFAULT_URLS[kind]).rstrip("/")
             headers = {"Authorization": f"Bearer {key}"} if key else {}
-            names = [str(r["id"]) for r in await _get(f"{base}/models", transport, headers)]
-        return [(n, n) for n in sorted(set(names)) if not _NOT_CHAT.search(n)]
+            rows = await _get(f"{base}/models", transport, headers)
+            found = {str(r["id"]): _sees(r) for r in rows}
+        return [(n, n, found[n]) for n in sorted(found) if not _NOT_CHAT.search(n)]
     except services.InvalidError:
         raise
     except LLMError as exc:  # not signed in, or the CLI is missing or too old

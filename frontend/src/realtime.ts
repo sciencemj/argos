@@ -1,6 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { appendToken, clearStream } from "./agentStream";
+import {
+  appendToken,
+  clearRunStates,
+  clearStream,
+  setRunState,
+} from "./agentStream";
 import { basePath, invalidateFor, type Job, keys, modelQueries } from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
@@ -9,6 +14,7 @@ type Message =
   | { type: `object.${string}`; object_type: string }
   | { type: "job.updated"; job?: Partial<Job> & { kind?: string } }
   | { type: "agent.token"; run_id: string; text: string }
+  | { type: "agent.state"; run_id: string; state: string; tool?: string | null }
   | {
       type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
       run_id: string;
@@ -93,6 +99,9 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
     case "agent.token":
       appendToken(message.run_id, message.text);
       return;
+    case "agent.state":
+      setRunState(message.run_id, message.state, message.tool);
+      return;
     case "agent.done":
     case "agent.error":
       flush(queryClient); // the reply's own event must not wait behind this one
@@ -128,6 +137,7 @@ export function connectRealtime(queryClient: QueryClient): () => void {
     setStatus("connecting");
     socket = new WebSocket(url);
     socket.onopen = () => {
+      clearRunStates();
       // Refetch on every open, the first too: writes between the first HTTP loads and
       // this connection (or during a gap) sent events nobody heard. A load still in
       // flight from before the socket may predate those writes: cancel it, then refetch.

@@ -12,7 +12,7 @@ read from the stored column."""
 import asyncio
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from typing import Any, Literal, Protocol, cast
 
 import httpx2
@@ -20,8 +20,9 @@ from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import budgets, services
-from argos.models import AgentRun, ModelProvider, Space, utcnow
+from argos import budgets, outgoing, privacy, services
+from argos.models import UNKNOWN, AgentRun, ModelProvider, Space, utcnow
+from argos.privacy import SENSITIVE
 from argos.providers import LLMFactory, LocalityProbe, ollama_root, price
 from argos.runtime import LLM, Completion, Effort, MlxChatLLM, Msg, complete
 from argos.ws import Hub
@@ -66,8 +67,8 @@ class RouteDecision(BaseModel):
     downgraded: bool = False
     budget: str | None = None  # the limit that forced a downgrade
     fallback_reason: str | None = None
-    # Private space or sensitive text: this turn and its reply never go to the cloud,
-    # including as history of a later cloud turn.
+    # Private or sensitive: routed to local models only. What the turn leaves behind is
+    # judged by its sources (privacy.py), not by this.
     local_only: bool = False
     # The cloud router call's own metered row (agent_run kind="router"), if there was one.
     router_run_id: str | None = None
@@ -83,11 +84,6 @@ class RouterAdapter(Protocol):
 
 # Rules ----------------------------------------------------------------------------------
 
-SENSITIVE = re.compile(
-    r"비밀번호|패스워드|password|passwd|주민(등록)?번호|계좌|카드\s?번호|여권|진단|병원|처방|"
-    r"api[\s_-]?key|secret|token|ssn|social security",
-    re.I,
-)
 TOOLISH = re.compile(
     r"할\s?일|일정|마감|과제|추가해|등록해|옮겨|삭제|지워|바꿔|리마인드|"
     r"\btask|\bevent|deadline|schedule|remind|calendar",
@@ -178,6 +174,7 @@ class RouterMeter:
                     provider_id=self.provider.id,
                     model_id=self.model_id,
                     router_decision_json={"locality": "cloud", "router_call": True},
+                    sources=[self.space.id],  # it holds no text
                     status="done",
                     input_tokens=tokens_in,
                     output_tokens=tokens_out,
@@ -231,12 +228,18 @@ class ModelRouterAdapter:
 
     name = "custom_model"
 
-    def __init__(self, llm: LLM, meter: RouterMeter | None = None) -> None:
+    def __init__(
+        self, llm: LLM, meter: RouterMeter | None = None, sources: Set[str] | None = None
+    ) -> None:
         self.llm = llm
         self.meter = meter
+        self.sources = sources  # of the text it is given
 
     async def classify(self, text: str) -> Classification:
-        messages = [Msg("system", ROUTER_PROMPT), Msg("user", text)]
+        messages = [
+            Msg("system", ROUTER_PROMPT, sources=set()),
+            Msg("user", text, sources=self.sources),
+        ]
         result = await _metered(self.llm, messages, self.meter)
         match = JSON_OBJECT.search(result.text)
         if match is None:
@@ -298,7 +301,9 @@ TIER_COMPLEXITY: dict[Tier, Literal["low", "medium", "high"]] = {
 }
 
 
-def decision_messages(state: str, question: dict[str, Any]) -> tuple[list[Msg], dict[str, str]]:
+def decision_messages(
+    state: str, question: dict[str, Any], sources: Set[str] | None = None
+) -> tuple[list[Msg], dict[str, str]]:
     """One choice question as Tev1's chat input, and the letter -> option key map."""
     criteria: dict[str, str] = question["criteria"]
     options = [
@@ -306,7 +311,10 @@ def decision_messages(state: str, question: dict[str, Any]) -> tuple[list[Msg], 
         for i, (key, text) in enumerate(criteria.items())
     ]
     task = {"state": state, "question": question["instructions"], "options": options}
-    messages = [Msg("system", DECISION_SYSTEM), Msg("user", json.dumps(task, ensure_ascii=False))]
+    messages = [
+        Msg("system", DECISION_SYSTEM, sources=set()),
+        Msg("user", json.dumps(task, ensure_ascii=False), sources=sources),
+    ]
     return messages, {o["label"]: o["key"] for o in options}
 
 
@@ -329,8 +337,10 @@ class TevRouterAdapter:
         ollama: str | None = None,  # an Ollama server root: use /v1/systemone
         transport: httpx2.AsyncBaseTransport | None = None,
         meter: RouterMeter | None = None,
+        sources: Set[str] | None = None,  # of the text it is given
     ) -> None:
         self.model = model
+        self.sources = sources
         self.llm = llm
         self.ollama = ollama
         self.transport = transport
@@ -341,6 +351,9 @@ class TevRouterAdapter:
             await self.meter.before_call()
         body = {"model": self.model, "state": text, "questions": TEV_QUESTIONS}
         async with httpx2.AsyncClient(transport=self.transport, timeout=None) as http:
+            if self.meter is not None:  # not a chat call, so the gate is passed by hand
+                sources = {UNKNOWN} if self.sources is None else self.sources
+                await outgoing.allow(self.meter.sessionmaker, sources)
             response = await http.post(f"{self.ollama}/v1/systemone", json=body)
         response.raise_for_status()
         answers = cast(dict[str, Any], response.json()["answers"])
@@ -353,7 +366,7 @@ class TevRouterAdapter:
         assert self.llm is not None
         picked: dict[str, str] = {}
         for name, question in TEV_QUESTIONS.items():
-            messages, keys = decision_messages(text, question)
+            messages, keys = decision_messages(text, question, self.sources)
             result = await _metered(self.llm, messages, self.meter)
             letter = re.sub(r"<think>.*?</think>", "", result.text, flags=re.S).strip()[:1]
             picked[name] = _choice(name, keys.get(letter.upper()))
@@ -464,7 +477,9 @@ async def route(
     timezone: str,
     where: LocalityProbe,
     sessionmaker: async_sessionmaker[AsyncSession],
+    sources: Set[str] | None = None,
 ) -> RouteDecision:
+    """`sources`: where the text came from (privacy.py), besides `space`."""
     providers = list(
         await session.scalars(
             select(ModelProvider)
@@ -480,7 +495,8 @@ async def route(
     rule = RuleRouterAdapter()
     # Checked before any model sees the text: a sensitive message never leaves the Mac,
     # not even to be routed.
-    sensitive = bool(SENSITIVE.search(text))
+    came = {space.id, *privacy.typed(text), *(sources or ())}
+    sensitive = bool(await privacy.hidden(session, came - {space.id}))
 
     if pin is not None:
         provider = next((p for p in providers if p.id == pin.provider_id), None)
@@ -551,16 +567,16 @@ async def route(
                 if config.adapter == "tev" and provider.kind == "ollama":
                     root = ollama_root(provider.base_url)
                     adapter = TevRouterAdapter(
-                        model, ollama=root, transport=where.transport, meter=meter
+                        model, ollama=root, transport=where.transport, meter=meter, sources=came
                     )
                 else:
-                    llm = await llm_factory(provider, model)
-                    if isinstance(llm, MlxChatLLM):
-                        llm.keep_prompt = False  # never replaces the chat model's kept cache
+                    llm = await outgoing.connect(llm_factory, provider, model, where, sessionmaker)
+                    if isinstance(llm.inner, MlxChatLLM):
+                        llm.inner.keep_prompt = False  # never replaces the chat model's cache
                     adapter = (
-                        TevRouterAdapter(model, llm=llm, meter=meter)
+                        TevRouterAdapter(model, llm=llm, meter=meter, sources=came)
                         if config.adapter == "tev"
-                        else ModelRouterAdapter(llm, meter)
+                        else ModelRouterAdapter(llm, meter, came)
                     )
                 classification = await asyncio.wait_for(adapter.classify(text), router_timeout)
             except Exception as exc:  # timeout, bad answer, model down, budget: any of them

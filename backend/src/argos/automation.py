@@ -29,24 +29,26 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import services
+from argos import privacy, services
 from argos.config import Settings
 from argos.connectors import get_state, put_state, seed_cursor
+from argos.db import Base
 from argos.models import (
+    UNKNOWN,
     AgentRun,
     Approval,
     AutomationRule,
     AutomationRun,
     Bot,
+    Draft,
     EventLog,
     Message,
-    Space,
     new_id,
     utcnow,
 )
@@ -194,11 +196,26 @@ async def _hidden_spaces(session: AsyncSession, entry: EventLog) -> set[str]:
         if isinstance(run_id, str):
             run = await session.get(AgentRun, run_id)
             touched.add(run.space_id if run and run.space_id else f"missing:{run_id}")
-    if not touched:
-        return set()
-    rows = await session.execute(select(Space.id, Space.private).where(Space.id.in_(touched)))
-    public = {space_id for space_id, private in rows if not private}
-    return touched - public
+    if draft_id := (entry.after_json or entry.before_json or {}).get("draft_id"):
+        draft = await session.get(Draft, draft_id)
+        touched.add(draft.space_id if draft else f"missing:{draft_id}")
+    return await privacy.hidden(session, touched)
+
+
+async def sources_of(session: AsyncSession, entry: EventLog) -> set[str]:
+    """Where what an entry tells came from: a rule may fire on something private, but its own
+    turn, which quotes the entry, then stays here too."""
+    found = _spaces_touched(entry)
+    classes: list[Any] = [m.class_ for m in Base.registry.mappers]
+    model = next((c for c in classes if c.__tablename__ == entry.object_type), None)
+    if model is None or not hasattr(model, "sources"):
+        return found
+    states = [data for data in (entry.before_json, entry.after_json) if data]
+    for data in states:  # an entry from before sources were kept: unknown
+        found.update(cast(list[str], data.get("sources") or [UNKNOWN]))
+    # A question gets the sources of its turn after it was logged.
+    now: Any = await session.get(model, entry.object_id, populate_existing=True)
+    return found | (privacy.of(now) if now is not None else set())
 
 
 def may_see(rule: AutomationRule, hidden: set[str]) -> bool:
@@ -253,7 +270,8 @@ def values_for(
 # Starts the rule's turn: (session, rule, prompt) -> (message id, run id). The app passes
 # api_agents.begin_turn; tests pass a recorder.
 # The message gets `message_id`, so a crash after it is written is seen as a start.
-Starter = Callable[[AsyncSession, AutomationRule, str, str], Awaitable[tuple[str, str]]]
+# The last argument is where the prompt came from (privacy.py).
+Starter = Callable[[AsyncSession, AutomationRule, str, str, set[str]], Awaitable[tuple[str, str]]]
 
 
 class Automations:
@@ -453,13 +471,14 @@ class Automations:
                         return await self._finish(session, row, "skipped", error="cooldown")
                 elif row.trigger == "cron" and not rule.enabled:
                     return await self._finish(session, row, "skipped", error="disabled")
+                sources = await sources_of(session, entry) if entry is not None else set[str]()
                 prompt = render(rule.prompt_template, values_for(rule, entry, now, self.tz))
                 body = f"[자동화 · {rule.name}]\n{prompt}"
                 row.status = "starting"
                 message_id = new_id()
                 row.message_id = message_id
             try:
-                _, run_id = await self.starter(session, rule, body, message_id)
+                _, run_id = await self.starter(session, rule, body, message_id, sources)
             except asyncio.CancelledError:
                 raise
             except services.KernelError as exc:
@@ -522,11 +541,33 @@ class Automations:
         )
         return {r.rule_id: r for r in rows}
 
+    async def last_message(self, session: AsyncSession, rule_id: str, than: str) -> str | None:
+        """The message the rule posted last, other than `than`."""
+        return await session.scalar(
+            select(AutomationRun.message_id)
+            .where(AutomationRun.rule_id == rule_id, AutomationRun.message_id != than)
+            .order_by(AutomationRun.created_at.desc())
+            .limit(1)
+        )
+
     async def prune(self, keep_days: int = 30) -> None:
+        """Drops old run records, except the last one of each rule that posted a message:
+        it holds the rule's conversation (`last_message`), however rarely the rule runs."""
         cutoff = utcnow() - timedelta(days=keep_days)
+        last = (
+            select(AutomationRun.rule_id, func.max(AutomationRun.created_at))
+            .where(
+                AutomationRun.message_id.is_not(None),
+                AutomationRun.rule_id.in_(select(AutomationRule.id)),
+            )
+            .group_by(AutomationRun.rule_id)
+        )
         async with self.sessionmaker() as session, services.write_lock(session):
             old = await session.scalars(
-                select(AutomationRun).where(AutomationRun.created_at < cutoff)
+                select(AutomationRun).where(
+                    AutomationRun.created_at < cutoff,
+                    tuple_(AutomationRun.rule_id, AutomationRun.created_at).not_in(last),
+                )
             )
             for row in old:
                 await session.delete(row)

@@ -1,0 +1,49 @@
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { clearStream, setRunState } from "./agentStream";
+import type { Run } from "./api";
+import { RunStatus } from "./runStatus";
+
+afterEach(() => {
+  vi.useRealTimers();
+  clearStream("r");
+});
+
+const label = (name?: string | null) =>
+  name === "browser_open" ? "웹 열기" : "도구";
+const show = (status: Run["status"] = "running") =>
+  render(<RunStatus run={{ id: "r", status } as Run} toolLabel={label} />);
+
+test("shows what the run is doing, and the general line without an event", () => {
+  show();
+  const says = (text: string) =>
+    expect(screen.getByText(text)).toBeInTheDocument();
+  says("답을 준비하는 중…");
+  act(() => setRunState("r", "loading"));
+  says("모델을 불러오는 중…");
+  act(() => setRunState("r", "tool_prep", "browser_open"));
+  says("도구 호출을 준비하는 중… · 웹 열기");
+  act(() => setRunState("r", "redo"));
+  says("도구 호출을 다시 쓰는 중…");
+  act(() => setRunState("r", "something_new"));
+  says("답을 준비하는 중…");
+  act(() => setRunState("another", "writing"));
+  says("답을 준비하는 중…");
+});
+
+test("counts the time spent thinking", () => {
+  vi.useFakeTimers();
+  setRunState("r", "thinking");
+  show();
+  const line = screen.getByText(/생각하는 중/);
+  act(() => vi.advanceTimersByTime(3000));
+  expect(line).toHaveTextContent("생각하는 중… 3초");
+  act(() => vi.advanceTimersByTime(62_000));
+  expect(line).toHaveTextContent("생각하는 중… 1분 5초");
+});
+
+test("a run that waits says for what", () => {
+  setRunState("r", "tool", "browser_open");
+  show("waiting_approval");
+  expect(screen.getByText("승인을 기다리는 중…")).toBeInTheDocument();
+});

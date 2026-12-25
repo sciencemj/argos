@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     router_timeout: float = 8.0
     # Seconds between idle checks of the in-app MLX model.
     idle_check_interval: float = 15.0
+    # In-app MLX chat always takes the most likely token instead of its maker's sampling:
+    # the same question gives the same answer (comparisons, benchmarks).
+    mlx_greedy: bool = False
     # Tool rounds per agent turn.
     max_tool_steps: int = 50
     # Hours between background Dreaming runs (local models only); 0 = off. The app's

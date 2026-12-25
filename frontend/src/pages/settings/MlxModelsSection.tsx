@@ -2,12 +2,17 @@ import { type FormEvent, useState } from "react";
 import {
   type Job,
   type MlxModel,
+  type MlxSettings,
+  useBudgets,
   useDeleteMlxChatModel,
   useDownloadMlxChatModel,
   useJobs,
+  useMlxMemory,
   useMlxModels,
   useMlxSettings,
+  usePatchBudget,
   usePutMlxSettings,
+  useUnloadMlx,
   useUseMlxModel,
 } from "../../api";
 import {
@@ -19,7 +24,9 @@ import {
   field,
   label,
   type Option,
+  SectionTitle,
   SelectMenu,
+  VisionChip,
 } from "../../ui";
 import { JobProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
@@ -94,6 +101,7 @@ function Row({
           {model.family || model.label}
         </span>
         <Chip>{role}</Chip>
+        {model.vision && <VisionChip />}
         {variants.length > 1 ? (
           <SelectMenu
             label={`${model.family} 양자화`}
@@ -182,12 +190,12 @@ function Row({
 const LIMIT = { min: 1024, max: 32768 }; // the server checks the same range
 
 /** How long an in-app model's answer may get; the next turn uses it. */
-function AnswerLimit({ saved }: { saved: number }) {
+function AnswerLimit({ settings }: { settings: MlxSettings }) {
   const put = usePutMlxSettings();
-  const [value, setValue] = useState(String(saved));
+  const [value, setValue] = useState(String(settings.answer_tokens ?? 8192));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    put.mutate({ answer_tokens: Number(value) });
+    put.mutate({ ...settings, answer_tokens: Number(value) });
   };
   return (
     <form
@@ -225,6 +233,101 @@ function AnswerLimit({ saved }: { saved: number }) {
   );
 }
 
+/** Whether an in-app answer that repeats itself endlessly is stopped. */
+function StopRepeats({ settings }: { settings: MlxSettings }) {
+  const put = usePutMlxSettings();
+  return (
+    <div className="flex flex-col gap-1 border-t border-line-soft pt-3">
+      <label className="flex items-center gap-2 text-[13.5px] text-text-2">
+        <input
+          type="checkbox"
+          className="size-4 shrink-0 accent-[var(--cta)]"
+          checked={settings.stop_repeats ?? true}
+          disabled={put.isPending}
+          onChange={(e) =>
+            put.mutate({ ...settings, stop_repeats: e.target.checked })
+          }
+        />
+        같은 말을 반복하면 멈추기
+      </label>
+      <p className="m-0 pl-6 text-[12px] text-meta">
+        앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은
+        한 번만 남겨요.
+      </p>
+      <ErrorText error={put.error} />
+    </div>
+  );
+}
+
+// Minutes, as the server keeps them (-1: never).
+const IDLE: Option<string>[] = [
+  { value: "1", label: "1분" },
+  { value: "5", label: "5분" },
+  { value: "10", label: "10분" },
+  { value: "30", label: "30분" },
+  { value: "60", label: "1시간" },
+  { value: "-1", label: "끄지 않음" },
+];
+
+/** When an unused model leaves memory, and what is in memory now. */
+function Unload() {
+  const { data: budgets } = useBudgets();
+  const { data: memory } = useMlxMemory();
+  const patch = usePatchBudget();
+  const unload = useUnloadMlx();
+  const policy = budgets?.find((b) => b.scope === "global");
+  if (!policy) return null;
+  const saved = String(policy.idle_unload_minutes ?? 5);
+  // A time set before there was a list stays as it is.
+  const options = IDLE.some((o) => o.value === saved)
+    ? IDLE
+    : [{ value: saved, label: `${saved}분` }, ...IDLE];
+  return (
+    <div className="flex flex-col gap-2 border-t border-line-soft pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={label}>안 쓰는 모델 내리기</span>
+        <SelectMenu
+          label="안 쓰는 모델 내리기"
+          value={saved}
+          options={options}
+          onChange={(value) =>
+            patch.mutate({
+              scope: "global",
+              idle_unload_minutes: Number(value),
+            })
+          }
+          pill
+        />
+      </div>
+      <p className="m-0 text-[12px] text-meta">
+        이 시간 동안 쓰지 않으면 메모리에서 내려요. 내린 뒤 첫 답은 모델을 다시
+        불러오느라 몇 초 더 걸려요.
+      </p>
+      {memory && (
+        <div className="flex min-h-9 flex-wrap items-center gap-3 text-[12px] text-text-2">
+          <span>
+            {memory.model
+              ? `지금 메모리에 있는 모델: ${memory.model} · ${size(memory.bytes)}`
+              : "지금 메모리에 있는 모델이 없어요."}
+          </span>
+          {memory.model && (
+            <button
+              type="button"
+              className={btn.outline}
+              disabled={memory.busy || unload.isPending}
+              title={memory.busy ? "지금 쓰고 있어요" : undefined}
+              onClick={() => unload.mutate(undefined)}
+            >
+              지금 내리기
+            </button>
+          )}
+        </div>
+      )}
+      <ErrorText error={patch.error ?? unload.error} />
+    </div>
+  );
+}
+
 /** The catalog's variants grouped per model, in catalog order. */
 function families(models: MlxModel[]): MlxModel[][] {
   const groups = new Map<string, MlxModel[]>();
@@ -245,15 +348,17 @@ export function MlxModelsSection() {
       aria-labelledby="mlx-models"
       className={`${card} flex flex-col gap-3 p-5`}
     >
-      <div className="flex flex-col gap-1">
-        <h2 id="mlx-models" className="m-0 text-[15px] font-medium text-ink">
-          앱 안 MLX 모델
-        </h2>
-        <p className="m-0 text-[12px] text-meta">
-          Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. "이 Mac" 연결
-          하나를 같이 쓰고, 받은 대화 모델은 모두 채팅에서 고를 수 있어요.
-        </p>
-      </div>
+      <SectionTitle
+        id="mlx-models"
+        title="앱 안 MLX 모델"
+        hint={
+          <>
+            Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. "이 Mac"
+            연결 하나를 같이 쓰고, 받은 대화 모델은 모두 채팅에서 고를 수
+            있어요.
+          </>
+        }
+      />
       <ModelsLocationRow />
       {data?.unavailable && (
         <p role="note" className="m-0 text-[12px] text-text-2">
@@ -270,7 +375,9 @@ export function MlxModelsSection() {
           />
         ))}
       </ul>
-      {settings && <AnswerLimit saved={settings.answer_tokens ?? 8192} />}
+      {settings && <AnswerLimit settings={settings} />}
+      {settings && <StopRepeats settings={settings} />}
+      <Unload />
     </section>
   );
 }

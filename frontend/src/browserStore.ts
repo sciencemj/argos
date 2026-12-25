@@ -6,13 +6,22 @@ export type BrowserState = components["schemas"]["BrowserOut"];
 
 interface View {
   state: BrowserState | null;
-  frame: string | null;
-  /** Where the agent last pressed; `n` restarts the ripple. */
-  pointer: { x: number; y: number; n: number } | null;
+  /** `size`: the number of the page's size it was taken at; a click on it says so. */
+  frame: { data: string; size: number } | null;
+  /** Where the agent last pressed, at which size; `n` restarts the ripple. */
+  pointer: { x: number; y: number; size: number; n: number } | null;
   shown: boolean;
+  /** Connections made so far: a server that started again has forgotten the panel's size. */
+  connections: number;
 }
 
-let view: View = { state: null, frame: null, pointer: null, shown: false };
+let view: View = {
+  state: null,
+  frame: null,
+  pointer: null,
+  shown: false,
+  connections: 0,
+};
 const listeners = new Set<() => void>();
 let socket: WebSocket | undefined;
 
@@ -35,15 +44,17 @@ export const showBrowser = (shown: boolean) => set({ shown });
 export function handleBrowser(
   message:
     | ({ type: "state" } & BrowserState)
-    | { type: "frame"; data: string }
-    | { type: "pointer"; x: number; y: number },
+    | { type: "frame"; data: string; size: number }
+    | { type: "pointer"; x: number; y: number; size: number },
 ) {
-  if (message.type === "frame") set({ frame: message.data });
+  if (message.type === "frame")
+    set({ frame: { data: message.data, size: message.size } });
   else if (message.type === "pointer")
     set({
       pointer: {
         x: message.x,
         y: message.y,
+        size: message.size,
         n: (view.pointer?.n ?? 0) + 1,
       },
     });
@@ -52,14 +63,23 @@ export function handleBrowser(
     // The big panel never opens by itself: the chat shows it small until asked.
     set({
       state,
-      ...(state.open ? {} : { frame: null, pointer: null }),
+      ...(state.open ? {} : { frame: null }),
+      // A page of another height is laid out anew: nothing is where it was pressed.
+      ...(state.open && state.height === view.state?.height
+        ? {}
+        : { pointer: null }),
     });
   }
 }
 
+/** The space the user is in: where their hand leads the browser belongs to it. Outside
+ * the spaces, the one whose conversation opened the panel. */
+const currentSpace = () =>
+  /\/s\/([^/]+)/.exec(location.pathname)?.[1] ?? view.state?.space_id ?? null;
+
 export const sendBrowser = (message: Record<string, unknown>) => {
   if (socket?.readyState === WebSocket.OPEN)
-    socket.send(JSON.stringify(message));
+    socket.send(JSON.stringify({ ...message, space_id: currentSpace() }));
 };
 
 export function connectBrowser(): () => void {
@@ -69,6 +89,7 @@ export function connectBrowser(): () => void {
     const url = new URL(`${basePath}/ws/browser`, location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(url);
+    socket.onopen = () => set({ connections: view.connections + 1 });
     socket.onmessage = (event) => handleBrowser(JSON.parse(event.data));
     socket.onclose = () => {
       if (!stopped) retry = setTimeout(open, 3000);
