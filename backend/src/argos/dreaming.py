@@ -27,7 +27,7 @@ from argos.config import Settings
 from argos.models import DreamSuggestion, Memory, ModelProvider, Space, Task, utcnow
 from argos.providers import LLMFactory, LocalityProbe
 from argos.router import JSON_OBJECT, load_config, resolve_tier
-from argos.runtime import Msg, complete
+from argos.runtime import MlxChatLLM, Msg, complete
 from argos.schemas import DreamOut, DreamRunOut
 from argos.supervisor import Job, JobSupervisor
 from argos.today import events_on
@@ -183,6 +183,8 @@ class Dreamer:
                 self.sessionmaker,
                 sources={privacy.LOCAL},
             )
+            if isinstance(llm.inner, MlxChatLLM):
+                llm.inner.keep_prompt = False
             messages = [
                 Msg("system", SYSTEM, sources=set()),
                 Msg("user", snapshot, sources=sources),

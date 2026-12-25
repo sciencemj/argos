@@ -564,6 +564,7 @@ class Runner:
             writer = await connect()
             if isinstance(writer.inner, MlxChatLLM):
                 writer.inner.keep_prompt = False
+                writer.inner.greedy = True
                 writer.inner.answer_tokens = compaction.SUMMARY_TOKENS
                 writer.inner.stop_repeats = getattr(llm, "stop_repeats", False)
             self.report_state(run, "summarizing")

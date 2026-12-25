@@ -29,6 +29,7 @@ from argos.keychain import MemoryStore
 from argos.main import create_app
 from argos.mlx_models import ADVICE, CHAT_CATALOG, MANIFEST
 from argos.models import ModelProvider
+from argos.prompt_memo import MIN_TOKENS, PromptMemo
 from argos.providers import make_llm_factory
 from argos.runtime import (
     GREEDY,
@@ -423,16 +424,24 @@ def test_each_model_is_sampled_as_its_maker_advises_or_as_measured(
 
 
 class Recorder:
-    """A loaded model that notes how each call was made; `kept`: with the chat's cache."""
+    """A loaded model that notes how each call was made: thinking, with the chat's cache,
+    sampled. It reads a token per letter, into the cache it was given."""
 
-    memo: Any = None
+    memo: PromptMemo | None = None
     stop: Any = None
+    sampling = GREEDY
 
-    def __init__(self, calls: list[tuple[bool, bool]]) -> None:
+    def __init__(self, calls: list[tuple[bool, bool, bool]]) -> None:
         self.calls = calls
+        self.read = 0  # the length of the last prompt
 
     def generate(self, messages: Any, tools: Any, thinking: bool = True) -> Iterator[str]:
-        self.calls.append((thinking, self.memo is not None))
+        self.calls.append((thinking, self.memo is not None, self.sampling != GREEDY))
+        tokens = [ord(c) for m in messages for c in m["content"]]
+        self.read = len(tokens)
+        if self.memo is not None:
+            root = len(messages[0]["content"])
+            self.memo.cache_for("m", tokens, root, list[int], list[int].extend)
         yield "네"
 
 
@@ -440,7 +449,7 @@ def test_qwen4_thinks_in_chat_turns_unless_told_not_to_and_never_in_side_calls(
     mlx_app: tuple[Any, TestClient],
 ) -> None:
     app, client = mlx_app
-    calls: list[tuple[bool, bool]] = []
+    calls: list[tuple[bool, bool, bool]] = []
 
     def load(_model: str) -> Recorder:
         return Recorder(calls)
@@ -455,13 +464,13 @@ def test_qwen4_thinks_in_chat_turns_unless_told_not_to_and_never_in_side_calls(
     qwen4 = made["qwen4-35b"]
     space = client.post(f"{API}/spaces", json={"name": "w", "slug": "w"}).json()["id"]
 
-    def turn(body: str = "안녕", **extra: Any) -> list[tuple[bool, bool]]:
+    def turn(body: str = "안녕", **extra: Any) -> list[tuple[bool, bool, bool]]:
         calls.clear()
         posted = client.post(f"{API}/spaces/{space}/messages", json={"body": body, **extra})
         assert wait_run(client, posted.json()["run"]["id"])["status"] == "done"
         return list(calls)
 
-    on, off, side = (True, True), (False, True), (False, False)
+    on, off, side = (True, True, True), (False, True, True), (False, False, False)
     assert turn(provider_id=qwen4) == [on]
     assert turn(provider_id=qwen4, effort="off") == [off]
     assert turn(provider_id=qwen4, effort="on") == [on]
@@ -478,15 +487,49 @@ def test_qwen4_thinks_in_chat_turns_unless_told_not_to_and_never_in_side_calls(
     calls.clear()
     client.post(f"{API}/voice/polish", json={"text": "음 내일 회의"})
     assert calls == [side]
-    # The weekly summary and dreaming ask through the same connection, untouched.
+    # The weekly summary and dreaming are sampled as the maker advises.
     client.post(f"{API}/tasks", json={"title": "과제", "space_id": space, "status": "done"})
     calls.clear()
     client.post(f"{API}/review/weekly/summarize")
     client.post(f"{API}/today/dream")
-    assert len(calls) == 2 and not any(thinking for thinking, _ in calls)
+    assert calls == [(False, False, True)] * 2
 
     # A conversation over its budget: summarised by a side call, then answered.
     assert turn("가" * 5000, provider_id=qwen4) == [side, on]
+
+
+@pytest.mark.parametrize("key", ["qwen4-35b", QWEN])
+@pytest.mark.parametrize("path", ["review/weekly/summarize", "today/dream"])
+def test_a_long_review_or_dream_leaves_what_the_chat_kept(
+    mlx_app: tuple[Any, TestClient], key: str, path: str
+) -> None:
+    app, client = mlx_app
+    install(app, key)
+    calls: list[tuple[bool, bool, bool]] = []
+    model = Recorder(calls)
+
+    def load(_model: str) -> Recorder:
+        return model
+
+    app.state.mlx.loader = load
+    provider(client, "mlx_local", CHAT_CATALOG[key].repo)
+    space = client.post(f"{API}/spaces", json={"name": "w", "slug": "w"}).json()["id"]
+    for i in range(20):
+        body = {"title": f"{i} {'긴 과제 ' * 20}", "space_id": space}
+        client.post(f"{API}/tasks", json=body)
+        client.post(f"{API}/tasks", json={**body, "status": "done"})
+    posted = client.post(f"{API}/spaces/{space}/messages", json={"body": "가" * 1500})
+    assert wait_run(client, posted.json()["run"]["id"])["status"] == "done"
+    memo = app.state.mlx.memo
+    kept = list(memo.kept)
+    assert len(kept) == 2
+
+    calls.clear()
+    assert client.post(f"{API}/{path}").status_code == 200
+    assert len(calls) == 1 and model.read >= MIN_TOKENS
+    assert len(memo.kept) == 2 and all(a is b for a, b in zip(memo.kept, kept, strict=True))
+    maker = app.state.mlx.sampling(str(app.state.mlx_models.model_dir(key)), False, False)
+    assert model.sampling == maker != GREEDY
 
 
 def test_deleting_the_loaded_model_unloads_it(mlx_app: tuple[Any, TestClient]) -> None:

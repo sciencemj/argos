@@ -1205,9 +1205,10 @@ class MlxChatLLM:
         # Off for side calls; a chat turn sets it (`apply_effort`). Its reasoning is never
         # shown or saved.
         self.thinking = False
-        # Off for side calls (router, rewrites): they must not replace the chat's kept cache,
-        # and they always take the most likely token.
+        # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
+        # On for the router, summaries and rewrites: always the most likely token.
+        self.greedy = False
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
         self.stop_repeats = False  # likewise: a loop ends the answer (RepeatedError)
 
@@ -1295,7 +1296,7 @@ class MlxChatLLM:
                 setattr(loaded, "stop_repeats", self.stop_repeats)  # noqa: B010
             if hasattr(loaded, "sampling"):
                 pick = self.runtime.sampling(self.model, self.thinking, pictures)
-                setattr(loaded, "sampling", pick if self.keep_prompt else GREEDY)  # noqa: B010
+                setattr(loaded, "sampling", GREEDY if self.greedy else pick)  # noqa: B010
             for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
                 if stop.is_set():  # the caller went away: end the thread early
                     break

@@ -1113,8 +1113,19 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     # What was read before is not read again, and the answer did not get into it.
     assert await ask(first + "y" * 100) == "aa" and heard[0] == first + "y" * 100
     assert sum(used.read_at_once) == 100 + runtime_module.TAIL + 1
+    # A long side call reads its own prompt, and the chat still goes on from what it had.
+    llm.keep_prompt = False
+    assert await ask("z" * 3000) == "aa" and heard[-1][:3000] == "z" * 3000
+    llm.keep_prompt = True
+    used.read_at_once.clear()
+    heard.clear()
+    longer = first + "y" * 100 + "w" * 50
+    assert await ask(longer) == "aa" and heard[0] == longer
+    assert sum(used.read_at_once) == 50 + runtime_module.TAIL + 1
+    rules.clear()
+    await ask("한국어")
     await ask("漢字의 뜻은?")
-    assert rules == [["no stray Chinese"], ["no stray Chinese"], []]
+    assert rules == [["no stray Chinese"], []]
     held = weakref.ref(used)
     runtime.unload()
     assert used.closed and len(engines) == 1
@@ -1292,9 +1303,11 @@ async def test_a_chat_is_sampled_and_a_side_call_is_not() -> None:
     await collect(llm.stream([Msg("user", "hi")], []))
     llm.thinking = True
     await collect(llm.stream([Msg("user", "hi")], []))
-    llm.keep_prompt = False  # the router, a summary, a rewrite
+    llm.keep_prompt = False  # the weekly summary, dreaming
     await collect(llm.stream([Msg("user", "hi")], []))
-    assert picked == [Sampling(0.9), Sampling(0.6), GREEDY]
+    llm.greedy = True  # the router, a summary, a rewrite
+    await collect(llm.stream([Msg("user", "hi")], []))
+    assert picked == [Sampling(0.9), Sampling(0.6), Sampling(0.6), GREEDY]
 
 
 def test_the_presence_penalty_counts_what_was_written_not_the_prompt(

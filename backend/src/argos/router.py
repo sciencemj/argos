@@ -573,6 +573,7 @@ async def route(
                     llm = await outgoing.connect(llm_factory, provider, model, where, sessionmaker)
                     if isinstance(llm.inner, MlxChatLLM):
                         llm.inner.keep_prompt = False  # never replaces the chat model's cache
+                        llm.inner.greedy = True
                     adapter = (
                         TevRouterAdapter(model, llm=llm, meter=meter, sources=came)
                         if config.adapter == "tev"

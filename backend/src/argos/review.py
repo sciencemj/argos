@@ -18,7 +18,7 @@ from argos import outgoing, privacy
 from argos.dreaming import pick_local
 from argos.models import Approval, FollowUp, Memory, Task
 from argos.providers import LLMFactory, LocalityProbe
-from argos.runtime import Msg, complete
+from argos.runtime import MlxChatLLM, Msg, complete
 from argos.schemas import FollowUpOut, TaskOut, WeeklyReviewOut, WeeklySummaryOut
 from argos.today import approvals_out
 from argos.tools import memories_out, memory_scope, usable_memory
@@ -135,6 +135,8 @@ async def summarize(
         # The whole week, private spaces too: for this Mac or the user's network only.
         local = {privacy.LOCAL}
         llm = await outgoing.connect(llm_factory, provider, model_id, where, sessionmaker, local)
+        if isinstance(llm.inner, MlxChatLLM):
+            llm.inner.keep_prompt = False
         messages = [
             Msg("system", SYSTEM, sources=set()),
             Msg("user", review_text(review), sources=local),
