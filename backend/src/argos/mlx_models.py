@@ -30,7 +30,7 @@ import stat
 import sys
 import uuid
 from collections.abc import AsyncGenerator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -42,9 +42,11 @@ from argos.files import replace_with, write_new
 from argos.runtime import (
     EXPERTS,
     GREEDY,
+    POOL,
     VISION,
     LLMError,
     MlxLocalRuntime,
+    Pool,
     Sampling,
     takes_images,
 )
@@ -439,6 +441,14 @@ Fit = Literal["ok", "tight", "too_big"]
 
 def ram_bytes() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
+def with_pool(model: ChatModel, pool: Pool) -> ChatModel:
+    """What the list says of a model on the SSD (`memory` is with the default pool)."""
+    if not model.memory or pool == POOL:
+        return model
+    less = round((float(POOL) - float(pool)) * 1e9)
+    return replace(model, memory=model.memory - less, note=model.note.replace("8GB", "6.5GB"))
 
 
 def fit(model: ChatModel, ram: int) -> Fit:

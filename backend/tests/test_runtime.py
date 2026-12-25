@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import re
+import sys
 import threading
 import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -1004,8 +1005,9 @@ class SsdEngine:
 
     picture_id = ord("#")
 
-    def __init__(self, folder: str) -> None:
+    def __init__(self, folder: str, pool_gb: float) -> None:
         self.folder, self.closed, self.answering = folder, False, False
+        self.pool_gb = pool_gb
         self.read: list[Any] = []  # since the test last cleared it
         self.heard: list[list[Any]] = []  # the whole prompt of each answer
         self.rules: list[list[Any]] = []
@@ -1077,8 +1079,8 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     (folder / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
     engines: list[SsdEngine] = []
 
-    def engine(source: str) -> SsdEngine:
-        engines.append(SsdEngine(source))
+    def engine(source: str, pool_gb: float) -> SsdEngine:
+        engines.append(SsdEngine(source, pool_gb))
         return engines[-1]
 
     def load_tokenizer(_folder: Path, eos_token_ids: Any = None) -> Any:
@@ -1196,6 +1198,47 @@ async def test_an_answer_from_the_ssd_engine_ends_at_once_when_stopped(
         pass
     assert not engines[0].answering
     assert len(runtime.memo.kept) == 1  # and the next question goes on from what it read
+
+
+async def test_another_pool_waits_for_the_answer_and_keeps_what_was_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens = 2
+    first = "x" * 3000
+
+    async def ask(text: str) -> None:
+        async for _ in llm.stream([Msg("user", text)], []):
+            pass
+
+    await ask(first)
+    assert engines[0].pool_gb == 4.5
+    runtime.apply_pool()  # the same pool: nothing to do
+    assert not engines[0].closed
+
+    runtime.pool = "3.0"
+    async with runtime.lock:  # an answer is being written
+        runtime.apply_pool()
+    runtime.busy = lambda: True  # and a turn between two answers
+    runtime.apply_pool()
+    await ask(first)
+    assert len(engines) == 1 and not engines[0].closed
+
+    runtime.busy = lambda: False
+    runtime.apply_pool()
+    assert engines[0].closed and runtime.model_id is None
+    await ask(first + "y" * 100)
+    assert engines[1].pool_gb == 3.0
+    assert len(engines[1].read) == 100 + runtime_module.TAIL  # the rest it knew
+
+
+def test_memory_pressure_is_read_on_macos_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform == "darwin":
+        assert runtime_module.memory_pressure() in (1, 2, 4)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert runtime_module.memory_pressure() is None
 
 
 async def test_the_ssd_engine_sees_pictures_and_knows_them_again(

@@ -548,6 +548,7 @@ class Runner:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
             chosen = MlxChatConfig.model_validate(saved or {})
             llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
+            llm.runtime.pool = chosen.qwen4_pool
         see = bool(getattr(llm, "takes_images", False)) and not cloud
 
         def told(m: Message) -> Msg:

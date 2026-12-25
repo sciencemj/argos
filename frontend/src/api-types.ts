@@ -401,7 +401,8 @@ export interface paths {
         get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
         /**
          * Put Mlx Settings
-         * @description Applies from the next turn on (read when each run starts).
+         * @description Applies from the next turn on (read when each run starts); another pool once the
+         *     model is not being used.
          */
         put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
         post?: never;
@@ -3322,7 +3323,8 @@ export interface components {
          * MlxChatConfig
          * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
          *     thinking budget comes on top), and whether one that repeats itself endlessly is
-         *     stopped. Other connection kinds keep their own limits.
+         *     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
+         *     memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
          */
         MlxChatConfig: {
             /**
@@ -3335,6 +3337,17 @@ export interface components {
              * @default true
              */
             stop_repeats?: boolean;
+            /**
+             * Qwen4 Pool
+             * @default 4.5
+             * @enum {string}
+             */
+            qwen4_pool?: "4.5" | "3.0";
+            /**
+             * Pool Notice Closed
+             * @default false
+             */
+            pool_notice_closed?: boolean;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {

@@ -745,3 +745,106 @@ def test_a_user_file_that_appears_mid_download_keeps_the_older_copy_whole(
     wait_download(client, QWEN)
     assert (folder / "model.safetensors").read_bytes() == b"weights"
     assert json.loads((folder / MANIFEST).read_text())["revision"] == "0" * 40
+
+
+QWEN4 = "qwen4-35b"
+
+
+def advice(app: Any, client: TestClient, level: int | None, key: str = QWEN4) -> int:
+    """How many notices one turn on `key` brings to an open screen, at that pressure."""
+    runtime, hub = app.state.mlx, app.state.hub
+    if not app.state.mlx_models.downloaded(key):
+        install(app, key)
+        if key == QWEN4:
+            (app.state.mlx_models.model_dir(key) / "experts.bin").touch()
+        hub.subscribe()
+    polls: list[None] = []
+    told: list[Any] = []
+
+    def pressure() -> int | None:
+        polls.append(None)
+        return level
+
+    class Slow:
+        def generate(self, messages: Any, tools: Any, thinking: bool = True) -> Iterator[str]:
+            end = time.monotonic() + 0.3
+            while len(polls) < 5 and not told and time.monotonic() < end:
+                time.sleep(0.001)
+            yield "ok"
+
+    def load(_model: str) -> Slow:
+        return Slow()
+
+    def publish(message: dict[str, Any]) -> None:
+        if message["type"] == "mlx.memory_short":
+            told.append(message)
+
+    runtime.unload()
+    runtime.loader, runtime.pressure, runtime.pressure_interval = load, pressure, 0.001
+    real, hub.publish = hub.publish, publish
+    try:
+        used = provider(client, "mlx_local", CHAT_CATALOG[key].repo)
+        space = client.get(f"{API}/spaces").json()[0]["id"]
+        body = {"body": "안녕", "provider_id": used["id"]}
+        run = client.post(f"{API}/spaces/{space}/messages", json=body).json()["run"]
+        assert wait_run(client, run["id"])["status"] == "done"
+    finally:
+        hub.publish = real
+    seen = len(polls)
+    assert key == QWEN4 or not seen
+    time.sleep(0.02)
+    assert len(polls) <= seen + 1  # only while it loads or answers
+    return len(told)
+
+
+def test_the_smaller_pool_is_advised_once_when_memory_is_critical(
+    mlx_app: tuple[Any, TestClient],
+) -> None:
+    app, client = mlx_app
+    assert advice(app, client, 2) == 0  # a warning is not enough
+    assert advice(app, client, None) == 0  # not a Mac
+    assert advice(app, client, 4) == 1
+    assert advice(app, client, 4) == 0  # once per start
+    # Argos never switches by itself.
+    assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
+
+
+@pytest.mark.parametrize("setting", [{"qwen4_pool": "3.0"}, {"pool_notice_closed": True}])
+def test_no_advice_with_the_smaller_pool_or_after_closing_it(
+    mlx_app: tuple[Any, TestClient], setting: dict[str, Any]
+) -> None:
+    app, client = mlx_app
+    assert client.put(f"{API}/mlx/settings", json=setting).status_code == 200
+    assert advice(app, client, 4) == 0
+
+
+def test_no_advice_for_other_models(mlx_app: tuple[Any, TestClient]) -> None:
+    assert advice(*mlx_app, 4, QWEN) == 0
+
+
+def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("argos.api_agents.ram_bytes", lambda: 16 * 1024**3)
+    with TestClient(create_app(settings)) as client:
+        assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
+        shown = model_state(client, QWEN4)
+        assert shown["fit"] == "tight" and "약 8GB" in shown["note"]
+        assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
+        assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"}).status_code == 200
+        shown = model_state(client, QWEN4)
+        assert shown["fit"] == "ok" and "약 6.5GB" in shown["note"]
+    app = create_app(settings)
+    with TestClient(app):
+        assert app.state.mlx.pool == "3.0"
+
+
+def test_a_change_of_the_pool_unloads_an_idle_qwen4(mlx_app: tuple[Any, TestClient]) -> None:
+    app, client = mlx_app
+    runtime = app.state.mlx
+    assert advice(app, client, 1) == 0
+    assert runtime.model_id is not None
+    client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048})
+    assert runtime.model_id is not None  # the pool is the same
+    client.put(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"})
+    assert runtime.model_id is None

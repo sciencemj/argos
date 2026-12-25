@@ -73,6 +73,12 @@ def no_real_os_reader(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("argos.main.MacReader", FakeOsPerceptionReader)
 
 
+@pytest.fixture(autouse=True)
+def no_real_memory_pressure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This Mac's memory never decides a test; one that is about it sets `mlx.pressure`."""
+    monkeypatch.setattr("argos.main.memory_pressure", lambda: None)
+
+
 async def _create_schema(url: str) -> None:
     engine = make_engine(url)
     async with engine.begin() as conn:

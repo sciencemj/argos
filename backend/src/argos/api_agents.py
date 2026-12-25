@@ -37,6 +37,7 @@ from argos.mlx_models import (
     fit,
     ram_bytes,
     recommended,
+    with_pool,
 )
 from argos.model_list import PARTIAL_KINDS, list_models
 from argos.models import (
@@ -381,8 +382,11 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
     bot_models = await _bot_models(session)
     models: list[MlxModelOut] = []
     ram = ram_bytes()
-    picks = recommended(store.catalog, ram)
-    for m in store.catalog.values():
+    saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+    pool = MlxChatConfig.model_validate(saved or {}).qwen4_pool
+    catalog = {key: with_pool(m, pool) for key, m in store.catalog.items()}
+    picks = recommended(catalog, ram)
+    for m in catalog.values():
         mine = [p for p in providers if p.model_id == m.repo]
         job = store.job(m.key)
         models.append(
@@ -532,9 +536,14 @@ async def get_mlx_settings(session: Session) -> MlxChatConfig:
 
 
 @router.put("/mlx/settings")
-async def put_mlx_settings(body: MlxChatConfig, session: Session, hub: HubDep) -> MlxChatConfig:
-    """Applies from the next turn on (read when each run starts)."""
+async def put_mlx_settings(
+    body: MlxChatConfig, session: Session, hub: HubDep, runtime: RuntimeDep
+) -> MlxChatConfig:
+    """Applies from the next turn on (read when each run starts); another pool once the
+    model is not being used."""
     await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
+    runtime.pool = body.qwen4_pool
+    runtime.apply_pool()
     return body
 
 

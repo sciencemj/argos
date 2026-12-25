@@ -6,6 +6,7 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 import ast
 import asyncio
 import base64
+import ctypes
 import difflib
 import gc
 import importlib
@@ -420,6 +421,10 @@ KV_QUANTIZE_AT = 8192  # tokens; shorter chats keep full precision
 ANSWER_TOKENS = 8192
 ANSWER_TOKENS_RANGE = (1024, 32768)
 MLX_CHAT_SETTING = "mlx_chat"
+# GB of experts that dotori keeps in memory; the rest of the model stays on the SSD.
+Pool = Literal["4.5", "3.0"]
+POOL: Pool = "4.5"
+CRITICAL = 4  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
 # own limit; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
@@ -450,6 +455,17 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 VISION = "#vision"
 
 EXPERTS = "experts.bin"  # weights that stay on the SSD (made by dotori.pack)
+
+
+def memory_pressure() -> int | None:
+    """How short of memory macOS says this Mac is (CRITICAL is the worst); None elsewhere."""
+    if sys.platform != "darwin":
+        return None
+    level = ctypes.c_int()
+    size = ctypes.c_size_t(ctypes.sizeof(level))
+    name = b"kern.memorystatus_vm_pressure_level"
+    failed = ctypes.CDLL(None).sysctlbyname(name, ctypes.byref(level), ctypes.byref(size), None, 0)
+    return None if failed else level.value
 
 
 def on_ssd(folder: str) -> bool:
@@ -719,9 +735,10 @@ def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     yield SimpleNamespace(text=detokenizer.last_segment)
 
 
-def _mlx_load(model_id: str) -> MlxModel:
+def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
-    in VISION loads the folder with its vision part, for prompts with pictures."""
+    in VISION loads the folder with its vision part, for prompts with pictures. `pool` is
+    for a model that stays on the SSD."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
@@ -742,7 +759,7 @@ def _mlx_load(model_id: str) -> MlxModel:
         vlm = (rest[0], rest[1])
     elif on_ssd(source):
         tokenizer = _tokenizer(Path(source))
-        engine = importlib.import_module("dotori.engine").Engine(source)
+        engine = importlib.import_module("dotori.engine").Engine(source, pool_gb=float(pool))
         dotori = importlib.import_module("dotori.lm")
         model: Any = dotori.Model(engine)
         no_stray_chinese = dotori.no_stray_chinese(tokenizer.get_vocab())
@@ -1077,10 +1094,17 @@ class MlxLocalRuntime:
 
     def __init__(
         self,
-        loader: Callable[[str], MlxModel] = _mlx_load,
+        loader: Callable[[str], MlxModel] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.loader = loader
+        self.pool: Pool = POOL  # the setting, for the next load of a model on the SSD
+        self.loader = loader or self._load
+        self._pool: Pool | None = None  # what the loaded one has
+        # macOS's memory pressure (memory_pressure at startup), and who is told once when it
+        # is critical with the bigger pool; False: no one heard it, tell again.
+        self.pressure: Callable[[], int | None] = lambda: None
+        self.pressure_interval = 2.0
+        self.short_of_memory: Callable[[], Awaitable[bool]] | None = None
         self.clock = clock
         self.model_id: str | None = None
         self._model: Any = None  # a chat model, or an embedding model (mlx_embed.py)
@@ -1128,6 +1152,7 @@ class MlxLocalRuntime:
                 raise _Skipped
             if self._model is None or self.model_id != model_id:
                 self.unload(keep_prompts=True)
+                self._pool = self.pool if on_ssd(model_id) else None
                 self._model = (loader or self.loader)(model_id)
                 self.model_id = model_id
             try:
@@ -1140,8 +1165,11 @@ class MlxLocalRuntime:
                 raise
 
         task = asyncio.ensure_future(asyncio.to_thread(job))
+        watch = asyncio.ensure_future(self._watch_pressure()) if on_ssd(model_id) else None
 
         def done(finished: asyncio.Future[T]) -> None:
+            if watch:
+                watch.cancel()
             self.last_used = self.clock()
             self.lock.release()
             if not finished.cancelled():
@@ -1153,6 +1181,23 @@ class MlxLocalRuntime:
         except _Skipped:
             raise asyncio.CancelledError from None
 
+    def _load(self, model_id: str) -> MlxModel:
+        return _mlx_load(model_id, self.pool)
+
+    async def _watch_pressure(self) -> None:
+        """While a model on the SSD loads or answers: tells once that memory is critical."""
+        while self.short_of_memory and (level := self.pressure()) is not None:
+            if level >= CRITICAL and self.pool == self._pool == POOL:
+                if await self.short_of_memory():
+                    self.short_of_memory = None
+            await asyncio.sleep(self.pressure_interval)
+
+    def apply_pool(self) -> None:
+        """Another pool was chosen: the model leaves memory when nothing uses it, and the
+        next use loads it with that one. What it read stays: a pool holds only experts."""
+        if self._pool not in (None, self.pool) and not self.lock.locked() and not self.busy():
+            self.unload(keep_prompts=True)
+
     def unload(self, keep_prompts: bool = False) -> None:
         if not keep_prompts:
             self.memo.clear()
@@ -1162,6 +1207,7 @@ class MlxLocalRuntime:
                 self._model.close()  # an engine's threads would keep its memory
         self._model = None
         self.model_id = None
+        self._pool = None
         gc.collect()  # the loaders' local classes form cycles that keep the weights alive
         if (mx := sys.modules.get("mlx.core")) is not None:
             mx.clear_cache()
@@ -1187,6 +1233,7 @@ class MlxLocalRuntime:
         """The JobSupervisor timer: checks every `interval` seconds."""
         while True:
             await asyncio.sleep(interval)
+            self.apply_pool()
             self.unload_if_idle(await idle_seconds())
 
 
