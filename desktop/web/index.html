@@ -89,12 +89,16 @@
     </div>
     <div id="status">Argos를 준비하는 중…</div>
     <script>
+      // The app (src-tauri/src/lib.rs) says so when its language is English.
+      const t = (ko, en) => (window.argosEnglish ? en : ko);
+      document.documentElement.lang = t("ko", "en");
+      document.getElementById("status").textContent = t("Argos를 준비하는 중…", "Getting Argos ready…");
       // A greeting for the time of day.
       const hour = new Date().getHours();
       document.getElementById("hello").textContent =
-        hour >= 5 && hour < 11 ? "좋은 아침이에요!" :
-        hour >= 18 && hour < 23 ? "좋은 저녁이에요!" :
-        hour >= 23 || hour < 5 ? "늦게까지 수고해요!" : "반가워요!";
+        hour >= 5 && hour < 11 ? t("좋은 아침이에요!", "Good morning") :
+        hour >= 18 && hour < 23 ? t("좋은 저녁이에요!", "Good evening") :
+        hour >= 23 || hour < 5 ? t("늦게까지 수고해요!", "Working late?") : t("반가워요!", "Hello");
       // The app (src-tauri/src/lib.rs) reports progress and errors here.
       window.setStatus = (text, failed) => {
         const el = document.getElementById("status");

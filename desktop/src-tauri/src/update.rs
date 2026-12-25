@@ -11,6 +11,8 @@ use tauri::{AppHandle, Manager, Url, Wry};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::t;
+
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -67,7 +69,7 @@ pub async fn check(app: &AppHandle) -> UpdateState {
         state.checking = true;
         state.error = None;
     }
-    set_menu(app, "업데이트 확인 중…");
+    set_menu(app, t("업데이트 확인 중…", "Checking for updates…"));
     let result = run_check(app).await;
     let snapshot = {
         let mut state = updates.state.lock().unwrap();
@@ -80,8 +82,14 @@ pub async fn check(app: &AppHandle) -> UpdateState {
         state.clone()
     };
     match (&snapshot.available, snapshot.ready) {
-        (Some(version), true) => set_menu(app, &format!("다시 시작해 업데이트 ({version})")),
-        _ => set_menu(app, "업데이트 확인"),
+        (Some(version), true) => set_menu(
+            app,
+            &t(
+                format!("다시 시작해 업데이트 ({version})"),
+                format!("Restart to update ({version})"),
+            ),
+        ),
+        _ => set_menu(app, t("업데이트 확인", "Check for updates")),
     }
     snapshot
 }
@@ -94,26 +102,42 @@ async fn run_check(app: &AppHandle) -> Result<(), String> {
         builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
     }
     let updater = builder.build().map_err(|e| e.to_string())?;
-    let Some(update) = updater
-        .check()
-        .await
-        .map_err(|e| format!("확인하지 못했어요: {e}"))?
+    let Some(update) = updater.check().await.map_err(|e| {
+        t(
+            format!("확인하지 못했어요: {e}"),
+            format!("Couldn't check for updates: {e}"),
+        )
+    })?
     else {
         return Ok(());
     };
     let version = update.version.clone();
     app.state::<Updates>().state.lock().unwrap().available = Some(version.clone());
-    set_menu(app, &format!("업데이트 받는 중 ({version})…"));
+    set_menu(
+        app,
+        &t(
+            format!("업데이트 받는 중 ({version})…"),
+            format!("Downloading update ({version})…"),
+        ),
+    );
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| format!("{version} 설치 실패: {e}"))?;
+        .map_err(|e| {
+            t(
+                format!("{version} 설치 실패: {e}"),
+                format!("Couldn't install {version}: {e}"),
+            )
+        })?;
     app.state::<Updates>().state.lock().unwrap().ready = true;
     let _ = app
         .notification()
         .builder()
-        .title("Argos 업데이트 준비됨")
-        .body(format!("{version} — 메뉴 막대에서 다시 시작하면 적용돼요"))
+        .title(t("Argos 업데이트 준비됨", "Argos update ready"))
+        .body(t(
+            format!("{version} — 메뉴 막대에서 다시 시작하면 적용돼요"),
+            format!("Restart from the menu bar to use {version}"),
+        ))
         .show();
     Ok(())
 }
