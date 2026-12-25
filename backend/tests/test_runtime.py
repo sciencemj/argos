@@ -983,7 +983,7 @@ def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
 
 
 class SsdEngine:
-    """Stands in for qwen4_engine.Engine: remembers what it was given to read."""
+    """Stands in for dotori.engine.Engine: remembers what it was given to read."""
 
     def __init__(self, folder: str) -> None:
         self.folder, self.closed, self.steady = folder, False, False
@@ -1011,6 +1011,20 @@ class SsdEngine:
         self.closed = True
 
 
+class SsdModel:
+    """Stands in for dotori.lm.Model."""
+
+    def __init__(self, engine: SsdEngine) -> None:
+        self.engine = engine
+
+    def __call__(self, inputs: Chunk, cache: list[Any]) -> str | None:
+        tokens = inputs[0].tolist()
+        return self.engine.read(tokens, cache[0].held, answer=len(tokens) == 1)
+
+    def make_cache(self) -> list[Any]:
+        return [SimpleNamespace(held=self.engine.state(), state=[])]
+
+
 async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1018,6 +1032,7 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     (tmp_path / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
     engines: list[SsdEngine] = []
     heard: list[str] = []
+    rules: list[list[Any]] = []
 
     def engine(folder: str) -> SsdEngine:
         engines.append(SsdEngine(folder))
@@ -1036,9 +1051,17 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
             bos_token=None,
             apply_chat_template=render,
             encode=encode,
+            get_vocab=dict[str, int],
         )
 
+    def no_stray_chinese(_vocab: dict[str, int]) -> str:
+        return "no stray Chinese"
+
+    def asked_in_chinese(messages: list[dict[str, Any]]) -> bool:
+        return "漢字" in messages[-1]["content"]
+
     def stream_generate(model: Any, _t: Any, tokens: list[int], **kw: Any) -> Iterator[Any]:
+        rules.append(kw.get("logits_processors", []))
         (held,) = kw["prompt_cache"]
         assert model(Chunk(tokens[:-1]), cache=[held]) is None  # only read
         while True:  # until the runtime has enough
@@ -1058,7 +1081,10 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
         "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
         "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
         "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
-        "argos.qwen4_engine": SimpleNamespace(Engine=engine),
+        "dotori.engine": SimpleNamespace(Engine=engine),
+        "dotori.lm": SimpleNamespace(
+            Model=SsdModel, no_stray_chinese=no_stray_chinese, asked_in_chinese=asked_in_chinese
+        ),
     }
     monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
     runtime = MlxLocalRuntime()
@@ -1080,6 +1106,8 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     # What was read before is not read again, and the answer did not get into it.
     assert await ask(first + "y" * 100) == "aa" and heard[0] == first + "y" * 100
     assert sum(used.read_at_once) == 100 + runtime_module.TAIL + 1
+    await ask("漢字의 뜻은?")
+    assert rules == [["no stray Chinese"], ["no stray Chinese"], []]
     held = weakref.ref(used)
     runtime.unload()
     assert used.closed and len(engines) == 1

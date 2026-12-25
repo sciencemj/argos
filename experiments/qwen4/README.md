@@ -1,7 +1,8 @@
 # Qwen4-35B-A3B를 약 6.5GB로 돌리는 엔진
 
-2026-12-24~25, M5 16GB에서 만들고 잰 기록. 코드는 `backend/src/argos/`의 `qwen4_model.py`(계산),
-`qwen4_engine.py`(전문가 저장소·미리 읽기·GPU 도우미), `qwen4_pack.py`(가중치 변환)이다. 앱에는 `runtime.py`가 연결한다(글 대화만, 아래 "앱에서 쓰기").
+2026-12-24~25, M5 16GB에서 만들고 잰 기록. 엔진과 측정 도구는 따로 공개한 [dotori](https://github.com/sciencemj/dotori)에만
+있고, Argos는 그 패키지를 불러온다. 코드는 `src/dotori/`의 `model.py`(계산), `engine.py`(전문가 저장소·미리 읽기·GPU 도우미),
+`pack.py`(가중치 변환), `lm.py`(mlx-lm과 잇기, 중국어 섞임 막기)이다. 앱에는 `runtime.py`가 연결한다(글 대화만, 아래 "앱에서 쓰기").
 
 모델은 층마다 전문가 256개 중 8개만 쓴다. 전문가 10,240개(17GB)는 SSD에 두고, 최근에 쓴 2,543개만 메모리(풀 4.5GB)에
 둔다. 나머지 속도는 세 가지에서 나온다.
@@ -14,20 +15,20 @@
 
 ## 돌려 보기
 
-Apple Silicon과 빈 디스크 약 32GB가 필요하다. 모델은 변환을 마친 공개 파일을 받는다.
+Apple Silicon과 빈 디스크 약 32GB가 필요하다. 모델은 변환을 마친 공개 파일을 받고, 명령은 dotori 저장소에서 실행한다.
 
 ```bash
 uvx --from huggingface_hub hf download sciencemj/Qwen4-35B-A3B-4bit-on-ssd --local-dir <모델 폴더>
 
 export QWEN4_MODEL=<모델 폴더의 절대 경로>
-experiments/qwen4/run.sh check.py          # 답이 기준과 같은지, 약 20초
-experiments/qwen4/run.sh bench.py 100      # 속도. `guess=True,False`를 붙이면 두 설정을 번갈아 잰다
-experiments/qwen4/run.sh timeline.py 100   # 단어 하나의 시간이 어디로 가는지(`gpu_spans.m`)
-experiments/qwen4/run.sh parts.py          # 모델 부품별 GPU 시간
-uv run --project backend python experiments/qwen4/quiet.py wait 60   # 재기 전에 Mac이 한가한지
+tools/run.sh check.py          # 답이 기준과 같은지, 약 20초
+tools/run.sh bench.py 100      # 속도. `guess=True,False`를 붙이면 두 설정을 번갈아 잰다
+tools/run.sh timeline.py 100   # 단어 하나의 시간이 어디로 가는지(`gpu_spans.m`)
+tools/run.sh parts.py          # 모델 부품별 GPU 시간
+uv run tools/quiet.py wait 60  # 재기 전에 Mac이 한가한지
 ```
 
-`run.sh`는 모델을 한 번에 하나만 돌리게 잠근다. 결과 파일은 `out/`에 남고 커밋하지 않는다. `reference.json`은 비교 기준이다.
+`run.sh`는 모델을 한 번에 하나만 돌리게 잠근다. 결과 파일은 `tools/out/`에 남고 커밋하지 않는다. `reference.json`은 비교 기준이다.
 
 "이전 엔진"은 mlx-lm의 모델 코드를 빌려 쓴 1차판이다. 이 기록의 엔진은 그것을 새로 쓴 것이고 1차판 코드는 저장소에 없다.
 
@@ -35,17 +36,20 @@ uv run --project backend python experiments/qwen4/quiet.py wait 60   # 재기 �
 
 - 모델: [sciencemj/Qwen4-35B-A3B-4bit-on-ssd](https://huggingface.co/sciencemj/Qwen4-35B-A3B-4bit-on-ssd)(32.7GB, Apache 2.0).
   엔진이 아직 쓰지 않는 사진(`vision.safetensors`)과 MTP(`mtp.safetensors`) 가중치도 들어 있다.
-  만드는 순서: `mlx-community/Qwen4-35B-A3B-4bit-text`를 받아 `python -m argos.qwen4_pack <폴더>`(그 자리에서 바꾼다),
-  그다음 `release.py <그 폴더> <새 폴더>`.
-- 엔진만: [github.com/sciencemj/qwen4-on-ssd](https://github.com/sciencemj/qwen4-on-ssd)(MIT). 코드는 여기서 고치고
-  `publish.sh <그 저장소 폴더>`로 옮긴다. 그 저장소에만 있는 것은 터미널 대화(`cli.py`)와 README다.
+  만드는 순서: `mlx-community/Qwen4-35B-A3B-4bit-text`를 받아 `python -m dotori.pack <폴더>`(그 자리에서 바꾼다),
+  그다음 `tools/release.py <그 폴더> <새 폴더>`.
+- 엔진: [github.com/sciencemj/dotori](https://github.com/sciencemj/dotori)(MIT). 터미널 대화, OpenAI 방식 API 서버, 설정 화면도 있다.
+  이름은 도토리이자 Disk-Offloaded Transformer, On-demand Routed Inference의 줄임말이다(처음 이름은 `qwen4-on-ssd`).
+
+엔진을 고치는 순서: dotori에서 고치고 `uv run pytest`와 `tools/run.sh check.py`를 돌린다 → 푸시한다 →
+Argos의 `backend/pyproject.toml`에서 `dotori`의 `rev`를 바꾸고 `uv sync`한다.
 
 ## 정확도
 
 - 공개 기준 답 9가지 **108단계가 모두 비트 단위로 같다**(mlx 0.32.3). 단, 이 확인 때는 계산 순서를 기준과 맞췄다: 합친 행렬을 나눠 곱하고, 긴 입력 어텐션의 마지막 단계는 기준의 코드로 돌렸다.
 - 평소대로 합쳐서 돌리면 16비트 반올림이 달라진다. 실제 글 4가지 360토큰의 예측 오차(nats)는 기준 2.364, 새 엔진 2.364(mlx 0.32.3), 2.385(mlx 0.32.5)다. 0.32.5와 기준의 차이는 0.021 ± 0.018로 우연과 구별되지 않는다.
 - **정정:** 앞서 "0.32.5에서 최대 2.6 벌어진다"를 문제로 적었는데 맞지 않다. 기준 답 일부는 가장 그럴듯한 단어가 아니라 뽑기로 고른 단어라 비트까지 같아도 차이가 7.3까지 나온다. 반올림만 바꿔도 드물게 2 이상 움직인다. 행렬 곱의 16비트 오차는 0.32.5가 0.32.3보다 작거나 같은 경우가 대부분이다.
-- 확인 방법: `backend/tests/test_qwen4.py`(모델 없이 2초), `check.py`(자체 기준 `reference.json` 5가지 60단계, 약 20초).
+- 확인 방법: dotori의 `tests/test_engine.py`(모델 없이 2초), `check.py`(자체 기준 `reference.json` 5가지 60단계, 약 20초).
 
 ## 속도 (풀 4.5GB, 100토큰, 화면이 GPU를 36~53% 쓰는 중, tok/s)
 
@@ -102,7 +106,7 @@ GPU 클럭을 직접 읽었다(`clock.py`, 338~1,620MHz). 그대로 두면 380~7
 | **GPU에 아주 작은 일을 계속 넣음** | 20.4 / 20.5 / 20.4 | 20.3 / 20.1 / 20.1 | 18.0 / 18.0 / 17.9 | 3회 |
 
 - 그대로와 작은 일 방식의 답변 글은 6회 모두 같다. 최대 메모리는 6.69GB로 같고, 도우미 프로세스가 47MB를 더 쓴다.
-- 작은 일: GPU 스레드 하나로 4,000번 도는 계산을 쉬지 않고 이어 넣는다(`qwen4_engine.py`의 `Keeper`). 0.5ms 쉬면 클럭이 1,158MHz, 2ms 쉬면 693MHz로 떨어진다. 400,000번짜리는 엔진의 일을 막아 토큰당 297ms가 된다.
+- 작은 일: GPU 스레드 하나로 4,000번 도는 계산을 쉬지 않고 이어 넣는다(`engine.py`의 `Keeper`). 0.5ms 쉬면 클럭이 1,158MHz, 2ms 쉬면 693MHz로 떨어진다. 400,000번짜리는 엔진의 일을 막아 토큰당 297ms가 된다.
 - 비용: 답하는 동안 GPU 약 4.3W + CPU 약 4.3W(그대로 느릴 때 0.8W + 0.4W). 도우미가 CPU 코어 절반을 쓴다.
 - 20토큰씩 번갈아 도는 비교에서는 앞 차례의 효과가 뒤에 남는다. 1차에서 실시간 스레드가 좋아 보인 것(53ms)은 되풀이되지 않았다(63~132ms).
 
@@ -170,3 +174,15 @@ GPU 클럭을 직접 읽었다(`clock.py`, 338~1,620MHz). 그대로 두면 380~7
 샘플링 탓은 아니다. 답 390토큰에서 한자 토큰이 뽑힐 확률을 단어마다 더하면 1,000토큰에 temperature 0.3은 3.7개, 만든 곳의 값
 (0.7, top_p 0.8)은 3.6개, 생각하기 값(1.0, top_p 0.95)은 5.1개다. 그 자리에서는 모델이 한자를 가장 그럴듯하게 본다는 뜻이다.
 계산은 공개 MLX 코드와 비트까지 같으므로 엔진 탓도 아니다. 원래 모델의 버릇인지 4비트로 줄인 탓인지는 확인하지 못했다.
+
+**막는 규칙** (dotori의 `no_stray_chinese`). 한자나 일본어는 그중 가장 그럴듯한 토큰이 나머지 모두보다 2.0(로짓) 이상 앞설 때만
+시작할 수 있고, 시작한 뒤에는 자유롭다. 섞여 나온 낱말은 앞선 차이가 0.1 이하(가장 큰 것 1.6)였고, 부탁받은 한자는 2.4
+이상이었다. 사용자가 한자나 일본어를 쓴 대화에서는 끈다. Argos의 실행 코드로 잰, 한자가 섞인 한국어 답의 수:
+
+| | 규칙 없음 | 규칙 있음 |
+|---|---|---|
+| 생각하지 않을 때 | 9/21 | 1/19 |
+| 생각할 때 | 6/8 | 1/10 |
+
+- 번역, 한자 뜻, 사자성어, 일본어처럼 한자가 있어야 하는 부탁은 생각하지 않을 때 12/12, 생각할 때 8/8 제대로 나왔다.
+- 속도 차이는 재는 때마다의 차이보다 작다(켜도 꺼도 16~23 tok/s). 영어 낱말이 섞이는 것("** sunlight(태양광)")은 막지 않는다.

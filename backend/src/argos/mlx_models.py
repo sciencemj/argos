@@ -304,7 +304,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             verified=False,
             vision=True,
         ),
-        # Runs in its own engine (qwen4_engine.py). `size` counts its vision and draft weights,
+        # Runs in its own engine (dotori). `size` counts its vision and draft weights,
         # which the engine cannot use yet; `memory`: with the longest prompt it is given.
         ChatModel(
             key="qwen4-35b",

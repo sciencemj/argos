@@ -447,11 +447,11 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 # its runtime id is the folder plus this, so the text-only load is never mistaken for it.
 VISION = "#vision"
 
-EXPERTS = "experts.bin"  # weights that stay on the SSD (qwen4_pack.py)
+EXPERTS = "experts.bin"  # weights that stay on the SSD (made by dotori.pack)
 
 
 def on_ssd(folder: str) -> bool:
-    """A Qwen4 whose experts stay on the SSD: qwen4_engine.py runs it, not mlx-lm."""
+    """A Qwen4 whose experts stay on the SSD: dotori runs it, not mlx-lm."""
     return (Path(folder) / EXPERTS).is_file()
 
 
@@ -661,33 +661,6 @@ class _TextModel:
         return self.lm.parameters()
 
 
-class _SsdCache:
-    """What the engine remembers of one text, as an mlx-lm prompt cache of one layer."""
-
-    def __init__(self, held: Any) -> None:
-        self.held = held
-
-    @property
-    def state(self) -> list[Any]:
-        """What `feed` has MLX compute: a later call, in another thread, cannot."""
-        return [self.held.words, self.held.layers]
-
-
-class _SsdModel:
-    """The Qwen4 engine, called the way mlx-lm calls its own models."""
-
-    def __init__(self, engine: Any) -> None:
-        self.engine = engine
-
-    def __call__(self, inputs: Any, cache: Any, **_: Any) -> Any:
-        """mlx-lm wants an answer only where it gives a single token."""
-        tokens: list[int] = inputs[0].tolist()
-        return self.engine.read(tokens, cache[0].held, answer=len(tokens) == 1)
-
-    def make_cache(self) -> list[_SsdCache]:
-        return [_SsdCache(self.engine.state())]
-
-
 def _tokenizer(folder: Path) -> Any:
     """Chat template, reasoning markers and tool format, as mlx-lm reads them for any model."""
     utils: Any = importlib.import_module("mlx_lm.utils")
@@ -734,14 +707,18 @@ def _mlx_load(model_id: str) -> MlxModel:
             f"the model is not at {source}: download it in Settings (or connect its drive)"
         )
     vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
-    engine: Any = None  # what runs a model that stays on the SSD
+    engine: Any = None  # what runs a model that stays on the SSD, and its rule for answers
+    dotori: Any = None
+    no_stray_chinese: Any = None
     if model_id.endswith(VISION):
         model, tokenizer, *rest = _vlm_load(Path(source))
         vlm = (rest[0], rest[1])
     elif on_ssd(source):
         tokenizer = _tokenizer(Path(source))
-        engine = importlib.import_module("argos.qwen4_engine").Engine(source)
-        model: Any = _SsdModel(engine)
+        engine = importlib.import_module("dotori.engine").Engine(source)
+        dotori = importlib.import_module("dotori.lm")
+        model: Any = dotori.Model(engine)
+        no_stray_chinese = dotori.no_stray_chinese(tokenizer.get_vocab())
     else:
         try:
             model, tokenizer = mlx_lm.load(source)
@@ -842,6 +819,8 @@ def _mlx_load(model_id: str) -> MlxModel:
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
             extra, processors = sampling_options(self.sampling, len(tokens) - done)
+            if engine and not dotori.asked_in_chinese(messages):
+                processors.insert(0, no_stray_chinese)  # first: it judges the model's own logits
             limit = self.answer_tokens
             enough = threading.Event() if hidden and thinking else None
             if hidden and thinking:
