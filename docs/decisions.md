@@ -93,6 +93,7 @@
 - 앱 삭제는 휴지통으로 옮긴다(영구 삭제 안 함).
 - 폰에서 열기는 Tailscale serve(tailnet 전용) + 허용한 Tailscale 계정 목록. funnel은 쓰지 않는다.
 - 소개 사이트는 `site/`, `.github/workflows/pages.yml`이 GitHub Pages로 배포한다.
+- 소개 영상은 실행한 앱에서 찍은 DOM을 CSS 3D 공간에 놓아 만든다. 앱 화면은 다시 그리지 않고, 고치면 다시 찍는다([docs/promo/README.md](promo/README.md)).
 
 ## AI OS 커널 (단계 0: 커널과 얇은 셸, `feat/ai-os-renewal`)
 

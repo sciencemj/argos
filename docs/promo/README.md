@@ -1,18 +1,21 @@
 # Argos 소개 영상
 
-약 92초(1920×1080, 30fps, 소리 없음) 소개 영상. HTML + GSAP 애니메이션이 원본이고 mp4는 거기서 뽑은 것이다.
+약 92초(1920×1080, 30fps) 소개 영상. HTML + GSAP 애니메이션이 원본이고 mp4는 거기서 뽑은 것이다.
+소리는 렌더링한 뒤 mp4에만 넣는다. 브라우저에서 여는 HTML은 소리 없이 재생된다.
 앱 화면은 다시 그리지 않고 실제 앱에서 찍은 상태를 그대로 쓰며, 영상이 더하는 것은 3D 공간과 카메라, 제목, 하루 띠, 포인터뿐이다.
 
 | 파일 | 내용 |
 | --- | --- |
 | `argos-intro.ko.html` / `argos-intro.en.html` | 브라우저에서 바로 재생(재생·일시정지·타임라인 막대, 스페이스와 ← →). `#p30`을 붙이면 30초에서 멈춘 채로 열린다 |
-| `argos-intro.ko.mp4` / `argos-intro.en.mp4` | 렌더링 결과(25MB 이하) |
-| `argos-intro.<언어>.github.mp4` | 같은 프레임을 9.5MB 이하로 줄인 것. GitHub README나 이슈에 손으로 올리는 용이라 커밋하지 않는다 |
+| `argos-intro.ko.mp4` / `argos-intro.en.mp4` | 렌더링 결과(소리까지 25MB 이하). 소개 사이트가 쓴다 |
+| `argos-intro.<언어>.github.mp4` | 같은 프레임을 소리까지 9.5MB 이하로 줄인 것. GitHub README나 이슈에 손으로 올리면 그 자리에서 재생된다(무료 계정의 첨부 한도가 10MB). 커밋하지 않는다 |
+| `../../site/assets/poster-<언어>.jpg` | 소개 사이트와 README의 그림. 영상 페이지의 한 순간을 찍은 것이다 |
 | `stage/` | 실제 앱을 조작하며 상태를 찍는 무대 |
 | `film/` | 찍은 상태로 영상을 만드는 코드 |
 | `capture.mjs` | HTML → mp4 렌더러 |
 
-장면: 인트로 → 오늘 → 대화 → 에이전트 브라우저 → 자료 → 모델 → 비공개(화면 전체가 어두워진다) → 통제 → 어디서나 → 아웃트로.
+장면: 인트로 → 오늘 → 대화 → 에이전트 브라우저 → 자료 → 모델 → 비공개(화면 전체가 어두워진다) → 통제 → 어디서나 → 연결 → 아웃트로.
+첫 프레임은 GitHub가 올린 영상의 미리 보기로 쓰므로, 로고와 제목이 처음부터 읽히게 둔다.
 앱 창은 한 공간에 떠 있는 판이고, 이야기하는 부분(카드, 메뉴, 입력창)이 창에서 떠올랐다 돌아간다. 장면이 바뀔 때마다 하루 띠의 표시가 그 시각으로 움직인다.
 모델이 답하는 장면은 기다리는 시간을 줄였고 화면 아래에 그렇게 적는다. 제목은 영어가 더 길므로 두 언어를 모두 확인한다.
 
@@ -22,8 +25,14 @@ HTML과 mp4는 직접 고치지 않는다. 화면이나 데모 데이터를 바�
 cd docs/promo
 (cd stage && bun --install=force shoot.mjs ko)                           # 1. 찍기, 약 1분 30초
 bun film/build.mjs ko                                                    # 2. 만들기, argos-intro.ko.html
-bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # 3. 렌더링, 약 10분
+KEEP=/tmp/ko.mkv bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # 3. 렌더링, 약 10분
+SOUND=/tmp/ko.wav bun --install=force capture.mjs /tmp/ko.mkv argos-intro.ko.mp4          # 4. 소리 넣기, 약 2분
+bun --install=force capture.mjs argos-intro.ko.html ../../site/assets/poster-ko.jpg 30 5.15  # 5. 포스터, 5.15초의 한 장
 ```
+
+`KEEP`은 그린 프레임을 손실 없이 남긴다(한 언어에 약 1GB). 그 파일을 HTML 대신 주면 다시 그리지 않고 두 mp4만 새로 만든다.
+`SOUND`는 거기에 넣을 소리이고, 영상보다 짧으면 무음으로 채우고 길면 자른다(AAC, 192kb/s와 GitHub용 96kb/s). 없으면 소리 없는 mp4가 된다.
+한도를 넘으면 큰 파일은 화질을 한 단계씩 낮춰 다시 만들고, GitHub용은 소리만큼 화면의 비트를 줄인다.
 
 브라우저 하나가 메모리를 약 1.7GB 쓴다. 렌더링은 하나로 하고(`WORKERS=1`이 기본값), 메모리가 넉넉하면 `WORKERS=4`처럼 늘린다.
 확인만 할 때는 `DRAFT=1`로 절반 크기에 흔들림 효과 없이 그린다. 파일 이름 뒤에 `30 60 70`(fps, 시작 초, 끝 초)을 붙이면 그 구간만 그린다.
@@ -39,11 +48,20 @@ ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install c
 | `film/afternoon.js` | 오후 장면(예약, 자료, 모델)과 그 창들 |
 | `film/evening.js` | 저녁 장면(비공개부터 아웃트로까지)과 그 장면들의 창. `scenes.js`가 불러온다 |
 | `film/engine.js` | 창 안에서 일어나는 일(포인터와 누름, 타자, 답이 써지는 모습), 제목과 하루 띠, 창에서 창으로 넘어가는 전환 |
-| `film/space.js` | 3D 공간: 카메라, 두께와 그림자가 있는 창, 창에서 떠오르는 부분, 밤과 낮 |
+| `film/space.js` | 3D 공간(아래) |
 | `film/keys.js` | 한글을 두벌식 자판으로 한 타씩 친 모습 |
 | `film/texts.mjs` | 제목과 설명(한국어·영어를 나란히 적는다) |
 | `film/film.html`, `film/film.css` | 틀과 재생 버튼 |
 | `film/build.mjs` | 장면 파일(`film/*.js`)에 이름이 나온 상태만 골라 HTML 하나로 묶는다 |
+
+3D는 CSS `perspective`와 `transform`만 쓴다. `film/space.js`에 있는 조각은 네 가지다.
+
+- `Track`: 시각을 넣으면 값이 나오는 키프레임. 카메라와 창의 자리, 기울기가 모두 이것이다.
+- `Body`: 공간에 놓인 것(제목, 하루 띠, 창). 자리와 기울기, 투명도를 갖고 카메라(`cam`)가 보는 대로 그려진다.
+- `Slab`: 두께와 그림자가 있는 앱 창. 찍은 상태를 갈아 끼우고, `in`에 적은 부분을 창 위로 떠올린다. `page: 0`이면 창은 숨고 떠오른 부분만 남는다.
+- `motion`: 한 프레임 사이에 화면이 몇 픽셀 움직이는지. `capture.mjs`가 이것으로 흔들림 효과에 쓸 그림 수를 정한다.
+
+지킬 것:
 
 - 모든 모습은 시각만으로 정해져야 한다. 어느 시각으로 바로 가도 같은 화면이 나와야 하고, 렌더링할 때 브라우저 여러 개가 나눠 그릴 수도 있어서
   순서에 기대는 코드가 있으면 이음매가 보인다. GSAP이 못 다루는 값은 `engine.js`의 `live`로 잇는다.
