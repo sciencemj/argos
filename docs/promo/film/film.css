@@ -1,9 +1,13 @@
 /* The film's own page: the app's tokens (frontend/src/index.css), one frame, one ribbon. */
-/* The app's tokens, and the side of a slab. */
-:root {
-  --page: #f7f7f7; --side: #d3d3d1; --ink: #000; --meta: #6b6b6b; --line-soft: #e1e1e0; --track: #d6d6d4; --past: #b2b2b2; --busy: #484758;
-  --sans: "IBM Plex Sans KR", system-ui, sans-serif;
-  color-scheme: light;
+:root { --sans: "IBM Plex Sans KR", system-ui, sans-serif; color-scheme: light; }
+/* The app's tokens, and the side of a slab: by day, and by night (--night is 1). */
+.film {
+  --night: 0; --dark: calc(var(--night) * 100%);
+  --page: color-mix(in srgb, #1c1c27 var(--dark), #f7f7f7); --card: color-mix(in srgb, #242433 var(--dark), #fff); --side: color-mix(in srgb, #3c3c4f var(--dark), #d3d3d1);
+  --ink: color-mix(in srgb, #fff var(--dark), #000); --meta: color-mix(in srgb, #9494a2 var(--dark), #6b6b6b); --line-soft: color-mix(in srgb, #2f2f40 var(--dark), #e1e1e0);
+  --track: color-mix(in srgb, #3c3c4f var(--dark), #d6d6d4); --past: color-mix(in srgb, #5a5a6e var(--dark), #b2b2b2); --busy: color-mix(in srgb, #c6c6d0 var(--dark), #484758);
+  --sky: color-mix(in srgb, #15151d var(--dark), #f1f1f0); --ground: color-mix(in srgb, #0c0c12 var(--dark), #e4e4e2);
+  --air: color-mix(in srgb, rgb(0 0 0 / 0.5) var(--dark), rgb(24 24 37 / 0.17));
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 24px; background: #efefee; font-family: var(--sans); color: #181825; -webkit-font-smoothing: antialiased; }
@@ -13,7 +17,7 @@ body { margin: 0; padding: 24px; background: #efefee; font-family: var(--sans); 
 
 .film {
   position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0;
-  background: linear-gradient(#f1f1f0, #e4e4e2); color: var(--ink); letter-spacing: -0.01em; user-select: none;
+  background: linear-gradient(var(--sky), var(--ground)); color: var(--ink); letter-spacing: -0.01em; user-select: none;
 }
 .film b { font-weight: 500; }
 
@@ -28,19 +32,20 @@ body { margin: 0; padding: 24px; background: #efefee; font-family: var(--sans); 
 .slab > * { position: absolute; left: 0; top: 0; }
 .edge, .face { width: 1200px; height: 640px; border-radius: 14px; }
 .edge { background: var(--side); }
-.face { overflow: hidden; background: var(--page); backface-visibility: hidden; box-shadow: inset 0 0 0 1px var(--line-soft); }
+.face { --there: 100%; overflow: hidden; background: color-mix(in srgb, var(--page) var(--there), transparent); backface-visibility: hidden; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line-soft) var(--there), transparent); }
 .part { width: 1200px; height: 640px; transform-origin: 0 0; backface-visibility: hidden; pointer-events: none; }
 .part.round { overflow: hidden; border-radius: 14px; }
 .slab iframe { position: absolute; left: 0; top: 0; border: 0; visibility: hidden; pointer-events: none; }
 .under, .shade { position: absolute; inset: 0; z-index: 5; }
 .shade { background: #181825; opacity: 0; }
 .near, .far { position: absolute; background: var(--tone); box-shadow: 0 0 var(--soft) var(--soft) var(--tone); will-change: transform, opacity; }
-.near { --tone: rgba(24, 24, 37, 0.22); }
-.far { --tone: rgba(24, 24, 37, 0.17); }
-.plate { position: absolute; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px var(--line-soft); }
+.near { --tone: color-mix(in srgb, rgb(0 0 0 / 0.5) var(--dark), rgb(24 24 37 / 0.22)); }
+.far { --tone: var(--air); }
+.plate { position: absolute; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line-soft); }
+.tint { position: absolute; z-index: 3; background: #181825; opacity: 0; }
 /* Its shadow in the air. Blurred, so it is drawn small and stretched. */
 .world > .cast { zoom: 0.2; will-change: transform; }
-.cast::before { content: ""; position: absolute; left: -440px; top: -170px; width: 880px; height: 340px; background: rgba(24, 24, 37, 0.17); box-shadow: 0 0 140px 140px rgba(24, 24, 37, 0.17); }
+.cast::before { content: ""; position: absolute; left: -440px; top: -170px; width: 880px; height: 340px; background: var(--air); box-shadow: 0 0 140px 140px var(--air); }
 /* The viewer's hand: white, so that it is never taken for the agent's black pointer. */
 .hand, .trace { width: 0; height: 0; opacity: 0; }
 .hand svg { position: absolute; left: -1px; top: -1px; width: 19px; overflow: visible; fill: #fff; stroke: #181825; stroke-width: 1.4; }
@@ -54,6 +59,7 @@ body { margin: 0; padding: 24px; background: #efefee; font-family: var(--sans); 
 .board h2 { margin: 0; font-size: 1em; line-height: 1.26; font-weight: 300; letter-spacing: -0.04em; }
 .board h2 .row { margin-left: -0.045em; }
 .board p { margin: 0.7em 0 0; font-size: 0.42em; line-height: 1.45; color: var(--meta); }
+.board .foot { margin-top: 1.1em; color: var(--ink); }
 .brand { display: flex; align-items: center; gap: 0.44em; font-size: 0.46em; font-weight: 500; letter-spacing: -0.03em; margin-bottom: 0.9em; }
 .board .brand { display: flex; }
 .brand svg { width: 1.7em; height: 1.7em; fill: var(--ink); }

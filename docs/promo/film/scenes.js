@@ -1,12 +1,13 @@
 // The film, scene by scene: one day, one window that comes apart into its layers. Every scene
 // starts at the time it is given and returns when the next one starts. Places are in the app's
 // own pixels, from the window's top left corner; `k` is how large one of them is in the frame.
+import * as afternoon from "./afternoon.js";
 import * as f from "./engine.js";
+import * as evening from "./evening.js";
 
 const { tl, cam, lift, turn, show, enter, find, next, spot, appear, move, leave, press, hide, type, stream } = f;
 const $ = (query) => document.querySelector(query);
 
-const BUBBLE = "ol.content-in > li:last-child > p";
 const ANSWERING = ["chat.loading", "chat.reading", "chat.tool-prep", "chat.tool-event", "chat.tool-task", "chat.writing", "chat.answered"];
 /** How far behind Today the window of the chat stands. */
 const BEHIND = -2400;
@@ -16,11 +17,10 @@ const PLAN = {
     states: ["today.morning", "today.checked"],
     parts: {
       side: { q: "nav", round: true },
-      row: { q: "nav a[href^='/s/']" },
+      row: { q: "nav a[href^='/s/']", in: ["today.checked"] },
       words: { q: "h1", card: false },
-      day: { q: "section ol", card: false },
-      list: { q: "section ul", card: false },
-      box: { q: ".desk" },
+      list: { q: "section ul", card: false, in: ["today.morning"] },
+      box: { q: ".desk", in: ["today.morning"] },
     },
   },
   chat: {
@@ -28,19 +28,15 @@ const PLAN = {
     states: ["chat.empty", "chat.typed", ...ANSWERING],
     parts: {
       side: { q: "nav", round: true, in: ["chat.empty", "chat.typed"] },
-      box: { q: ".desk", in: ["chat.empty", "chat.typed", "chat.loading", "chat.reading", "chat.tool-prep"] },
+      box: { q: ".desk", in: ["chat.empty", "chat.typed", "chat.loading", "chat.reading"] },
       bubble: { q: "ol.content-in > li > p", in: ANSWERING },
-      answer: { q: "ol.content-in > li:last-child > div", in: ANSWERING, plate: true },
+      answer: { q: "ol.content-in > li:last-child > div", in: ANSWERING.slice(1), plate: true },
     },
   },
   tabs: { states: ["chat.events", "chat.tasks"], parts: { row: { q: "main ul > li", i: 1, plate: true } } },
   errand: {
     states: ["browser.reading", "browser.tool-open", "browser.laptop"],
-    parts: { bubble: { q: BUBBLE }, laptop: { q: ".laptop", in: ["browser.laptop"], card: false }, box: { q: ".desk" } },
-  },
-  library: {
-    states: ["browser.front", "browser.front-press", "browser.rooms", "browser.rooms-press", "browser.friday", "browser.friday-press"],
-    parts: { panel: { q: "aside" }, pointer: { q: ".browser-pointer", card: false, in: ["browser.front-press", "browser.rooms", "browser.rooms-press", "browser.friday", "browser.friday-press"] } },
+    parts: { laptop: { q: ".laptop", in: ["browser.laptop"], card: false } },
   },
 };
 /** The app's own line of the day, on the page of Today. */
@@ -125,10 +121,10 @@ function chat(t) {
   f.drop("t-chat", b + 0.9);
   turn("chat", { ry: -5 }, b, 1.15);
   lift("chat", "side", { z: 0 }, b + 0.2, 0.8);
-  type("chat.typed", next("chat.empty").type, b + 0.7, 2.3);
-  cam("chat", { x: 704, y: 386, z: 40, k: 1.96, ry: 3, rx: 5 }, b + 1.1, 2, "sine.inOut");
+  type("chat.typed", next("chat.empty").type, b + 0.7, 1.95);
+  cam("chat", { x: 704, y: 386, z: 40, k: 1.96, ry: 3, rx: 5 }, b + 1.1, 1.75, "sine.inOut");
   // Sent: it flies to its place in the conversation.
-  const s = b + 3.25;
+  const s = b + 2.9;
   show("chat.loading", s);
   lift("chat", "bubble", { z: 128, y: 296, x: -300 }, s, 0);
   lift("chat", "bubble", { x: 0, y: 0 }, s, 0.7, "power3.inOut");
@@ -148,7 +144,7 @@ function chat(t) {
   show("chat.answered", s + 2.85);
   cam("chat", { x: 694, y: 261, k: 2.12, ry: -5, rx: 3 }, s + 1.2, 2.8, "sine.inOut");
   // Both are where they belong: the tabs are the faces of a box.
-  const e = s + 4.15;
+  const e = s + 4.05;
   appear("chat", [640, 330], e - 0.75);
   move(next("chat.answered"), e - 0.7, 0.6);
   press("chat.answered", e);
@@ -162,7 +158,7 @@ function chat(t) {
   lift("tabs", "row", { z: 84, y: 10 }, e + 0.95, 0.55, "back.out(1.4)");
   cam("tabs", { x: 712, y: 292, k: 2.02, ry: -7, rx: 4 }, e + 1.4, 1.2, "sine.inOut");
   // The next tab is only pressed: a quiet beat between two turns. The camera walks round it.
-  const d = e + 2.6;
+  const d = e + 2.45;
   appear("tabs", [560, 260], d - 0.75);
   move(next("chat.events"), d - 0.7, 0.55);
   press("chat.events", d);
@@ -172,7 +168,7 @@ function chat(t) {
   hide(d + 0.6);
   cam("tabs", { x: 738, y: 284, k: 2.02, ry: 12, rx: 4 }, d - 0.1, 1.6);
   lift("tabs", "row", { z: 84, y: 5 }, d + 0.3, 0.55, "back.out(1.4)");
-  return d + 2.1;
+  return d + 1.8;
 }
 
 function browser(t) {
@@ -200,13 +196,13 @@ function browser(t) {
   lift("errand", "laptop", { z: 90 }, t + 2.1, 0.9);
   // To the laptop, and into its screen: what it shows is really there, behind it.
   const p = t + 3.05;
-  cam("errand", { x: 380, y: 400, z: 90, k: 3.1, ry: 3.5, rx: 0 }, p, 1.2);
+  cam("errand", { x: 344, y: 400, z: 90, k: 3.1, ry: 3.5, rx: 0 }, p, 1.2);
   turn("errand", { ry: 0 }, p, 1.2);
   appear("errand", [560, 480], p + 0.35, "laptop");
   move(next(small), p + 0.45, 0.65, "laptop");
   press(small, p + 1.3);
   hide(p + 1.38);
-  f.through("errand", "laptop", { glass, image }, "library", { state: "browser.front", picture: "aside img" }, p + 1.42, 1.25, { x: 888, y: 322, k: 1.66, ry: -2, rx: 1 });
+  f.through("errand", "laptop", { glass, image }, "library", { state: "browser.front", picture: "aside img" }, p + 1.42, 1.25, 1.66);
   const l = p + 2.7;
   lift("library", "panel", { z: 60 }, l - 0.45, 0.9);
   // The agent's steps: it points, presses, and the next page is there.
@@ -229,10 +225,10 @@ function browser(t) {
 }
 
 async function start() {
-  await f.load(PLAN);
+  await f.load({ ...PLAN, ...afternoon.PLAN, ...evening.PLAN });
   await document.fonts.ready;
   let t = intro();
-  for (const scene of [today, chat, browser]) t = scene(t);
+  for (const scene of [today, chat, browser, ...afternoon.SCENES, ...evening.SCENES]) t = scene(t);
   f.end(t);
   player();
   window.__argosTimeline = tl;
