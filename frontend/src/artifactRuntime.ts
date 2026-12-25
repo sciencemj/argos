@@ -61,11 +61,14 @@ self.onmessage=function(m){var d=m.data||{};if(d.type==="init"){if(__started)ret
 })();
 `;
 
-/** Worker side, after Preact: the app module, registered now and rendered on `init`. */
+/** Worker side, after Preact: the app module, registered now and rendered on `init`. The
+ * hooks also answer to the names models guess: bare, on `Preact`, and `argos.useState`
+ * (plain state: only `argos.save` keeps it). */
 export function workerApp(compiled: string): string {
   return `
 var React=Object.assign({},preact,preactHooks,{createElement:preact.h});React.default=React;
-var h=preact.h,Fragment=preact.Fragment;
+var h=preact.h,Fragment=preact.Fragment,Preact=React,{useState,useEffect,useRef,useMemo,useCallback,useReducer}=React;
+argos.useState=useState;
 __argosMount(function(__root,__fail){var exports={},module={exports:exports};
 function require(n){if(n==="react"||n==="preact"||n==="react-dom"||n==="preact/hooks"||n==="react/jsx-runtime")return React;throw new Error("Only React can be imported here: "+n)}
 try{(function(exports,module,require){${compiled}

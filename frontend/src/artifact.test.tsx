@@ -684,3 +684,38 @@ self.postMessage({ type: "save_state", state: { n: 99 }, base: 42 });`;
   out.port?.close();
   dom.window.close();
 });
+
+test.each([
+  // The example in render_artifact's description (tools.py).
+  ["the described way", 'import { useState } from "react";', "useState"],
+  ["a hook without its import", "", "useState"],
+  ["Preact.useState", "", "Preact.useState"],
+  ["argos.useState", "", "argos.useState"],
+])("a tsx app keeps state and draws again: %s", async (_, head, hook) => {
+  const code = `${head}
+export default function App() {
+  const [n, setN] = ${hook}(argos.state ?? 0);
+  const change = (v) => { setN(v); argos.save(v); };
+  return <button onClick={() => change(n + 1)}>{n}</button>;
+}`;
+  const { doc } = await buildDoc(
+    "tsx",
+    code,
+    "a1",
+    { dark: false, tokens: {} },
+    { token: "t", state: null, version: null },
+  );
+  const { dom, errors, out } = await runFrame(doc);
+  const got: unknown[] = [];
+  (out.port as MessagePort).onmessage = (e) => got.push(e.data);
+  const button = () => dom.window.document.querySelector("button");
+  await vi.waitFor(() => expect(button()?.textContent).toBe("0"));
+  button()?.click();
+  await vi.waitFor(() => expect(button()?.textContent).toBe("1"));
+  await vi.waitFor(() =>
+    expect(got).toEqual([{ type: "save_state", state: 1, base: null }]),
+  );
+  expect(errors).toEqual([]);
+  out.port?.close();
+  dom.window.close();
+});

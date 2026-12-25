@@ -315,12 +315,22 @@ class RenderArtifactArgs(BaseModel):
         description="html: a static page (scripts don't run); svg; mermaid: a diagram; "
         "tsx: an interactive Preact component (export default), the only kind that runs code"
     )
-    code: str = Field(min_length=1, max_length=MAX_ARTIFACT_CODE)
+    code: str = Field(
+        min_length=1,
+        max_length=MAX_ARTIFACT_CODE,
+        description="The complete code. In tsx, useState draws the screen again; argos.save only "
+        "stores the state for the next time, so call both:\n"
+        'import { useState } from "react";\n'
+        "export default function App() {\n"
+        "  const [n, setN] = useState(argos.state ?? 0);\n"
+        "  const change = (v) => { setN(v); argos.save(v); };\n"
+        "  return <button onClick={() => change(n + 1)}>{n}</button>;\n"
+        "}",
+    )
     state: Any = Field(
         default=None,
-        description="Optional starting state for a tsx mini app (JSON). The app reads "
-        "argos.state, saves with argos.save(state) and hears state saved elsewhere "
-        "through argos.onState(fn).",
+        description="Optional first argos.state of a tsx app (JSON). argos.onState(fn) hears "
+        "state saved on another screen.",
     )
 
 
@@ -979,7 +989,8 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "list_tasks",
-                "List tasks, optionally by space and status.",
+                "List tasks, optionally by space and status: todo, in_progress, review or done. "
+                "All but done are unfinished: to find those, leave status out.",
                 "read",
                 ListTasksArgs,
                 list_tasks,
@@ -1076,7 +1087,8 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "remember",
                 "Save a lasting fact about the user or their work (a preference, a decision, "
-                "a name) so later conversations can use it.",
+                "a name) so later conversations can use it. Only when the user asks you to "
+                "remember or note it: something they merely mention is not a request.",
                 "write",
                 RememberArgs,
                 remember,
@@ -1091,7 +1103,8 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "search_knowledge",
                 "Search the user's documents (uploaded files, linked folders, Obsidian notes) "
-                "by words and meaning. Returns passages with their file and page/section: "
+                "by words and meaning. They may also hold dates and plans that are not in "
+                "events or tasks. Returns passages with their file and page/section: "
                 "cite them as (file · page) when you use them.",
                 "read",
                 SearchKnowledgeArgs,
@@ -1102,9 +1115,9 @@ def core_tools() -> ToolRegistry:
                 "Show the user a visual or interactive artifact in the chat: a static HTML "
                 "page, an SVG, a Mermaid diagram, or an interactive TSX (Preact) component. "
                 "A TSX app runs in a worker with no network, no links and no innerHTML "
-                "(render with JSX only); it keeps state with argos.save(state) and may ask "
-                "the user to create a task or send a message through "
-                "argos.action(name, payload).",
+                "(render with JSX only). It may ask the user to approve "
+                'argos.action("create_task", {title, due_at}) or '
+                'argos.action("send_message", {text}).',
                 "read",
                 RenderArtifactArgs,
                 render_artifact,
