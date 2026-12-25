@@ -8,6 +8,13 @@ export const TEXTS = {
     restart: "처음부터",
     seek: "재생 위치",
     hint: "소리 없는 영상이에요. 스페이스로 재생·멈춤, ← →로 2초씩 이동",
+    // The words that stand in the space, by scene; \n is a new line.
+    boards: {
+      intro: ["내 Mac에서 도는\n*개인용 AI OS*", "일정, 할 일, 자료, AI 대화를 앱 하나에서"],
+      today: ["하루가 *한 문장*으로 시작돼요", "할 일을 끝내면 문장도 바로 바뀌어요"],
+      chat: ["부탁하면\n*일정과 할 일*이\n돼요", "주제별 스페이스에 대화, 할 일,\n일정, 자료를 함께 둬요"],
+      browser: ["웹에서 하는 일도\n*맡겨요*", "예약이나 결제 버튼은\n누르기 전에 물어요"],
+    },
     note: "기다리는 시간은 영상에서 줄였어요",
     about: "일정, 할 일, 자료, AI 대화를 앱 하나에서",
     kept: "데이터는 이 Mac에 저장해요. 클라우드 모델은 연결했을 때만 써요",
@@ -34,6 +41,12 @@ export const TEXTS = {
     restart: "Restart",
     seek: "Position",
     hint: "A silent film. Space plays and pauses, ← → skip 2 seconds",
+    boards: {
+      intro: ["A *personal AI OS*\nthat runs on your Mac", "Calendar, tasks, files and AI chat in one app"],
+      today: ["Your day, in *one sentence*", "Finish a task and the sentence changes with it"],
+      chat: ["*Ask*, and\nit's on your\ncalendar", "Each space keeps its chat, tasks,\nevents and files"],
+      browser: ["*Hand off*\nweb errands", "It asks before it books\nor pays for anything"],
+    },
     note: "Waiting time cut for this video",
     about: "Calendar, tasks, files and AI chat in one app",
     kept: "Your data is stored on this Mac. Cloud models are used only if you connect them",

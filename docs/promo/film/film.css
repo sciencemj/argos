@@ -1,5 +1,7 @@
 /* The film's own page: the app's tokens (frontend/src/index.css), one frame, one ribbon. */
+/* The app's tokens, and the side of a slab. */
 :root {
+  --page: #f7f7f7; --side: #d3d3d1; --ink: #000; --meta: #6b6b6b; --line-soft: #e1e1e0; --track: #d6d6d4; --past: #b2b2b2; --busy: #484758;
   --sans: "IBM Plex Sans KR", system-ui, sans-serif;
   color-scheme: light;
 }
@@ -11,54 +13,66 @@ body { margin: 0; padding: 24px; background: #efefee; font-family: var(--sans); 
 
 .film {
   position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0;
-  background: var(--desk); color: var(--ink); letter-spacing: -0.01em; user-select: none;
+  background: linear-gradient(#f1f1f0, #e4e4e2); color: var(--ink); letter-spacing: -0.01em; user-select: none;
 }
 .film b { font-weight: 500; }
 
-/* The app's window: the camera looks through it. */
-.win {
-  position: absolute; left: 128px; top: 200px; width: 1664px; height: 900px; overflow: hidden; background: var(--page);
-  border: 1px solid var(--line-soft); border-radius: 18px 18px 0 0; box-shadow: 0 12px 28px -8px rgba(24, 24, 37, 0.1);
-}
-.night { position: absolute; inset: 0; background: var(--desk); color: var(--ink); visibility: hidden; }
-.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.world iframe { position: absolute; left: 0; top: 0; border: 0; visibility: hidden; pointer-events: none; transform-origin: 0 0; }
-/* The viewer's hand: white, so that it is never taken for the agent's black pointer. */
-.hand { z-index: 999; position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; }
-.hand svg { position: absolute; left: -1px; top: -1px; width: 19px; overflow: visible; transform-origin: 1px 1px; fill: #fff; stroke: #181825; stroke-width: 1.4; }
-.hand i { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--ink); opacity: 0; }
+/* The space. Everything in #world is laid out twice as large as the app and shown at half the
+   size: Chromium draws a layer in 3D at the size it is laid out in, and the camera comes close. */
+.stage { position: absolute; inset: 0; perspective: 2400px; perspective-origin: 50% 50%; overflow: hidden; }
+.world { position: absolute; left: 960px; top: 540px; width: 0; height: 0; transform-origin: 0 0; transform-style: preserve-3d; }
+.world > * { zoom: 2; position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 
-/* A scene's title and its line. */
-.head { position: absolute; left: 128px; top: 40px; white-space: nowrap; }
-.head h2 { margin: 0; font-size: 54px; line-height: 72px; font-weight: 300; letter-spacing: -0.035em; overflow: hidden; }
-.head h2 span, .big .row span { display: inline-block; padding-right: 0.06em; }
-.head p { margin: 6px 0 0 2px; font-size: 26px; line-height: 38px; color: var(--meta); overflow: hidden; }
-.head p span { display: inline-block; }
-.head p em { font-style: normal; margin-left: 22px; padding-left: 22px; border-left: 1px solid var(--past); }
-.head p .note { opacity: 0; }
+/* A window: a matte slab. */
+.slab { width: 1200px; height: 640px; transform-style: preserve-3d; visibility: hidden; }
+.slab > * { position: absolute; left: 0; top: 0; }
+.edge, .face { width: 1200px; height: 640px; border-radius: 14px; }
+.edge { background: var(--side); }
+.face { overflow: hidden; background: var(--page); backface-visibility: hidden; box-shadow: inset 0 0 0 1px var(--line-soft); }
+.part { width: 1200px; height: 640px; transform-origin: 0 0; backface-visibility: hidden; pointer-events: none; }
+.part.round { overflow: hidden; border-radius: 14px; }
+.slab iframe { position: absolute; left: 0; top: 0; border: 0; visibility: hidden; pointer-events: none; }
+.under, .shade { position: absolute; inset: 0; z-index: 5; }
+.shade { background: #181825; opacity: 0; }
+.near, .far { position: absolute; background: var(--tone); box-shadow: 0 0 var(--soft) var(--soft) var(--tone); will-change: transform, opacity; }
+.near { --tone: rgba(24, 24, 37, 0.22); }
+.far { --tone: rgba(24, 24, 37, 0.17); }
+.plate { position: absolute; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px var(--line-soft); }
+/* Its shadow in the air. Blurred, so it is drawn small and stretched. */
+.world > .cast { zoom: 0.2; will-change: transform; }
+.cast::before { content: ""; position: absolute; left: -440px; top: -170px; width: 880px; height: 340px; background: rgba(24, 24, 37, 0.17); box-shadow: 0 0 140px 140px rgba(24, 24, 37, 0.17); }
+/* The viewer's hand: white, so that it is never taken for the agent's black pointer. */
+.hand, .trace { width: 0; height: 0; opacity: 0; }
+.hand svg { position: absolute; left: -1px; top: -1px; width: 19px; overflow: visible; fill: #fff; stroke: #181825; stroke-width: 1.4; }
+.hand i { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--ink); opacity: 0; }
+.trace::before { content: ""; position: absolute; left: 1px; top: 4px; width: 9px; height: 13px; border-radius: 6px; background: #181825; box-shadow: 0 0 7px 3px #181825; }
+
+/* Words that stand in the space. */
+.board { white-space: nowrap; transform-style: preserve-3d; visibility: hidden; }
+.board * { transform-style: preserve-3d; }
+.board .row { display: block; width: max-content; transform-origin: 0 100%; padding-right: 0.1em; }
+.board h2 { margin: 0; font-size: 1em; line-height: 1.26; font-weight: 300; letter-spacing: -0.04em; }
+.board h2 .row { margin-left: -0.045em; }
+.board p { margin: 0.7em 0 0; font-size: 0.42em; line-height: 1.45; color: var(--meta); }
+.brand { display: flex; align-items: center; gap: 0.44em; font-size: 0.46em; font-weight: 500; letter-spacing: -0.03em; margin-bottom: 0.9em; }
+.board .brand { display: flex; }
+.brand svg { width: 1.7em; height: 1.7em; fill: var(--ink); }
+
+/* On the frame itself. */
+.note { position: absolute; right: 56px; bottom: 40px; font-size: 26px; line-height: 38px; color: var(--meta); opacity: 0; }
 
 /* The day, in the proportions the app draws it in: --u is one of the app's pixels. */
-.day { --u: 1; --hour: 12px; --time: 24px; position: absolute; height: 0; }
-.day > * { position: absolute; }
+.day { --u: 1; --hour: 12px; --time: 21px; height: 0; }
+.day > * { display: block; position: absolute; }
 .track { left: 0; right: 0; top: calc(var(--u) * -3px); height: calc(var(--u) * 6px); border-radius: 99px; background: var(--track); transform-origin: 0 50%; }
 .bar { top: calc(var(--u) * -3px); height: calc(var(--u) * 6px); border-radius: 99px; background: var(--busy); transform-origin: 0 50%; }
-.dot { width: calc(var(--u) * 10px); height: calc(var(--u) * 10px); margin: calc(var(--u) * -5px); border-radius: 50%; border: calc(var(--u) * 2px) solid var(--busy); background: var(--desk); }
+.dot { width: calc(var(--u) * 10px); height: calc(var(--u) * 10px); margin: calc(var(--u) * -5px); border-radius: 50%; border: calc(var(--u) * 2px) solid var(--busy); background: var(--page); }
 .bar.past { background: var(--past); }
 .dot.past { border-color: var(--past); }
 .hour { top: calc(var(--u) * 10px); font-size: var(--hour); line-height: 1.5; color: var(--meta); font-variant-numeric: tabular-nums; }
 .hour span { display: block; }
 .now { width: calc(var(--u) * 2px); height: calc(var(--u) * 18px); margin-left: calc(var(--u) * -1px); top: calc(var(--u) * -9px); border-radius: 99px; background: var(--ink); }
 .now span { position: absolute; font-style: normal; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); font-size: var(--time); line-height: 1.2; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-
-/* Intro and outro. */
-.big { position: absolute; left: 128px; top: 352px; font-weight: 300; font-size: 124px; line-height: 160px; letter-spacing: -0.045em; white-space: nowrap; }
-.big .row { overflow: hidden; margin-left: -6px; padding-left: 6px; }
-.brand { position: absolute; left: 128px; top: 196px; display: flex; align-items: center; gap: 24px; font-size: 52px; font-weight: 500; letter-spacing: -0.03em; }
-.brand svg { width: 92px; height: 92px; fill: var(--ink); transform-origin: 50% 60%; }
-.about { position: absolute; left: 132px; top: 700px; font-size: 38px; line-height: 52px; color: var(--meta); white-space: nowrap; overflow: hidden; }
-.about span { display: inline-block; }
-.address { position: absolute; left: 132px; top: 806px; font-size: 40px; font-weight: 500; letter-spacing: -0.015em; white-space: nowrap; }
-.address em { font-style: normal; font-weight: 400; color: var(--meta); margin-right: 22px; padding-right: 22px; border-right: 1px solid var(--past); }
 
 /* The player. */
 .ctrl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keystrokes } from "./keys.js";
-import { ADDRESS, TEXTS } from "./texts.mjs";
+import { TEXTS } from "./texts.mjs";
 
 const here = import.meta.dir;
 const [lang = "ko"] = process.argv.slice(2);
@@ -37,21 +37,16 @@ if (!bundle.success) throw new AggregateError(bundle.logs, "the scenes do not bu
 const js = (await bundle.outputs[0].text()).replaceAll("</script", "<\\/script");
 
 const rich = (text) => text.replace(/\*(.+?)\*/g, "<b>$1</b>");
-const rows = (lines) => lines.map((line) => `<div class="row"><span>${rich(line)}</span></div>`).join("");
-const heads = Object.entries(words.scenes)
-  .map(([id, [title, line, need]]) => {
-    const h2 = title ? `<span>${rich(title)}</span>` : "&nbsp;";
-    return `<div class="head" id="head-${id}"><h2>${h2}</h2><p><span>${line}${need ? `<em>${need}</em>` : ""}<em class="note">${words.note}</em></span></p></div>`;
-  })
-  .join("\n      ");
+const rows = (text) => text.split("\n").map((line) => `<span class="row">${rich(line)}</span>`).join("");
 const [, dog] = shot.states[order[0]].html.match(/viewBox="107 138 780 780"[^>]*><path[^>]* d="([^"]+)"/);
+const brand = `<div class="row brand"><svg viewBox="107 138 780 780"><path fill-rule="evenodd" d="${dog}"/></svg><span>Argos</span></div>`;
+const boards = Object.entries(words.boards)
+  .map(([id, [title, line]]) => `<div class="board" id="t-${id}">${id === "intro" ? brand : ""}<h2>${rows(title)}</h2><p>${rows(line)}</p></div>`)
+  .join("\n        ");
 const slots = {
-  ...words, lang, heads, dog, js,
-  address: ADDRESS,
+  ...words, lang, boards, js,
   css: read("film.css"),
   fonts: shot.fonts[0].replaceAll("&", "&amp;"),
-  intro: rows(words.intro),
-  outro: rows(words.outro),
   shot: Buffer.from(packed).toString("base64"),
 };
 const out = join(here, `../argos-intro.${lang}.html`);
