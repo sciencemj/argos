@@ -381,12 +381,25 @@ async def _guard(session: AsyncSession, ctx: ToolContext, *space_ids: str | None
 
 async def _guard_item(
     session: AsyncSession, ctx: ToolContext, model: type[Task] | type[Event], item_id: str
-) -> None:
+) -> Task | Event:
     item = await session.get(model, item_id, populate_existing=True)
     await _open(session, ctx, privacy.of(item) if item else set())
     if item is None:
         kind = model.__tablename__
         raise services.NotFoundError(f"{kind} {item_id} not found: list_{kind}s gives the ids")
+    return item
+
+
+def _must_change(item: Task | Event, changes: dict[str, Any], patch: type[BaseModel]) -> None:
+    """Refuses an update that names nothing to change, or only the space the item is in: told
+    of a success, a model says it is done. Other values equal to the stored ones are let
+    through: "mark it done" is answered rightly when it already is."""
+    if not changes or changes == {"space_id": item.space_id}:
+        raise services.InvalidError(
+            "nothing was changed: the call gives nothing new. Give the fields to change with "
+            f"their new values: {', '.join(patch.model_fields)}",
+            "nothing_to_change",
+        )
 
 
 # Writes check the guard and write under one write lock (services.write_lock nests): a
@@ -433,11 +446,12 @@ async def create_task(ctx: ToolContext, args: CreateTaskArgs) -> dict[str, Any]:
 
 async def update_task(ctx: ToolContext, args: UpdateTaskArgs) -> dict[str, Any]:
     changes = args.model_dump(exclude_unset=True, exclude={"task_id"})
-    if ctx.run_id is not None:  # the latest run that worked on it
-        changes |= {"run_id": ctx.run_id, "bot_id": ctx.bot_id}
     async with ctx.sessionmaker() as session, services.write_lock(session):
-        await _guard_item(session, ctx, Task, args.task_id)
+        item = await _guard_item(session, ctx, Task, args.task_id)
         await _guard(session, ctx, changes.get("space_id"))
+        _must_change(item, changes, TaskPatch)
+        if ctx.run_id is not None:  # the latest run that worked on it
+            changes |= {"run_id": ctx.run_id, "bot_id": ctx.bot_id}
         task = await services.update(session, ctx.hub, Task, args.task_id, changes, ctx.actor)
         return TaskOut.model_validate(task).model_dump(mode="json")
 
@@ -883,8 +897,9 @@ async def create_event(ctx: ToolContext, args: CreateEventArgs) -> dict[str, Any
 async def update_event(ctx: ToolContext, args: UpdateEventArgs) -> dict[str, Any]:
     changes = args.model_dump(exclude_unset=True, exclude={"event_id"})
     async with ctx.sessionmaker() as session, services.write_lock(session):
-        await _guard_item(session, ctx, Event, args.event_id)
+        item = await _guard_item(session, ctx, Event, args.event_id)
         await _guard(session, ctx, changes.get("space_id"))
+        _must_change(item, changes, EventPatch)
         event = await services.update(session, ctx.hub, Event, args.event_id, changes, ctx.actor)
         return EventOut.model_validate(event).model_dump(mode="json")
 
