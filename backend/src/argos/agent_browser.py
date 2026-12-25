@@ -207,7 +207,7 @@ def shrink(shot: bytes) -> bytes:
         if picture.height <= MAX_SHOT:
             return shot
         scale = (WIDTH * MAX_SHOT / (picture.width * picture.height)) ** 0.5
-        small = picture.resize((int(picture.width * scale), int(picture.height * scale)))
+        small = picture.resize((int(picture.width * scale), int(picture.height * scale)))  # pyright: ignore[reportUnknownMemberType]
         out = io.BytesIO()
         small.save(out, "JPEG", quality=80)
         return out.getvalue()

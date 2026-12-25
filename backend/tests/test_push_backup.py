@@ -3,6 +3,7 @@ checked with the public key), the notifier (approvals, the daily briefing, macOS
 fallback), daily database backups and the desktop server's frontend. No real push
 service, no osascript, no network."""
 
+import asyncio
 import base64
 import json
 import os
@@ -24,7 +25,7 @@ from argos import backup, desktop
 from argos.config import Settings
 from argos.main import create_app
 from argos.models import Approval
-from argos.push import b64url, encrypt, endpoint_allowed, unb64url, vapid_header
+from argos.push import Notifier, b64url, encrypt, endpoint_allowed, unb64url, vapid_header
 
 API = "/api/v1"
 FCM = "https://fcm.googleapis.com/fcm/send/abc"
@@ -82,8 +83,15 @@ class PushService:
 
 
 @pytest.fixture
-def app(settings: Settings) -> Iterator[tuple[Any, TestClient, PushService, list[list[str]]]]:
-    settings.notify_tick = 3600
+def app(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Any, TestClient, PushService, list[list[str]]]]:
+    # Tests tick by hand: the pass at startup reads the real clock, and in the morning it could
+    # announce a real briefing in the middle of a test.
+    async def idle(_: Notifier) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(Notifier, "loop", idle)
     application = create_app(settings)
     with TestClient(application) as client:
         service = PushService()
