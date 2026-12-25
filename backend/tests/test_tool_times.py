@@ -19,8 +19,9 @@ from argos.tools import ToolContext, core_tools, local_times
 UTC_TIME = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|\+00:00)")
 
 
-def runs(app: Any, client: Any, target: str, zone: str) -> Any:
-    ctx = ToolContext(app.state.sessionmaker, app.state.hub, "agent:t", target, timezone=zone)
+def runs(app: Any, client: Any, target: str, zone: str, **more: Any) -> Any:
+    state = app.state
+    ctx = ToolContext(state.sessionmaker, state.hub, "agent:t", target, timezone=zone, **more)
     tools = core_tools()
 
     def run(name: str, **args: Any) -> Any:
