@@ -10,9 +10,11 @@ compiled or not, guesses or read-ahead."""
 # pyright: reportMissingImports=false, reportUnknownMemberType=false
 # pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false
 
+import gc
 import json
 import os
 import struct
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -133,12 +135,6 @@ def tiny(folder: Path) -> None:
                     f.write(np.array(part.view(mx.uint8)).tobytes())
 
 
-def kill_keeper(engine: qwen4_engine.Engine) -> None:
-    assert isinstance(engine.keeper, qwen4_engine.Keeper)
-    engine.keeper.p.kill()
-    engine.keeper.p.wait()
-
-
 @pytest.fixture
 def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[qwen4_engine.Engine]:
     tiny(tmp_path)
@@ -154,11 +150,11 @@ def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[qwen4_en
 
         monkeypatch.setattr(table, "start", start)
     yield made
-    kill_keeper(made)
+    made.close()
 
 
 def test_reading_at_once_or_one_by_one_and_guessing_or_not_say_the_same(
-    engine: qwen4_engine.Engine,
+    engine: qwen4_engine.Engine, monkeypatch: pytest.MonkeyPatch
 ):
     text = np.random.default_rng(1).integers(1, 256, 330).tolist()
     whole, single = engine.state(), engine.state()
@@ -176,12 +172,30 @@ def test_reading_at_once_or_one_by_one_and_guessing_or_not_say_the_same(
     engine.guess = False
     assert list(engine.stream(text, count=20)) == words
 
-    kill_keeper(engine)
+    monkeypatch.setattr(qwen4_engine, "plugged_in", lambda: False)
     assert list(engine.stream(text, count=20)) == words
+    assert engine.keeper and not engine.keeper.on.is_set()
 
     state = engine.state()
     assert len(list(engine.stream(text[:200], state, count=1))) == 1
     assert state.n == 200
+
+
+def test_a_closed_engine_gives_its_threads_and_its_memory_back(tmp_path: Path):
+    tiny(tmp_path)
+    mx.clear_cache()
+    threads, memory, limit = threading.active_count(), mx.get_active_memory(), mx.set_cache_limit(9)
+    engine = qwen4_engine.Engine(tmp_path, pool_gb=0.001)
+    assert len(list(engine.stream(list(range(1, 40)), count=5))) == 5
+    pool = engine.pool.slots * engine.pool.bytes
+    assert mx.get_active_memory() > memory + pool
+
+    engine.close()
+    assert threading.active_count() == threads
+    assert mx.set_cache_limit(limit) == 9
+    del engine
+    gc.collect()
+    assert mx.get_active_memory() < memory + pool / 10
 
 
 def test_packing_keeps_every_byte_and_gives_the_space_back(tmp_path: Path):

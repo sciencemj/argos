@@ -6,7 +6,7 @@ keeps those used last.
 
 The GPU stops at every layer to say which experts it needs. Three things keep that cheap: the next
 layer's choice is guessed one layer early and read ahead, the GPU does what does not need the
-experts while the SSD works, and a helper process keeps the GPU from slowing down in the gaps (see
+experts while the SSD works, and a helper thread keeps the GPU from slowing down in the gaps (see
 `Keeper`). Nothing in Argos uses this yet; measurements and checks: experiments/qwen4/."""
 
 # MLX leaves many of its types open, and on Linux, where CI checks them, it is not installed.
@@ -15,18 +15,17 @@ experts while the SSD works, and a helper process keeps the GPU from slowing dow
 # pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false
 # pyright: reportUnknownParameterType=false, reportUnknownLambdaType=false
 
-import contextlib
 import fcntl
 import json
 import mmap
 import os
 import queue
 import subprocess
-import sys
 import threading
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter_ns as now
 from typing import Any, cast
@@ -60,9 +59,10 @@ class Reader:
         # the pool is the cache: no second copy (Linux types lack it)
         fcntl.fcntl(self.fd, fcntl.F_NOCACHE, 1)  # pyright: ignore[reportAttributeAccessIssue]
         self.jobs: queue.PriorityQueue[tuple[int, int, Load, Views, int | Views]]
-        self.jobs, self.count = queue.PriorityQueue(), 0
-        for _ in range(THREADS):
-            threading.Thread(target=self._work, daemon=True).start()
+        self.jobs, self.count, self.end = queue.PriorityQueue(), 0, Load()
+        self.threads = [threading.Thread(target=self._work, daemon=True) for _ in range(THREADS)]
+        for thread in self.threads:
+            thread.start()
 
     def add(self, views: Views, source: int | Views, priority: int = 0) -> Load:
         """Fill `views` from this place in the file, or with a copy of other views."""
@@ -73,6 +73,8 @@ class Reader:
     def _work(self) -> None:
         while True:
             _, _, load, views, source = self.jobs.get()
+            if load is self.end:
+                return
             try:
                 if load.drop:
                     pass
@@ -86,6 +88,15 @@ class Reader:
             except OSError as error:
                 load.error = error
             load.ready.set()
+
+    def close(self) -> None:
+        """Ends the threads after what is still to be read. Each holds on to the memory it filled
+        last, and so to the whole pool."""
+        for n in range(THREADS):
+            self.jobs.put((1 << 30, n, self.end, [], 0))
+        for thread in self.threads:
+            thread.join()
+        os.close(self.fd)
 
 
 class Pool:
@@ -274,59 +285,71 @@ class Table:
         return finish
 
 
+def plugged_in() -> bool:
+    """This Mac is not running on its battery."""
+    try:
+        power = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return "'Battery Power'" not in power.stdout
+
+
 class Keeper:
     """Keeps the GPU at full speed.
 
     Between two layers the GPU has nothing to do for a moment, and macOS then lowers its clock, from
-    1.6 to about 0.4 GHz: 7 words a second instead of 20. So another process always has a very small
-    piece of work waiting. It costs half a CPU core and about 8 W, so it only runs while words are
-    made.
+    1.6 to about 0.4 GHz. So a thread always has a very small piece of work waiting. That makes the
+    words come about a fifth faster and doubles the energy each one takes (19 W more for the whole
+    Mac), so it only runs while words are made, and not on battery."""
 
-    shortcut: starts Python with -c, which the packaged app cannot do; give it another way to start
-    before the app uses this engine."""
-
-    # A byte starts it, the next one stops it, and the end of the pipe (this process is gone)
-    # ends it.
-    CODE = """import os, select, mlx.core as mx
-work = "for (uint i = 0; i < 4000; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; }"
-work = "uint x = a[0]; " + work + " o[0] = x;"
-k = mx.fast.metal_kernel(name="tick", input_names=["a"], output_names=["o"], source=work)
-one = dict(grid=(1, 1, 1), threadgroup=(1, 1, 1), output_shapes=[(1,)], output_dtypes=[mx.uint32])
-a, sent = mx.array([7], mx.uint32), []
-while os.read(0, 1):
-    while not select.select([0], [], [], 0)[0]:
-        a = k(inputs=[a], **one)[0]
-        mx.async_eval(a)
-        sent.append(a)
-        if len(sent) > 2:
-            mx.eval(sent.pop(0))
-    os.read(0, 1)"""
+    WORK = "for (uint i = 0; i < 4000; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; }"
 
     def __init__(self) -> None:
-        self.p = self._start()
+        self.on, self.ended = threading.Event(), False
+        self.thread = threading.Thread(target=self._work, daemon=True)
+        self.thread.start()
 
-    def _start(self) -> subprocess.Popen[bytes]:
-        command = [sys.executable, "-c", self.CODE]
-        return subprocess.Popen(command, stdin=subprocess.PIPE, bufsize=0)
-
-    def _send(self, byte: bytes) -> None:
-        assert self.p.stdin
-        self.p.stdin.write(byte)
+    def _work(self) -> None:
+        tick: Any = mx.fast.metal_kernel(
+            name="tick",
+            input_names=["a"],
+            output_names=["o"],
+            source=f"uint x = a[0]; {self.WORK} o[0] = x;",
+        )
+        stream = mx.new_thread_local_stream(mx.gpu)  # else the pieces wait behind the model's work
+        a, sent = mx.array([7], mx.uint32), []
+        while self.on.wait() and not self.ended:
+            a = tick(
+                inputs=[a],
+                grid=(1, 1, 1),
+                threadgroup=(1, 1, 1),
+                output_shapes=[(1,)],
+                output_dtypes=[mx.uint32],
+                stream=stream,
+            )[0]
+            mx.async_eval(a)
+            sent.append(a)
+            if len(sent) > 2:
+                mx.eval(sent.pop(0))
 
     def __enter__(self) -> None:
-        if self.p.poll() is not None:
-            self.p = self._start()
-        self._send(b"1")
+        if plugged_in():
+            self.on.set()
 
     def __exit__(self, *_: object) -> None:
-        with contextlib.suppress(BrokenPipeError):  # without it the words only come slower
-            self._send(b"0")
+        self.on.clear()
+
+    def close(self) -> None:
+        self.ended = True
+        self.on.set()
+        self.thread.join()
 
 
 class Engine:
     def __init__(
         self, folder: Path | str, pool_gb: float = 4.5, step: int = 2048, fast_gpu: bool = True
     ):
+        """`fast_gpu`: more speed for more power, see `Keeper`."""
         folder = Path(folder)
         files: Files = {}
         weights: dict[str, mx.array] = {}
@@ -342,7 +365,8 @@ class Engine:
             loaded = cast(dict[str, mx.array], mx.load(str(path)))
             weights |= {k: v for k, v in loaded.items() if not any(x in k for x in left)}
         c = config["text_config"]
-        mx.set_cache_limit(int(256e6))  # by default MLX keeps every buffer it ever used
+        # by default MLX keeps every buffer it ever used
+        self.cache_limit = mx.set_cache_limit(int(256e6))
         self.model = m = Qwen4(config, weights)
         self.pool = Pool(
             folder / "experts.bin",
@@ -352,7 +376,7 @@ class Engine:
             c["moe_intermediate_size"],
             int(pool_gb * 1e9),
         )
-        threads = ThreadPoolExecutor(THREADS)
+        self.threads = threads = ThreadPoolExecutor(THREADS)
         base = f"model.layers.{m.words_at}.ple.ple_embedding.ngram_embedding."
         names = [f"{base}{h}" for h in range((c["ngram_size"] - 1) * c["heads_per_ngram"])]
         self.words = Table(files, names, threads)
@@ -363,7 +387,7 @@ class Engine:
         self.ends = set(ends if isinstance(ends, list) else [ends])
         # Tokens of a prompt read at once. 512 instead of 2,048 saves 0.4 GB, but takes 1.8 times
         # as long.
-        self.step, self.keeper = step, Keeper() if fast_gpu else contextlib.nullcontext()
+        self.step, self.keeper = step, Keeper() if fast_gpu else None
         self.guess = True
         self.fast = {
             k: mx.compile(getattr(m, k)) for k in ("recurrent", "look", "attend", "words", "say")
@@ -371,6 +395,14 @@ class Engine:
         self.plain = {k: getattr(m, k) for k in self.fast}
         # nanoseconds the CPU waited for the GPU and for the SSD, and experts not in memory
         self.spent: Counter[str] = Counter()
+
+    def close(self) -> None:
+        """Ends the threads. The memory comes back when nothing holds this engine any more."""
+        if self.keeper:
+            self.keeper.close()
+        self.pool.reader.close()
+        self.threads.shutdown()
+        mx.set_cache_limit(self.cache_limit)
 
     def state(self) -> State:
         return State(self.model.eos)
@@ -387,7 +419,7 @@ class Engine:
         `pick` chooses a token from the log-probabilities (1, words), such as mlx_lm's make_sampler;
         without it the likeliest one is taken."""
         state = state or self.state()
-        with self.keeper:
+        with self.keeper or nullcontext():
             for i in range(0, len(ids) - 1, self.step):
                 self.read(ids[i : min(i + self.step, len(ids) - 1)], state, answer=False)
             token = ids[-1]
