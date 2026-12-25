@@ -113,7 +113,9 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
 
 def mlx_prompt(folder: str, answer: int, ram: int) -> int:
     low, high = MLX_PROMPT
-    if on_ssd(folder):  # its engine's own memory leaves little on the Macs it is made for
+    # dotori: 7.6 GB and 22 MB per 1,000 tokens of prompt, thinking and answer (its
+    # settings.memory), so 8.1 GB with the default limits. Longer prompts work, but take more.
+    if on_ssd(folder):
         return low
     try:
         raw: Any = json.loads((Path(folder) / "config.json").read_text())

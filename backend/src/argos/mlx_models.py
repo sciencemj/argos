@@ -306,8 +306,9 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             verified=False,
             vision=True,
         ),
-        # Runs in its own engine (dotori). `size` counts its vision and draft weights,
-        # which the engine cannot use yet; `memory`: with the longest prompt it is given.
+        # Runs in its own engine (dotori). `size` counts its vision weights (read only while it
+        # looks at a picture) and draft weights; `memory`: with the longest prompt it is given
+        # (context_window.MLX_PROMPT).
         ChatModel(
             key="qwen4-35b",
             label="Qwen4-35B-A3B",
@@ -317,11 +318,12 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             memory=8_000_000_000,
             thinks=True,
             license="Apache-2.0",
-            note="큰 모델(35B)을 메모리 약 8GB로 써요. 답하는 동안 SSD에서 읽어요",
+            note="큰 모델(35B)을 메모리 약 8GB로 써요. 사진도 읽어요. 답하는 동안 SSD에서 읽어요",
             role="chat",
             family="Qwen4-35B-A3B",
             variant="4비트",
             quality="큰 모델이라 받는 데 오래 걸려요",
+            vision=True,
         ),
         ChatModel(
             key="phi-4-mini",

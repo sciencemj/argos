@@ -5,6 +5,7 @@ tests run with fakes and never touch the network, MLX or a real CLI."""
 
 import ast
 import asyncio
+import base64
 import difflib
 import gc
 import importlib
@@ -18,9 +19,10 @@ import threading
 import time
 import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from argos import call_markup
@@ -456,10 +458,8 @@ def on_ssd(folder: str) -> bool:
 
 
 def takes_images(folder: str) -> bool:
-    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL) and mlx-vlm. Its
-    weights say so too: a text-only model may keep the config of the one it came from."""
-    if on_ssd(folder):  # its files hold the vision part, but the engine reads text only
-        return False
+    """A downloaded model with a vision part (Qwen3.5, Gemma 4, LFM3-VL, Qwen4) and what reads
+    it. Its weights say so too: a text-only model may keep the config of the one it came from."""
     config = Path(folder) / "config.json"
     try:
         has_vision = "vision_config" in json.loads(config.read_text()) and any(
@@ -469,7 +469,8 @@ def takes_images(folder: str) -> bool:
         )
     except (OSError, ValueError):
         return False
-    return has_vision and importlib.util.find_spec("mlx_vlm") is not None
+    reader = "dotori" if on_ssd(folder) else "mlx_vlm"
+    return has_vision and importlib.util.find_spec(reader) is not None
 
 
 def _tensors(file: Path) -> list[str]:
@@ -534,6 +535,9 @@ class RepeatedError(LLMError):
         self.text, self.extra = text, extra
 
 
+DRAFTED = 8  # tokens that may be taken back: dotori guesses up to three ahead
+
+
 def close_reasoning(
     start: list[int],
     end: list[int],
@@ -548,40 +552,47 @@ def close_reasoning(
     that would pass `budget` tokens is ended by writing `wrap`, an `end` per open block and
     `tail` (counted inside the budget); after that, reasoning cannot open again.
     `offset`: prompt tokens at the head of what it is shown (None: all it is shown the
-    first time, which comes before any generated token). `enough`: set to end it now."""
+    first time, which comes before any generated token). `enough`: set to end it now.
+    The last tokens it was shown may be other ones the next time (`DRAFTED`)."""
     mx: Any = importlib.import_module("mlx.core")
     seen: list[int] = []
-    closing: list[int] = []
-    state = {"depth": int(inside), "used": 0, "forced": False}
-    head = [offset]
+    counts = [(int(inside), 0)]  # open blocks and reasoning tokens, before and after each seen
+    forced: list[int] = []
+    head, begun = offset, 0  # begun: tokens written when `forced` was decided
 
     def process(tokens: Any, logits: Any) -> Any:
-        if head[0] is None:
-            head[0] = len(tokens)
-        new: list[int] = tokens[head[0] + len(seen) :].tolist()
-        for token in new:
-            seen.append(token)
-            opened = seen[-len(start) :] == start
-            if state["depth"]:
-                state["used"] += 1
-            elif opened:  # its opening tokens were not counted while they came
-                state["used"] += len(start)
-            if opened:
-                state["depth"] += 1
-            elif state["depth"] and seen[-len(end) :] == end:
-                state["depth"] -= 1
-        if not closing:
-            depth = state["depth"]
+        nonlocal head, begun
+        if head is None:
+            head = len(tokens)
+        written = len(tokens) - head
+        if forced and written <= begun:  # decided after guessed tokens that were wrong
+            forced.clear()
+        if not forced:
+            sure = max(len(seen) - DRAFTED, 0)
+            del seen[sure:], counts[sure + 1 :]
+            depth, used = counts[-1]
+            for token in tokens[head + sure :].tolist():
+                seen.append(token)
+                opened = seen[-len(start) :] == start
+                if depth:
+                    used += 1
+                elif opened:  # its opening tokens were not counted while they came
+                    used += len(start)
+                if opened:
+                    depth += 1
+                elif depth and seen[-len(end) :] == end:
+                    depth -= 1
+                counts.append((depth, used))
             close = [*wrap, *end * depth, *tail]
-            if state["forced"]:  # the budget is spent: no new reasoning
-                return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
             stuck = enough is not None and enough.is_set()
-            if not depth or (state["used"] + len(close) < budget and not stuck):
+            if not depth or (used + len(close) < budget and not stuck):
                 return logits
-            state["forced"] = True
-            closing.extend(close)
-        forced = mx.arange(logits.shape[-1]) == closing.pop(0)
-        return mx.where(forced, logits, -mx.inf)
+            forced.extend(close)
+            begun = written
+        at = written - begun
+        if at >= len(forced):  # the budget is spent: no new reasoning
+            return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
+        return mx.where(mx.arange(logits.shape[-1]) == forced[at], logits, -mx.inf)
 
     return process
 
@@ -692,6 +703,22 @@ def _pictures(messages: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+def _picture_file(source: str) -> bytes:
+    """What `_pictures` names."""
+    if source.startswith("data:"):
+        return base64.b64decode(source.partition(",")[2])
+    return Path(source).read_bytes()
+
+
+def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
+    """The words of dotori's engine as text, in the form mlx-lm gives its own."""
+    for word in words:
+        detokenizer.add_token(word)
+        yield SimpleNamespace(text=detokenizer.last_segment)
+    detokenizer.finalize()
+    yield SimpleNamespace(text=detokenizer.last_segment)
+
+
 def _mlx_load(model_id: str) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
     in VISION loads the folder with its vision part, for prompts with pictures."""
@@ -742,6 +769,14 @@ def _mlx_load(model_id: str) -> MlxModel:
                     cache[i] = layer.to_quantized(bits=8)
 
     def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
+        if engine:  # it reads ahead from the SSD, and keeps K/V in 8 bits from the start
+            engine.read_all(tokens, cache[0].held, lambda: stop is not None and stop.is_set())
+            if stop is not None and stop.is_set():
+                raise _Skipped
+            mx.eval([layer.state for layer in cache])  # the next call is in another thread
+            mx.clear_cache()
+            return
+
         def step(chunk: list[int]) -> None:
             model(mx.array(chunk)[None], cache=cache)
             shrink(cache)
@@ -804,11 +839,16 @@ def _mlx_load(model_id: str) -> MlxModel:
             if vlm is not None:
                 model.plain_positions()
             prompt = render(messages)
-            if pictures := _pictures(messages):
+            pictures = _pictures(messages)
+            if pictures and not engine:
                 reuse = kept if self.memo is not None else None
                 yield from self.read_pictures(prompt, pictures, thinking, reuse)
                 return
-            tokens = encode(messages)
+            tokens: list[Any] = encode(messages)
+            if pictures:  # each stands among the tokens as itself, so the memo knows it again
+                sight: Any = importlib.import_module("dotori.pictures")
+                shown = [sight.Picture.open(_picture_file(p)) for p in pictures]
+                tokens = sight.place(tokens, shown, engine.picture_id)
             cache: list[Any] = caches.make_prompt_cache(model)
             done = 0
             if self.memo is not None:
@@ -842,9 +882,16 @@ def _mlx_load(model_id: str) -> MlxModel:
                 limit += len(start) + THINK_TOKENS + len(end)
             if processors:
                 extra["logits_processors"] = processors
-            with (engine and engine.keeper) or nullcontext():
+            # Not through mlx-lm, which asks for one token at a time: the engine guesses the
+            # next ones and checks them at once.
+            said = engine and engine.stream(
+                tokens[done:], cache[0].held, limit, extra.get("sampler"), processors
+            )
+            with closing(said) if engine else nullcontext():
                 yield from _answer(
-                    mlx_lm.stream_generate(
+                    _spoken(said, tokenizer.detokenizer)
+                    if engine
+                    else mlx_lm.stream_generate(
                         model,
                         tokenizer,
                         tokens[done:],
@@ -1304,7 +1351,8 @@ class MlxChatLLM:
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
         # Once it is, text goes there too: the next step need not load the model again.
-        seeing = self.model + VISION
+        # dotori's engine reads both as it is.
+        seeing = self.model + ("" if on_ssd(self.model) else VISION)
         model_id = seeing if pictures or self.runtime.model_id == seeing else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 

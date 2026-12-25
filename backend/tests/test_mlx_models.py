@@ -638,7 +638,7 @@ def test_the_catalog_says_which_models_see(mlx_app: tuple[Any, TestClient]) -> N
     app, client = mlx_app
     listed = client.get(f"{API}/mlx/models").json()["models"]
     assert {m["family"] for m in listed if m["vision"]} == {
-        *("Qwen3.5-2B", "Qwen3.5-4B", "Gemma 4 12B", "LFM3-VL-2B")
+        *("Qwen3.5-2B", "Qwen3.5-4B", "Gemma 4 12B", "Qwen4-35B-A3B", "LFM3-VL-2B")
     }
     install(app, QWEN)  # once downloaded its files decide: these hold no vision part
     assert not model_state(client, QWEN)["vision"]

@@ -26,7 +26,7 @@ dependencies = [
     # Chat models mlx-lm cannot read yet (LFM3, LFM3-VL) and pictures for vision models.
     "mlx-vlm>=0.8.3 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
     # The engine of Qwen4-35B-A3B, whose experts stay on the SSD.
-    "dotori>=0.2 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "dotori>=0.3.1 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
     "playwright>=1.66.1",
     "markdown-it-py>=4.3.0",
 ]
