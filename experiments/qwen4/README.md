@@ -41,8 +41,8 @@ uv run tools/quiet.py wait 60  # 재기 전에 Mac이 한가한지
 - 엔진: [github.com/sciencemj/dotori](https://github.com/sciencemj/dotori)(MIT). 터미널 대화, OpenAI 방식 API 서버, 설정 화면도 있다.
   이름은 도토리이자 Disk-Offloaded Transformer, On-demand Routed Inference의 줄임말이다(처음 이름은 `qwen4-on-ssd`).
 
-엔진을 고치는 순서: dotori에서 고치고 `uv run pytest`와 `tools/run.sh check.py`를 돌린다 → 푸시한다 →
-Argos의 `backend/pyproject.toml`에서 `dotori`의 `rev`를 바꾸고 `uv sync`한다.
+엔진을 고치는 순서: dotori에서 고치고 `uv run pytest`와 `tools/run.sh check.py`를 돌린다 → `uv version --bump patch`로 버전을
+올려 푸시하고 `v0.2.1` 같은 태그를 올리면 PyPI에 게시된다 → Argos의 `backend`에서 `uv lock --upgrade-package dotori && uv sync`.
 
 ## 정확도
 

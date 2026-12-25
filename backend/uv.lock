@@ -149,7 +149,7 @@ requires-dist = [
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "anthropic", specifier = ">=2.17.0" },
-    { name = "dotori", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", git = "https://github.com/sciencemj/dotori?rev=47a9d198e344dd5ba9492747dfa17e102c8e4ffc" },
+    { name = "dotori", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.2" },
     { name = "fastapi" },
     { name = "icalendar", specifier = ">=7.3.0" },
     { name = "keyring", specifier = ">=25.7.0" },
@@ -422,12 +422,16 @@ wheels = [
 [[package]]
 name = "dotori"
 version = "0.2.0"
-source = { git = "https://github.com/sciencemj/dotori?rev=47a9d198e344dd5ba9492747dfa17e102c8e4ffc#47a9d198e344dd5ba9492747dfa17e102c8e4ffc" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub" },
     { name = "mlx" },
     { name = "mlx-lm" },
     { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d1/41/71a5fb4007b047c9167e5758f84c7d6d57353bf24f11fa976f082305a89d/dotori-0.2.0.tar.gz", hash = "sha256:5d08f8bfb1b0f6ff2f9d609e54fa34ebed049b435b2f7e839cce71d3598289da", size = 37004, upload-time = "2026-12-25T02:57:34.622Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d8/97/e185d0b0710a3e55be2a97c8937d8f4295f0144c6b01622783e668453594/dotori-0.2.0-py3-none-any.whl", hash = "sha256:56a4b63b3e7ea79fc0cacbd5778fbd17bd08fb9bdfe46f852934ce834ddf36cd", size = 40543, upload-time = "2026-12-25T02:57:33.792Z" },
 ]
 
 [[package]]
