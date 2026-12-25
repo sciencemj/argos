@@ -6,6 +6,7 @@
 // KEEP=film.mkv keeps the lossless frames. Given that file instead of a page, it only encodes, and draws nothing:
 //   SOUND=film.wav bun --install=force capture.mjs film.mkv argos-intro.ko.mp4
 // SOUND puts a sound file in, cut or filled up with silence to the film's length. Both limits count it.
+// A name that ends in .jpg takes one sharp picture at [from] instead, for a poster: ... poster-ko.jpg 30 5.15
 // DRAFT=1 is for looking: half the size, no blur, one file. WORKERS=1 browser by default, with
 // some 1.7 GB of memory each: several draw a run of frames each, and one encoder takes them all, so no seam.
 // Needs ffmpeg with libx264 and Playwright's own Chromium (bunx playwright-core install chromium).
@@ -71,6 +72,14 @@ async function open() {
   return { browser, page, cdp: await page.context().newCDPSession(page) };
 }
 
+/** Puts the page at `t`. Returns nothing: serializing the GSAP timeline back to Node stalls for seconds per frame.
+ * A frame later everything is drawn; at once, a piece of a window may still be missing. */
+const show = (page, t) =>
+  page.evaluate((t) => {
+    window.__argosTimeline.time(t);
+    return new Promise((done) => requestAnimationFrame(() => done()));
+  }, t);
+
 /** Draws the frames from `first` on into one lossless file, each as often as `samples` says. */
 async function draw({ browser, page, cdp }, first, samples, file) {
   const decoder = ffmpeg(["-f", "mjpeg", "-i", "pipe:0", "-vf", `scale=${WIDE}:${HIGH}:flags=area+accurate_rnd+full_chroma_int`, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], ["pipe", "pipe", "inherit"]);
@@ -96,12 +105,7 @@ async function draw({ browser, page, cdp }, first, samples, file) {
   })();
   for (const [i, n] of samples.entries()) {
     for (let k = 0; k < n; k++) {
-      // Return nothing: serializing the GSAP timeline back to Node stalls for seconds per frame.
-      // A frame later everything is drawn; at once, a piece of a window may still be missing.
-      await page.evaluate((t) => {
-        window.__argosTimeline.time(t);
-        return new Promise((done) => requestAnimationFrame(() => done()));
-      }, (first + i) / fps + (SHUTTER * k) / n);
+      await show(page, (first + i) / fps + (SHUTTER * k) / n);
       const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 94, optimizeForSpeed: true });
       await send(decoder.stdin, Buffer.from(data, "base64"));
     }
@@ -157,7 +161,14 @@ function kept() {
   return { files: [resolve(src)], seconds, whole: true };
 }
 
-try {
+async function still(t) {
+  const { browser, page } = await open();
+  await show(page, t);
+  await page.waitForTimeout(500); // the pictures of an iframe that was unseen until now
+  await page.screenshot({ path: out, quality: 88 });
+  await browser.close();
+}
+async function render() {
   const { files, seconds, whole } = src.endsWith(".mkv") ? kept() : await film();
   const list = join(parts, "list.txt");
   writeFileSync(list, files.map((file) => `file '${file}'`).join("\n"));
@@ -176,6 +187,10 @@ try {
     await encode(list, seconds, [...rate, "-pass", "2"], voice, [small]);
     if (!fits(small, LIMIT.github)) throw new Error(`${small} is over its limit`);
   }
+}
+
+try {
+  await (out.endsWith(".jpg") ? still(Number(fromArg ?? 0)) : render());
 } finally {
   rmSync(parts, { recursive: true, force: true });
 }
