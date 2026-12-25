@@ -10,6 +10,7 @@ import { useSetup, useSpaces } from "../api";
 import { BrowserPanel } from "../browserPanel";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
 import { dragRegion, inDesktopApp, onMainNavigate } from "../desktop";
+import { t } from "../i18n";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
 import { Toaster } from "../toast";
@@ -57,14 +58,14 @@ function usePageTitle(pathname: string): string {
   const { data: spaces = [] } = useSpaces();
   if (pathname.startsWith("/s/")) {
     const space = spaces.find((s) => s.id === pathname.split("/")[2]);
-    return space ? `# ${space.name}` : "스페이스";
+    return space ? `# ${space.name}` : t("스페이스", "Space");
   }
   const titles: [string, string][] = [
-    ["/today", "오늘"],
-    ["/settings", "설정"],
-    ["/activity", "활동/프로세스"],
-    ["/approvals", "승인 대기"],
-    ["/review", "주간 회고"],
+    ["/today", t("오늘", "Today")],
+    ["/settings", t("설정", "Settings")],
+    ["/activity", t("활동/프로세스", "Activity")],
+    ["/approvals", t("승인 대기", "Approvals")],
+    ["/review", t("주간 회고", "Weekly review")],
   ];
   return titles.find(([path]) => pathname.startsWith(path))?.[1] ?? "Argos";
 }
@@ -85,7 +86,10 @@ function ConnectionBanner() {
       hidden={status === "open" || !late}
       className="toast-motion pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
     >
-      실시간 연결이 끊겼어요 · 다시 연결하는 중…
+      {t(
+        "실시간 연결이 끊겼어요 · 다시 연결하는 중…",
+        "Live connection lost · Reconnecting…",
+      )}
     </div>
   );
 }
@@ -178,7 +182,7 @@ export function Shell() {
         <button
           type="button"
           className={btn.icon}
-          aria-label="메뉴 열기"
+          aria-label={t("메뉴 열기", "Open menu")}
           onClick={() => setDrawer(true)}
         >
           <MenuIcon />
@@ -191,7 +195,7 @@ export function Shell() {
           className={`${btn.ghost} ml-auto`}
           onClick={() => setCommandBar(true)}
         >
-          검색·명령
+          {t("검색·명령", "Search or command")}
         </button>
       </header>
       <main
@@ -201,8 +205,8 @@ export function Shell() {
         {collapsed && (
           <button
             type="button"
-            aria-label="사이드바 펼치기"
-            title="사이드바 펼치기 (⌘\)"
+            aria-label={t("사이드바 펼치기", "Show sidebar")}
+            title={t("사이드바 펼치기 (⌘\\)", "Show sidebar (⌘\\)")}
             onClick={toggleCollapsed}
             className="fixed top-3 left-3 z-30 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
           >
@@ -227,7 +231,7 @@ export function Shell() {
       >
         <button
           type="button"
-          aria-label="메뉴 닫기"
+          aria-label={t("메뉴 닫기", "Close menu")}
           className={`absolute inset-0 bg-black/30 transition-opacity duration-200 motion-reduce:transition-none ${
             drawer ? "opacity-100" : "opacity-0"
           }`}
@@ -235,7 +239,7 @@ export function Shell() {
         />
         <div
           role="dialog"
-          aria-label="메뉴"
+          aria-label={t("메뉴", "Menu")}
           className={`absolute inset-y-0 left-0 w-[264px] max-w-[85vw] bg-sidebar pt-[env(safe-area-inset-top)] shadow-lift transition-transform duration-200 ease-out motion-reduce:transition-none ${
             drawer ? "translate-x-0" : "-translate-x-full"
           }`}

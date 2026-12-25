@@ -16,7 +16,7 @@ import {
 } from "./fixtures";
 import { handleMessage } from "./realtime";
 import { pickOption } from "./test-select";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -802,4 +802,42 @@ test("an answer stopped for repeating itself says so under what it wrote", async
     await screen.findByText("같은 말이 반복되어 멈췄어요."),
   ).toBeInTheDocument();
   expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
+});
+
+test("in English the composed lines read as English", async () => {
+  const en = await english();
+  const call = doneRun.steps?.[0];
+  const steps = ["create_task", "list_events", "recall", "remember"].map(
+    (tool_name, i) => ({ ...call, id: `c${i}`, tool_name }),
+  );
+  en.stubApi({
+    ...base,
+    "GET /api/v1/approvals": [
+      { ...pendingApproval, id: "a1" },
+      { ...pendingApproval, id: "a2" },
+    ],
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [{ ...doneRun, steps }],
+    "POST /api/v1/spaces/s-algo/files": {},
+  });
+  en.renderApp("/s/s-algo");
+  expect(await screen.findByText("Answered · This device")).toBeInTheDocument();
+  expect(
+    screen.getByText("Steps: Add task, List events and 2 more"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/2 requests need approval ·/)).toBeInTheDocument();
+  const upload = (...files: File[]) =>
+    fireEvent.change(screen.getByTestId("composer-files"), {
+      target: { files },
+    });
+  upload(new File(["a"], "a.md"));
+  expect(
+    await screen.findByText(/^Added 1 file to Files\. .* once it's indexed\.$/),
+  ).toBeInTheDocument();
+  upload(new File(["a"], "a.md"), new File(["b"], "b.md"));
+  expect(
+    await screen.findByText(
+      /^Added 2 files to Files\. .* once they're indexed\.$/,
+    ),
+  ).toBeInTheDocument();
 });

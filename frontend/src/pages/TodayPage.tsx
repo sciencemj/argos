@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { ApprovalCard, SpaceChat } from "../chat";
 import { FollowUpCard } from "../followUps";
+import { locale, t } from "../i18n";
 import { MemoryRow } from "../memories";
 import { calm, usePassed } from "../motion";
 import { DayRibbon } from "../ribbon";
@@ -31,17 +32,22 @@ import {
 } from "../ui";
 import { countWord, formatSpan } from "../when";
 
-const dayFormat = new Intl.DateTimeFormat("ko-KR", {
+const dayFormat = new Intl.DateTimeFormat(locale(), {
   month: "long",
   day: "numeric",
   weekday: "long",
 });
 
 const SKIPPED: Record<string, string> = {
-  no_local_provider:
+  no_local_provider: t(
     "이 Mac이나 내 네트워크의 모델이 없어 제안을 만들지 않았어요. 설정에서 로컬 모델을 연결해 주세요.",
-  model_error: "모델 답을 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
-  none_new: "새로 제안할 일이 없어요.",
+    "There's no model on this Mac or your network, so no suggestions were made. Connect a local model in Settings.",
+  ),
+  model_error: t(
+    "모델 답을 읽지 못했어요. 잠시 뒤 다시 해 주세요.",
+    "Couldn't read the model's answer. Try again in a moment.",
+  ),
+  none_new: t("새로 제안할 일이 없어요.", "Nothing new to suggest."),
 };
 
 /** The current minute, so countdowns and the ribbon keep up. */
@@ -71,20 +77,32 @@ export function headline(
   const late = tasks.filter((t) => at(t.due_at) < now.getTime()).length;
   const left = tasks.length - late;
   const first = current
-    ? `${current.title}, ${formatSpan(at(current.ends_at) - now.getTime())} 뒤에 끝나요.`
+    ? t(
+        `${current.title}, ${formatSpan(at(current.ends_at) - now.getTime())} 뒤에 끝나요.`,
+        `${current.title} ends in ${formatSpan(at(current.ends_at) - now.getTime())}.`,
+      )
     : next
-      ? `${next.title}까지 ${formatSpan(at(next.starts_at) - now.getTime())}.`
+      ? t(
+          `${next.title}까지 ${formatSpan(at(next.starts_at) - now.getTime())}.`,
+          `${next.title} starts in ${formatSpan(at(next.starts_at) - now.getTime())}.`,
+        )
       : "";
   const second = left
-    ? `오늘 마감은 ${countWord(left)} 남았어요.`
+    ? t(
+        `오늘 마감은 ${countWord(left)} 남았어요.`,
+        `You have ${countWord(left)} ${left === 1 ? "task" : "tasks"} due today.`,
+      )
     : late
-      ? `지난 마감이 ${countWord(late)} 있어요.`
+      ? t(
+          `지난 마감이 ${countWord(late)} 있어요.`,
+          `You have ${countWord(late)} overdue ${late === 1 ? "task" : "tasks"}.`,
+        )
       : "";
   return (
     [first, second].filter(Boolean).join(" ") ||
     (events.length
-      ? "오늘 일정은 다 끝났어요."
-      : "오늘은 일정도 마감도 없어요.")
+      ? t("오늘 일정은 다 끝났어요.", "No more events today.")
+      : t("오늘은 일정도 마감도 없어요.", "Nothing scheduled or due today."))
   );
 }
 
@@ -100,7 +118,7 @@ function SlimBar({ children }: { children: ReactNode }) {
           <button
             type="button"
             hidden={!away}
-            title="맨 위로"
+            title={t("맨 위로", "Back to top")}
             className="toast-motion pointer-events-auto -mx-2 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
             onClick={(event) => {
               event.currentTarget.blur(); // hiding a focused button stops the scroll
@@ -149,7 +167,7 @@ function DreamCard({
   return (
     <div className="flex flex-col gap-1.5">
       <span className="flex min-h-5 items-center pr-36 text-[12px] font-medium text-text-2">
-        Argos의 제안
+        {t("Argos의 제안", "Suggestion from Argos")}
       </span>
       <p className="m-0 text-[15px] font-medium break-keep text-ink">
         {dream.title}
@@ -170,7 +188,7 @@ function DreamCard({
           disabled={accept.isPending}
           onClick={() => accept.mutate(dream.id)}
         >
-          수락
+          {t("수락", "Accept")}
         </button>
         <button
           type="button"
@@ -178,7 +196,7 @@ function DreamCard({
           disabled={dismiss.isPending}
           onClick={() => dismiss.mutate(dream.id)}
         >
-          넘기기
+          {t("넘기기", "Skip")}
         </button>
       </div>
     </div>
@@ -220,9 +238,21 @@ export function TodayPage() {
   const memories = today?.memories ?? [];
   const pending = today?.pending_memories ?? [];
   const more = [
-    done.length && `끝낸 일 ${done.length}`,
-    memories.length && `기억 ${memories.length}`,
-    pending.length && `확인할 기억 ${pending.length}`,
+    done.length &&
+      t(
+        `끝낸 일 ${done.length}`,
+        `${done.length} completed ${done.length === 1 ? "task" : "tasks"}`,
+      ),
+    memories.length &&
+      t(
+        `기억 ${memories.length}`,
+        `${memories.length} ${memories.length === 1 ? "memory" : "memories"}`,
+      ),
+    pending.length &&
+      t(
+        `확인할 기억 ${pending.length}`,
+        `${pending.length} ${pending.length === 1 ? "memory" : "memories"} to confirm`,
+      ),
   ].filter(Boolean);
 
   const date = today && dayFormat.format(new Date(`${today.day}T12:00:00`));
@@ -253,7 +283,7 @@ export function TodayPage() {
               {sentence}
             </span>
           ) : (
-            "오늘"
+            t("오늘", "Today")
           )
         }
       >
@@ -269,7 +299,7 @@ export function TodayPage() {
         <>
           {allDay.length > 0 && (
             <p className="m-0 -mt-3 text-[13.5px] text-text-2">
-              종일 {allDay.map((e) => e.title).join(", ")}
+              {t("종일", "All day:")} {allDay.map((e) => e.title).join(", ")}
             </p>
           )}
           <DayRibbon
@@ -282,7 +312,7 @@ export function TodayPage() {
             now={now}
           />
           {tasks.length > 0 && (
-            <section aria-label="마감">
+            <section aria-label={t("마감", "Due")}>
               <ul className={list}>
                 {tasks.map((t) => (
                   <TaskRow key={t.id} task={t} now={now} />
@@ -292,13 +322,15 @@ export function TodayPage() {
           )}
           <details className="group/more text-[13.5px]">
             <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
-              {more.length ? more.join(", ") : "끝낸 일과 기억"}
+              {more.length
+                ? more.join(", ")
+                : t("끝낸 일과 기억", "Completed tasks and memories")}
             </summary>
             <div className="flex flex-col gap-5 pt-4">
               {done.length > 0 && (
-                <section aria-label="끝낸 일">
+                <section aria-label={t("끝낸 일", "Completed tasks")}>
                   <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
-                    끝낸 일
+                    {t("끝낸 일", "Completed tasks")}
                   </h2>
                   <ul className={`${list} gap-1`}>
                     {done.map((t) => (
@@ -310,9 +342,10 @@ export function TodayPage() {
                 </section>
               )}
               {pending.length > 0 && (
-                <section aria-label="확인 대기">
+                <section aria-label={t("확인 대기", "Memories to confirm")}>
                   <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
-                    확인할 기억 <Count value={pending.length} />
+                    {t("확인할 기억", "Memories to confirm")}{" "}
+                    <Count value={pending.length} />
                   </h2>
                   <ul className={list}>
                     {pending.map((m) => (
@@ -322,9 +355,9 @@ export function TodayPage() {
                 </section>
               )}
               {memories.length > 0 && (
-                <section aria-label="기억">
+                <section aria-label={t("기억", "Memories")}>
                   <h2 className="m-0 mb-1 text-[12px] font-medium text-text-3">
-                    기억
+                    {t("기억", "Memories")}
                   </h2>
                   <ul className={list}>
                     {memories.map((m) => (
@@ -335,21 +368,29 @@ export function TodayPage() {
               )}
               {more.length === 0 && (
                 <p className="m-0 text-meta">
-                  지난 하루 동안 끝낸 일도, 남긴 기억도 없어요.
+                  {t(
+                    "지난 하루 동안 끝낸 일도, 남긴 기억도 없어요.",
+                    "No completed tasks or new memories in the past day.",
+                  )}
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   className={btn.outline}
-                  title="지금 데이터를 보고 같이 정할 일을 제안해요"
+                  title={t(
+                    "지금 데이터를 보고 같이 정할 일을 제안해요",
+                    "Looks at your data now and suggests things to decide together",
+                  )}
                   disabled={dream.isPending}
                   onClick={() => dream.mutate()}
                 >
                   {dream.isPending ? (
-                    <span className="working-text">제안 만드는 중…</span>
+                    <span className="working-text">
+                      {t("제안 만드는 중…", "Making suggestions…")}
+                    </span>
                   ) : (
-                    "지금 제안 생성"
+                    t("지금 제안 생성", "Suggest now")
                   )}
                 </button>
                 <span className="text-[12px] text-meta" aria-live="polite">
@@ -368,8 +409,14 @@ export function TodayPage() {
           space={todaySpace}
           asks={asks}
           fromTop
-          placeholder="Argos에게 말 걸기. 메모만 남겨도 정리해요"
-          empty="일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요."
+          placeholder={t(
+            "Argos에게 말 걸기. 메모만 남겨도 정리해요",
+            "Message Argos, or just jot down a note",
+          )}
+          empty={t(
+            "일정 확인, 할 일 정리, 떠오른 메모까지 여기서 시작해요.",
+            "Check your schedule, sort out your tasks or jot down a thought. Start here.",
+          )}
         />
       )}
     </div>

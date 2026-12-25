@@ -5,6 +5,7 @@ import {
   useVoiceSettings,
   type VoiceText,
 } from "./api";
+import { locale, t } from "./i18n";
 
 /** The part of the Web Speech API the command bar uses (tests pass a fake). */
 export type Recognition = {
@@ -34,17 +35,29 @@ export function recognitionCtor(): Ctor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export const UNSUPPORTED =
-  "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.";
+export const UNSUPPORTED = t(
+  "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+  "This browser doesn't support dictation. Try macOS Dictation (press Fn twice).",
+);
 
 const ERROR_TEXT: Record<string, string> = {
-  "not-allowed":
+  "not-allowed": t(
     "마이크 권한이 꺼져 있어요. 브라우저나 시스템 설정에서 허용해 주세요.",
-  "service-not-allowed":
+    "Microphone access is off. Allow it in your browser or system settings.",
+  ),
+  "service-not-allowed": t(
     "마이크 권한이 꺼져 있어요. 브라우저나 시스템 설정에서 허용해 주세요.",
-  "no-speech": "말소리를 듣지 못했어요. 다시 눌러서 말해 보세요.",
-  "audio-capture": "마이크를 찾지 못했어요.",
-  network: "받아쓰기 서비스에 연결하지 못했어요.",
+    "Microphone access is off. Allow it in your browser or system settings.",
+  ),
+  "no-speech": t(
+    "말소리를 듣지 못했어요. 다시 눌러서 말해 보세요.",
+    "Didn't hear anything. Press again and speak.",
+  ),
+  "audio-capture": t("마이크를 찾지 못했어요.", "Couldn't find a microphone."),
+  network: t(
+    "받아쓰기 서비스에 연결하지 못했어요.",
+    "Couldn't connect to the dictation service.",
+  ),
 };
 
 /** Push-to-talk dictation: listens only between start() and stop(), never stores
@@ -66,7 +79,7 @@ export function useDictation(onDone: (text: string) => void) {
   const start = () => {
     if (!Ctor || recognition.current) return;
     const r = new Ctor();
-    r.lang = "ko-KR";
+    r.lang = locale();
     r.interimResults = true;
     r.continuous = false;
     transcript.current = "";
@@ -79,7 +92,10 @@ export function useDictation(onDone: (text: string) => void) {
     };
     r.onerror = (event) => {
       if (event.error !== "aborted")
-        setError(ERROR_TEXT[event.error] ?? "받아쓰기가 멈췄어요.");
+        setError(
+          ERROR_TEXT[event.error] ??
+            t("받아쓰기가 멈췄어요.", "Dictation stopped."),
+        );
     };
     r.onend = () => {
       recognition.current = null;
@@ -97,7 +113,7 @@ export function useDictation(onDone: (text: string) => void) {
     } catch {
       recognition.current = null;
       setListening(false);
-      setError("받아쓰기를 시작하지 못했어요.");
+      setError(t("받아쓰기를 시작하지 못했어요.", "Couldn't start dictation."));
     }
   };
   const stop = () => recognition.current?.stop();
@@ -206,7 +222,12 @@ export function useRecorder(onClip: (wav: Blob) => void) {
       recorder.current = null;
       setListening(false);
       toWav(new Blob(chunks, { type: r.mimeType })).then(done.current, () =>
-        setError("녹음을 읽지 못했어요. 다시 말해 보세요."),
+        setError(
+          t(
+            "녹음을 읽지 못했어요. 다시 말해 보세요.",
+            "Couldn't read the recording. Try speaking again.",
+          ),
+        ),
       );
     };
     recorder.current = r;

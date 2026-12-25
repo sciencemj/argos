@@ -1,9 +1,9 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Automation, Connector } from "./api";
 import { spaces } from "./fixtures";
 import { pickOption } from "./test-select";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -422,4 +422,51 @@ test("events gone from the calendar are kept until the user decides", async () =
       ],
     },
   ]);
+});
+
+test("connectors and automations count and tell what started a rule in English", async () => {
+  const en = await english();
+  en.stubApi({
+    ...base,
+    "GET /api/v1/connectors": [
+      connector({
+        key: "caldav",
+        label: "iCloud Calendar",
+        enabled: true,
+        status: { state: "ok", conflicts: 1, counts: { created: 3, kept: 1 } },
+      }),
+    ],
+    "GET /api/v1/connectors/caldav/conflicts": [
+      {
+        id: "a",
+        calendar: "Home",
+        app_title: "Dentist",
+        calendar_title: "",
+        gone: true,
+        read_only: true,
+        version: "v",
+      },
+    ],
+    "POST /api/v1/connectors/caldav/conflicts": { done: 0, kept: 1 },
+    "GET /api/v1/automations": [
+      {
+        ...rule,
+        name: "Sort new tasks",
+        trigger_kind: "event",
+        cron_expr: null,
+        event_filter: { object_type: "task", kind: "created" },
+        next_run_at: null,
+      },
+    ],
+  });
+  const { router } = en.renderApp("/settings?tab=knowledge");
+  expect(
+    await screen.findByText(/^1 event is gone .* shows it again\.$/),
+  ).toBeVisible();
+  expect(screen.getByText("Synced · New: 3 · Kept here: 1")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText(/^Left 1 event as is\./)).toBeVisible();
+
+  await act(() => router.navigate("/settings?tab=automation"));
+  expect(await screen.findByText("On change · Tasks: created")).toBeVisible();
 });

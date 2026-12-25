@@ -7,6 +7,7 @@ import {
   useProviders,
   useUpdateBot,
 } from "./api";
+import { t } from "./i18n";
 import { ProviderModelField } from "./modelPicker";
 import {
   btn,
@@ -21,13 +22,20 @@ import {
 const INHERIT = "inherit";
 const AUTO = "auto";
 const MODES = [
-  { value: INHERIT, label: "스페이스 설정 따르기" },
-  { value: "ask", label: "매번 묻기" },
-  { value: "auto_edit", label: "자동 편집", hint: "삭제는 여전히 물어요" },
+  { value: INHERIT, label: t("스페이스 설정 따르기", "Same as the space") },
+  { value: "ask", label: t("매번 묻기", "Ask every time") },
+  {
+    value: "auto_edit",
+    label: t("자동 편집", "Auto edit"),
+    hint: t("삭제는 여전히 물어요", "Still asks before deleting"),
+  },
   {
     value: "full_auto",
-    label: "전부 자동",
-    hint: "스페이스가 더 엄격하면 그쪽을 따라요",
+    label: t("전부 자동", "Full auto"),
+    hint: t(
+      "스페이스가 더 엄격하면 그쪽을 따라요",
+      "A stricter space setting still applies",
+    ),
   },
 ];
 
@@ -43,7 +51,11 @@ export function BotDialog({
 }) {
   // Remounted per bot (key), so the form starts from that bot's values.
   return (
-    <Dialog open={open} onClose={onClose} title={bot ? "봇 고치기" : "봇 추가"}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={bot ? t("봇 고치기", "Edit bot") : t("봇 추가", "Add bot")}
+    >
       {open && <BotForm key={bot?.id ?? "new"} bot={bot} onClose={onClose} />}
     </Dialog>
   );
@@ -80,7 +92,7 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
   return (
     <form className="flex flex-col gap-5" onSubmit={submit}>
       <label className="flex flex-col gap-1">
-        <span className={label}>이름</span>
+        <span className={label}>{t("이름", "Name")}</span>
         <input
           className={field}
           value={displayName}
@@ -90,12 +102,17 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
             if (!bot && (name === "" || name === slug(displayName)))
               setName(slug(e.target.value));
           }}
-          placeholder="예: 논문 도우미"
+          placeholder={t("예: 논문 도우미", "e.g. Paper helper")}
           required
         />
       </label>
       <label className="flex flex-col gap-1">
-        <span className={label}>아이디 (영문 소문자, 숫자, - _)</span>
+        <span className={label}>
+          {t(
+            "아이디 (영문 소문자, 숫자, - _)",
+            "ID (lowercase letters, numbers, - _)",
+          )}
+        </span>
         <input
           className={`${field} font-mono`}
           value={name}
@@ -106,25 +123,33 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
         />
       </label>
       <label className="flex flex-col gap-1">
-        <span className={label}>지침 (시스템 프롬프트)</span>
+        <span className={label}>
+          {t("지침 (시스템 프롬프트)", "Instructions (system prompt)")}
+        </span>
         <textarea
           className="min-h-[96px] w-full resize-y rounded-xl border border-line bg-transparent p-2.5 text-[13.5px] text-text outline-none focus:border-ink"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="비우면 Argos 기본 지침을 써요"
+          placeholder={t(
+            "비우면 Argos 기본 지침을 써요",
+            "Leave empty to use the default Argos instructions",
+          )}
         />
       </label>
       <div className="flex flex-col gap-1">
-        <span className={label}>모델 연결</span>
+        <span className={label}>{t("모델 연결", "Model connection")}</span>
         <SelectMenu
-          label="모델 연결"
+          label={t("모델 연결", "Model connection")}
           value={providerId}
           onChange={(id) => {
             setProviderId(id);
             setModel(""); // another connection has other models
           }}
           options={[
-            { value: AUTO, label: "자동 (라우터가 고름)" },
+            {
+              value: AUTO,
+              label: t("자동 (라우터가 고름)", "Auto (the router chooses)"),
+            },
             ...providers.map((p) => ({
               value: p.id,
               label: p.name,
@@ -135,20 +160,20 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
       </div>
       {providerId !== AUTO && (
         <div className="flex flex-col gap-1">
-          <span className={label}>모델</span>
+          <span className={label}>{t("모델", "Model")}</span>
           <ProviderModelField
-            label="모델"
+            label={t("모델", "Model")}
             providerId={providerId}
             value={model}
             onChange={setModel}
-            top="연결의 기본 모델"
+            top={t("연결의 기본 모델", "The connection's default model")}
           />
         </div>
       )}
       <div className="flex flex-col gap-1">
-        <span className={label}>권한</span>
+        <span className={label}>{t("권한", "Permissions")}</span>
         <SelectMenu
-          label="권한"
+          label={t("권한", "Permissions")}
           value={mode}
           onChange={setMode}
           options={MODES}
@@ -162,26 +187,29 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
             className={`${btn.ghost} mr-auto text-danger`}
             onClick={() => setConfirming(true)}
           >
-            지우기
+            {t("지우기", "Delete")}
           </button>
         )}
         <button type="button" className={btn.ghost} onClick={onClose}>
-          취소
+          {t("취소", "Cancel")}
         </button>
         <button
           type="submit"
           className={btn.cta}
           disabled={!displayName.trim() || !name.trim() || write.isPending}
         >
-          {bot ? "저장" : "추가하기"}
+          {bot ? t("저장", "Save") : t("추가하기", "Add")}
         </button>
       </div>
       {bot && (
         <ConfirmDialog
           open={confirming}
-          title="봇 지우기"
-          message={`'${bot.display_name}' 봇을 지울까요? 활동 원장에서 되돌릴 수 있어요.`}
-          confirm="지우기"
+          title={t("봇 지우기", "Delete bot")}
+          message={t(
+            `'${bot.display_name}' 봇을 지울까요? 활동 원장에서 되돌릴 수 있어요.`,
+            `Delete the bot “${bot.display_name}”? You can undo this in Activity.`,
+          )}
+          confirm={t("지우기", "Delete")}
           danger
           onClose={() => setConfirming(false)}
           onConfirm={() => remove.mutate(bot.id, { onSuccess: onClose })}

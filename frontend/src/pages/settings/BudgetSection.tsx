@@ -6,6 +6,7 @@ import {
   useBudgetUsage,
   usePatchBudget,
 } from "../../api";
+import { locale, t } from "../../i18n";
 import { CheckIcon } from "../../icons";
 import { btn, card, ErrorText, field, label, SectionTitle } from "../../ui";
 
@@ -15,16 +16,24 @@ type Field =
   | "max_concurrent_jobs";
 
 const FIELDS: [Field, string, string][] = [
-  ["daily_token_limit", "하루 클라우드 토큰 한도", "비우면 제한 없음"],
+  [
+    "daily_token_limit",
+    t("하루 클라우드 토큰 한도", "Daily cloud token limit"),
+    t("비우면 제한 없음", "Blank for no limit"),
+  ],
   [
     "monthly_cost_usd_limit",
-    "한 달 클라우드 비용 한도 ($)",
-    "비우면 제한 없음",
+    t("한 달 클라우드 비용 한도 ($)", "Monthly cloud cost limit ($)"),
+    t("비우면 제한 없음", "Blank for no limit"),
   ],
-  ["max_concurrent_jobs", "동시에 실행할 작업 수", "비우면 제한 없음"],
+  [
+    "max_concurrent_jobs",
+    t("동시에 실행할 작업 수", "Jobs to run at once"),
+    t("비우면 제한 없음", "Blank for no limit"),
+  ],
 ];
 
-const number = new Intl.NumberFormat("ko-KR");
+const number = new Intl.NumberFormat(locale());
 
 function Meter({
   used,
@@ -42,7 +51,9 @@ function Meter({
       <div className="flex items-baseline justify-between gap-2 text-[12px]">
         <span className="text-text-2">{text}</span>
         <span className="font-mono text-[12px] text-meta">
-          {limit == null ? "제한 없음" : `${Math.round(ratio * 100)}%`}
+          {limit == null
+            ? t("제한 없음", "No limit")
+            : `${Math.round(ratio * 100)}%`}
         </span>
       </div>
       {/* The numbers above say it in words; the bar is decoration. */}
@@ -104,7 +115,7 @@ function BudgetForm({ policy }: { policy: Budget }) {
             <span className="success-check">
               <CheckIcon size={14} />
             </span>
-            저장했어요.
+            {t("저장했어요.", "Saved.")}
           </span>
         )}
         <button
@@ -112,7 +123,7 @@ function BudgetForm({ policy }: { policy: Budget }) {
           className={btn.outline}
           disabled={patch.isPending}
         >
-          예산 저장
+          {t("예산 저장", "Save budget")}
         </button>
       </div>
     </form>
@@ -130,33 +141,45 @@ export function BudgetSection() {
     >
       <SectionTitle
         id="budgets"
-        title="예산과 자원"
-        hint={
-          <>
-            클라우드 한도를 넘으면 빠른 로컬 모델로 바꿔 답합니다. 로컬 모델은
-            세지 않아요.
-          </>
-        }
+        title={t("예산과 자원", "Budget and resources")}
+        hint={t(
+          "클라우드 한도를 넘으면 빠른 로컬 모델로 바꿔 답합니다. 로컬 모델은 세지 않아요.",
+          "When a cloud limit is reached, the fast local model answers instead. Local models don't count.",
+        )}
       />
       {usage && (
         <div className="flex flex-col gap-3">
           <Meter
             used={usage.today_tokens}
             limit={usage.daily_token_limit}
-            text={`오늘 토큰 ${number.format(usage.today_tokens)}${
-              usage.daily_token_limit != null
-                ? ` / ${number.format(usage.daily_token_limit)}`
-                : ""
-            }`}
+            text={t(
+              `오늘 토큰 ${number.format(usage.today_tokens)}${
+                usage.daily_token_limit != null
+                  ? ` / ${number.format(usage.daily_token_limit)}`
+                  : ""
+              }`,
+              `Tokens today: ${number.format(usage.today_tokens)}${
+                usage.daily_token_limit != null
+                  ? ` / ${number.format(usage.daily_token_limit)}`
+                  : ""
+              }`,
+            )}
           />
           <Meter
             used={usage.month_cost_usd}
             limit={usage.monthly_cost_usd_limit}
-            text={`이번 달 $${usage.month_cost_usd.toFixed(2)}${
-              usage.monthly_cost_usd_limit != null
-                ? ` / $${usage.monthly_cost_usd_limit}`
-                : ""
-            }`}
+            text={t(
+              `이번 달 $${usage.month_cost_usd.toFixed(2)}${
+                usage.monthly_cost_usd_limit != null
+                  ? ` / $${usage.monthly_cost_usd_limit}`
+                  : ""
+              }`,
+              `This month: $${usage.month_cost_usd.toFixed(2)}${
+                usage.monthly_cost_usd_limit != null
+                  ? ` / $${usage.monthly_cost_usd_limit}`
+                  : ""
+              }`,
+            )}
           />
         </div>
       )}

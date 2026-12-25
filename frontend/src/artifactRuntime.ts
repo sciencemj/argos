@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 /** The two halves of an interactive (tsx) artifact. The artifact's own code never runs
  * in a document: it runs in a dedicated Worker (WORKER_SHIM + Preact + the app), where
  * `location` is a read-only WorkerLocation, there is no DOM to navigate with and the
@@ -112,9 +114,9 @@ var KEYS="key code altKey ctrlKey metaKey shiftKey button buttons clientX client
 function forward(e){var x=e.target;while(x&&!ids.has(x))x=x.parentNode;if(!x)return;var d={type:e.type,target:ids.get(x)};KEYS.forEach(function(k){var v=e[k];if(v!==undefined&&v!==null&&typeof v!=="object"&&typeof v!=="function")d[k]=v});if("value" in x)d.value=String(x.value);if("checked" in x)d.checked=!!x.checked;w.postMessage({type:"ev",ev:d})}
 var c=new MessageChannel(),P=c.port1;
 parent.postMessage({argos:T,type:"port"},"*",[c.port2]);
-var w;try{w=new Worker(URL.createObjectURL(new Blob([SRC],{type:"text/javascript"})))}catch(e){show("앱을 시작하지 못했어요: "+e.message);return}
+var w;try{w=new Worker(URL.createObjectURL(new Blob([SRC],{type:"text/javascript"})))}catch(e){show(${json(t("앱을 시작하지 못했어요: ", "Couldn't start the app: "))}+e.message);return}
 w.onmessage=function(m){var d=m.data||{};if(d.type==="ops"&&Array.isArray(d.ops)){for(var i=0;i<d.ops.length;i++){try{if(Array.isArray(d.ops[i]))apply(d.ops[i])}catch(_){}}}else if(d.type==="save_state")P.postMessage({type:"save_state",state:d.state,base:typeof d.base==="string"?d.base:null});else if(d.type==="action")P.postMessage({type:"action",name:String(d.name),payload:d.payload});else if(d.type==="error")show(String(d.message))};
-w.onerror=function(e){show(String(e.message||"앱 오류"))};
+w.onerror=function(e){show(String(e.message||${json(t("앱 오류", "App error"))}))};
 P.onmessage=function(m){var d=m.data||{};if(d.type==="state")w.postMessage({type:"state",state:d.state,version:typeof d.version==="string"?d.version:null});else if(d.type==="saved")w.postMessage({type:"saved",version:d.version,base:d.base})};
 w.postMessage({type:"init",state:I.state,version:I.version,theme:I.theme});
 var me=document.currentScript;if(me)me.remove()})()</script>`;

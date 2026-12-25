@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 import type { components, paths } from "./api-types";
 import { conversation, setConversation, useConversation } from "./conversation";
+import { t } from "./i18n";
 import { showToast } from "./toast";
 
 type Schemas = components["schemas"];
@@ -89,138 +90,397 @@ export const api = createClient<paths>({
 // What the user reads for each API error `code` (backend services.KernelError); the
 // English `detail` is for logs only.
 const ERROR_TEXT: Record<string, string> = {
-  not_found: "찾을 수 없어요. 이미 지워졌을 수 있어요.",
-  invalid: "입력한 내용을 확인해 주세요.",
-  conflict: "다른 변경과 겹쳐 처리하지 못했어요. 새로고침한 뒤 다시 해 주세요.",
-  duplicate: "같은 이름(주소)이 이미 있어요.",
-  foreign_key:
+  not_found: t(
+    "찾을 수 없어요. 이미 지워졌을 수 있어요.",
+    "Couldn't find it. It may have been deleted already.",
+  ),
+  invalid: t("입력한 내용을 확인해 주세요.", "Check what you entered."),
+  conflict: t(
+    "다른 변경과 겹쳐 처리하지 못했어요. 새로고침한 뒤 다시 해 주세요.",
+    "This clashed with another change. Reload and try again.",
+  ),
+  duplicate: t(
+    "같은 이름(주소)이 이미 있어요.",
+    "That name or address is already in use.",
+  ),
+  foreign_key: t(
     "연결된 항목 때문에 처리하지 못했어요. 안에 든 대화·할 일·일정을 먼저 지워 주세요.",
-  system_space: "기본 스페이스는 지울 수 없어요.",
-  undo_done: "이미 되돌린 기록이에요.",
-  undo_stale: "그 뒤에 바뀐 내용이 있어요. 나중 변경부터 되돌려 주세요.",
-  event_mixed: "시간 일정과 종일 일정을 함께 지정할 수 없어요.",
-  event_no_start: "일정의 시작 시각이나 날짜가 필요해요.",
-  event_order: "끝이 시작보다 빨라요.",
-  event_exdate: "반복 예외 날짜가 일정 종류와 맞지 않아요.",
-  forbidden: "허용되지 않은 동작이에요.",
-  perception_off:
+    "Something still depends on this. Delete the conversations, tasks and events in it first.",
+  ),
+  system_space: t(
+    "기본 스페이스는 지울 수 없어요.",
+    "Built-in spaces can't be deleted.",
+  ),
+  undo_done: t("이미 되돌린 기록이에요.", "This was already undone."),
+  undo_stale: t(
+    "그 뒤에 바뀐 내용이 있어요. 나중 변경부터 되돌려 주세요.",
+    "It has changed since then. Undo the later changes first.",
+  ),
+  event_mixed: t(
+    "시간 일정과 종일 일정을 함께 지정할 수 없어요.",
+    "An event can't be both timed and all day.",
+  ),
+  event_no_start: t(
+    "일정의 시작 시각이나 날짜가 필요해요.",
+    "The event needs a start time or a date.",
+  ),
+  event_order: t("끝이 시작보다 빨라요.", "The end is before the start."),
+  event_exdate: t(
+    "반복 예외 날짜가 일정 종류와 맞지 않아요.",
+    "The skipped dates don't match the kind of event.",
+  ),
+  forbidden: t("허용되지 않은 동작이에요.", "That isn't allowed."),
+  perception_off: t(
     "켜진 맥락 감지가 없어요. 먼저 클립보드나 앞 창 감지를 켜 주세요.",
-  artifact_state_size: "아티팩트가 저장하려는 내용이 너무 커요.",
-  legacy_missing: "가져올 0.3 설정이 없어요.",
-  calendar_unreachable:
+    "Context sensing is off. Turn on clipboard or front window sensing first.",
+  ),
+  artifact_state_size: t(
+    "아티팩트가 저장하려는 내용이 너무 커요.",
+    "The artifact is trying to save too much.",
+  ),
+  legacy_missing: t(
+    "가져올 0.3 설정이 없어요.",
+    "There are no 0.3 settings to import.",
+  ),
+  calendar_unreachable: t(
     "캘린더에 연결하지 못했어요. 애플 ID와 앱 암호를 확인해 주세요.",
-  not_local: "이 Mac이나 내 tailnet에서만 쓸 수 있어요.",
-  cross_site: "다른 사이트에서 온 요청이라 막았어요.",
-  remote_user:
+    "Couldn't connect to the calendar. Check your Apple Account and app-specific password.",
+  ),
+  not_local: t(
+    "이 Mac이나 내 tailnet에서만 쓸 수 있어요.",
+    "This only works on this Mac or your tailnet.",
+  ),
+  cross_site: t(
+    "다른 사이트에서 온 요청이라 막았어요.",
+    "Blocked because the request came from another site.",
+  ),
+  remote_user: t(
     "이 기기 사용자는 맥락 감지 설정을 볼 수 없어요. ARGOS_PERCEPTION_REMOTE_USERS에 추가해 주세요.",
-  this_mac_only: "이 동작은 Argos가 도는 Mac에서만 할 수 있어요.",
-  bad_url: "주소는 http:// 또는 https://로 시작해야 해요.",
-  no_provider: "켜진 모델 연결이 없어요. 설정 → 모델 연결에서 추가해 주세요.",
-  no_local_provider:
+    "This device's user can't see the context sensing settings. Add them to ARGOS_PERCEPTION_REMOTE_USERS.",
+  ),
+  this_mac_only: t(
+    "이 동작은 Argos가 도는 Mac에서만 할 수 있어요.",
+    "You can only do this on the Mac that runs Argos.",
+  ),
+  bad_url: t(
+    "주소는 http:// 또는 https://로 시작해야 해요.",
+    "The address must start with http:// or https://.",
+  ),
+  no_provider: t(
+    "켜진 모델 연결이 없어요. 설정 → 모델 연결에서 추가해 주세요.",
+    "No model connection is turned on. Add one in Settings → Model connections.",
+  ),
+  no_local_provider: t(
     "이 대화는 이 Mac 밖으로 나갈 수 없는데, 켜진 로컬 모델이 없어요. 설정에서 로컬 모델을 연결해 주세요.",
-  private_cloud_blocked: "비공개 스페이스에서는 클라우드 모델을 쓸 수 없어요.",
-  sensitive_cloud_blocked:
+    "This conversation can't leave this Mac, and no local model is turned on. Connect a local model in Settings.",
+  ),
+  private_cloud_blocked: t(
+    "비공개 스페이스에서는 클라우드 모델을 쓸 수 없어요.",
+    "Private spaces can't use cloud models.",
+  ),
+  sensitive_cloud_blocked: t(
     "민감한 내용이 있는 메시지는 클라우드 모델로 보낼 수 없어요.",
-  private_space: "비공개 스페이스는 클라우드 모델이 읽거나 바꿀 수 없어요.",
-  budget_exceeded:
+    "Messages with sensitive content can't go to a cloud model.",
+  ),
+  private_space: t(
+    "비공개 스페이스는 클라우드 모델이 읽거나 바꿀 수 없어요.",
+    "Cloud models can't read or change private spaces.",
+  ),
+  budget_exceeded: t(
     "클라우드 예산을 다 썼고, 대신 쓸 로컬 모델이 없어요. 설정 → 예산과 자원을 확인해 주세요.",
-  budget_scope: "예산 범위를 확인해 주세요.",
-  router_provider: "라우터로 쓸 모델 연결을 골라 주세요.",
-  approval_resolved: "이미 처리된 승인 요청이에요.",
-  run_inactive: "이미 끝난 실행이에요.",
-  dream_running: "이미 제안을 만드는 중이에요. 끝나면 다시 해 주세요.",
-  dream_cancelled: "제안 만들기를 취소했어요.",
-  dream_resolved: "이미 처리했거나 기한이 지난 제안이에요.",
-  no_today: "#today 공간을 찾을 수 없어요.",
-  unknown_command:
+    "The cloud budget is used up, and there's no local model to use instead. Check Settings → Budget and resources.",
+  ),
+  budget_scope: t(
+    "예산 범위를 확인해 주세요.",
+    "Check what the budget applies to.",
+  ),
+  router_provider: t(
+    "라우터로 쓸 모델 연결을 골라 주세요.",
+    "Choose a model connection for the router.",
+  ),
+  approval_resolved: t(
+    "이미 처리된 승인 요청이에요.",
+    "This approval request was already handled.",
+  ),
+  run_inactive: t("이미 끝난 실행이에요.", "This run has already ended."),
+  dream_running: t(
+    "이미 제안을 만드는 중이에요. 끝나면 다시 해 주세요.",
+    "Suggestions are already being made. Try again when that's done.",
+  ),
+  dream_cancelled: t(
+    "제안 만들기를 취소했어요.",
+    "Stopped making suggestions.",
+  ),
+  dream_resolved: t(
+    "이미 처리했거나 기한이 지난 제안이에요.",
+    "This suggestion was already handled or has expired.",
+  ),
+  no_today: t(
+    "#today 공간을 찾을 수 없어요.",
+    "Couldn't find the #today space.",
+  ),
+  unknown_command: t(
     "모르는 명령이에요. /task, /event, /note, /space를 쓸 수 있어요.",
-  command_empty: "명령 뒤에 내용을 적어 주세요.",
-  command_date: "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
-  command_time: "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
-  approval_tool: "승인된 도구를 실행할 수 없어요.",
-  undo_unsupported:
+    "Unknown command. You can use /task, /event, /note and /space.",
+  ),
+  command_empty: t(
+    "명령 뒤에 내용을 적어 주세요.",
+    "Add some text after the command.",
+  ),
+  command_date: t(
+    "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
+    "Couldn't read the date. Try tomorrow, 12/24 or 2026-12-24.",
+  ),
+  command_time: t(
+    "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
+    "Couldn't read the time. Try 14:00 or 9:30-10:00.",
+  ),
+  approval_tool: t(
+    "승인된 도구를 실행할 수 없어요.",
+    "The approved tool can't be run.",
+  ),
+  undo_unsupported: t(
     "이 기록은 되돌릴 수 없어요. 자료 색인은 파일에서 다시 만들어져요.",
-  file_name: "파일 이름에 폴더나 숨김 표시(/, \\, 맨 앞 .)를 쓸 수 없어요.",
-  file_type: "PDF, DOCX, PPTX, XLSX, Markdown, TXT 파일만 올릴 수 있어요.",
-  file_too_large: "파일이 너무 커요.",
-  file_path: "이 스페이스의 업로드 폴더가 Argos 데이터 밖을 가리켜요.",
-  folder_path: "폴더의 전체 경로를 적어 주세요. 예: /Users/나/Documents/강의",
-  folder_missing: "그 경로에 폴더가 없어요.",
-  folder_root: "허용된 위치(기본: 홈 폴더) 밖의 폴더는 연결할 수 없어요.",
-  folder_data: "Argos 데이터 폴더는 연결할 수 없어요.",
-  folder_link:
+    "This can't be undone. The index is rebuilt from the files.",
+  ),
+  file_name: t(
+    "파일 이름에 폴더나 숨김 표시(/, \\, 맨 앞 .)를 쓸 수 없어요.",
+    "A file name can't contain / or \\, or start with a dot.",
+  ),
+  file_type: t(
+    "PDF, DOCX, PPTX, XLSX, Markdown, TXT 파일만 올릴 수 있어요.",
+    "Only PDF, DOCX, PPTX, XLSX, Markdown and TXT files can be uploaded.",
+  ),
+  file_too_large: t("파일이 너무 커요.", "The file is too large."),
+  file_path: t(
+    "이 스페이스의 업로드 폴더가 Argos 데이터 밖을 가리켜요.",
+    "This space's upload folder points outside the Argos data folder.",
+  ),
+  folder_path: t(
+    "폴더의 전체 경로를 적어 주세요. 예: /Users/나/Documents/강의",
+    "Enter the folder's full path, e.g. /Users/me/Documents/Lectures",
+  ),
+  folder_missing: t(
+    "그 경로에 폴더가 없어요.",
+    "There's no folder at that path.",
+  ),
+  folder_root: t(
+    "허용된 위치(기본: 홈 폴더) 밖의 폴더는 연결할 수 없어요.",
+    "You can't connect a folder outside the allowed location (your home folder by default).",
+  ),
+  folder_data: t(
+    "Argos 데이터 폴더는 연결할 수 없어요.",
+    "The Argos data folder can't be connected.",
+  ),
+  folder_link: t(
     "연결한 폴더가 다른 곳을 가리키게 바뀌었어요. 다시 연결해 주세요.",
-  mlx_model: "카탈로그에 없는 모델이에요.",
-  strata_address: "Strata는 이 Mac이나 내 네트워크 주소만 연결할 수 있어요.",
-  models_unreachable:
+    "The connected folder now points somewhere else. Connect it again.",
+  ),
+  mlx_model: t(
+    "카탈로그에 없는 모델이에요.",
+    "That model isn't in the catalog.",
+  ),
+  strata_address: t(
+    "Strata는 이 Mac이나 내 네트워크 주소만 연결할 수 있어요.",
+    "Strata can only connect to an address on this Mac or your network.",
+  ),
+  models_unreachable: t(
     "모델 목록을 불러오지 못했어요. 켜져 있는지, 주소가 맞는지 확인하거나 모델 이름을 직접 적어 주세요.",
-  models_auth:
+    "Couldn't load the model list. Check that it's running and the address is right, or type the model name yourself.",
+  ),
+  models_auth: t(
     "로그인이나 API 키가 맞지 않아 모델 목록을 불러오지 못했어요. 확인한 뒤 다시 불러와 주세요.",
-  mlx_not_downloaded: "먼저 모델을 받아 주세요.",
-  mlx_in_use:
+    "Couldn't load the model list because the sign-in or API key is wrong. Check it and load the list again.",
+  ),
+  mlx_not_downloaded: t(
+    "먼저 모델을 받아 주세요.",
+    "Download the model first.",
+  ),
+  mlx_in_use: t(
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
-  mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
-  mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
-  mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync).",
-  voice_off:
+    "This model is in use. Turn off its connection or switch to another model, then delete it.",
+  ),
+  mlx_downloading: t(
+    "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
+    "This model is still downloading. You can cancel it in Activity.",
+  ),
+  mlx_platform: t(
+    "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
+    "In-app MLX models only run on Macs with Apple silicon.",
+  ),
+  mlx_missing: t(
+    "이 설치에는 MLX 라이브러리가 없어요 (uv sync).",
+    "This install doesn't have the MLX library (uv sync).",
+  ),
+  voice_off: t(
     "음성 인식 모델을 고르지 않았어요. 설정 → 모델 · 라우터에서 골라 주세요.",
-  voice_audio: "녹음을 읽지 못했어요. 다시 말해 보세요.",
-  voice_too_large: "녹음이 너무 길어요. 짧게 나눠서 말해 주세요.",
-  voice_failed:
+    "No speech recognition model is chosen. Choose one in Settings → Models · Router.",
+  ),
+  voice_audio: t(
+    "녹음을 읽지 못했어요. 다시 말해 보세요.",
+    "Couldn't read the recording. Try speaking again.",
+  ),
+  voice_too_large: t(
+    "녹음이 너무 길어요. 짧게 나눠서 말해 주세요.",
+    "The recording is too long. Speak in shorter parts.",
+  ),
+  voice_failed: t(
     "음성 인식에 실패했어요. 다시 해 보거나 다른 모델을 골라 주세요.",
-  disk_full: "디스크 공간이 부족해요.",
-  images_unsupported:
+    "Speech recognition failed. Try again or choose another model.",
+  ),
+  disk_full: t("디스크 공간이 부족해요.", "There isn't enough disk space."),
+  images_unsupported: t(
     "사진을 읽는 앱 안 모델이 없어요. 설정 → 모델 · 라우터에서 Qwen3.5, Gemma 4, LFM3-VL 같은 모델을 받아 연결에 추가해 주세요.",
-  image_type: "사진 파일만 붙일 수 있어요 (PNG, JPEG, WebP, GIF).",
-  image_too_large: "사진이 너무 커요 (20MB까지).",
-  no_image: "붙인 사진을 찾을 수 없어요. 다시 붙여 주세요.",
-  models_moving: "모델을 옮기는 중이에요. 끝난 뒤 다시 해 주세요.",
-  models_busy: "모델을 지우거나 연결하는 중이에요. 끝난 뒤 다시 해 주세요.",
-  models_folder_taken:
+    "No in-app model can read pictures. In Settings → Models · Router, download one such as Qwen3.5, Gemma 4 or LFM3-VL and add it to your connections.",
+  ),
+  image_type: t(
+    "사진 파일만 붙일 수 있어요 (PNG, JPEG, WebP, GIF).",
+    "Only pictures can be attached (PNG, JPEG, WebP, GIF).",
+  ),
+  image_too_large: t(
+    "사진이 너무 커요 (20MB까지).",
+    "The picture is too large (20 MB at most).",
+  ),
+  no_image: t(
+    "붙인 사진을 찾을 수 없어요. 다시 붙여 주세요.",
+    "Couldn't find the attached picture. Attach it again.",
+  ),
+  models_moving: t(
+    "모델을 옮기는 중이에요. 끝난 뒤 다시 해 주세요.",
+    "The models are being moved. Try again when that's done.",
+  ),
+  models_busy: t(
+    "모델을 지우거나 연결하는 중이에요. 끝난 뒤 다시 해 주세요.",
+    "A model is being deleted or connected. Try again when that's done.",
+  ),
+  models_folder_taken: t(
     "모델 폴더 자리에 Argos가 받지 않은 파일이 있어요. 그 폴더를 옮긴 뒤 다시 받아 주세요.",
-  models_location_missing:
+    "The model's folder has files Argos didn't download. Move that folder, then download again.",
+  ),
+  models_location_missing: t(
     "모델 저장 위치를 찾을 수 없어요. 외장 드라이브가 연결됐는지 확인하거나 다른 위치를 골라 주세요.",
-  models_path_relative: "/로 시작하는 전체 경로를 적어 주세요.",
-  models_path_missing: "그 경로에 폴더가 없어요.",
-  models_path_unwritable: "그 폴더에 쓸 수 없어요. 권한을 확인해 주세요.",
-  models_path_same: "이미 그 위치를 쓰고 있어요.",
-  models_path_nested:
+    "Couldn't find where models are stored. Check that the external drive is connected, or choose another location.",
+  ),
+  models_path_relative: t(
+    "/로 시작하는 전체 경로를 적어 주세요.",
+    "Enter a full path that starts with /.",
+  ),
+  models_path_missing: t(
+    "그 경로에 폴더가 없어요.",
+    "There's no folder at that path.",
+  ),
+  models_path_unwritable: t(
+    "그 폴더에 쓸 수 없어요. 권한을 확인해 주세요.",
+    "Can't write to that folder. Check its permissions.",
+  ),
+  models_path_same: t(
+    "이미 그 위치를 쓰고 있어요.",
+    "That location is already in use.",
+  ),
+  models_path_nested: t(
     "지금 모델 폴더의 안쪽이나 바깥쪽 폴더는 고를 수 없어요. 다른 폴더를 골라 주세요.",
-  models_target_exists:
+    "You can't choose a folder inside or around the current model folder. Choose another one.",
+  ),
+  models_target_exists: t(
     "새 위치에 같은 이름의 모델 폴더가 이미 있어요. 다른 폴더를 고르거나 위치만 바꿔 주세요.",
-  mlx_busy: "모델이 실행 중이에요. 답이 끝난 뒤 다시 해 주세요.",
-  file_delete: "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
-  not_upload:
+    "The new location already has a model folder with the same name. Choose another folder, or change only the location.",
+  ),
+  mlx_busy: t(
+    "모델이 실행 중이에요. 답이 끝난 뒤 다시 해 주세요.",
+    "The model is running. Try again when its answer is done.",
+  ),
+  file_delete: t(
+    "파일을 지우지 못했어요. 다른 앱이 쓰고 있는지 확인해 주세요.",
+    "Couldn't delete the file. Check whether another app is using it.",
+  ),
+  not_upload: t(
     "연결한 폴더의 파일은 여기서 지울 수 없어요. 폴더 연결을 해제해 주세요.",
-  embed_provider: "임베딩에는 Ollama나 OpenAI 호환 연결만 쓸 수 있어요.",
-  embed_model: "임베딩 모델 이름을 적어 주세요.",
-  embed_cloud:
+    "Files in a connected folder can't be deleted here. Disconnect the folder instead.",
+  ),
+  embed_provider: t(
+    "임베딩에는 Ollama나 OpenAI 호환 연결만 쓸 수 있어요.",
+    "Embeddings only work with an Ollama or OpenAI-compatible connection.",
+  ),
+  embed_model: t(
+    "임베딩 모델 이름을 적어 주세요.",
+    "Enter the name of the embedding model.",
+  ),
+  embed_cloud: t(
     "임베딩 모델은 이 Mac이나 내 네트워크에서 돌아야 해요. 비공개 자료도 임베딩하기 때문이에요.",
-  connector_unknown: "모르는 연결이에요.",
-  connector_secret: "토큰(또는 앱 전용 암호)을 먼저 저장해 주세요.",
-  connector_incomplete: "켜기 전에 필요한 항목을 채워 주세요.",
-  connector_url: "https://로 시작하는 주소를 적어 주세요.",
-  connector_calendar: "캘린더 이름을 확인해 주세요.",
-  connector_interval: "동기화 주기는 1분에서 24시간 사이로 정해 주세요.",
-  connector_off: "먼저 연결을 켜 주세요.",
-  sync_running: "이미 동기화하는 중이에요.",
-  conflict_gone: "이미 정리된 충돌이에요.",
-  cron_expr: "반복 시각을 알아보지 못했어요. 예: 0 8 * * 1-5 (평일 오전 8시)",
-  automation_filter: "어떤 변화에 반응할지 하나 이상 골라 주세요.",
-  automation_trigger: "언제 실행할지 골라 주세요.",
-  push_endpoint: "알려진 푸시 서비스의 구독만 받을 수 있어요.",
-  backup_folder:
+    "The embedding model has to run on this Mac or your network, because it also reads private files.",
+  ),
+  connector_unknown: t("모르는 연결이에요.", "Unknown connection."),
+  connector_secret: t(
+    "토큰(또는 앱 전용 암호)을 먼저 저장해 주세요.",
+    "Save the token (or app-specific password) first.",
+  ),
+  connector_incomplete: t(
+    "켜기 전에 필요한 항목을 채워 주세요.",
+    "Fill in the required fields before you turn it on.",
+  ),
+  connector_url: t(
+    "https://로 시작하는 주소를 적어 주세요.",
+    "Enter an address that starts with https://.",
+  ),
+  connector_calendar: t(
+    "캘린더 이름을 확인해 주세요.",
+    "Check the calendar name.",
+  ),
+  connector_interval: t(
+    "동기화 주기는 1분에서 24시간 사이로 정해 주세요.",
+    "Choose a sync interval from 1 minute to 24 hours.",
+  ),
+  connector_off: t("먼저 연결을 켜 주세요.", "Turn on the connection first."),
+  sync_running: t("이미 동기화하는 중이에요.", "Sync is already running."),
+  conflict_gone: t(
+    "이미 정리된 충돌이에요.",
+    "This conflict was already resolved.",
+  ),
+  cron_expr: t(
+    "반복 시각을 알아보지 못했어요. 예: 0 8 * * 1-5 (평일 오전 8시)",
+    "Couldn't read the schedule. Try 0 8 * * 1-5 (weekdays at 8:00).",
+  ),
+  automation_filter: t(
+    "어떤 변화에 반응할지 하나 이상 골라 주세요.",
+    "Choose at least one change to react to.",
+  ),
+  automation_trigger: t("언제 실행할지 골라 주세요.", "Choose when it runs."),
+  push_endpoint: t(
+    "알려진 푸시 서비스의 구독만 받을 수 있어요.",
+    "Only subscriptions from known push services are accepted.",
+  ),
+  backup_folder: t(
     "백업 폴더가 다른 곳을 가리켜요. Argos 데이터 폴더를 확인해 주세요.",
-  backup_failed: "백업하지 못했어요. 디스크 공간을 확인해 주세요.",
-  draft_conflict:
+    "The backup folder points somewhere else. Check the Argos data folder.",
+  ),
+  backup_failed: t(
+    "백업하지 못했어요. 디스크 공간을 확인해 주세요.",
+    "Couldn't back up. Check your disk space.",
+  ),
+  draft_conflict: t(
     "초안이 그사이 바뀌었어요. 최신 내용을 불러왔으니 다시 확인해 주세요.",
-  draft_paragraph: "그 문단을 찾지 못했어요.",
-  draft_no_proposal: "적용할 수정안이 아직 없어요.",
-  comment_closed: "이미 적용하거나 버린 의견이에요.",
-  handoff_private_cloud:
+    "The draft changed in the meantime. The latest version is loaded, so check it again.",
+  ),
+  draft_paragraph: t(
+    "그 문단을 찾지 못했어요.",
+    "Couldn't find that paragraph.",
+  ),
+  draft_no_proposal: t(
+    "적용할 수정안이 아직 없어요.",
+    "There's no suggested edit to apply yet.",
+  ),
+  comment_closed: t(
+    "이미 적용하거나 버린 의견이에요.",
+    "This comment was already applied or discarded.",
+  ),
+  handoff_private_cloud: t(
     "비공개 스페이스의 초안은 클라우드 모델 봇에 보낼 수 없어요. Ollama 봇이면 그 모델이 이 Mac에 받아져 있는지 확인하거나, 다른 로컬 봇을 골라 주세요.",
-  handoff_bot_unavailable:
+    "A draft in a private space can't go to a bot that uses a cloud model. For an Ollama bot, check that its model is downloaded on this Mac, or choose another local bot.",
+  ),
+  handoff_bot_unavailable: t(
     "이 봇이 쓰는 모델 연결이 꺼져 있어요. 설정 → 모델 연결을 확인해 주세요.",
+    "This bot's model connection is off. Check Settings → Model connections.",
+  ),
 };
 
 const STATUS_CODE: Record<number, string> = {
@@ -235,7 +495,12 @@ export function errorText(status: number, body: unknown): string {
   const code = (body as { code?: unknown } | undefined)?.code;
   const key =
     typeof code === "string" && code in ERROR_TEXT ? code : STATUS_CODE[status];
-  return key ? ERROR_TEXT[key] : `요청을 처리하지 못했어요 (${status}).`;
+  return key
+    ? ERROR_TEXT[key]
+    : t(
+        `요청을 처리하지 못했어요 (${status}).`,
+        `The request failed (${status}).`,
+      );
 }
 
 /** Turns an openapi-fetch result into data or a thrown Error with a Korean message. */
@@ -683,7 +948,12 @@ async function showAnswered(queryClient: QueryClient, id?: string | null) {
   const now = conversation(message.space_id);
   if (now === "new") setConversation(message.space_id, threadOf(message));
   else if (now !== threadOf(message))
-    showToast({ text: "답은 물어본 대화로 보냈어요. 대화 목록에 있어요" });
+    showToast({
+      text: t(
+        "답은 물어본 대화로 보냈어요. 대화 목록에 있어요",
+        "The answer went to the conversation where you asked. Find it in your conversations",
+      ),
+    });
 }
 
 export function useMessages(spaceId: string) {
@@ -942,12 +1212,20 @@ export function usePickOption() {
     if (held.has(id)) return;
     hold(id, true);
     showToast({
-      text: `‘${choice}’, 5초 뒤에 전해요`,
+      text: t(
+        `‘${choice}’, 5초 뒤에 전해요`,
+        `Sending “${choice}” in 5 seconds`,
+      ),
       undo: () => hold(id, false),
       commit: () =>
         void mutateAsync({ id, approve: true, choice })
           .catch((error: Error) =>
-            showToast({ text: `전하지 못했어요. ${error.message}` }),
+            showToast({
+              text: t(
+                `전하지 못했어요. ${error.message}`,
+                `Couldn't send it. ${error.message}`,
+              ),
+            }),
           )
           .finally(() => hold(id, false)),
     });
@@ -1016,12 +1294,17 @@ export function useFinishTask() {
   const { mutateAsync } = useUpdateTask();
   const set = (id: string, status: Task["status"]) =>
     mutateAsync({ id, status }).catch((error: Error) =>
-      showToast({ text: `바꾸지 못했어요. ${error.message}` }),
+      showToast({
+        text: t(
+          `바꾸지 못했어요. ${error.message}`,
+          `Couldn't change it. ${error.message}`,
+        ),
+      }),
     );
   return (task: Task) => {
     void set(task.id, "done");
     showToast({
-      text: `‘${task.title}’ 끝냈어요`,
+      text: t(`‘${task.title}’ 끝냈어요`, `Finished “${task.title}”`),
       undo: () => void set(task.id, task.status),
     });
   };
@@ -1055,7 +1338,12 @@ function useUndoableDelete(
       );
       invalidateFor(qc, objectType);
     } catch (error) {
-      showToast({ text: `되돌리지 못했어요. ${(error as Error).message}` });
+      showToast({
+        text: t(
+          `되돌리지 못했어요. ${(error as Error).message}`,
+          `Couldn't undo it. ${(error as Error).message}`,
+        ),
+      });
     }
   };
   return useMutation({
@@ -1072,14 +1360,19 @@ function useUndoableDelete(
       showToast({ text: done, undo: () => void restore(id) }),
     onError: (error, _id, before) => {
       for (const [key, list] of before ?? []) qc.setQueryData(key, list);
-      showToast({ text: `지우지 못했어요. ${error.message}` });
+      showToast({
+        text: t(
+          `지우지 못했어요. ${error.message}`,
+          `Couldn't delete it. ${error.message}`,
+        ),
+      });
     },
     onSettled: () => invalidateFor(qc, objectType),
   });
 }
 
 export const useDeleteTask = () =>
-  useUndoableDelete("task", "할 일을 지웠어요", (id) =>
+  useUndoableDelete("task", t("할 일을 지웠어요", "Task deleted"), (id) =>
     data(
       api.DELETE("/api/v1/tasks/{task_id}", {
         params: { path: { task_id: id } },
@@ -1094,7 +1387,7 @@ export const useCreateEvent = () =>
   );
 
 export const useDeleteEvent = () =>
-  useUndoableDelete("event", "일정을 지웠어요", (id) =>
+  useUndoableDelete("event", t("일정을 지웠어요", "Event deleted"), (id) =>
     data(
       api.DELETE("/api/v1/events/{event_id}", {
         params: { path: { event_id: id } },
@@ -1179,7 +1472,7 @@ export const useCreateMemory = () =>
   );
 
 export const useDeleteMemory = () =>
-  useUndoableDelete("memory", "기억을 지웠어요", (id) =>
+  useUndoableDelete("memory", t("기억을 지웠어요", "Memory deleted"), (id) =>
     data(
       api.DELETE("/api/v1/memories/{memory_id}", {
         params: { path: { memory_id: id } },
@@ -1758,18 +2051,29 @@ export function advisePool(qc: QueryClient) {
       invalidateFor(qc, "app_setting");
       if (done) showToast({ text: done });
     } catch (error) {
-      showToast({ text: `바꾸지 못했어요. ${(error as Error).message}` });
+      showToast({
+        text: t(
+          `바꾸지 못했어요. ${(error as Error).message}`,
+          `Couldn't change it. ${(error as Error).message}`,
+        ),
+      });
     }
   };
   showToast({
-    text: "Mac의 메모리가 많이 모자라요. Qwen4가 쓰는 메모리를 줄이면 약 1.5 GB를 덜 써요. 답은 12~16% 느려지고, 내용은 그대로예요.",
+    text: t(
+      "Mac의 메모리가 많이 모자라요. Qwen4가 쓰는 메모리를 줄이면 약 1.5 GB를 덜 써요. 답은 12~16% 느려지고, 내용은 그대로예요.",
+      "Your Mac is very low on memory. Giving Qwen4 less frees about 1.5 GB. Answers get 12–16% slower but stay the same.",
+    ),
     actions: [
       {
-        label: "3.0 GB로 줄이기",
+        label: t("3.0 GB로 줄이기", "Use 3.0 GB"),
         run: () =>
           void save(
             { qwen4_pool: "3.0" },
-            "줄였어요. Qwen4가 쉬고 있을 때 바뀌어요.",
+            t(
+              "줄였어요. Qwen4가 쉬고 있을 때 바뀌어요.",
+              "Saved. It changes when Qwen4 is idle.",
+            ),
           ),
       },
     ],

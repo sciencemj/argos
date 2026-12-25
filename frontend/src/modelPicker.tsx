@@ -17,6 +17,7 @@ import {
   useProviderLists,
   useProviderModels,
 } from "./api";
+import { t } from "./i18n";
 import { CheckIcon, ChevronDownIcon } from "./icons";
 import { field, LocalityBadge, localityLabel, popover, VisionChip } from "./ui";
 
@@ -78,12 +79,16 @@ function ModelMenu({
       if (typed && group.custom && !group.items.some((i) => i.label === typed))
         items.push({
           value: group.custom(typed),
-          label: `“${typed}” 직접 쓰기`,
+          label: t(`“${typed}” 직접 쓰기`, `Use “${typed}”`),
         });
       if (typed || !group.short || items.length <= FEW + 1)
         return { ...group, items };
       const few = items.filter((item, i) => i < FEW || item.value === value);
-      const note = `검색하면 ${items.length - few.length}개가 더 나와요.`;
+      const more = items.length - few.length;
+      const note = t(
+        `검색하면 ${more}개가 더 나와요.`,
+        `Search to see ${more} more.`,
+      );
       return { ...group, items: few, note };
     })
     .filter((group) => group.items.length > 0 || (!typed && group.note));
@@ -175,12 +180,12 @@ function ModelMenu({
             // biome-ignore lint/a11y/noAutofocus: the list was just opened to pick from
             autoFocus
             role="combobox"
-            aria-label={`${name} 검색`}
+            aria-label={t(`${name} 검색`, `${name} search`)}
             aria-expanded="true"
             aria-controls={listId}
             aria-activedescendant={flat[at] ? `${listId}-${at}` : undefined}
             className="h-10 w-full shrink-0 border-0 border-b border-line-soft bg-transparent px-4 text-[13.5px] text-text outline-none placeholder:text-meta focus-visible:outline-none"
-            placeholder="모델 검색"
+            placeholder={t("모델 검색", "Search models")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -197,7 +202,7 @@ function ModelMenu({
           >
             {flat.length === 0 && typed && (
               <p className="m-0 px-2.5 py-2 text-[13.5px] text-meta">
-                맞는 모델이 없어요.
+                {t("맞는 모델이 없어요.", "No matching models.")}
               </p>
             )}
             {shown.map((group) => (
@@ -272,7 +277,7 @@ function ModelMenu({
   );
 }
 
-const LOADING = "모델을 불러오는 중…";
+const LOADING = t("모델을 불러오는 중…", "Loading models…");
 
 /** One connection's model, from its list or typed. "" is `top` (when there is one). */
 export function ModelField({
@@ -282,7 +287,7 @@ export function ModelField({
   list,
   loading = false,
   top,
-  placeholder = "모델 고르기",
+  placeholder = t("모델 고르기", "Choose a model"),
 }: {
   label: string;
   value: string;
@@ -305,7 +310,10 @@ export function ModelField({
     : list?.error
       ? errorText(422, { code: list.error })
       : items.length === 0
-        ? "목록이 없으면 위에 모델 이름을 적어 주세요."
+        ? t(
+            "목록이 없으면 위에 모델 이름을 적어 주세요.",
+            "If there's no list, type the model name above.",
+          )
         : undefined;
   return (
     <ModelMenu
@@ -423,8 +431,17 @@ export function ChatModelMenu({
   );
   const own = providers.find((p) => p.id === bot?.provider_id);
   const auto = own
-    ? { label: "봇 모델", hint: `${own.name} · ${bot?.model || own.model_id}` }
-    : { label: "모델 자동", hint: "라우터가 메시지마다 골라요" };
+    ? {
+        label: t("봇 모델", "Bot's model"),
+        hint: `${own.name} · ${bot?.model || own.model_id}`,
+      }
+    : {
+        label: t("모델 자동", "Auto model"),
+        hint: t(
+          "라우터가 메시지마다 골라요",
+          "The router picks one for each message",
+        ),
+      };
 
   const groupOf = (provider: Provider, i: number): Group => {
     const head = {
@@ -436,7 +453,10 @@ export function ChatModelMenu({
       return {
         ...head,
         items: [],
-        note: "비공개 스페이스에서는 쓸 수 없어요.",
+        note: t(
+          "비공개 스페이스에서는 쓸 수 없어요.",
+          "Not available in private spaces.",
+        ),
       };
     const list = lists[i];
     const open = (list?.models ?? []).filter(
@@ -448,7 +468,7 @@ export function ChatModelMenu({
       vision: m.vision,
       hint:
         [
-          m.id === provider.model_id && "기본 모델",
+          m.id === provider.model_id && t("기본 모델", "Default model"),
           // Ollama can pass a model on to the cloud.
           m.locality !== provider.locality && localityLabel(m.locality),
         ]
@@ -464,7 +484,7 @@ export function ChatModelMenu({
         : list.error
           ? errorText(422, { code: list.error })
           : items.length === 0
-            ? "고를 수 있는 모델이 없어요."
+            ? t("고를 수 있는 모델이 없어요.", "No models to choose from.")
             : undefined,
       custom: list && !list.complete ? (n) => join(provider.id, n) : undefined,
     };
@@ -474,7 +494,7 @@ export function ChatModelMenu({
   return (
     <ModelMenu
       pill
-      label="모델"
+      label={t("모델", "Model")}
       title={
         pin
           ? `${provider?.name} · ${pin.model_id}`

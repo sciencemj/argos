@@ -4,22 +4,26 @@ import {
   useDeleteModels,
   useDownloadedModels,
 } from "../../api";
+import { t } from "../../i18n";
 import { btn, ConfirmDialog, Dialog, ErrorText } from "../../ui";
 import { bytes as size } from "./JobProgress";
 
 const KIND: Record<DownloadedModel["kind"], string> = {
-  chat: "대화",
-  router: "라우터",
-  embeddings: "자료 검색",
-  voice: "음성 인식",
+  chat: t("대화", "Chat"),
+  router: t("라우터", "Router"),
+  embeddings: t("자료 검색", "File search"),
+  voice: t("음성 인식", "Speech recognition"),
 };
 
 const USED_BY: Record<NonNullable<DownloadedModel["used_by"]>, string> = {
-  connection: "켜진 연결의 기본 모델",
-  router: "라우터가 쓰는 중",
-  bot: "봇이 쓰는 중",
-  embeddings: "자료 검색 모델로 고름",
-  voice: "음성 인식 모델로 고름",
+  connection: t(
+    "켜진 연결의 기본 모델",
+    "Default model of an active connection",
+  ),
+  router: t("라우터가 쓰는 중", "Used by the router"),
+  bot: t("봇이 쓰는 중", "Used by a bot"),
+  embeddings: t("자료 검색 모델로 고름", "Chosen for file search"),
+  voice: t("음성 인식 모델로 고름", "Chosen for speech recognition"),
 };
 
 const id = (m: DownloadedModel) => `${m.store}/${m.key}`;
@@ -52,10 +56,16 @@ export function DownloadedModels({
   };
   return (
     <>
-      <Dialog open={open} onClose={close} title="받은 모델 정리">
+      <Dialog
+        open={open}
+        onClose={close}
+        title={t("받은 모델 정리", "Clean up models")}
+      >
         <p className="m-0 text-[13px] text-text-2">
-          지울 모델을 고르세요. 쓰는 중인 모델은 다른 모델로 바꾼 뒤 지울 수
-          있어요.
+          {t(
+            "지울 모델을 고르세요. 쓰는 중인 모델은 다른 모델로 바꾼 뒤 지울 수 있어요.",
+            "Choose the models to delete. If a model is in use, switch to another one before you delete it.",
+          )}
         </p>
         <ul className="m-0 mt-3 flex max-h-[50vh] list-none flex-col overflow-y-auto p-0">
           {models.map((m) => (
@@ -85,18 +95,21 @@ export function DownloadedModels({
             </li>
           ))}
           {models.length === 0 && (
-            <li className="py-2 text-[13px] text-meta">받은 모델이 없어요.</li>
+            <li className="py-2 text-[13px] text-meta">
+              {t("받은 모델이 없어요.", "No downloaded models.")}
+            </li>
           )}
         </ul>
         <ErrorText error={remove.error} />
         <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
           {chosen.length > 0 && (
             <span className="mr-auto text-[12px] text-text-2">
-              {chosen.length}개 · {size(freed)}
+              {t(`${chosen.length}개`, `${chosen.length} selected`)} ·{" "}
+              {size(freed)}
             </span>
           )}
           <button type="button" className={btn.ghost} onClick={close}>
-            닫기
+            {t("닫기", "Close")}
           </button>
           <button
             type="button"
@@ -104,19 +117,22 @@ export function DownloadedModels({
             disabled={chosen.length === 0 || remove.isPending}
             onClick={() => setConfirm(true)}
           >
-            지우기
+            {t("지우기", "Delete")}
           </button>
         </div>
       </Dialog>
       <ConfirmDialog
         open={open && confirm}
-        title={`모델 ${chosen.length}개를 지울까요?`}
+        title={t(
+          `모델 ${chosen.length}개를 지울까요?`,
+          `Delete ${chosen.length} ${chosen.length === 1 ? "model" : "models"}?`,
+        )}
         message={`${chosen
           .map((m) => `· ${m.label} (${size(m.size)})`)
           .join(
             "\n",
-          )}\n\n${size(freed)}를 비워요. 다시 쓰려면 다시 받아야 해요.`}
-        confirm="지우기"
+          )}\n\n${t(`${size(freed)}를 비워요. 다시 쓰려면 다시 받아야 해요.`, `This frees ${size(freed)}. To use a model again, you'll have to download it again.`)}`}
+        confirm={t("지우기", "Delete")}
         danger
         onConfirm={() => {
           setConfirm(false);

@@ -22,6 +22,7 @@ import {
   showBrowser,
   useBrowser,
 } from "./browserStore";
+import { t } from "./i18n";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -161,7 +162,7 @@ function Screen({ controlled }: { controlled: boolean }) {
     >
       <button
         type="button"
-        aria-label="브라우저 화면"
+        aria-label={t("브라우저 화면", "Browser screen")}
         className={`block size-full border-0 bg-transparent p-0 ${controlled ? "cursor-pointer" : "cursor-default"}`}
         onClick={click}
       >
@@ -177,7 +178,10 @@ function Screen({ controlled }: { controlled: boolean }) {
       {!controlled && <AgentPointer />}
       <textarea
         ref={typing}
-        aria-label="브라우저에 입력 (F6을 누르면 나가요)"
+        aria-label={t(
+          "브라우저에 입력 (F6을 누르면 나가요)",
+          "Type in the browser (press F6 to leave)",
+        )}
         tabIndex={controlled ? 0 : -1}
         className="absolute bottom-0 left-0 h-px w-px resize-none border-0 p-0 opacity-0"
         onKeyDown={key}
@@ -221,7 +225,7 @@ function Address({ state }: { state: BrowserState }) {
     >
       <input
         ref={input}
-        aria-label="주소"
+        aria-label={t("주소", "Address")}
         spellCheck={false}
         autoCapitalize="off"
         className={`h-8 w-full rounded-full border border-transparent bg-inset px-3 text-[12.5px] outline-none focus:border-step-3 ${editing === undefined ? "text-transparent" : "text-text"}`}
@@ -248,7 +252,9 @@ function Address({ state }: { state: BrowserState }) {
             </span>
           )}
           {web?.protocol === "http:" && (
-            <span className="shrink-0 text-warn">안전하지 않음</span>
+            <span className="shrink-0 text-warn">
+              {t("안전하지 않음", "Not secure")}
+            </span>
           )}
           <span className="truncate">
             {web ? (
@@ -294,31 +300,31 @@ function Toolbar({ state }: { state: BrowserState }) {
   return (
     <div
       role="toolbar"
-      aria-label="브라우저 도구"
+      aria-label={t("브라우저 도구", "Browser toolbar")}
       className="flex h-[52px] shrink-0 items-center gap-0.5 px-2 pt-2" // level with the sidebar's top row
     >
       {state.open ? (
         <>
           {button(
-            "뒤로",
+            t("뒤로", "Back"),
             <ArrowLeftIcon />,
             () => steer(state, { type: "back" }),
             !state.can_back,
           )}
           {button(
-            "앞으로",
+            t("앞으로", "Forward"),
             <ArrowRightIcon />,
             () => steer(state, { type: "forward" }),
             !state.can_forward,
           )}
-          {button("새로고침", <ReloadIcon />, () =>
+          {button(t("새로고침", "Reload"), <ReloadIcon />, () =>
             steer(state, { type: "reload" }),
           )}
           <div className="flex min-w-0 flex-1 px-1">
             <Address state={state} />
           </div>
           {button(
-            "내 브라우저에서 열기",
+            t("내 브라우저에서 열기", "Open in your browser"),
             <ExternalIcon />,
             () => confirmLink(state.url),
             !openable(state.url),
@@ -326,10 +332,10 @@ function Toolbar({ state }: { state: BrowserState }) {
         </>
       ) : (
         <h2 className="m-0 min-w-0 flex-1 truncate px-2 text-[13.5px] font-medium text-ink">
-          에이전트 브라우저
+          {t("에이전트 브라우저", "Agent browser")}
         </h2>
       )}
-      {button("브라우저 접기", <PanelRightIcon />, fold)}
+      {button(t("브라우저 접기", "Hide browser"), <PanelRightIcon />, fold)}
     </div>
   );
 }
@@ -341,8 +347,10 @@ function StartPage({ state }: { state: BrowserState }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 pb-24 text-center">
       <p className="m-0 max-w-[340px] text-[13.5px] text-balance break-keep text-text-2">
-        에이전트가 웹을 열면 여기에 보여요. 주소를 적어 직접 열 수도 있어요. 내
-        로그인 정보가 없는 빈 브라우저예요.
+        {t(
+          "에이전트가 웹을 열면 여기에 보여요. 주소를 적어 직접 열 수도 있어요. 내 로그인 정보가 없는 빈 브라우저예요.",
+          "When an agent opens a website, you see it here. You can also type an address to open one yourself. This is a clean browser without any of your logins.",
+        )}
       </p>
       {state.installed ? (
         <form
@@ -354,7 +362,7 @@ function StartPage({ state }: { state: BrowserState }) {
           }}
         >
           <input
-            aria-label="주소"
+            aria-label={t("주소", "Address")}
             className={field}
             placeholder="example.com"
             spellCheck={false}
@@ -363,7 +371,7 @@ function StartPage({ state }: { state: BrowserState }) {
             onChange={(event) => setAddress(event.target.value)}
           />
           <button type="submit" className={btn.cta} disabled={!address.trim()}>
-            열기
+            {t("열기", "Open")}
           </button>
         </form>
       ) : (
@@ -373,7 +381,12 @@ function StartPage({ state }: { state: BrowserState }) {
           disabled={state.installing || install.isPending}
           onClick={() => install.mutate(undefined)}
         >
-          {state.installing ? "내려받는 중…" : "브라우저 내려받기 (약 200MB)"}
+          {state.installing
+            ? t("내려받는 중…", "Downloading…")
+            : t(
+                "브라우저 내려받기 (약 200MB)",
+                "Download browser (about 200 MB)",
+              )}
         </button>
       )}
       <ErrorText error={install.error} />
@@ -417,11 +430,14 @@ function Edge({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="브라우저 패널 너비"
+      aria-label={t("브라우저 패널 너비", "Browser panel width")}
       aria-valuenow={now}
       aria-valuemin={NARROWEST}
       tabIndex={0}
-      title="끌어서 너비 바꾸기, 두 번 눌러 되돌리기"
+      title={t(
+        "끌어서 너비 바꾸기, 두 번 눌러 되돌리기",
+        "Drag to resize, double-click to reset",
+      )}
       className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none after:absolute after:inset-y-0 after:left-0 after:w-0.5 hover:after:bg-step-2 focus-visible:after:bg-ink active:after:bg-step-3 max-md:hidden"
       onFocus={(event) => setNow(panel(event.currentTarget))}
       onPointerDown={(event) =>
@@ -478,7 +494,7 @@ export function BrowserPanel() {
     >
       {(shown || inside) && (
         <aside
-          aria-label="에이전트 브라우저"
+          aria-label={t("에이전트 브라우저", "Agent browser")}
           className={`to-window-top relative h-full w-(--panel) border-l border-line-soft bg-sidebar transition-[translate,opacity] duration-200 ease-out before:-left-px before:border-l motion-reduce:transition-none max-md:w-full ${shown ? "translate-x-0 opacity-100 starting:translate-x-6 starting:opacity-0" : "translate-x-6 opacity-0"}`}
         >
           <Edge onWidth={setWidth} onDrag={setDragging} />
@@ -502,13 +518,16 @@ function Panel({ state }: { state: BrowserState }) {
             className="m-0 h-7 truncate px-4 text-[12.5px] font-medium text-text-2"
             title={state.title}
           >
-            {state.title || (state.loading ? "여는 중…" : "제목 없는 페이지")}
+            {state.title ||
+              (state.loading
+                ? t("여는 중…", "Opening…")
+                : t("제목 없는 페이지", "Untitled page"))}
           </h2>
         )}
         {state.loading && (
           <span
             role="progressbar"
-            aria-label="페이지 여는 중"
+            aria-label={t("페이지 여는 중", "Opening page")}
             className="browser-load absolute bottom-0 left-0 h-0.5 w-full bg-cta"
           />
         )}
@@ -542,8 +561,11 @@ function Strip({ state }: { state: BrowserState }) {
     !!state.action ||
     runs.some((r) => r.id === state.run_id && ACTIVE.has(r.status));
   const doing = controlled
-    ? "내가 조작하는 중"
-    : state.action || (working ? "다음 할 일을 정하는 중" : "쉬는 중");
+    ? t("내가 조작하는 중", "You're in control")
+    : state.action ||
+      (working
+        ? t("다음 할 일을 정하는 중", "Deciding what to do next")
+        : t("쉬는 중", "Idle"));
   return (
     <div
       className={`shrink-0 border-t ${controlled ? "border-cta bg-cta/20" : "border-line-soft bg-sidebar"}`}
@@ -571,7 +593,9 @@ function Strip({ state }: { state: BrowserState }) {
           className={controlled ? btn.cta : btn.outline}
           onClick={() => sendBrowser({ type: "control", on: !controlled })}
         >
-          {controlled ? "이어서 해" : "내가 하기"}
+          {controlled
+            ? t("이어서 해", "Hand back")
+            : t("내가 하기", "Take over")}
         </button>
         {state.open && (
           <button
@@ -582,7 +606,7 @@ function Strip({ state }: { state: BrowserState }) {
               close.mutate(undefined);
             }}
           >
-            중지하고 닫기
+            {t("중지하고 닫기", "Stop and close")}
           </button>
         )}
       </div>
@@ -608,7 +632,7 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
   return (
     <button
       type="button"
-      aria-label="에이전트 브라우저 크게 보기"
+      aria-label={t("에이전트 브라우저 크게 보기", "Enlarge the agent browser")}
       data-opens-browser
       className="laptop group absolute bottom-full left-2 flex w-[min(220px,55%)] cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left"
       onClick={() => showBrowser(true)}
@@ -641,9 +665,11 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
       />
       <span className="mt-1 w-full truncate rounded-md bg-page text-center text-[12px] text-meta">
         {state.controlled
-          ? "직접 조작 중"
-          : state.action || state.title || "브라우저 열림"}{" "}
-        · 눌러서 크게 보기
+          ? t("직접 조작 중", "You're in control")
+          : state.action ||
+            state.title ||
+            t("브라우저 열림", "Browser open")}{" "}
+        {t("· 눌러서 크게 보기", "· Press to enlarge")}
       </span>
     </button>
   );
@@ -661,8 +687,11 @@ export function BrowserSection() {
     >
       <SectionTitle
         id="browser"
-        title="에이전트 브라우저"
-        hint="에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인 정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요."
+        title={t("에이전트 브라우저", "Agent browser")}
+        hint={t(
+          "에이전트가 웹을 열어 작업하고, 그 화면을 앱에서 볼 수 있어요. 내 로그인 정보가 없는 빈 브라우저예요. 처음 한 번 약 200MB를 내려받아요.",
+          "Agents browse the web in it, and you can watch in the app. It's a clean browser without any of your logins. It downloads about 200 MB the first time.",
+        )}
       />
       {state.installed ? (
         <button
@@ -671,7 +700,7 @@ export function BrowserSection() {
           data-opens-browser
           onClick={() => showBrowser(true)}
         >
-          브라우저 패널 열기
+          {t("브라우저 패널 열기", "Open browser panel")}
         </button>
       ) : (
         <button
@@ -680,7 +709,12 @@ export function BrowserSection() {
           disabled={state.installing || install.isPending}
           onClick={() => install.mutate(undefined)}
         >
-          {state.installing ? "내려받는 중… (활동에서 진행 확인)" : "내려받기"}
+          {state.installing
+            ? t(
+                "내려받는 중… (활동에서 진행 확인)",
+                "Downloading… (see Activity)",
+              )
+            : t("내려받기", "Download")}
         </button>
       )}
       {install.error && <ErrorText error={install.error} />}

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { spaces } from "./fixtures";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 import type { Recognition, RecognitionEvent } from "./voice";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -255,4 +255,13 @@ test("browser dictation is cleaned by the local model when cleanup is on", async
   expect(await polish?.clone().json()).toEqual({ text: "내일 발표 자료 정리" });
   fireEvent.click(screen.getByRole("button", { name: "원문 보기" }));
   expect(box).toHaveValue("내일 발표 자료 정리");
+});
+
+test("in English the command bar listens for English", async () => {
+  vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+  const en = await english();
+  en.stubApi(base);
+  en.renderApp("/quick");
+  fireEvent.click(await screen.findByRole("button", { name: "Dictate" }));
+  expect(FakeRecognition.last?.lang).toBe("en-US");
 });

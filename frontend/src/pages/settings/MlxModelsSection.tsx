@@ -15,6 +15,7 @@ import {
   useUnloadMlx,
   useUseMlxModel,
 } from "../../api";
+import { t } from "../../i18n";
 import {
   btn,
   Chip,
@@ -32,15 +33,19 @@ import { JobProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
 
 const UNAVAILABLE: Record<string, string> = {
-  mlx_platform:
+  mlx_platform: t(
     "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요. Ollama 같은 로컬 연결을 쓰세요.",
-  mlx_missing:
+    "In-app MLX models only run on Macs with Apple silicon. Use a local connection such as Ollama instead.",
+  ),
+  mlx_missing: t(
     "이 설치에는 MLX 대화 라이브러리(mlx-lm)가 없어요 (개발: uv sync). Ollama 같은 로컬 연결을 쓸 수 있어요.",
+    "This install doesn't have the MLX chat library, mlx-lm (development: uv sync). You can use a local connection such as Ollama.",
+  ),
 };
 
 const ROLE: Record<MlxModel["role"], [string, string]> = {
-  chat: ["대화", "기본 모델로 사용"],
-  router: ["라우터", "라우터로 사용"],
+  chat: [t("대화", "Chat"), t("기본 모델로 사용", "Use as default")],
+  router: [t("라우터", "Router"), t("라우터로 사용", "Use as router")],
 };
 
 const size = (bytes: number) =>
@@ -50,8 +55,8 @@ const size = (bytes: number) =>
 
 const FIT: Record<MlxModel["fit"], string> = {
   ok: "",
-  tight: "빠듯해요",
-  too_big: "메모리 부족",
+  tight: t("빠듯해요", "Tight fit"),
+  too_big: t("메모리 부족", "Not enough memory"),
 };
 
 /** The variant shown first: one in use, else one downloaded, else the recommended one. */
@@ -80,9 +85,9 @@ function Row({
     value: v.key,
     label: `${v.variant} · ${size(v.size)}`,
     hint: [
-      v.recommended && "추천",
-      v.state === "ready" && "받음",
-      v.state === "downloading" && "받는 중",
+      v.recommended && t("추천", "Recommended"),
+      v.state === "ready" && t("받음", "Downloaded"),
+      v.state === "downloading" && t("받는 중", "Downloading"),
       FIT[v.fit],
     ]
       .filter(Boolean)
@@ -104,7 +109,7 @@ function Row({
         {model.vision && <VisionChip />}
         {variants.length > 1 ? (
           <SelectMenu
-            label={`${model.family} 양자화`}
+            label={t(`${model.family} 양자화`, `${model.family} quantization`)}
             value={model.key}
             options={options}
             onChange={setPicked}
@@ -113,17 +118,26 @@ function Row({
         ) : (
           <Chip>{size(model.size)}</Chip>
         )}
-        {variants.length > 1 && model.recommended && <Chip>추천</Chip>}
+        {variants.length > 1 && model.recommended && (
+          <Chip>{t("추천", "Recommended")}</Chip>
+        )}
         {model.fit !== "ok" && (
           <span className="text-[12px] text-warn">
             {model.fit === "tight"
-              ? "이 Mac에는 빠듯해요"
-              : "이 Mac의 메모리로는 어려워요"}
+              ? t("이 Mac에는 빠듯해요", "Tight fit for this Mac")
+              : t(
+                  "이 Mac의 메모리로는 어려워요",
+                  "Too big for this Mac's memory",
+                )}
           </span>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-2">
-          {model.state === "absent" && <Chip>없음</Chip>}
-          {model.state === "ready" && !model.in_use && <Chip>설치됨</Chip>}
+          {model.state === "absent" && (
+            <Chip>{t("없음", "Not installed")}</Chip>
+          )}
+          {model.state === "ready" && !model.in_use && (
+            <Chip>{t("설치됨", "Installed")}</Chip>
+          )}
           {model.state === "absent" && (
             <button
               type="button"
@@ -131,13 +145,15 @@ function Row({
               disabled={busy || blocked}
               onClick={() => download.mutate(model.key)}
             >
-              받기
+              {t("받기", "Download")}
             </button>
           )}
           {model.state === "downloading" && (
-            <JobProgress job={progress} label="받는 중" />
+            <JobProgress job={progress} label={t("받는 중", "Downloading")} />
           )}
-          {model.state === "ready" && model.in_use && <Chip>사용 중</Chip>}
+          {model.state === "ready" && model.in_use && (
+            <Chip>{t("사용 중", "In use")}</Chip>
+          )}
           {model.state === "ready" && !model.in_use && (
             <>
               <button
@@ -146,7 +162,7 @@ function Row({
                 disabled={busy}
                 onClick={() => setConfirm(true)}
               >
-                지우기
+                {t("지우기", "Delete")}
               </button>
               <button
                 type="button"
@@ -166,16 +182,23 @@ function Row({
           <>
             <br />
             {model.variant}: {model.quality}
-            {!model.verified && " · 이 판은 아직 직접 돌려 보지 않았어요"}
+            {!model.verified &&
+              t(
+                " · 이 판은 아직 직접 돌려 보지 않았어요",
+                " · We haven't tested this version yet",
+              )}
           </>
         )}
       </span>
       <ErrorText error={download.error ?? remove.error ?? use.error} />
       <ConfirmDialog
         open={confirm}
-        title={`${model.label}을(를) 지울까요?`}
-        message={`이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 다시 받아야 해요.`}
-        confirm="지우기"
+        title={t(`${model.label}을(를) 지울까요?`, `Delete ${model.label}?`)}
+        message={t(
+          `이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 다시 받아야 해요.`,
+          `This deletes the downloaded files (${size(model.size)}) from this Mac. To use the model again, you'll have to download it again.`,
+        )}
+        confirm={t("지우기", "Delete")}
         danger
         onConfirm={() => {
           setConfirm(false);
@@ -203,7 +226,9 @@ function AnswerLimit({ settings }: { settings: MlxSettings }) {
       className="flex flex-wrap items-end gap-3 border-t border-line-soft pt-3"
     >
       <label className="flex flex-col gap-1">
-        <span className={label}>답 길이 한도 (토큰)</span>
+        <span className={label}>
+          {t("답 길이 한도 (토큰)", "Answer length limit (tokens)")}
+        </span>
         <input
           className={`${field} w-32`}
           type="number"
@@ -217,16 +242,21 @@ function AnswerLimit({ settings }: { settings: MlxSettings }) {
         />
       </label>
       <button type="submit" className={btn.outline} disabled={put.isPending}>
-        저장
+        {t("저장", "Save")}
       </button>
       {put.isSuccess && (
         <span role="status" className="text-[12px] text-meta">
-          저장했어요. 다음 답부터 써요.
+          {t(
+            "저장했어요. 다음 답부터 써요.",
+            "Saved. It applies from the next answer.",
+          )}
         </span>
       )}
       <p className="m-0 basis-full text-[12px] text-meta">
-        앱 안 MLX 모델에만 적용돼요(기본 8192, {LIMIT.min}–{LIMIT.max}). 생각
-        켜기를 쓰면 생각할 몫이 이 위에 더해져요. 다른 연결은 그대로예요.
+        {t(
+          `앱 안 MLX 모델에만 적용돼요(기본 8192, ${LIMIT.min}–${LIMIT.max}). 생각 켜기를 쓰면 생각할 몫이 이 위에 더해져요. 다른 연결은 그대로예요.`,
+          `Only for in-app MLX models (default 8192, ${LIMIT.min}–${LIMIT.max}). With thinking on, tokens for thinking are added on top. Other connections don't change.`,
+        )}
       </p>
       <ErrorText error={put.error} />
     </form>
@@ -234,7 +264,7 @@ function AnswerLimit({ settings }: { settings: MlxSettings }) {
 }
 
 const POOLS: Option<NonNullable<MlxSettings["qwen4_pool"]>>[] = [
-  { value: "4.5", label: "4.5 GB (기본)" },
+  { value: "4.5", label: t("4.5 GB (기본)", "4.5 GB (default)") },
   { value: "3.0", label: "3.0 GB" },
 ];
 
@@ -244,9 +274,11 @@ function Qwen4Pool({ settings }: { settings: MlxSettings }) {
   return (
     <div className="flex flex-col gap-2 border-t border-line-soft pt-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className={label}>Qwen4를 담아 둘 메모리</span>
+        <span className={label}>
+          {t("Qwen4를 담아 둘 메모리", "Memory for Qwen4")}
+        </span>
         <SelectMenu
-          label="Qwen4를 담아 둘 메모리"
+          label={t("Qwen4를 담아 둘 메모리", "Memory for Qwen4")}
           value={settings.qwen4_pool ?? "4.5"}
           options={POOLS}
           onChange={(qwen4_pool) => put.mutate({ ...settings, qwen4_pool })}
@@ -254,10 +286,10 @@ function Qwen4Pool({ settings }: { settings: MlxSettings }) {
         />
       </div>
       <p className="m-0 text-[12px] text-meta">
-        SSD에 있는 Qwen4에서 자주 쓰는 부분을 담아 두는 크기예요. 3.0 GB로
-        줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은
-        그대로예요. 바꾸면 답하는 중이 아닐 때 모델을 내리고, 다음 답부터 새
-        크기로 써요.
+        {t(
+          "SSD에 있는 Qwen4에서 자주 쓰는 부분을 담아 두는 크기예요. 3.0 GB로 줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은 그대로예요. 바꾸면 답하는 중이 아닐 때 모델을 내리고, 다음 답부터 새 크기로 써요.",
+          "Qwen4 stays on the SSD, and the parts it uses most are kept in this much memory. 3.0 GB uses about 1.5 GB less memory and makes answers 12 to 16% slower. The answers themselves stay the same. After a change, the model is unloaded once it isn't answering, and the next answer uses the new size.",
+        )}
       </p>
       <ErrorText error={put.error} />
     </div>
@@ -279,11 +311,13 @@ function StopRepeats({ settings }: { settings: MlxSettings }) {
             put.mutate({ ...settings, stop_repeats: e.target.checked })
           }
         />
-        같은 말을 반복하면 멈추기
+        {t("같은 말을 반복하면 멈추기", "Stop answers that repeat themselves")}
       </label>
       <p className="m-0 pl-6 text-[12px] text-meta">
-        앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은
-        한 번만 남겨요.
+        {t(
+          "앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은 한 번만 남겨요.",
+          "If an in-app model repeats the same text endlessly, its answer is stopped and the repeated part is kept only once.",
+        )}
       </p>
       <ErrorText error={put.error} />
     </div>
@@ -292,12 +326,12 @@ function StopRepeats({ settings }: { settings: MlxSettings }) {
 
 // Minutes, as the server keeps them (-1: never).
 const IDLE: Option<string>[] = [
-  { value: "1", label: "1분" },
-  { value: "5", label: "5분" },
-  { value: "10", label: "10분" },
-  { value: "30", label: "30분" },
-  { value: "60", label: "1시간" },
-  { value: "-1", label: "끄지 않음" },
+  { value: "1", label: t("1분", "After 1 min") },
+  { value: "5", label: t("5분", "After 5 min") },
+  { value: "10", label: t("10분", "After 10 min") },
+  { value: "30", label: t("30분", "After 30 min") },
+  { value: "60", label: t("1시간", "After 1 hr") },
+  { value: "-1", label: t("끄지 않음", "Never") },
 ];
 
 /** When an unused model leaves memory, and what is in memory now. */
@@ -312,13 +346,15 @@ function Unload() {
   // A time set before there was a list stays as it is.
   const options = IDLE.some((o) => o.value === saved)
     ? IDLE
-    : [{ value: saved, label: `${saved}분` }, ...IDLE];
+    : [{ value: saved, label: t(`${saved}분`, `After ${saved} min`) }, ...IDLE];
   return (
     <div className="flex flex-col gap-2 border-t border-line-soft pt-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className={label}>안 쓰는 모델 내리기</span>
+        <span className={label}>
+          {t("안 쓰는 모델 내리기", "Unload unused models")}
+        </span>
         <SelectMenu
-          label="안 쓰는 모델 내리기"
+          label={t("안 쓰는 모델 내리기", "Unload unused models")}
           value={saved}
           options={options}
           onChange={(value) =>
@@ -331,25 +367,37 @@ function Unload() {
         />
       </div>
       <p className="m-0 text-[12px] text-meta">
-        이 시간 동안 쓰지 않으면 메모리에서 내려요. 내린 뒤 첫 답은 모델을 다시
-        불러오느라 몇 초 더 걸려요.
+        {t(
+          "이 시간 동안 쓰지 않으면 메모리에서 내려요. 내린 뒤 첫 답은 모델을 다시 불러오느라 몇 초 더 걸려요.",
+          "A model leaves memory when it isn't used for this long. The next answer then takes a few seconds longer, while the model loads again.",
+        )}
       </p>
       {memory && (
         <div className="flex min-h-9 flex-wrap items-center gap-3 text-[12px] text-text-2">
           <span>
             {memory.model
-              ? `지금 메모리에 있는 모델: ${memory.model} · ${size(memory.bytes)}`
-              : "지금 메모리에 있는 모델이 없어요."}
+              ? t(
+                  `지금 메모리에 있는 모델: ${memory.model} · ${size(memory.bytes)}`,
+                  `In memory now: ${memory.model} · ${size(memory.bytes)}`,
+                )
+              : t(
+                  "지금 메모리에 있는 모델이 없어요.",
+                  "No model is in memory now.",
+                )}
           </span>
           {memory.model && (
             <button
               type="button"
               className={btn.outline}
               disabled={memory.busy || unload.isPending}
-              title={memory.busy ? "지금 쓰고 있어요" : undefined}
+              title={
+                memory.busy
+                  ? t("지금 쓰고 있어요", "In use right now")
+                  : undefined
+              }
               onClick={() => unload.mutate(undefined)}
             >
-              지금 내리기
+              {t("지금 내리기", "Unload now")}
             </button>
           )}
         </div>
@@ -381,14 +429,11 @@ export function MlxModelsSection() {
     >
       <SectionTitle
         id="mlx-models"
-        title="앱 안 MLX 모델"
-        hint={
-          <>
-            Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. "이 Mac"
-            연결 하나를 같이 쓰고, 받은 대화 모델은 모두 채팅에서 고를 수
-            있어요.
-          </>
-        }
+        title={t("앱 안 MLX 모델", "In-app MLX models")}
+        hint={t(
+          'Ollama 없이 이 Mac 안에서 돌리는 대화·라우터 모델이에요. "이 Mac" 연결 하나를 같이 쓰고, 받은 대화 모델은 모두 채팅에서 고를 수 있어요.',
+          "Chat and router models that run on this Mac without Ollama. They share one connection, and you can pick any downloaded chat model in Chat.",
+        )}
       />
       <ModelsLocationRow />
       {data?.unavailable && (

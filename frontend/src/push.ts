@@ -1,4 +1,5 @@
 import { basePath } from "./api";
+import { t } from "./i18n";
 
 /** Web Push needs a service worker, PushManager and a secure page (https or localhost).
  * The desktop app's WKWebView has none of these; it uses macOS notifications instead. */
@@ -38,7 +39,12 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 /** Asks for permission and subscribes this browser with the server's VAPID key. */
 export async function subscribe(vapidKey: string) {
   if ((await Notification.requestPermission()) !== "granted")
-    throw new Error("알림 권한을 허용해 주세요.");
+    throw new Error(
+      t(
+        "알림 권한을 허용해 주세요.",
+        "Allow notifications in your browser first.",
+      ),
+    );
   const registration = await navigator.serviceWorker.ready;
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,

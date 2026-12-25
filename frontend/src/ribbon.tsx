@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { CalendarEvent, Task } from "./api";
+import { t } from "./i18n";
 import { formatClock } from "./when";
 
 const HOUR = 3_600_000;
@@ -81,15 +82,18 @@ export function DayRibbon({
         past: end <= now,
       };
     }),
-    ...tasks.flatMap((t) =>
-      t.due_at
+    ...tasks.flatMap((task) =>
+      task.due_at
         ? {
-            id: t.id,
-            to: `/s/${t.space_id}?tab=tasks`,
-            title: t.title,
-            when: `${formatClock(new Date(t.due_at))} 마감`,
-            start: hour(new Date(t.due_at)),
-            past: t.status === "done",
+            id: task.id,
+            to: `/s/${task.space_id}?tab=tasks`,
+            title: task.title,
+            when: t(
+              `${formatClock(new Date(task.due_at))} 마감`,
+              `Due ${formatClock(new Date(task.due_at))}`,
+            ),
+            start: hour(new Date(task.due_at)),
+            past: task.status === "done",
           }
         : [],
     ),
@@ -111,7 +115,7 @@ export function DayRibbon({
   return (
     <section
       ref={root}
-      aria-label="하루 띠"
+      aria-label={t("하루 띠", "Day timeline")}
       className={first ? "day-in" : undefined}
     >
       <ol
