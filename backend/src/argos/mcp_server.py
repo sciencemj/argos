@@ -143,7 +143,10 @@ def build_mcp(app: FastAPI) -> MCPServer:
     def register(tool: ToolDef) -> None:
         async def call(ctx: Context, **kwargs: Any) -> Any:
             try:
-                args = tool.params.model_validate(kwargs)
+                # MCP fills in what was left out: an update would empty those fields.
+                sent: dict[str, Any] = (ctx.request_context.params or {}).get("arguments") or {}
+                given = {name: value for name, value in kwargs.items() if name in sent}
+                args = tool.params.model_validate(given)
                 tool_ctx = await _context(
                     app.state.sessionmaker,
                     app.state.hub,
