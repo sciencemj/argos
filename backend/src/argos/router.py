@@ -87,12 +87,19 @@ class RouterAdapter(Protocol):
 
 TOOLISH = re.compile(
     r"할\s?일|일정|마감|과제|추가해|등록해|옮겨|삭제|지워|바꿔|리마인드|"
-    r"\btask|\bevent|deadline|schedule|remind|calendar",
+    r"\btask|\bevent(?!ual)|deadline|schedule|remind|calendar|"
+    r"(?<![a-z])(to-?dos?|to do lists?|(?<!in )due(?! (to|diligence|process|respect)\b)|overdue|"
+    r"assignments?|homework|appointments?)(?![a-z])|"
+    # Only as a request, like 추가해: not "climate change".
+    r"(^\s*|[.!?\n]\s*|\b(please|you) )(add|register|move|delete|remove|change)(?![a-z])",
     re.I,
 )
 HARD = re.compile(
     r"```|코드|구현|리팩터|디버그|버그|증명|설계|분석|비교|논문|"
-    r"\bcode\b|implement|refactor|debug|prove|architecture|analy[sz]e",
+    r"\bcode\b|implement|refactor|debug|architecture|analy[sz]e|"
+    r"(?<![a-z])((dis)?prov(e[ns]?|ing)|proofs?(?! of (purchase|payment|address|identity))|bugs?|"
+    r"analys[ei]s|analy[sz]ing|compar(e|ing|isons?)|design an?|thes[ei]s|dissertations?|"
+    r"(system|database|software|api) design|(research|academic|conference|this) papers?)(?![a-z])",
     re.I,
 )
 

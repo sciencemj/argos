@@ -143,9 +143,20 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         ),
     ),
     ("rrn", re.compile(r"\b\d{6}-[1-4]\d{6}\b")),  # 주민등록번호
+    (  # a US social security number; those never issued stay
+        "ssn",
+        re.compile(r"(?<![\d-])(?!000|666|9)\d{3}([ -])(?!00)\d{2}\1(?!0000)\d{4}(?![\d-])"),
+    ),
     ("card", re.compile(r"\b(?:\d{4}[ -]?){3}\d{4}\b")),
     ("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")),
-    ("phone", re.compile(r"(?<![\d-])(?:\+82[ -]?|0)1[016-9][ -]?\d{3,4}[ -]?\d{4}(?![\d-])")),
+    (  # Korean mobile, American (ten bare digits could be any number: separators or +1 only)
+        "phone",
+        re.compile(
+            r"(?<![\d-])(?:\+82[ -]?|0)1[016-9][ -]?\d{3,4}[ -]?\d{4}(?![\d-])|"
+            r"(?<![\d.-])(?:(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]|"
+            r"\+1[2-9]\d{2}[2-9]\d{2})\d{4}(?![\d-])"
+        ),
+    ),
 ]
 
 

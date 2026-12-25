@@ -24,7 +24,11 @@ MARKS = frozenset((LOCAL, UNKNOWN))
 
 SENSITIVE = re.compile(
     r"비밀번호|패스워드|password|passwd|주민(등록)?번호|계좌|카드\s?번호|여권|진단|병원|처방|"
-    r"api[\s_-]?key|secret|token|ssn|social security",
+    r"api[\s_-]?key|secret|token|ssn|social security|"
+    r"(?<![a-z])(passcodes?|passphrases?|pin (number|code)s?|national id|resident registration|"
+    r"(bank|savings|my checking) accounts?|(account|routing|card) numbers?|iban|passports?|"
+    r"diagnos[ei]s|diagnosed with|hospitals?|clinics?|my doctor|doctor(['’]?s)? appointments?|"
+    r"prescriptions?|prescribed)(?![a-z])",
     re.I,
 )
 

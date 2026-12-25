@@ -30,10 +30,16 @@ MAX_SHOT = 1120
 NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
 IDLE_CLOSE = 15 * 60  # seconds without use
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
-# Pressing something like this can't be taken back: always ask first.
+# Pressing something like this can't be taken back: always ask first. `_DESCRIBE` reads it as
+# JavaScript, so only what both understand. (No \b around words: 하기 may follow "cancel".)
 RISKY = re.compile(
     r"제출|결제|구매|주문|삭제|탈퇴|전송|보내|송금|이체|신청|확정|동의|해지|취소|"
-    r"submit|pay|buy|order|delete|remove|send|confirm|purchase|checkout|transfer|apply|agree",
+    r"submit|pay|buy|(?<!\bin )order|order(?! to\b)|delete|remove|send|confirm|purchase|"
+    r"checkout|check out$|transfer|apply|agree|"
+    r"(?<![a-z])(cancel|unsubscribe|terminate|withdraw|deactivate|close (my |your |this )?account|"
+    r"leave (the |this )?(group|team|community|server|organi[sz]ation)|erase|remit|"
+    r"wire (money|funds)|accept|consent|finali[sz]e|enroll?|register|sign up for)(?![a-z])|"
+    r"^request (?!for )",
     re.IGNORECASE,
 )
 
