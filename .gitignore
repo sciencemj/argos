@@ -245,3 +245,5 @@ wandb/
 !desktop/argos-server.spec
 # brainstorming mockups and plan ledgers (superpowers skills)
 .superpowers/
+# States and pictures shot from the running app (docs/promo/stage/shoot.mjs)
+/docs/promo/stage/out/

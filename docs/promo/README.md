@@ -31,3 +31,27 @@ cd docs/promo
 bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # playwright-core는 bun이 자동 설치
 bun --install=force capture.mjs argos-intro.en.html argos-intro.en.mp4
 ```
+
+## 새 소개 영상의 촬영 무대 (`stage/`)
+
+새 영상은 화면을 다시 그리지 않고 실제 앱을 그대로 쓴다. `stage/`가 지어낸 데이터로 앱을 띄워 하루(오늘 → 대화 → 에이전트 브라우저 →
+자료 → 모델 → 비공개 → 통제 → 어디서나)를 실제로 조작하고, 영상에 필요한 상태마다 DOM과 화면 그림을 저장한다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `stage/story.py` | 한국어·영어 데모 데이터와 모델 대본(두 언어를 나란히 적는다) |
+| `stage/library.py` | 에이전트가 예약하는 가상의 도서관 사이트(`library.example`). 다른 주소는 열리지 않는다 |
+| `stage/server.py` | 임시 폴더·메모리 키·대본 모델로 띄운 진짜 서버. 장면의 시각을 맞추고, 정한 지점에서 실행을 멈춰 세운다 |
+| `stage/shoot.mjs` | 앱을 조작하며 `stage/out/<언어>.json`(상태별 DOM, 앱 CSS, 브라우저 화면)과 `stage/out/<언어>/<상태>.png`를 만든다 |
+| `stage/page.mjs` | DOM 직렬화와, 저장한 상태를 스크립트 없는 `iframe` 문서로 되돌리는 함수(`standalone`, `scroll`). 영상도 이것을 쓴다 |
+| `stage/verify.mjs` | 저장한 상태를 `iframe`으로 그려 실제 화면 그림과 픽셀 단위로 비교한다 |
+
+```bash
+cd docs/promo/stage
+bun --install=force shoot.mjs ko            # 한 언어 전체, 약 1분 30초. en도 같다
+bun --install=force shoot.mjs ko control    # 장면만 골라 찍기: out/ko.part.json
+bun --install=force verify.mjs ko           # 눈에 보이는 차이가 한 픽셀이라도 있으면 실패
+```
+
+`frontend/dist`(`cd frontend && bun run build`)와 Playwright가 받은 Chromium이 있어야 한다. 서버는 `shoot.mjs`가 띄우고 끄며 8011(ko)·8012(en)
+포트를 쓴다. 실제 모델, 사용자의 앱 데이터, 키체인은 건드리지 않는다. 글꼴은 앱처럼 Google Fonts에서 받는다. `stage/out/`은 커밋하지 않는다.
