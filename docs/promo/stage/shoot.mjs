@@ -185,7 +185,7 @@ const go = async (path, { theme = "light", width = 1200, height = 640, folded = 
       localStorage.clear();
       localStorage.setItem("argos.theme", look);
       localStorage.setItem("argos.sidebarCollapsed", sidebar);
-      localStorage.setItem("argos.browserWidth", "600");
+      localStorage.setItem("argos.browserWidth", "680");
     },
     [theme, folded ? "1" : "0"],
   );
@@ -293,12 +293,6 @@ const scenes = {
     await until("reading");
     await take("browser.form-typed");
     await frame("form-typed");
-    await until("writing");
-    await stage("go");
-    await until("prep:browser_click");
-    await stage("go");
-    await approve().waitFor();
-    await take("browser.ask", "it asks before it books");
     await press(page.locator("#browser-control"));
     await take("browser.mine", "taken over: the user's own hand");
     const box = await stage("browser", { find: "input[name=projector]" });
@@ -313,6 +307,13 @@ const scenes = {
     await frame("form-ticked");
     await press(page.locator("#browser-control"));
     await take("browser.handed-back");
+    await until("writing");
+    await take("browser.asking", "the question, still being written");
+    await stage("go");
+    await until("prep:browser_click");
+    await stage("go");
+    await approve().waitFor();
+    await take("browser.ask", "it asks before it books");
     await press(approve());
     await until("page:press");
     await take("browser.book-press");
@@ -423,40 +424,32 @@ const scenes = {
 
   async control() {
     await clock("21:10");
-    await go(space("books"));
-    await composer().waitFor();
-    await write(composer(), asks.delete);
-    await take("control.typed");
-    await enter();
-    await until("tool:list_tasks");
-    await take("control.tool-list");
-    await until("prep:delete_task");
-    await stage("go");
+    // An outside agent, over MCP, asks to delete: it files a request and waits.
+    const task = (await api("/api/v1/tasks")).find((one) => one.title === words.outside_task);
+    await api(`/mcp?agent=${words.outside_agent}`, "POST", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "delete_task", arguments: { id: task.id } },
+    });
+    await go("/approvals");
     await approve().waitFor();
-    await take("control.ask", "nothing is deleted yet");
+    await take("control.ask", "who asks, and what would go: nothing is deleted yet");
     await press(approve());
-    await until("tool:delete_task");
-    await take("control.tool-delete");
-    await until("writing");
-    await take("control.writing");
-    await until(null);
-    await take("control.answered");
-    await press(tab("tasks"));
-    await take("control.tasks-without");
-    await clock("21:12");
-    await go("/activity?tab=ledger");
-    await page.locator("ol li").first().waitFor();
-    await take("control.ledger-all", "every change, newest first");
-    await press(page.locator("main button[aria-haspopup=listbox]").first());
+    await approve().waitFor({ state: "detached" });
+    await take("control.approved");
+    await press(page.locator("nav a[href$='/activity']").first());
+    await page.getByRole("tab").nth(1).click();
+    await page.locator("main button[aria-haspopup=listbox]").first().click();
     await page.getByRole("option", { name: either("할 일", "Task") }).click();
     await away();
     const entry = page.locator("ol > li").first();
-    await entry.filter({ hasText: words.deleted_task }).waitFor();
-    await take("control.ledger", "only tasks: the deletion is on top, with its undo");
+    await entry.filter({ hasText: words.outside_task }).waitFor();
+    await take("control.ledger", "its other tab, only tasks: the deletion is on top, with its undo");
     await press(entry.getByRole("button", { name: either("되돌리기", "Undo") }));
     await take("control.undone");
-    await go(`${space("books")}?tab=tasks`);
-    await page.getByText(words.deleted_task).first().waitFor();
+    await go(`${space("capstone")}?tab=tasks`);
+    await page.getByText(words.outside_task).first().waitFor();
     await take("control.tasks-back", "the task is back");
   },
 
@@ -491,25 +484,26 @@ const scenes = {
     await field.waitFor({ state: "detached" });
     await page.getByText(words.quick_made).first().waitFor();
     await take("quick.made", "on today's list and on the ribbon");
-    // Every connection under each other in one tall window: the film's camera moves over it.
-    await go("/settings?tab=knowledge", { height: 2400 });
-    await page.getByText("GitHub").first().waitFor();
-    await take("anywhere.connectors", "a tall window: Obsidian, iCloud, the LMS and GitHub");
-    await page.setViewportSize({ width: 1200, height: 640 });
-    await toTop(page.locator("section[aria-labelledby=connectors]"));
-    await take("anywhere.icloud", "the same page in the usual window");
-    // An outside agent, over MCP, asks to delete: it files a request and waits.
-    const tasks = await api("/api/v1/tasks");
-    const task = tasks.find((one) => one.title === words.outside_task);
-    await api(`/mcp?agent=${words.outside_agent}`, "POST", {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "delete_task", arguments: { id: task.id } },
-    });
-    await go("/approvals");
-    await approve().waitFor();
-    await take("anywhere.mcp", "an outside agent asks over MCP");
+    // What the connections bring: each syncs once, and this is what they left.
+    const connections = {
+      caldav: { username: "student@mail.example" },
+      canvas: { url: "https://lms.school.example", course_spaces: { 1: spaces.capstone } },
+      github: { api_url: "https://git.example", space_id: spaces.capstone },
+    };
+    for (const [key, settings] of Object.entries(connections)) {
+      await api(`/api/v1/connectors/${key}`, "PATCH", { enabled: true, settings, secret: "stage" });
+      for (let tries = 0; ; tries++) {
+        const status = (await api("/api/v1/connectors")).find((one) => one.key === key).status;
+        if (status.last_sync_at) break;
+        if (tries > 100) throw new Error(`${key} never synced: ${JSON.stringify(status)}`);
+        await page.waitForTimeout(100);
+      }
+    }
+    await go("/activity");
+    await page.locator("ul li").first().waitFor();
+    await take("anywhere.synced", "the three syncs, and what each brought");
+    await go(`${space("capstone")}?tab=tasks`);
+    await take("anywhere.tasks");
   },
 };
 

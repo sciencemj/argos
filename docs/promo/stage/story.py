@@ -22,13 +22,6 @@ class Ref:
     name: str
 
 
-@dataclass(frozen=True)
-class IdOf:
-    """The id of the item with this title, looked up in the list the model just got."""
-
-    title: str
-
-
 @dataclass
 class Turn:
     """One model call: what it reports while it works (`loading`, `thinking`), then text,
@@ -46,7 +39,6 @@ def story(lang: str) -> dict[str, Any]:
     criteria = t("중간 발표 평가 기준.pdf", "Midterm grading criteria.pdf")
     sleep = t("수면 기록.md", "Sleep log.md")
     room = t("스터디룸 B", "Study room B")
-    slides_left = t("발제 자료 만들기", "Discussion handout")
     spaces = [
         ("capstone", t("캡스톤", "Capstone"), False),
         ("algorithms", t("알고리즘", "Algorithms"), False),
@@ -55,8 +47,8 @@ def story(lang: str) -> dict[str, Any]:
     ]
     asks = {
         "plan": t(
-            "월요일 3시에 중간 발표 잡아 줘. 전날 밤까지 슬라이드 초안도 할 일로 넣어 줘",
-            "Midterm talk Monday at 3. Slide draft due the night before",
+            "월요일 3시에 중간 발표 잡고 전날까지 슬라이드 초안도 넣어 줘",
+            "Midterm talk Monday at 3, slide draft due the day before",
         ),
         "room": t(
             "내일 4시에 네 명이 발표 연습할 스터디룸 예약해 줘",
@@ -66,14 +58,10 @@ def story(lang: str) -> dict[str, Any]:
             "중간 발표에서 배점이 제일 큰 게 뭐야?", "What counts most in the midterm presentation?"
         ),
         "dijkstra": t(
-            "다익스트라는 왜 음수 간선이 있으면 틀려? 짧은 예로 보여 줘",
-            "Why does Dijkstra fail with negative edges? Give an example",
+            "다익스트라가 뭔지 지하철로 쉽게 설명해 줘",
+            "Explain Dijkstra's algorithm with a subway map",
         ),
         "sleep": t("이번 주에 제일 못 잔 날이 언제야?", "Which night did I sleep worst this week?"),
-        "delete": t(
-            f"다음 모임 발제는 다른 사람이 하기로 했어. ‘{slides_left}’는 지워 줘",
-            f"I'm not leading next time. Delete “{slides_left}”",
-        ),
     }
     say = {
         "plan": [
@@ -96,9 +84,9 @@ def story(lang: str) -> dict[str, Any]:
             ),
             Turn(
                 t(
-                    "4월 19일 월요일 오후 3시에 **중간 발표**를 잡았어요. **슬라이드 초안**은 "
-                    "일요일 밤 9시까지 할 일로 넣어 뒀어요.",
-                    "The **midterm presentation** is on Monday, April 19 at 15:00. "
+                    "4월 19일 월요일 오후 3시에 **중간 발표**를 잡았어요.  \n"
+                    "**슬라이드 초안**은 일요일 밤 9시까지 할 일로 넣어 뒀어요.",
+                    "The **midterm presentation** is on Monday, April 19 at 15:00.  \n"
                     "**Draft the slides** is a task due Sunday at 21:00.",
                 )
             ),
@@ -121,8 +109,8 @@ def story(lang: str) -> dict[str, Any]:
             ),
             Turn(
                 t(
-                    f"내일 16:00–18:00에 4인실 {room}가 비어 있어요. 이대로 예약할게요.",
-                    f"{room} seats four and is free tomorrow, 16:00–18:00. I'll book it.",
+                    f"내일 16:00–18:00에 4인실 {room}가 비어 있어요. 예약해도 될까요?",
+                    f"{room} seats four and is free tomorrow, 16:00–18:00. Shall I book it?",
                 ),
                 calls=[("browser_click", {"ref": Ref(t("예약하기", "Book this room"))})],
             ),
@@ -159,30 +147,22 @@ def story(lang: str) -> dict[str, Any]:
             ),
             Turn(
                 t(
-                    "**문제 정의와 근거**가 35점으로 가장 커요. 그다음이 시연 25점, 결과 분석 20점이에요. "
-                    "사용자 인터뷰를 직접 인용하면 근거 점수를 더 받을 수 있어요.  \n"
+                    "**문제 정의와 근거**가 35점으로 가장 커요.  \n"
+                    "그다음이 시연 25점, 결과 분석 20점이에요.  \n"
                     f"출처: {criteria}, 2쪽",
-                    "**Problem and evidence** counts most: 35 points. The demo is next with 25, then "
-                    "analysis of results with 20. Quoting your own user interviews earns more of the "
-                    f"evidence points.  \nSource: {criteria}, page 2",
+                    "**Problem and evidence** counts most: 35 points.  \n"
+                    "Then the demo with 25 and the analysis with 20.  \n"
+                    f"Source: {criteria}, page 2",
                 )
             ),
         ],
         "dijkstra": [
             Turn(
                 t(
-                    "다익스트라는 **한번 꺼낸 정점의 거리는 더 줄지 않는다**고 보고 확정해요. "
-                    "음수 간선이 있으면 이 가정이 깨져요.\n\n"
-                    "- 간선: A→B 2, A→C 3, C→B −2\n"
-                    "- B를 거리 2로 먼저 확정해요.\n"
-                    "- 그런데 A→C→B는 3 − 2 = **1**이라 더 짧아요.\n\n"
-                    "음수 간선이 있을 땐 벨만-포드를 쓰면 돼요.",
-                    "Dijkstra settles a vertex the moment it takes it out, on the belief that **its "
-                    "distance can't get any shorter**. A negative edge breaks that.\n\n"
-                    "- Edges: A→B 2, A→C 3, C→B −2\n"
-                    "- It settles B first, at distance 2.\n"
-                    "- But A→C→B is 3 − 2 = **1**, which is shorter.\n\n"
-                    "With negative edges, use Bellman–Ford instead.",
+                    "내 역에서 **가장 빨리 닿는 역부터** 하나씩 시간을 확정해요.  \n"
+                    "확정한 역을 거쳐 더 빨리 갈 수 있으면 다음 역의 시간을 고쳐요.",
+                    "It settles stations one by one, **the quickest to reach first**.  \n"
+                    "If a settled station gives a faster way, the next time is updated.",
                 ),
                 states=("loading", "thinking"),
             )
@@ -198,24 +178,10 @@ def story(lang: str) -> dict[str, Any]:
             ),
             Turn(
                 t(
-                    "**화요일 밤**이에요. 5시간 10분 잤고, 새벽 1시 50분에 잠들었어요. "
-                    "다른 날은 모두 6시간 30분 넘게 잤어요.  \n"
-                    f"출처: {sleep}",
-                    "**Tuesday night.** You slept 5 h 10 min and fell asleep at 01:50. "
-                    f"Every other night was over 6 h 30 min.  \nSource: {sleep}",
+                    f"**화요일 밤**이에요. 5시간 10분 잤어요.  \n출처: {sleep}",
+                    f"**Tuesday night.** You slept 5 h 10 min.  \nSource: {sleep}",
                 )
             ),
-        ],
-        "delete": [
-            Turn(calls=[("list_tasks", {})]),
-            Turn(
-                t(
-                    f"독서 모임의 ‘{slides_left}’를 지울게요.",
-                    f"I'll delete “{slides_left}” from Book club.",
-                ),
-                calls=[("delete_task", {"id": IdOf(slides_left)})],
-            ),
-            Turn(t(f"‘{slides_left}’를 지웠어요.", f"“{slides_left}” is deleted.")),
         ],
     }
     return {
@@ -229,7 +195,6 @@ def story(lang: str) -> dict[str, Any]:
             "criteria_query": t("평가 배점", "grading points"),
             "criteria_file": criteria,
             "first_task": t("회의 안건 정리", "Meeting agenda"),
-            "deleted_task": slides_left,
             "quick": t("/task 노트북 충전하기 오늘 23:00", "/task Charge the laptop 4/15 23:00"),
             "quick_made": t("노트북 충전하기", "Charge the laptop"),
             "outside_agent": "coding-agent",
@@ -246,13 +211,13 @@ def story(lang: str) -> dict[str, Any]:
             ("algorithms", t("그래프 과제 제출", "Graph assignment"), at(0, 23, 30), "todo"),
             (
                 "capstone",
-                t("사용자 인터뷰 정리", "Sum up the user interviews"),
+                t("사용자 인터뷰 정리", "Summarize the user interviews"),
                 at(2, 18),
                 "in_progress",
             ),
             ("capstone", t("API 문서 검토", "Review the API docs"), at(5, 18), "todo"),
             ("books", t("3장까지 읽기", "Read up to chapter 3"), at(6, 19), "todo"),
-            ("books", slides_left, at(7, 18), "todo"),
+            ("books", t("발제 자료 만들기", "Discussion handout"), at(7, 18), "todo"),
         ],
         "bot": ("tutor", t("튜터", "Tutor"), t("차근차근 설명해요.", "Explains step by step.")),
         "cloud": t("클라우드 모델", "Cloud model"),
@@ -269,7 +234,7 @@ def story(lang: str) -> dict[str, Any]:
                     "- 시연은 녹화본도 준비한다.\n\n## 다음 회의까지\n\n- 인터뷰 여섯 건 정리\n- API 문서 초안\n",
                     "# Team notes April 8\n\n## Decided\n\n- Order of the talk: problem, demo, results.\n"
                     "- Record the demo as a backup.\n\n## Before the next meeting\n\n"
-                    "- Sum up the six interviews\n- First version of the API docs\n",
+                    "- Summarize the six interviews\n- First version of the API docs\n",
                 ),
             ),
             (
@@ -302,10 +267,39 @@ def story(lang: str) -> dict[str, Any]:
             ),
         },
         "connectors": {
-            "calendars": [t("집", "Home"), t("학교", "School")],
-            "courses": [t("캡스톤 디자인", "Capstone Design"), t("알고리즘", "Algorithms")],
-            "account": t("학생", "student"),
-            "apple_id": "student@mail.example",
+            "canvas": {
+                "/api/v1/users/self": {"name": t("학생", "student")},
+                "/api/v1/courses": [{"id": 1, "name": t("캡스톤 디자인", "Capstone Design")}],
+                "/api/v1/courses/1/assignments": [
+                    {
+                        "id": 11,
+                        "name": t("중간 발표 자료 올리기", "Upload the midterm slides"),
+                        "due_at": at(4, 13),
+                    }
+                ],
+                "/api/v1/announcements": [
+                    {
+                        "id": 21,
+                        "title": t("중간 발표 순서", "Order of the midterm talks"),
+                        "message": t(
+                            "1조부터 번호 순서로 발표합니다. 시작 10분 전까지 와 주세요.",
+                            "Teams present in order, from team 1. Please come 10 minutes early.",
+                        ),
+                    }
+                ],
+            },
+            "github": {
+                "/user": {"login": "student"},
+                "/issues": [
+                    {
+                        "id": 31,
+                        "number": 12,
+                        "title": t("시연 중 로그인이 풀리는 문제", "Signed out during the demo"),
+                        "html_url": "https://git.example/team3/capstone/issues/12",
+                        "repository": {"full_name": "team3/capstone"},
+                    }
+                ],
+            },
         },
         "library": _library(t, room),
     }
@@ -411,26 +405,22 @@ def _library(t: Any, room: str) -> dict[str, Any]:
             (room, 4),
             (t("스터디룸 C", "Study room C"), 4),
             (t("스터디룸 D", "Study room D"), 6),
-            (t("스터디룸 E", "Study room E"), 8),
         ],
         "seats": t("{}명", "Seats {}"),
         "free": t("비어 있음", "Free"),
         "taken": t("예약됨", "Taken"),
         "book_title": t("예약 확인", "Your booking"),
         "date": t("4월 16일 금요일", "Friday, April 16"),
-        "when": t("날짜와 시간", "Date and time"),
+        "when": t("날짜와 시간", "Time"),
         "where": t("장소", "Place"),
         "floor": t(f"2층 {room} (4인실)", f"{room}, floor 2 (seats 4)"),
         "people": t("인원", "People"),
         "purpose": t("이용 목적", "Purpose"),
         "extras": t("필요한 것", "Extras"),
         "projector": t("빔프로젝터 쓰기", "Use the projector"),
-        "markers": t("화이트보드 펜 빌리기", "Borrow whiteboard pens"),
         "book": t("예약하기", "Book this room"),
         "done_title": t("예약했습니다", "You're booked"),
-        "done": t(
-            "시작 10분 전부터 들어갈 수 있어요.", "You can go in 10 minutes before the start."
-        ),
+        "done": t("시작 10분 전부터 들어갈 수 있어요.", "You can enter 10 minutes early."),
         "number": t("예약 번호", "Booking number"),
         "with": t("빔프로젝터", "Projector"),
         "footer": t("중앙도서관 · 평일 09:00–21:00", "Main Library · Weekdays 09:00–21:00"),

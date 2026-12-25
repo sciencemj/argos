@@ -23,7 +23,9 @@ const sharp = new Map(
   shot.browser.map(({ frame, sharp: better }) => [shot.assets[frame.slice(6)], shot.assets[better.slice(6)]]),
 );
 for (const name of order) {
-  const { html, width, height, then = [] } = shot.states[name];
+  const { width, height, then = [] } = shot.states[name];
+  // A folder of the stage, on a part of the page the film never shows: the file is public.
+  const html = shot.states[name].html.replace(/(\/private)?\/tmp\/argos-\w+/g, "~");
   states[name] = { html, width, height, then };
   for (const { type } of then) if (type && keystrokes(type).at(-1) !== type) throw new Error(`cannot type: ${type}`);
   for (const [, id] of html.matchAll(/asset:([0-9a-f]{12})/g)) assets[id] = sharp.get(shot.assets[id]) ?? shot.assets[id];
@@ -39,7 +41,7 @@ const rows = (lines) => lines.map((line) => `<div class="row"><span>${rich(line)
 const heads = Object.entries(words.scenes)
   .map(([id, [title, line, need]]) => {
     const h2 = title ? `<span>${rich(title)}</span>` : "&nbsp;";
-    return `<div class="head" id="head-${id}"><h2>${h2}</h2><p><span>${line}${need ? `<em>${need}</em>` : ""}</span></p></div>`;
+    return `<div class="head" id="head-${id}"><h2>${h2}</h2><p><span>${line}${need ? `<em>${need}</em>` : ""}<em class="note">${words.note}</em></span></p></div>`;
   })
   .join("\n      ");
 const [, dog] = shot.states[order[0]].html.match(/viewBox="107 138 780 780"[^>]*><path[^>]* d="([^"]+)"/);

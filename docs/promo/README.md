@@ -12,7 +12,8 @@
 | `capture.mjs` | HTML → mp4 렌더러 |
 
 장면: 인트로 → 오늘 → 대화 → 에이전트 브라우저 → 자료 → 모델 → 비공개(화면 전체가 어두워진다) → 통제 → 어디서나 → 아웃트로.
-머리말 오른쪽의 띠가 하루이고, 표시가 장면의 시각으로 움직인다. 모델이 답하는 장면은 기다리는 시간을 줄였고 화면에 그렇게 적는다.
+오늘 화면의 하루 띠가 머리말 오른쪽으로 올라가고, 표시가 장면의 시각으로 움직인다. 모델이 답하는 장면은 기다리는 시간을 줄였고 설명 줄 옆에 그렇게 적는다.
+머리말의 제목·설명은 띠와 겹치지 않게 x 1232px 앞에서 끝나야 한다(영어가 더 길다).
 
 HTML과 mp4는 직접 고치지 않는다. 화면이나 데모 데이터를 바꾸면 찍기부터, 움직임이나 문구를 바꾸면 만들기부터 다시 한다.
 지금 `argos-intro.en.*`는 v0.2 때 영상이고, 영어 화면을 찍은 뒤 같은 순서로 바꾼다.
@@ -21,7 +22,7 @@ HTML과 mp4는 직접 고치지 않는다. 화면이나 데모 데이터를 바�
 cd docs/promo
 (cd stage && bun --install=force shoot.mjs ko)                           # 1. 찍기, 약 1분 30초
 bun film/build.mjs ko                                                    # 2. 만들기, argos-intro.ko.html
-bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # 3. 렌더링, 약 1분
+bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # 3. 렌더링, 약 40초
 ```
 
 ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install chromium`)이 있어야 하고, 글꼴과 GSAP은 CDN에서 받는다.
@@ -52,7 +53,7 @@ ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install c
 | --- | --- |
 | `stage/story.py` | 한국어·영어 데모 데이터와 모델 대본(두 언어를 나란히 적는다) |
 | `stage/library.py` | 에이전트가 예약하는 가상의 도서관 사이트(`library.example`). 다른 주소는 열리지 않는다 |
-| `stage/server.py` | 임시 폴더·메모리 키·대본 모델로 띄운 진짜 서버. 장면의 시각을 맞추고, 정한 지점에서 실행을 멈춰 세운다 |
+| `stage/server.py` | 임시 폴더·메모리 키·대본 모델로 띄운 진짜 서버. 장면의 시각을 맞추고, 정한 지점에서 실행을 멈춰 세운다. Canvas와 GitHub 커넥터는 진짜 코드가 지어낸 응답을 읽고, iCloud 동기화만 대역이다 |
 | `stage/shoot.mjs` | 앱을 조작하며 `stage/out/<언어>.json`(상태별 DOM, 앱 CSS, 브라우저 화면)과 `stage/out/<언어>/<상태>.png`를 만든다 |
 | `stage/page.mjs` | DOM 직렬화와, 저장한 상태를 스크립트 없는 `iframe` 문서로 되돌리는 함수(`standalone`, `scroll`). 영상도 이것을 쓴다 |
 | `stage/verify.mjs` | 저장한 상태를 `iframe`으로 그려 실제 화면 그림과 픽셀 단위로 비교한다 |

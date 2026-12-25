@@ -42,10 +42,11 @@ from argos import budgets, harness, main, mlx_embed, mlx_models, models, runner,
 from argos import runtime as rt
 from argos.agent_browser import PlaywrightDriver
 from argos.config import Settings
+from argos.connectors import JsonApi
 from argos.desktop import migrate
 from argos.providers import LocalityProbe
 from fastapi import Body, FastAPI
-from story import IdOf, Ref, Turn, at, story
+from story import Ref, Turn, at, story
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -109,9 +110,6 @@ def fill(value: Any, read: str) -> Any:
     if isinstance(value, Ref):
         name = re.escape(value.name)
         return _found(name + r"[^\[\n]{0,40}?\[ref=(\w+)\]", read.replace("\\n", "\n"), value.name)
-    if isinstance(value, IdOf):
-        items, _ = json.JSONDecoder().raw_decode(read)
-        return next(item["id"] for item in items if item["title"] == value.title)
     return value
 
 
@@ -192,7 +190,7 @@ class WordEmbedder:
 def outside(request: httpx2.Request) -> httpx2.Response:
     """The only address the app may ask: the invented cloud connection's model list."""
     if request.url.host == "models.example":
-        return httpx2.Response(200, json={"data": [{"id": "cloud-large"}, {"id": "cloud-small"}]})
+        return httpx2.Response(200, json={"data": [{"id": "cloud-large"}]})
     raise httpx2.ConnectError("the stage has no network")
 
 
@@ -204,15 +202,11 @@ class NoReader:
         return None
 
 
-def stage_connector(module: Any, found: dict[str, Any], counts: dict[str, int]) -> Any:
-    """The real connector module (settings, checks) whose sync has already found these."""
-
-    async def sync(ctx: Any) -> dict[str, int]:
-        ctx.found.update(found)
-        return counts
-
-    module.sync = sync
-    return module
+def answering(pages: dict[str, Any]) -> httpx2.MockTransport:
+    """What an invented LMS or GitHub answers, by path: the app's own sync reads it."""
+    return httpx2.MockTransport(
+        lambda request: httpx2.Response(200, json=pages.get(request.url.path, []))
+    )
 
 
 # The server ------------------------------------------------------------------------------
@@ -290,6 +284,7 @@ def dress(app: FastAPI, day: dict[str, Any], gates: Gates) -> None:
 
         async def click(self, ref: str) -> tuple[float, float] | None:
             # The app points a moment after a press; the film shows the pointer going there first.
+            await self._ref(ref).scroll_into_view_if_needed()  # as the press itself will
             if box := await self._ref(ref).bounding_box():
                 state.browser.point(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
             await gates.stop("page:press")
@@ -319,27 +314,20 @@ def dress(app: FastAPI, day: dict[str, Any], gates: Gates) -> None:
         point(x, y)
 
     state.browser.point = pointed
-    found = day["connectors"]
-    modules = state.connectors.modules
-    stage_connector(
-        modules["caldav"],
-        {
-            "calendars": [
-                {"url": f"https://calendar.example/{i}", "name": name, "writable": False}
-                for i, name in enumerate(found["calendars"])
-            ]
-        },
-        {"created": 3, "pushed": 5},
+    pages, modules = day["connectors"], state.connectors.modules
+    modules["canvas"].client_factory = lambda origin, _token: JsonApi(
+        origin, "/api/v1/", {}, answering(pages["canvas"])
     )
-    stage_connector(
-        modules["canvas"],
-        {
-            "account": found["account"],
-            "courses": [{"id": str(i), "name": name} for i, name in enumerate(found["courses"])],
-        },
-        {"courses": 2, "created": 2, "notices": 1},
+    modules["github"].client_factory = lambda url, _token: JsonApi(
+        url, "/", {}, answering(pages["github"])
     )
-    stage_connector(modules["github"], {"account": found["account"]}, {"created": 2})
+
+    async def calendars(ctx: Any) -> dict[str, int]:
+        """No calendar server on the stage: the sync's own report of one."""
+        ctx.note("가져옴 3 · 바뀜 0 · 올림 5 · 지움 0 · 충돌 0 · 남겨 둠 0")
+        return {"created": 3, "pushed": 5}
+
+    modules["caldav"].sync = calendars
 
 
 async def print_pdf(pages: list[str], title: str, path: Path) -> None:
@@ -446,27 +434,6 @@ async def seed(day: dict[str, Any]) -> dict[str, Any]:
         )
         await call("POST", "/knowledge/index")
         await indexed(len(files) + len(day["vault"]))
-        set_clock(at(0, 21, 50))
-        settings = {
-            "caldav": {
-                "username": day["connectors"]["apple_id"],
-                "calendar_spaces": {"https://calendar.example/1": ids["algorithms"]},
-            },
-            "canvas": {
-                "url": "https://lms.school.example",
-                "course_spaces": {"0": ids["capstone"], "1": ids["algorithms"]},
-            },
-            "github": {"api_url": "https://git.example", "space_id": ids["capstone"]},
-        }
-        for key, values in settings.items():
-            body = {"enabled": True, "settings": values, "secret": "stage"}
-            await call("PATCH", f"/connectors/{key}", json=body)
-        for _ in range(100):  # each syncs in the background: before the clock goes back
-            if all(c["status"].get("last_sync_at") for c in await call("GET", "/connectors")):
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise RuntimeError("the connectors never synced")
         set_clock(at(0, 9))
     return ids
 
