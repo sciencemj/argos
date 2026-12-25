@@ -164,6 +164,7 @@ export function connectRealtime(queryClient: QueryClient): () => void {
       void queryClient
         .cancelQueries()
         .then(() => queryClient.refetchQueries({ type: "active" }));
+      void followLanguage(); // no query, but as easily missed
       retry = 0;
       setStatus("open");
     };

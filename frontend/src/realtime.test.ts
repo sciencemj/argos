@@ -214,3 +214,28 @@ test("a language changed elsewhere (an undo, a phone) is asked for", async () =>
   );
   vi.unstubAllGlobals();
 });
+
+test("each connection asks for the language: its change during a gap was not heard", async () => {
+  const sockets: { onopen?: () => void }[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      onopen?: () => void;
+      constructor() {
+        sockets.push(this);
+      }
+      close() {}
+    },
+  );
+  const fetch = vi.fn(async (_: Request) => Response.json({ language: "ko" }));
+  vi.stubGlobal("fetch", fetch);
+  const stop = connectRealtime(new QueryClient());
+  expect(fetch).not.toHaveBeenCalled();
+  sockets[0]?.onopen?.();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(new URL(fetch.mock.calls[0]?.[0].url ?? "").pathname).toBe(
+    "/api/v1/settings/language",
+  );
+  stop();
+  vi.unstubAllGlobals();
+});
