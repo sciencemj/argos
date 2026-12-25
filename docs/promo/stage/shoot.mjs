@@ -334,7 +334,11 @@ const scenes = {
 
   async files() {
     await clock("15:40");
-    await go(`${space("capstone")}?tab=knowledge`);
+    // The booking is done and its conversation put away: the chat is a new one since then.
+    await go(space("capstone"));
+    await newChat();
+    await tab("knowledge").click();
+    await away();
     await page.getByText(words.criteria_file).first().waitFor();
     await take("files.list", "uploads and Obsidian notes, indexed on this Mac");
     const field = page.locator("section form input:not([type=checkbox])").first();
@@ -347,7 +351,6 @@ const scenes = {
     await take("files.passage", "scrolled down to it: the passage, its file and page");
     await press(tab("chat"));
     await composer().waitFor();
-    await newChat();
     await write(composer(), asks.criteria);
     await take("files.chat-typed");
     await enter();

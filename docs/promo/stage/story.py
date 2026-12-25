@@ -52,7 +52,7 @@ def story(lang: str) -> dict[str, Any]:
         ),
         "room": t(
             "내일 4시에 네 명이 발표 연습할 스터디룸 예약해 줘",
-            "Book a study room for four tomorrow at 4 to rehearse",
+            "Book a study room for 4 people tomorrow at 4 pm",
         ),
         "criteria": t(
             "중간 발표에서 배점이 제일 큰 게 뭐야?", "What counts most in the midterm presentation?"
@@ -298,7 +298,9 @@ def story(lang: str) -> dict[str, Any]:
                     {
                         "id": 31,
                         "number": 12,
-                        "title": t("시연 중 로그인이 풀리는 문제", "Login expires during the demo"),
+                        "title": t(
+                            "시연 중 로그인 풀림 고치기", "Fix the login timeout before the demo"
+                        ),
                         "html_url": "https://git.example/team3/capstone/issues/12",
                         "repository": {"full_name": "team3/capstone"},
                     }
@@ -316,7 +318,7 @@ def _criteria(t: Any) -> list[str]:
             ("문제 정의와 근거", 35, "누구의 어떤 문제인지, 인터뷰나 자료로 뒷받침했는지"),
             ("시연", 25, "핵심 기능이 3분 안에 끊기지 않고 돌아가는지"),
             ("결과 분석", 20, "수치와 한계를 함께 말했는지"),
-            ("전달", 10, "시간 배분과 발표 자료의 읽기 쉬움"),
+            ("전달", 10, "시간을 지켰는지, 발표 자료가 읽기 쉬운지"),
             ("질의응답", 10, "질문의 뜻을 짚어 답했는지"),
         ],
         [
@@ -327,9 +329,8 @@ def _criteria(t: Any) -> list[str]:
             ("Questions", 10, "Answers address what was asked"),
         ],
     )
-    table = "".join(
-        f"<tr><td>{n}</td><td>{p}{t('점', ' points')}</td><td>{d}</td></tr>" for n, p, d in rows
-    )
+    points = "".join(f"<p>{n}: {p}{t('점', ' points')}</p>" for n, p, _ in rows)
+    looks = "".join(f"<p>{n}: {d}</p>" for n, _, d in rows)
     return [
         t(
             "<h1>중간 발표 평가 기준</h1><p>캡스톤 디자인 2027년 1학기</p><h2>일정</h2>"
@@ -339,12 +340,10 @@ def _criteria(t: Any) -> list[str]:
             "before you start.</p>",
         ),
         t("<h2>중간 발표 평가 배점</h2>", "<h2>Midterm presentation grading breakdown</h2>")
-        + f"<table>{table}</table>"
+        + points,
+        t("<h2>항목마다 보는 것</h2>", "<h2>What each part looks at</h2>")
+        + looks
         + t(
-            "<p>직접 한 사용자 인터뷰를 인용하면 문제 정의와 근거에서 더 높은 점수를 준다.</p>",
-            "<p>Quoting user interviews you did yourselves earns more of the problem and evidence points.</p>",
-        ),
-        t(
             "<h2>준비물</h2><p>노트북, 화면 연결 단자, 시연 녹화본.</p>",
             "<h2>What to bring</h2><p>A laptop, a display adapter and a recording of the demo.</p>",
         ),
