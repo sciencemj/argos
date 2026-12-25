@@ -14,11 +14,10 @@
 
 ## 돌려 보기
 
-Apple Silicon과 빈 디스크 약 32GB가 필요하다. 변환은 받은 폴더를 그 자리에서 바꾸므로 다른 프로그램과 같이 쓰는 폴더에 하지 않는다.
+Apple Silicon과 빈 디스크 약 32GB가 필요하다. 모델은 변환을 마친 공개 파일을 받는다.
 
 ```bash
-uvx --from huggingface_hub hf download mlx-community/Qwen4-35B-A3B-4bit-text --local-dir <모델 폴더>
-cd backend && uv run python -m argos.qwen4_pack <모델 폴더>   # 한 번만
+uvx --from huggingface_hub hf download sciencemj/Qwen4-35B-A3B-4bit-on-ssd --local-dir <모델 폴더>
 
 export QWEN4_MODEL=<모델 폴더의 절대 경로>
 experiments/qwen4/run.sh check.py          # 답이 기준과 같은지, 약 20초
@@ -31,6 +30,15 @@ uv run --project backend python experiments/qwen4/quiet.py wait 60   # 재기 �
 `run.sh`는 모델을 한 번에 하나만 돌리게 잠근다. 결과 파일은 `out/`에 남고 커밋하지 않는다. `reference.json`은 비교 기준이다.
 
 "이전 엔진"은 mlx-lm의 모델 코드를 빌려 쓴 1차판이다. 이 기록의 엔진은 그것을 새로 쓴 것이고 1차판 코드는 저장소에 없다.
+
+## 공개한 것
+
+- 모델: [sciencemj/Qwen4-35B-A3B-4bit-on-ssd](https://huggingface.co/sciencemj/Qwen4-35B-A3B-4bit-on-ssd)(32.7GB, Apache 2.0).
+  엔진이 아직 쓰지 않는 사진(`vision.safetensors`)과 MTP(`mtp.safetensors`) 가중치도 들어 있다.
+  만드는 순서: `mlx-community/Qwen4-35B-A3B-4bit-text`를 받아 `python -m argos.qwen4_pack <폴더>`(그 자리에서 바꾼다),
+  그다음 `release.py <그 폴더> <새 폴더>`.
+- 엔진만: [github.com/sciencemj/qwen4-on-ssd](https://github.com/sciencemj/qwen4-on-ssd)(MIT). 코드는 여기서 고치고
+  `publish.sh <그 저장소 폴더>`로 옮긴다. 그 저장소에만 있는 것은 터미널 대화(`cli.py`)와 README다.
 
 ## 정확도
 
@@ -113,6 +121,21 @@ GPU 클럭을 직접 읽었다(`clock.py`, 338~1,620MHz). 그대로 두면 380~7
 - 스레드로 바꿔도 답이 같다(질문 3개 × 40토큰).
 - 엔진을 다시 여는 데 0.8초, 빈 풀로 답한 첫 단어는 1.0~1.6초다. 풀을 전에 쓰던 전문가로 미리 채워도 빨라지지 않았다.
 
+## MTP(다음 단어 미리 찍기)가 이득인가 (2026-12-25)
+
+여러 단어를 한 번에 읽는 시간을 쟀다(엔진이 만든 같은 글 120토큰, 임시 스크립트로 단어 4개까지 풀을 쓰게 바꿈). 단위 ms.
+
+| 한 번에 | 대화 | 코드 | 도구 호출 |
+|---|---|---|---|
+| 1개 | 38.3 | 40.1 | 45.2 |
+| 2개 | 51.2 | 53.5 | 63.9 |
+| 3개 | 64.4 | 67.9 | 82.6 |
+| 4개 | 76.0 | 81.4 | 101.9 |
+
+공개한 `mtp.safetensors`를 mlx-vlm의 MTP 코드로 돌려, 찍은 단어가 받아들여질 비율을 쟀다(온도 1.0, top_p 0.95, top_k 20,
+126~200토큰씩): 대화 0.71, 코드 0.83, 도구 호출 0.98, 생각하기 0.69. 미리 정한 기준 60%를 넘는다. 찍는 데 5ms가 든다고
+가정하면 약 1.2~1.3배 빨라진다(계산값, 아직 만들지 않음).
+
 ## 버린 가설
 
 - 풀이 크면 GPU가 느려진다: 아니다. 느려진 원인은 GPU 클럭이었다.
@@ -123,5 +146,6 @@ GPU 클럭을 직접 읽었다(`clock.py`, 338~1,620MHz). 그대로 두면 380~7
 
 - 도우미를 프로세스에서 엔진 안 스레드로 바꿨다. 묶은 앱에서 따로 띄울 것이 없다. 바꾼 뒤 `check.py` 60단계가 모두 같고, 60토큰에서 대화 24.0, 코드 22.8, 도구 호출 20.8 tok/s, 최대 메모리 6.51GB다(1회).
 - 전원에 꽂혀 있을 때만 도우미를 켠다(`pmset -g batt`, 답을 시작할 때마다).
+- 새로 묶은 모델 파일로 열 때 7.04GB까지 오르던 것을 고쳐 6.51GB다(마지막 파일의 원본 텐서를 풀을 만들 때까지 붙잡고 있었다).
 - `Engine.close()`가 스레드를 끝내고 MLX 캐시 한도를 되돌린다. 엔진을 놓으면 풀 메모리가 돌아온다(테스트로 확인).
 - 16,000토큰보다 긴 입력은 재지 않았다. 늘어나는 추세로 보면 3만 토큰 근처에서 8GB를 넘을 수 있다.

@@ -105,7 +105,8 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
 - **앱 안 MLX**: `mlx_models.py`(받기 엔진·대화/라우터 목록), `mlx_embed.py`, `mlx_voice.py`. 모두 `MlxLocalRuntime` 하나를
   써서 모델 하나만 메모리에 둔다. Apple Silicon에서만, 테스트는 가짜 로더.
 - **Qwen4 엔진(앱에 아직 연결 안 함)**: `qwen4_model.py`·`qwen4_engine.py`·`qwen4_pack.py`. 35B 모델의 전문가를 SSD에 두고
-  약 6.5GB로 돌린다. 고치면 `tests/test_qwen4.py`(CI에서는 건너뜀)와 `experiments/qwen4/README.md`의 `check.py`를 돌린다.
+  약 6.5GB로 돌린다. 고치면 `tests/test_qwen4.py`(CI에서는 건너뜀)와 `experiments/qwen4/README.md`의 `check.py`를 돌리고,
+  공개 저장소 `qwen4-on-ssd`에 `experiments/qwen4/publish.sh`로 옮긴다(푸시는 확인받고).
 - **오늘·명령**: `today.py`(모델 없이 브리핑), `command.py`(슬래시 명령·즉시 검색), `dreaming.py`(로컬 전용 제안),
   `follow_ups.py`, `review.py`(주간 회고), `drafts.py`(초안 나란히 검토), `voice_polish.py`.
 - **외부 연결**: `connectors.py`(모듈·상태·주기) + `caldav_sync.py`(iCloud 양방향, 쓰기는 `Argos` 캘린더에만),
