@@ -113,8 +113,8 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
 
 def mlx_prompt(folder: str, answer: int, ram: int) -> int:
     low, high = MLX_PROMPT
-    # dotori: 7.6 GB and 22 MB per 1,000 tokens of prompt, thinking and answer (its
-    # settings.memory), so 8.1 GB with the default limits. Longer prompts work, but take more.
+    # The whole server, with the prompts kept: 8.1 GB at 6,000 tokens; at 12,300 it was 7.0 GB
+    # with a pool of 3.0 GB, so about 8.5 with dotori's 4.5 (experiments/qwen4/README.md).
     if on_ssd(folder):
         return low
     try:

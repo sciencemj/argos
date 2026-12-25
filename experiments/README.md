@@ -11,7 +11,7 @@
 | [lms/assignment-verification.md](lms/assignment-verification.md) | LMS 과제 본문·과목 자료 컨텍스트 실검증, 2026-10-13 |
 | [system-prompt.md](system-prompt.md) | 새 시스템 프롬프트를 작은 모델 두 개로 비교한 결과와 요청 모음(`system_prompt_eval.py`), 2026-12-24 |
 | [qwen-sampling.md](qwen-sampling.md) | Qwen3.5-2B 샘플링 값별 도구 호출·표·긴 답 되풀이 측정, 2026-12-24 |
-| [qwen4/README.md](qwen4/README.md) | Qwen4-35B-A3B를 약 6.5GB로 돌리는 자체 엔진: 정확도, 속도, 병목, 측정 도구, 2026-12-25 |
+| [qwen4/README.md](qwen4/README.md) | Qwen4-35B-A3B를 약 6.5GB(앱에서는 약 8GB)로 돌리는 자체 엔진: 정확도, 속도, 병목, 앱에서 잰 값, 2026-12-25 |
 | `design-explorations/` | 오늘 화면 v0.3 대시보드 시안 A·B·C(A "브리핑 컴패니언"을 채택) |
 | `superpowers/specs/` | 기능별 설계안(채팅 첨부, LMS 알림 요약, 아침 요약, 칸반 마감 캘린더, 변경 내역, 모델 연결, 비공개 대화) |
 | `superpowers/plans/` | 위 설계안의 단계별 구현 계획 |
