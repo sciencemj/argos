@@ -6,7 +6,14 @@ import {
   clearStream,
   setRunState,
 } from "./agentStream";
-import { basePath, invalidateFor, type Job, keys, modelQueries } from "./api";
+import {
+  advisePool,
+  basePath,
+  invalidateFor,
+  type Job,
+  keys,
+  modelQueries,
+} from "./api";
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
@@ -20,6 +27,7 @@ type Message =
       run_id: string;
     }
   | { type: "budget.downgraded" }
+  | { type: "mlx.memory_short" }
   | { type: "connector.updated"; key: string }
   | { type: "automation.ran"; rule_id: string };
 
@@ -114,6 +122,9 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
     case "agent.step":
     case "agent.status":
       invalidateSoon(queryClient, "agent_run");
+      return;
+    case "mlx.memory_short":
+      advisePool(queryClient);
       return;
     case "budget.downgraded":
       queryClient.invalidateQueries({ queryKey: keys.usage });

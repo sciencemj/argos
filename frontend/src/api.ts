@@ -308,6 +308,7 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
   app_setting: [
     keys.router,
     keys.mlxModels,
+    keys.mlxSettings,
     keys.voice,
     keys.dreamConfig,
     keys.knowledgeSettings,
@@ -1745,6 +1746,36 @@ export const usePutMlxSettings = () =>
     (body: MlxSettings) => data(api.PUT("/api/v1/mlx/settings", { body })),
     keys.mlxSettings,
   );
+
+/** The server found macOS critically short of memory while Qwen4 worked with the bigger
+ * pool: advice only, the user switches. */
+export function advisePool(qc: QueryClient) {
+  const save = async (change: Partial<MlxSettings>, done?: string) => {
+    try {
+      const now = await data(api.GET("/api/v1/mlx/settings"));
+      const body = { ...now, ...change };
+      await data(api.PUT("/api/v1/mlx/settings", { body }));
+      invalidateFor(qc, "app_setting");
+      if (done) showToast({ text: done });
+    } catch (error) {
+      showToast({ text: `바꾸지 못했어요. ${(error as Error).message}` });
+    }
+  };
+  showToast({
+    text: "Mac의 메모리가 많이 모자라요. Qwen4가 쓰는 메모리를 줄이면 약 1.5 GB를 덜 써요. 답은 12~16% 느려지고, 내용은 그대로예요.",
+    actions: [
+      {
+        label: "3.0 GB로 줄이기",
+        run: () =>
+          void save(
+            { qwen4_pool: "3.0" },
+            "줄였어요. Qwen4가 쉬고 있을 때 바뀌어요.",
+          ),
+      },
+    ],
+    onClose: () => void save({ pool_notice_closed: true }),
+  });
+}
 
 export const useVoiceSettings = () =>
   useQuery({

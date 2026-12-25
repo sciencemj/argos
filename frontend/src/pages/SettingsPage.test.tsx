@@ -598,6 +598,40 @@ test("the in-app answer limit is saved for in-app models only", async () => {
   ]);
 });
 
+test("the memory of Qwen4 is chosen where it is installed, and only there", async () => {
+  const qwen4 = {
+    ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+    ...{ role: "chat", size: 32.7e9, fit: "tight", license: "Apache-2.0" },
+    ...{ family: "Qwen4-35B-A3B", variant: "4비트", quality: "큰 모델" },
+    ...{ note: "큰 모델", verified: true, recommended: true, vision: true },
+    ...{ state: "absent", in_use: false, provider_id: null, job_id: null },
+  };
+  const settings = { answer_tokens: 4096, stop_repeats: false };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": () => ({ unavailable: null, models: [qwen4] }),
+    "GET /api/v1/mlx/settings": settings,
+    "PUT /api/v1/mlx/settings": settings,
+  });
+  const { queryClient } = renderApp("/settings");
+  await screen.findByRole("button", { name: "받기" });
+  await screen.findByRole("checkbox", { name: "같은 말을 반복하면 멈추기" });
+  const name = "Qwen4를 담아 둘 메모리";
+  expect(screen.queryByRole("button", { name })).toBeNull();
+
+  qwen4.state = "ready";
+  queryClient.invalidateQueries({ queryKey: ["mlx", "models"] });
+  expect(await screen.findByRole("button", { name })).toHaveTextContent(
+    "4.5 GB (기본)",
+  );
+  await pickOption(name, "3.0 GB");
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+      { ...settings, qwen4_pool: "3.0" },
+    ]),
+  );
+});
+
 test("stopping an answer that repeats itself is on, and off with one click", async () => {
   const requests = stubApi({
     ...base,
