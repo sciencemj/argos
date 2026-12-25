@@ -1,29 +1,32 @@
 # Argos 소개 영상
 
-약 90초(1920×1080, 30fps, 소리 없음) 소개 영상. HTML + GSAP 애니메이션이 원본이고 mp4는 거기서 뽑은 것이다.
-앱 화면은 다시 그리지 않고 실제 앱에서 찍은 상태를 그대로 쓰며, 영상이 더하는 것은 제목·하루 띠·카메라·포인터뿐이다.
+약 92초(1920×1080, 30fps, 소리 없음) 소개 영상. HTML + GSAP 애니메이션이 원본이고 mp4는 거기서 뽑은 것이다.
+앱 화면은 다시 그리지 않고 실제 앱에서 찍은 상태를 그대로 쓰며, 영상이 더하는 것은 3D 공간과 카메라, 제목, 하루 띠, 포인터뿐이다.
 
 | 파일 | 내용 |
 | --- | --- |
 | `argos-intro.ko.html` / `argos-intro.en.html` | 브라우저에서 바로 재생(재생·일시정지·타임라인 막대, 스페이스와 ← →). `#p30`을 붙이면 30초에서 멈춘 채로 열린다 |
-| `argos-intro.ko.mp4` / `argos-intro.en.mp4` | 렌더링 결과 |
+| `argos-intro.ko.mp4` / `argos-intro.en.mp4` | 렌더링 결과(25MB 이하) |
+| `argos-intro.<언어>.github.mp4` | 같은 프레임을 9.5MB 이하로 줄인 것. GitHub README나 이슈에 손으로 올리는 용이라 커밋하지 않는다 |
 | `stage/` | 실제 앱을 조작하며 상태를 찍는 무대 |
 | `film/` | 찍은 상태로 영상을 만드는 코드 |
 | `capture.mjs` | HTML → mp4 렌더러 |
 
 장면: 인트로 → 오늘 → 대화 → 에이전트 브라우저 → 자료 → 모델 → 비공개(화면 전체가 어두워진다) → 통제 → 어디서나 → 아웃트로.
-오늘 화면의 하루 띠가 머리말 오른쪽으로 올라가고, 표시가 장면의 시각으로 움직인다. 모델이 답하는 장면은 기다리는 시간을 줄였고 설명 줄 옆에 그렇게 적는다.
-머리말의 제목·설명은 띠와 겹치지 않게 x 1232px 앞에서 끝나야 한다(영어가 더 길다).
+앱 창은 한 공간에 떠 있는 판이고, 이야기하는 부분(카드, 메뉴, 입력창)이 창에서 떠올랐다 돌아간다. 장면이 바뀔 때마다 하루 띠의 표시가 그 시각으로 움직인다.
+모델이 답하는 장면은 기다리는 시간을 줄였고 화면 아래에 그렇게 적는다. 제목은 영어가 더 길므로 두 언어를 모두 확인한다.
 
 HTML과 mp4는 직접 고치지 않는다. 화면이나 데모 데이터를 바꾸면 찍기부터, 움직임이나 문구를 바꾸면 만들기부터 다시 한다.
-지금 `argos-intro.en.*`는 v0.2 때 영상이고, 영어 화면을 찍은 뒤 같은 순서로 바꾼다.
 
 ```bash
 cd docs/promo
 (cd stage && bun --install=force shoot.mjs ko)                           # 1. 찍기, 약 1분 30초
 bun film/build.mjs ko                                                    # 2. 만들기, argos-intro.ko.html
-bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # 3. 렌더링, 약 40초
+bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4   # 3. 렌더링, 약 10분
 ```
+
+브라우저 하나가 메모리를 약 1.7GB 쓴다. 렌더링은 하나로 하고(`WORKERS=1`이 기본값), 메모리가 넉넉하면 `WORKERS=4`처럼 늘린다.
+확인만 할 때는 `DRAFT=1`로 절반 크기에 흔들림 효과 없이 그린다. 파일 이름 뒤에 `30 60 70`(fps, 시작 초, 끝 초)을 붙이면 그 구간만 그린다.
 
 ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install chromium`)이 있어야 하고, 글꼴과 GSAP은 CDN에서 받는다.
 `playwright-core`는 bun이 자동으로 설치한다.
@@ -33,15 +36,19 @@ ffmpeg(libx264)와 Playwright가 받은 Chromium(`bunx playwright-core install c
 | 파일 | 내용 |
 | --- | --- |
 | `film/scenes.js` | 장면별 순서와 시각. 장면 함수는 시작 시각을 받아 다음 장면의 시작 시각을 돌려주므로, 한 장면을 늘리면 뒤는 저절로 밀린다 |
-| `film/engine.js` | 카메라, 포인터와 누름, 타자, 답이 써지는 모습, 하루 띠, 밤 전환 |
+| `film/afternoon.js` | 오후 장면(예약, 자료, 모델)과 그 창들 |
+| `film/evening.js` | 저녁 장면(비공개부터 아웃트로까지)과 그 장면들의 창. `scenes.js`가 불러온다 |
+| `film/engine.js` | 창 안에서 일어나는 일(포인터와 누름, 타자, 답이 써지는 모습), 제목과 하루 띠, 창에서 창으로 넘어가는 전환 |
+| `film/space.js` | 3D 공간: 카메라, 두께와 그림자가 있는 창, 창에서 떠오르는 부분, 밤과 낮 |
 | `film/keys.js` | 한글을 두벌식 자판으로 한 타씩 친 모습 |
 | `film/texts.mjs` | 제목과 설명(한국어·영어를 나란히 적는다) |
 | `film/film.html`, `film/film.css` | 틀과 재생 버튼 |
-| `film/build.mjs` | `scenes.js`에 이름이 나온 상태만 골라 HTML 하나로 묶는다 |
+| `film/build.mjs` | 장면 파일(`film/*.js`)에 이름이 나온 상태만 골라 HTML 하나로 묶는다 |
 
-- 모든 모습은 시각만으로 정해져야 한다. 어느 시각으로 바로 가도 같은 화면이 나와야 하고, `capture.mjs`는 브라우저 네 개가 나눠 그리므로
+- 모든 모습은 시각만으로 정해져야 한다. 어느 시각으로 바로 가도 같은 화면이 나와야 하고, 렌더링할 때 브라우저 여러 개가 나눠 그릴 수도 있어서
   순서에 기대는 코드가 있으면 이음매가 보인다. GSAP이 못 다루는 값은 `engine.js`의 `live`로 잇는다.
 - 필요한 상태가 없으면 흉내 내지 말고 `stage/shoot.mjs`에 더해 다시 찍는다.
+- 창에서 떠오르는 부분은 상태마다 `iframe`이 하나씩 더 열려 메모리를 쓴다. 실제로 떠오르는 상태만 `in`에 적는다(아니면 페이지가 오류로 멈춘다).
 - 렌더링한 뒤에는 mp4 프레임도 확인한다.
 
 ## 촬영 무대 (`stage/`)

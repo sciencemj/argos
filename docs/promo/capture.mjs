@@ -1,12 +1,14 @@
-// Renders a promo page to mp4 frame by frame (deterministic, independent of machine speed):
-// several browsers each draw a run of frames, and one encoder takes them all, so no seam.
+// Renders a promo page to mp4 frame by frame (deterministic, independent of machine speed).
 // What moves fast is drawn several times within the frame's half (a 180 degree shutter) and
 // averaged, which is motion blur; what rests is drawn once and stays crisp.
 // Usage: cd docs/promo && bun --install=force capture.mjs argos-intro.ko.html argos-intro.ko.mp4 [fps] [from] [to]
+// The whole film is written a second time, small enough for an attachment on GitHub: argos-intro.ko.github.mp4.
+// DRAFT=1 is for looking: half the size, no blur, one file. WORKERS=1 browser by default, with
+// some 1.7 GB of memory each: several draw a run of frames each, and one encoder takes them all, so no seam.
 // Needs ffmpeg with libx264 and Playwright's own Chromium (bunx playwright-core install chromium).
-// WORKERS=4 browsers by default. The page has window.__argosTimeline, window.__argosMotion and a `bare` look.
+// The page has window.__argosTimeline, window.__argosMotion and a `bare` look.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,14 +20,21 @@ if (!src || !out) {
   process.exit(1);
 }
 const fps = Number(fpsArg);
-const workers = Number(process.env.WORKERS ?? 4);
+const workers = Number(process.env.WORKERS ?? 1);
+const draft = Boolean(process.env.DRAFT);
 const SHUTTER = 0.5 / fps;
-const STEP = 2.2; // pixels of the frame between two samples, up to MOST of them
-const MOST = 32;
 const [WIDTH, HEIGHT] = [1920, 1080];
-const SIZE = WIDTH * HEIGHT * 3;
-// Without a GPU a picture takes ten times as long; it is the same one.
-const GPU = process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"] : [];
+const [WIDE, HIGH] = draft ? [WIDTH / 2, HEIGHT / 2] : [WIDTH, HEIGHT];
+const SIZE = WIDE * HIGH * 3;
+const LIMIT = { film: 25e6, github: 9.5e6 }; // bytes: what the web upload takes, and an attachment on a free plan
+/** How often a frame is drawn in which something moves by `far` pixels: the faster, the coarser. */
+const pictures = (far) => (draft || far < 2 ? 1 : Math.min(18, Math.round(1.4 * Math.sqrt(far))));
+const GPU = [
+  // Without a GPU a picture takes ten times as long; it is the same one.
+  ...(process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] : []),
+  "--disable-gpu-rasterization", // which breaks a letter now and then, and takes more memory
+  "--disable-gpu-vsync", "--disable-frame-rate-limit",
+];
 const parts = mkdtempSync(join(tmpdir(), "argos-film-"));
 const started = Date.now();
 const since = () => `${((Date.now() - started) / 1000).toFixed(0)} s`;
@@ -37,8 +46,7 @@ const send = async (stream, data) => {
 
 async function open() {
   const browser = await chromium.launch({ args: GPU });
-  // Twice the size, scaled down by the encoder: letters keep their shape while the camera moves.
-  const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 2 });
+  const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
   page.on("pageerror", (error) => {
     console.error(error);
     process.exit(1);
@@ -53,20 +61,10 @@ async function open() {
   return { browser, page, cdp: await page.context().newCDPSession(page) };
 }
 
-/** Draws the frames from `first` up to `last`, which is not among them, into one lossless file. */
-async function draw({ browser, page, cdp }, first, last, file) {
-  const samples = await page.evaluate(
-    ([first, last, fps, shutter, step, most]) => {
-      const moved = window.__argosMotion ?? (() => 0);
-      return Array.from({ length: last - first }, (_, i) => {
-        const far = moved((first + i) / fps, (first + i) / fps + shutter);
-        return far < 1.2 ? 1 : Math.min(most, Math.ceil(far / step) + 1);
-      });
-    },
-    [first, last, fps, SHUTTER, STEP, MOST],
-  );
-  const decoder = ffmpeg(["-f", "mjpeg", "-i", "pipe:0", "-vf", `scale=${WIDTH}:${HEIGHT}:flags=area+accurate_rnd+full_chroma_int`, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], ["pipe", "pipe", "inherit"]);
-  const encoder = ffmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${WIDTH}x${HEIGHT}`, "-r", String(fps), "-i", "pipe:0", "-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast", file], ["pipe", "inherit", "inherit"]);
+/** Draws the frames from `first` on into one lossless file, each as often as `samples` says. */
+async function draw({ browser, page, cdp }, first, samples, file) {
+  const decoder = ffmpeg(["-f", "mjpeg", "-i", "pipe:0", "-vf", `scale=${WIDE}:${HIGH}:flags=area+accurate_rnd+full_chroma_int`, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], ["pipe", "pipe", "inherit"]);
+  const encoder = ffmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${WIDE}x${HIGH}`, "-r", String(fps), "-i", "pipe:0", "-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast", file], ["pipe", "inherit", "inherit"]);
   const averaged = (async () => {
     const sum = new Uint16Array(SIZE);
     let [frame, sample, at] = [0, 0, 0];
@@ -97,43 +95,60 @@ async function draw({ browser, page, cdp }, first, last, file) {
       const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 94, optimizeForSpeed: true });
       await send(decoder.stdin, Buffer.from(data, "base64"));
     }
-    if (i % 60 === 0) console.log(`${file.at(-5)}: ${i}/${last - first}, ${since()}`);
+    if (i % 150 === 0) console.log(`${file.at(-5)}: ${i}/${samples.length}, ${since()}`);
   }
   decoder.stdin.end();
   await Promise.all([averaged, over(encoder)]);
   await browser.close();
-  return samples;
+}
+
+/** Encodes the lossless frames in `list`, with little memory. */
+const encode = (list, rate, to) =>
+  over(
+    ffmpeg(
+      ["-f", "concat", "-safe", "0", "-i", list,
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+        "-c:v", "libx264", "-preset", draft ? "veryfast" : "slow", "-threads", "4", "-rc-lookahead", "20", ...rate, "-movflags", "+faststart", ...to],
+      "inherit",
+    ),
+  );
+function check(file, limit) {
+  const { size } = statSync(file);
+  console.log(`${file}: ${(size / 1e6).toFixed(2)} MB, ${since()}`);
+  if (size > limit) throw new Error(`${file} is over its limit of ${limit / 1e6} MB`);
 }
 
 try {
   const browsers = await Promise.all(Array.from({ length: workers }, open));
   const seconds = await browsers[0].page.evaluate(() => window.__argosTimeline.duration());
   const [start, stop] = [Math.round(Number(fromArg ?? 0) * fps), Math.round(Number(toArg ?? seconds) * fps)];
-  // Each gets as much to draw, not as many frames.
-  const costs = await browsers[0].page.evaluate(
-    ([start, stop, fps, shutter, step, most]) => Array.from({ length: stop - start }, (_, i) => Math.min(most, Math.ceil((window.__argosMotion?.((start + i) / fps, (start + i) / fps + shutter) ?? 0) / step) + 1)),
-    [start, stop, fps, SHUTTER, STEP, MOST],
+  const moves = await browsers[0].page.evaluate(
+    ([start, stop, fps, shutter]) => Array.from({ length: stop - start }, (_, i) => window.__argosMotion?.((start + i) / fps, (start + i) / fps + shutter) ?? 0),
+    [start, stop, fps, SHUTTER],
   );
-  const total = costs.reduce((a, b) => a + b, 0);
-  const edges = [start];
+  const samples = moves.map(pictures);
+  const total = samples.reduce((a, b) => a + b, 0);
+  console.log(`${samples.length} frames of ${total} pictures`);
+  // Each browser gets as much to draw, not as many frames.
+  const edges = [0];
   let sum = 0;
-  for (const [i, cost] of costs.entries()) if ((sum += cost) >= (total * edges.length) / workers && edges.length < workers) edges.push(start + i + 1);
-  edges.push(stop);
+  for (const [i, cost] of samples.entries()) if ((sum += cost) >= (total * edges.length) / workers && edges.length < workers) edges.push(i + 1);
   const files = browsers.map((_, k) => join(parts, `${k}.mkv`));
-  const samples = await Promise.all(browsers.map((browser, k) => draw(browser, edges[k], edges[k + 1], files[k])));
-  console.log(`${stop - start} frames of ${samples.flat().reduce((a, b) => a + b, 0)} pictures, ${since()}`);
+  await Promise.all(browsers.map((browser, k) => draw(browser, start + edges[k], samples.slice(edges[k], edges[k + 1]), files[k])));
+  console.log(`drawn, ${since()}`);
   const list = join(parts, "list.txt");
   writeFileSync(list, files.map((file) => `file '${file}'`).join("\n"));
-  await over(
-    ffmpeg(
-      ["-f", "concat", "-safe", "0", "-i", list,
-        "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p",
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-        "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-movflags", "+faststart", out],
-      "inherit",
-    ),
-  );
-  console.log(`${out}: ${((stop - start) / fps).toFixed(2)} s, ${(Bun.file(out).size / 1e6).toFixed(1)} MB, ${since()}`);
+  await encode(list, ["-crf", draft ? "26" : "21"], [out]);
+  check(out, LIMIT.film);
+  if (!draft && samples.length === Math.round(seconds * fps)) {
+    // As good as fits: the bits that are left for a second, less a little for the file around them.
+    const rate = ["-b:v", String(Math.floor((LIMIT.github * 0.97 * 8 * fps) / samples.length)), "-passlogfile", join(parts, "pass")];
+    const small = out.replace(/\.mp4$/, ".github.mp4");
+    await encode(list, [...rate, "-pass", "1"], ["-f", "null", "-"]);
+    await encode(list, [...rate, "-pass", "2"], [small]);
+    check(small, LIMIT.github);
+  }
 } finally {
   rmSync(parts, { recursive: true, force: true });
 }
