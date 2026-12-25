@@ -7,7 +7,7 @@ keeps those used last.
 The GPU stops at every layer to say which experts it needs. Three things keep that cheap: the next
 layer's choice is guessed one layer early and read ahead, the GPU does what does not need the
 experts while the SSD works, and a helper thread keeps the GPU from slowing down in the gaps (see
-`Keeper`). Nothing in Argos uses this yet; measurements and checks: experiments/qwen4/."""
+`Keeper`)."""
 
 # MLX leaves many of its types open, and on Linux, where CI checks them, it is not installed.
 # The rest of this module is strict.
@@ -364,6 +364,7 @@ class Engine:
             left = ("switch_mlp", "ngram_embedding", "embed_tokens")
             loaded = cast(dict[str, mx.array], mx.load(str(path)))
             weights |= {k: v for k, v in loaded.items() if not any(x in k for x in left)}
+            del loaded  # it would hold all it has read until the pool is there: 0.9 GB
         c = config["text_config"]
         # by default MLX keeps every buffer it ever used
         self.cache_limit = mx.set_cache_limit(int(256e6))
