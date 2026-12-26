@@ -873,15 +873,15 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                 if not (layer.keys.shape[-1] % 64 or layer.values.shape[-1] % 64):
                     cache[i] = layer.to_quantized(bits=8)
 
-    def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
-        if engine:  # it reads ahead from the SSD, and keeps K/V in 8 bits from the start
-            engine.read_all(tokens, cache[0].held, lambda: stop is not None and stop.is_set())
-            if stop is not None and stop.is_set():
-                raise _Skipped
-            mx.eval([layer.state for layer in cache])  # the next call is in another thread
-            mx.clear_cache()
-            return
+    def read_ssd(state: Any, tokens: list[Any], stop: threading.Event | None) -> None:
+        """The engine reads ahead from the SSD, and keeps K/V in 8 bits from the start."""
+        engine.read_all(tokens, state, lambda: stop is not None and stop.is_set())
+        if stop is not None and stop.is_set():
+            raise _Skipped
+        mx.eval(state.words, state.layers)  # the next call is in another thread
+        mx.clear_cache()
 
+    def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
         def step(chunk: list[int]) -> None:
             model(mx.array(chunk)[None], cache=cache)
             shrink(cache)
@@ -906,6 +906,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
         stop_repeats = False  # set per call from the setting (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
         thoughts = ""  # of the last answer, for dotori's engine
+        before = 0  # set per call: how many messages stand before the newest question
         again: Again | None = None  # set per call: an answer to go on with (MlxChatLLM)
         # Set per call: whether someone can be asked about a loop (`Circled`).
         can_ask: Callable[[], bool] = staticmethod(lambda: False)
@@ -955,6 +956,40 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                     lambda cache, part: feed(cache, part, self.stop),
                 )
 
+            sight: Any = importlib.import_module("dotori.pictures") if engine else None
+            opened: dict[str, Any] = {}
+
+            def placed(chat: list[dict[str, Any]]) -> list[Any]:
+                """For the engine: its pictures stand among the tokens, each as itself, so the
+                memo knows it again."""
+                files = _pictures(chat)
+                for p in files:
+                    opened[p] = opened.get(p) or sight.Picture.open(_picture_file(p))
+                ids = encode(chat)
+                return sight.place(ids, [opened[p] for p in files], engine.picture_id)
+
+            def marked(tokens: list[Any]) -> tuple[Any, int]:
+                """What was read of the system prompt, of all before the newest question (which
+                loses its time note later, and its tool calls) and of the last prompt. And of
+                all before the first question whose answer has thoughts: these go at times."""
+
+                def end(chat: list[dict[str, Any]]) -> int:
+                    ends = (placed([*chat, {"role": "user", "content": c}]) for c in ("a", "b"))
+                    return common_prefix(*ends)
+
+                assert self.memo is not None
+                system = [m for m in messages if m["role"] == "system"]
+                earlier = messages[: self.before]
+                thought = (i for i, m in enumerate(earlier) if m.get("reasoning_content"))
+                steady = earlier[: max(next(thought, len(earlier) + 1) - 1, 0)]
+                return self.memo.state_for(
+                    model_id,
+                    tokens,
+                    {end(system), end(steady), end(earlier), len(tokens) - TAIL},
+                    engine.state,
+                    lambda state, part: read_ssd(state, part, self.stop),
+                )
+
             if vlm is not None:
                 model.plain_positions()
             prompt = render(messages)
@@ -963,17 +998,18 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                 reuse = kept if self.memo is not None else None
                 yield from self.read_pictures(prompt, pictures, thinking, reuse)
                 return
-            tokens: list[Any] = encode(messages)
-            if pictures:  # each stands among the tokens as itself, so the memo knows it again
-                sight: Any = importlib.import_module("dotori.pictures")
-                shown = [sight.Picture.open(_picture_file(p)) for p in pictures]
-                tokens = sight.place(tokens, shown, engine.picture_id)
-            cache: list[Any] = caches.make_prompt_cache(model)
-            done = 0
-            if self.memo is not None:
+            tokens: list[Any] = placed(messages) if engine else encode(messages)
+            state: Any = None
+            cache: list[Any] = []
+            if engine and self.memo is not None:
+                state, done = marked(tokens)
+            elif engine:
+                state, done = engine.state(), max(len(tokens) - TAIL, 0)
+                read_ssd(state, tokens[:done], self.stop)
+            elif self.memo is not None:
                 cache, done = kept(tokens)
             else:  # nothing kept, but quantized and stopped like the chat's own reads
-                done = max(len(tokens) - TAIL, 0)
+                cache, done = caches.make_prompt_cache(model), max(len(tokens) - TAIL, 0)
                 feed(cache, tokens[:done], self.stop)
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
@@ -1012,19 +1048,6 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                 if words := again.tried.get(tuple(again.made)):
                     place = len(processors) - (enough is not None)  # the close stays last
                     processors.insert(place, dotori.other_than(words, len(ids) + len(again.made)))
-                if again.made:
-                    ids += again.made
-                    feed(cache, ids[:-1], self.stop)
-                    before = mx.array(engine.numbers(ids[:-1]))
-                    processors = [partial(_behind, before, p) for p in processors]
-                    ids = ids[-1:]
-                said = engine.stream(
-                    ids,
-                    cache[0].held,
-                    limit - len(again.made),
-                    extra.get("sampler"),
-                    processors,
-                )
 
                 def text(made: list[int]) -> str:
                     inside = bool(think and prompt.rstrip().endswith(think[0]))
@@ -1035,7 +1058,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                     out = "".join(pieces)
                     return out.rstrip("\ufffd")  # a character cut in two
 
-                def words_of() -> Iterator[int]:
+                def words_of(said: Iterator[int]) -> Iterator[int]:
                     """What it says, after what it had said."""
                     made = list(again.made)
                     repeats.reset()
@@ -1057,15 +1080,26 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
 
                 self.thoughts = ""
                 try:
-                    with closing(said):
-                        yield from _answer(
-                            _spoken(words_of(), tokenizer.detokenizer),
-                            hidden,
-                            self.answer_tokens,
-                            self.say,
-                        )
+                    # The answer goes on from what is kept, and is dropped with its lent state.
+                    with state.lend() as lent:
+                        if again.made:
+                            ids += again.made
+                            read_ssd(lent, ids[:-1], self.stop)
+                            before = mx.array(engine.numbers(ids[:-1]))
+                            processors = [partial(_behind, before, p) for p in processors]
+                            ids = ids[-1:]
+                        limit -= len(again.made)
+                        pick = extra.get("sampler")
+                        with closing(engine.stream(ids, lent, limit, pick, processors)) as said:
+                            yield from _answer(
+                                _spoken(words_of(said), tokenizer.detokenizer),
+                                hidden,
+                                self.answer_tokens,
+                                self.say,
+                            )
                 finally:
                     note_trouble()  # also from loading and tuning
+                    mx.eval(state.words, state.layers)  # the next call is in another thread
                 # Not those that had to be ended because they went round in circles.
                 if hidden and not (enough and enough.is_set()):
                     self.thoughts = hidden.thoughts.strip()
@@ -1332,6 +1366,8 @@ class MlxLocalRuntime:
                 if not isinstance(exc, _Skipped):
                     # As text: a kept log record would hold the traceback too.
                     log.warning("an in-app MLX call failed\n%s", traceback.format_exc())
+                    if self.memo.model_id == model_id and not isinstance(exc, LLMError):
+                        self.memo.clear()  # an answer is written behind what is kept
                 _drop_traceback(exc)
                 raise
 
@@ -1476,6 +1512,7 @@ class MlxChatLLM:
         # Only from dotori's engine.
         self.keep_thoughts = False
         self.thoughts = ""  # of the last generation
+        self.before = 0  # messages before the newest question
         # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
         # On for the router, summaries and rewrites: always the most likely token.
@@ -1502,6 +1539,8 @@ class MlxChatLLM:
         ]
         if any(m.pictures or m.images for m in messages) and not self.takes_images:
             raise LLMError("this model cannot read pictures")
+        asked_at = [i for i, m in enumerate(messages) if m.role == "user"]
+        self.before = asked_at[-1] if asked_at else 0
         before = ""  # what earlier tries showed: their text before a cut-off call
         asked = messages
         for attempt in range(TOOL_RETRIES + 1):
@@ -1625,6 +1664,7 @@ class MlxChatLLM:
                 getattr(loaded, "tune")(self.runtime.turbo)  # noqa: B009
             if hasattr(loaded, "again"):
                 setattr(loaded, "again", again)  # noqa: B010
+                setattr(loaded, "before", self.before)  # noqa: B010
                 setattr(loaded, "can_ask", self.can_ask)  # noqa: B010
             try:
                 for piece in loaded.generate(_template_messages(messages), specs, self.thinking):

@@ -145,7 +145,11 @@ async def choose(
         raise
     except Exception as exc:
         log.warning("a conversation could not be summarised: %s", type(exc).__name__)
-        cut = _cut(rest, sizes, room.history - used)
+        # In steps of half the room: moved at every turn, an in-app model would read all that
+        # follows anew each time.
+        cut, step = _cut(rest, sizes, room.history - used), room.history // 2
+        gone = -(-sum(sizes[:cut]) // step) * step
+        cut = _cut(rest, sizes, sum(sizes) - gone)
         head = f"{HEAD}\n{past.summary}\n" if past.summary else ""
         return View(f"{head}{LEFT_OUT.format(n=cut)}\n{END}", rest[cut:], past.sources)
     await save(past.covered + cut, body, sources)

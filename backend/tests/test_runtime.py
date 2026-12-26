@@ -5,7 +5,8 @@ import re
 import sys
 import threading
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -1006,6 +1007,32 @@ def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
         runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
 
 
+class SsdState:
+    """Stands in for dotori.model.State: goes back only to a mark, and cannot be used while it
+    is lent."""
+
+    def __init__(self, tokens: list[Any]) -> None:
+        self.words, self.layers = None, dict[int, Any]()
+        self.tokens, self.lent = tokens, False
+
+    def mark(self) -> int:
+        assert not self.lent
+        return len(self.tokens)
+
+    def back(self, mark: int) -> None:
+        assert not self.lent and mark <= len(self.tokens)
+        del self.tokens[mark:]
+
+    @contextmanager
+    def lend(self) -> Generator["SsdState"]:
+        assert not self.lent
+        self.lent = True
+        try:
+            yield SsdState(list(self.tokens))
+        finally:
+            self.lent = False
+
+
 class SsdEngine:
     """Stands in for dotori.engine.Engine: remembers what it was given to read, and answers
     "a" for as long as it is asked to."""
@@ -1033,9 +1060,10 @@ class SsdEngine:
         return [ord("#") if isinstance(i, tuple) else i for i in ids]
 
     def state(self) -> Any:
-        return SimpleNamespace(words=None, layers={}, tokens=[])
+        return SsdState([])
 
     def read_all(self, ids: list[Any], state: Any, stop: Callable[[], bool]) -> None:
+        assert not state.lent
         for i in range(0, len(ids), 2048):
             if stop():
                 return
@@ -1129,8 +1157,8 @@ def fake_dotori(
 
     def load_tokenizer(_folder: Path, eos_token_ids: Any = None) -> Any:
         def text(content: Any) -> str:
-            if isinstance(content, str):
-                return content
+            if content is None or isinstance(content, str):  # none with a tool call
+                return content or ""
             return "".join("#" if p["type"] == "image" else p["text"] for p in content)
 
         def render(chat: list[dict[str, Any]], **options: Any) -> str:
@@ -1209,7 +1237,12 @@ def fake_dotori(
         "dotori.turbo": SimpleNamespace(Turbo=lambda: "turbo"),
         "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
     }
-    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    real = runtime_module.importlib.import_module
+
+    def module(name: str) -> Any:
+        return fakes.get(name) or real(name)
+
+    monkeypatch.setattr(runtime_module.importlib, "import_module", module)
     return engines
 
 

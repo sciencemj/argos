@@ -30,6 +30,10 @@ MIN_HISTORY = 1_000
 # Qwen3.5). An eighth of the Mac's memory may hold the prompt's K/V, of which two copies
 # exist at once (prompt_memo.py keeps one).
 MLX_PROMPT = (12_288, 32_768)
+# dotori's engine keeps one copy however many points are marked in it (prompt_memo.py), and its
+# recurrent layers hold a fixed state: 11.5 KB a token. The whole server takes about 8.75 GB with
+# all of this read and a pool of 4.5 GB, 7.25 with 3.0 (experiments/qwen4/README.md).
+SSD_PROMPT = 32_000
 PICTURE = 1_500
 
 STUB = "[Argos left this older tool result out to save room. Call the tool again if needed.]"
@@ -113,10 +117,8 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
 
 def mlx_prompt(folder: str, answer: int, ram: int) -> int:
     low, high = MLX_PROMPT
-    # The whole server, with the prompts kept: 8.1 GB at 6,000 tokens; at 12,300 it was 7.0 GB
-    # with a pool of 3.0 GB, so about 8.5 with dotori's 4.5 (experiments/qwen4/README.md).
     if on_ssd(folder):
-        return low
+        return SSD_PROMPT
     try:
         raw: Any = json.loads((Path(folder) / "config.json").read_text())
         config: dict[str, Any] = raw.get("text_config") or raw

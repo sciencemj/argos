@@ -347,10 +347,11 @@ CHAT_CATALOG: dict[str, ChatModel] = {
                     "e7a395b4c33857513f83e6e6d5bcbcf8d4ca25b0e45e6652982a933c7a10dacb",
                 ),
             ),
-            memory=8_500_000_000,
+            memory=8_750_000_000,
             thinks=True,
             license="Apache-2.0",
-            note="큰 모델(35B)을 메모리 약 8GB로 써요. 사진도 읽어요. 답하는 동안 SSD에서 읽어요",
+            note="큰 모델(35B)을 메모리 약 8GB(긴 대화는 9GB)로 써요. 사진도 읽어요. "
+            "답하는 동안 SSD에서 읽어요",
             role="chat",
             family="Qwen4-35B-A3B",
             variant="4비트",
@@ -478,7 +479,8 @@ def with_pool(model: ChatModel, pool: Pool) -> ChatModel:
     if not model.memory or pool == POOL:
         return model
     less = round((float(POOL) - float(pool)) * 1e9)
-    return replace(model, memory=model.memory - less, note=model.note.replace("8GB", "6.5GB"))
+    note = model.note.replace("8GB", "6.5GB").replace("9GB", "7.5GB")
+    return replace(model, memory=model.memory - less, note=note)
 
 
 def fit(model: ChatModel, ram: int) -> Fit:

@@ -912,13 +912,13 @@ def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
     with TestClient(create_app(settings)) as client:
         assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
         shown = model_state(client, QWEN4)
-        assert shown["fit"] == "tight" and "약 8GB" in shown["note"]
+        assert shown["fit"] == "tight" and "약 8GB(긴 대화는 9GB)" in shown["note"]
         assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
         assert not client.get(f"{API}/mlx/settings").json()["qwen4_turbo"]
         chosen = {"qwen4_pool": "3.0", "qwen4_turbo": True}
         assert client.put(f"{API}/mlx/settings", json=chosen).status_code == 200
         shown = model_state(client, QWEN4)
-        assert shown["fit"] == "ok" and "약 6.5GB" in shown["note"]
+        assert shown["fit"] == "ok" and "약 6.5GB(긴 대화는 7.5GB)" in shown["note"]
     app = create_app(settings)
     with TestClient(app):
         assert app.state.mlx.pool == "3.0" and app.state.mlx.turbo
