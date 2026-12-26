@@ -1,4 +1,3 @@
-samples/
 __pycache__/
 cues.*.json
 *.wav

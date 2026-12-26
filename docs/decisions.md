@@ -94,6 +94,7 @@
 - 폰에서 열기는 Tailscale serve(tailnet 전용) + 허용한 Tailscale 계정 목록. funnel은 쓰지 않는다.
 - 소개 사이트는 `site/`, `.github/workflows/pages.yml`이 GitHub Pages로 배포한다.
 - 소개 영상은 실행한 앱에서 찍은 DOM을 CSS 3D 공간에 놓아 만든다. 앱 화면은 다시 그리지 않고, 고치면 다시 찍는다([docs/promo/README.md](promo/README.md)).
+- 소개 영상의 소리는 음악과 효과음만이고(내레이션 없음) 코드로 합성한다. 소리를 내는 시각은 영상 코드에서 읽는다.
 
 ## AI OS 커널 (단계 0: 커널과 얇은 셸, `feat/ai-os-renewal`)
 

@@ -4,7 +4,7 @@
 # ///
 """Measures a finished sound, for whoever cannot listen, and fails if a number is out of bounds.
 
-Usage: cd docs/promo && uv run sound/check.py ko|en A|B [picture.png]"""
+Usage: cd docs/promo && uv run sound/check.py ko|en [picture.png]"""
 
 import re
 import subprocess
@@ -15,7 +15,6 @@ import numpy as np
 
 from audio import SR, band, loudness, true_peak
 from make import HERE, mix
-from play import BANDS
 from score import SCENES
 
 FRAME = 1 / 30
@@ -42,8 +41,8 @@ def onset(x, t):
 
 
 def main():
-    lang, version = sys.argv[1:3]
-    out, parts, cues, score, effects = mix(lang, version)
+    lang = sys.argv[1]
+    out, parts, cues, score, effects = mix(lang)
     music, heard = parts["music"], parts["effects"]
     # As others measure it
     said = subprocess.run(
@@ -52,7 +51,7 @@ def main():
             "-hide_banner",
             "-nostats",
             "-i",
-            HERE / f"{lang}.{BANDS[version][0]}.wav",
+            HERE / f"{lang}.wav",
             "-af",
             "ebur128=peak=true",
             "-f",
@@ -124,8 +123,8 @@ def main():
         cut = slice(int(a * SR), int(b * SR))
         levels = [10 * np.log10(np.mean(10 ** (loudness(x[:, cut]) / 10))) for x in (music, heard, out)]
         print(f"      {scene.name:8}", *(f"{one:6.1f}" for one in levels))
-    if len(sys.argv) > 3:
-        picture(sys.argv[3], out, music, heard, cues, score, effects)
+    if len(sys.argv) > 2:
+        picture(sys.argv[2], out, music, heard, cues, score, effects)
     if problems:
         raise SystemExit(f"{len(problems)} wrong")
 

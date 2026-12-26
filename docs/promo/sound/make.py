@@ -4,8 +4,8 @@
 # ///
 """Makes the film's sound from its cues (cues.mjs) and the music (score.py).
 
-Usage: cd docs/promo && uv run sound/make.py ko|en A|B [film.mp4]
-Writes sound/<lang>.<A-synth|B-piano>.wav, 48 kHz, -16 LUFS. With a film it also puts the sound to it: <film>.<version>.mp4."""
+Usage: cd docs/promo && uv run sound/make.py ko|en [film.mp4]
+Writes sound/<lang>.wav, 48 kHz, -16 LUFS. With a film it also puts the sound to it: <film>.sound.mp4."""
 
 import subprocess
 import sys
@@ -18,7 +18,7 @@ from scipy.ndimage import gaussian_filter1d, minimum_filter1d
 from audio import SR, db, high, integrated, loudness, low_flat, ramp, room, true_peak, wet
 from cues import Cues
 from effects import Effects
-from play import BANDS
+from play import synth
 from score import Score
 
 LOUD, PEAK = -16.0, -2.0  # LUFS; dBTP, with some room for what AAC adds
@@ -55,10 +55,10 @@ def limit(x, ceiling):
     return x
 
 
-def mix(lang, version):
+def mix(lang):
     cues = Cues(lang)
     score = Score(cues)
-    stems = BANDS[version][1](score, cues.end)
+    stems = synth(score, cues.end)
     n = int(round(cues.end * SR))
     dark = night(cues, n)
     music, send = np.zeros((2, n), np.float32), np.zeros((2, n), np.float32)
@@ -85,17 +85,17 @@ def mix(lang, version):
 
 
 def main():
-    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("ko", "en") or sys.argv[2] not in BANDS:
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in ("ko", "en"):
         raise SystemExit(__doc__)
-    lang, version = sys.argv[1:3]
-    out, *_ = mix(lang, version)
-    wav = HERE / f"{lang}.{BANDS[version][0]}.wav"
+    lang = sys.argv[1]
+    out, *_ = mix(lang)
+    wav = HERE / f"{lang}.wav"
     wavfile.write(wav, SR, out.T)
     peak = 20 * np.log10(true_peak(out).max())
     print(f"{wav}: {out.shape[1] / SR:.2f} s, {integrated(out):.1f} LUFS, {peak:.1f} dBTP")
-    if len(sys.argv) == 4:
-        film = Path(sys.argv[3])
-        to = film.with_name(f"{film.stem}.{BANDS[version][0]}.mp4")
+    if len(sys.argv) == 3:
+        film = Path(sys.argv[2])
+        to = film.with_name(f"{film.stem}.sound.mp4")
         # fmt: off
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", film, "-i", wav, "-map", "0:v", "-map", "1:a",
                         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", to], check=True)
