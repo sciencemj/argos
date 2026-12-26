@@ -399,17 +399,18 @@ export interface paths {
          *     answer that repeats itself is stopped.
          */
         get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
-        /**
-         * Put Mlx Settings
-         * @description Applies from the next turn on (read when each run starts); another pool once the
-         *     model is not being used. Without `qwen4_thoughts` the stored ones are deleted.
-         */
-        put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Mlx Settings
+         * @description What is not sent stays as it is. Applies from the next turn on (read when each run
+         *     starts); another pool once the model is not being used. Without `qwen4_thoughts` the
+         *     stored ones are deleted.
+         */
+        patch: operations["patch_mlx_settings_api_v1_mlx_settings_patch"];
         trace?: never;
     };
     "/api/v1/mlx/memory": {
@@ -3401,10 +3402,10 @@ export interface components {
          * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
          *     thinking budget comes on top), and whether one that repeats itself endlessly is
          *     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
-         *     memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
-         *     `qwen4_turbo`: its faster mode, whose answers may be a little different.
-         *     `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
-         *     that is stored.
+         *     memory. `qwen4_context`: tokens it reads at once at most. `pool_notice_closed`: the user
+         *     closed the advice to take the smaller pool. `qwen4_turbo`: its faster mode, whose answers
+         *     may be a little different. `qwen4_thoughts`: it gets back what it thought before its
+         *     earlier answers; off, none of that is stored.
          */
         MlxChatConfig: {
             /**
@@ -3423,6 +3424,12 @@ export interface components {
              * @enum {string}
              */
             qwen4_pool?: "4.5" | "3.0";
+            /**
+             * Qwen4 Context
+             * @default 32000
+             * @enum {integer}
+             */
+            qwen4_context?: 12000 | 16000 | 32000 | 64000;
             /**
              * Pool Notice Closed
              * @default false
@@ -3534,6 +3541,8 @@ export interface components {
             job_id: string | null;
             /** Extra Size */
             extra_size: number;
+            /** Peak Memory */
+            peak_memory: number;
         };
         /** MlxModelsOut */
         MlxModelsOut: {
@@ -5320,7 +5329,7 @@ export interface operations {
             };
         };
     };
-    put_mlx_settings_api_v1_mlx_settings_put: {
+    patch_mlx_settings_api_v1_mlx_settings_patch: {
         parameters: {
             query?: never;
             header?: never;

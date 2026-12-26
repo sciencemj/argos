@@ -592,6 +592,7 @@ class Runner:
             chosen = MlxChatConfig.model_validate(saved or {})
             llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
             llm.runtime.pool, llm.runtime.turbo = chosen.qwen4_pool, chosen.qwen4_turbo
+            llm.context = chosen.qwen4_context
             llm.keep_thoughts = chosen.qwen4_thoughts and on_ssd(llm.model)
             if run_id in self.attended:
                 llm.ask, llm.can_ask = hooks.repeating, lambda: self.hub.clients > 0

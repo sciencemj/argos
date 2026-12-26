@@ -443,6 +443,9 @@ MLX_CHAT_SETTING = "mlx_chat"
 # GB of experts that dotori keeps in memory; the rest of the model stays on the SSD.
 Pool = Literal["4.5", "3.0"]
 POOL: Pool = "4.5"
+# Tokens Qwen4 is sent at once at most (`mlx_models.peak_memory` says what that takes).
+Context = Literal[12_000, 16_000, 32_000, 64_000]
+CONTEXT: Context = 32_000
 CRITICAL = 4  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
 # own limit; the line before the end marker is the one Qwen's docs use for a budget.
@@ -1522,6 +1525,7 @@ class MlxChatLLM:
         self.before = 0  # messages before the newest question
         # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
+        self.context: int = CONTEXT  # of dotori's engine; the runner sets it
         # On for the router, summaries and rewrites: always the most likely token.
         self.greedy = False
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner

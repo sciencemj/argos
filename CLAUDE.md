@@ -107,7 +107,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
 - **앱 안 MLX**: `mlx_models.py`(받기 엔진·대화/라우터 목록), `mlx_embed.py`, `mlx_voice.py`. 모두 `MlxLocalRuntime` 하나를
   써서 모델 하나만 메모리에 둔다. Apple Silicon에서만, 테스트는 가짜 로더.
 - **Qwen4 엔진**: 따로 공개한 PyPI 패키지 `dotori`(github.com/sciencemj/dotori). 35B 모델의 전문가를 SSD에 두고 약 7.7GB(긴 대화는
-  최대 8.75GB)로 돌린다. 프롬프트는 32,000토큰까지이고 턴마다 새로 붙은 글만 읽는다(`prompt_memo.py`의 `state_for`). 폴더에 `experts.bin`이 있으면 `runtime.py`가 mlx-lm 대신 이 엔진으로 연다(글과 사진). 엔진 코드는
+  최대 약 8.8GB)로 돌린다. 프롬프트는 설정한 길이(`qwen4_context`, 기본 32,000토큰)까지이고 턴마다 새로 붙은 글만 읽는다(`prompt_memo.py`의 `state_for`). 폴더에 `experts.bin`이 있으면 `runtime.py`가 mlx-lm 대신 이 엔진으로 연다(글과 사진). 엔진 코드는
   그 저장소에서만 고치고(테스트와 `tools/run.sh check.py`도 거기서) 새 버전을 낸 뒤 `uv lock --upgrade-package dotori`로 올린다.
 - **오늘·명령**: `today.py`(모델 없이 브리핑), `command.py`(슬래시 명령·즉시 검색), `dreaming.py`(로컬 전용 제안),
   `follow_ups.py`, `review.py`(주간 회고), `drafts.py`(초안 나란히 검토), `voice_polish.py`.

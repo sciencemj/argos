@@ -897,7 +897,7 @@ def test_no_advice_with_the_smaller_pool_or_after_closing_it(
     mlx_app: tuple[Any, TestClient], setting: dict[str, Any]
 ) -> None:
     app, client = mlx_app
-    assert client.put(f"{API}/mlx/settings", json=setting).status_code == 200
+    assert client.patch(f"{API}/mlx/settings", json=setting).status_code == 200
     assert advice(app, client, 4) == 0
 
 
@@ -912,13 +912,23 @@ def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
     with TestClient(create_app(settings)) as client:
         assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
         shown = model_state(client, QWEN4)
-        assert shown["fit"] == "tight" and "약 8GB(긴 대화는 9GB)" in shown["note"]
-        assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
+        assert shown["fit"] == "tight" and round(shown["peak_memory"] / 1e9, 1) == 8.8
+        assert model_state(client, QWEN)["peak_memory"] == 0
+        assert client.patch(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
         assert not client.get(f"{API}/mlx/settings").json()["qwen4_turbo"]
         chosen = {"qwen4_pool": "3.0", "qwen4_turbo": True}
-        assert client.put(f"{API}/mlx/settings", json=chosen).status_code == 200
+        assert client.patch(f"{API}/mlx/settings", json=chosen).status_code == 200
         shown = model_state(client, QWEN4)
-        assert shown["fit"] == "ok" and "약 6.5GB(긴 대화는 7.5GB)" in shown["note"]
+        assert shown["fit"] == "ok" and round(shown["peak_memory"] / 1e9, 1) == 7.3
+        # The others stay when one is changed, and all of them count.
+        longest = {"qwen4_context": 64_000, "answer_tokens": 32_768}
+        now = client.patch(f"{API}/mlx/settings", json=longest).json()
+        assert (now["qwen4_pool"], now["qwen4_turbo"]) == ("3.0", True)
+        shown = model_state(client, QWEN4)
+        assert shown["fit"] == "tight" and round(shown["peak_memory"] / 1e9, 1) == 8.0
+        for wrong in (32_001, "64000 tokens", None):
+            body = {"qwen4_context": wrong}
+            assert client.patch(f"{API}/mlx/settings", json=body).status_code == 422
     app = create_app(settings)
     with TestClient(app):
         assert app.state.mlx.pool == "3.0" and app.state.mlx.turbo
@@ -929,7 +939,7 @@ def test_a_change_of_the_pool_unloads_an_idle_qwen4(mlx_app: tuple[Any, TestClie
     runtime = app.state.mlx
     assert advice(app, client, 1) == 0
     assert runtime.model_id is not None
-    client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048})
+    client.patch(f"{API}/mlx/settings", json={"answer_tokens": 2048})
     assert runtime.model_id is not None  # the pool is the same
-    client.put(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"})
+    client.patch(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"})
     assert runtime.model_id is None

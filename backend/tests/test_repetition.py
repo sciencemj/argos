@@ -196,7 +196,7 @@ def test_the_saved_answer_has_the_loop_once_and_the_setting_turns_it_off(
     assert body.strip() == (START + TWO).strip()
 
     settings = {"answer_tokens": 8192, "stop_repeats": False}
-    saved = client.put(f"{API}/mlx/settings", json=settings).json()
+    saved = client.patch(f"{API}/mlx/settings", json=settings).json()
     assert saved.items() >= settings.items()
     ended, body = ask("이어서 써줘")
     assert ended["status"] == "done" and body.count(TWO.strip()) == 3000

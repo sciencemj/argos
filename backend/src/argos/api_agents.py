@@ -37,7 +37,7 @@ from argos.mlx_models import (
     fit,
     ram_bytes,
     recommended,
-    with_pool,
+    with_settings,
 )
 from argos.model_list import PARTIAL_KINDS, list_models
 from argos.models import (
@@ -385,8 +385,8 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
     models: list[MlxModelOut] = []
     ram = ram_bytes()
     saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
-    pool = MlxChatConfig.model_validate(saved or {}).qwen4_pool
-    catalog = {key: with_pool(m, pool) for key, m in store.catalog.items()}
+    chosen = MlxChatConfig.model_validate(saved or {})
+    catalog = {key: with_settings(m, chosen) for key, m in store.catalog.items()}
     picks = recommended(catalog, ram)
     for m in catalog.values():
         mine = [p for p in providers if p.model_id == m.repo]
@@ -412,6 +412,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 provider_id=mine[0].id if mine else None,
                 job_id=job.id if job else None,
                 extra_size=extra.file.size if (extra := store.lacks(m.key)) else 0,
+                peak_memory=m.memory,
             )
         )
     return MlxModelsOut(unavailable=store.check(), models=models)
@@ -538,19 +539,25 @@ async def get_mlx_settings(session: Session) -> MlxChatConfig:
     return MlxChatConfig.model_validate(await services.get_setting(session, MLX_CHAT_SETTING) or {})
 
 
-@router.put("/mlx/settings")
-async def put_mlx_settings(
+@router.patch("/mlx/settings")
+async def patch_mlx_settings(
     body: MlxChatConfig, session: Session, hub: HubDep, runtime: RuntimeDep
 ) -> MlxChatConfig:
-    """Applies from the next turn on (read when each run starts); another pool once the
-    model is not being used. Without `qwen4_thoughts` the stored ones are deleted."""
+    """What is not sent stays as it is. Applies from the next turn on (read when each run
+    starts); another pool once the model is not being used. Without `qwen4_thoughts` the
+    stored ones are deleted."""
     async with services.write_lock(session):
-        await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
-        if not body.qwen4_thoughts:
+        saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+        old = MlxChatConfig.model_validate(saved or {})
+        new = old.model_copy(update=body.model_dump(exclude_unset=True))
+        await services.set_setting(session, hub, MLX_CHAT_SETTING, new.model_dump(), USER)
+        if not new.qwen4_thoughts:
             await session.execute(delete(MessageThoughts))
-    runtime.pool, runtime.turbo = body.qwen4_pool, body.qwen4_turbo
+    if new.qwen4_context < old.qwen4_context:
+        runtime.memo.clear()  # what was read longer would keep its memory
+    runtime.pool, runtime.turbo = new.qwen4_pool, new.qwen4_turbo
     runtime.apply_pool()
-    return body
+    return new
 
 
 def _mlx_memory(request: Request, runtime: MlxLocalRuntime) -> MlxMemoryOut:

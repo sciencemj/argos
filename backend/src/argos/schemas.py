@@ -12,7 +12,16 @@ from pydantic import (
     model_validator,
 )
 
-from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, POOL, Effort, Pool, RepeatChoice
+from argos.runtime import (
+    ANSWER_TOKENS,
+    ANSWER_TOKENS_RANGE,
+    CONTEXT,
+    POOL,
+    Context,
+    Effort,
+    Pool,
+    RepeatChoice,
+)
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -851,6 +860,9 @@ class MlxModelOut(BaseModel):
     job_id: str | None  # the running download (progress in its log)
     # Bytes of a file that came out later and this downloaded model can still get; else 0.
     extra_size: int
+    # Bytes the server takes at most with the settings as they are, calculated; only for a
+    # model that stays on the SSD, else 0.
+    peak_memory: int
 
 
 class MlxModelsOut(BaseModel):
@@ -915,16 +927,17 @@ class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
     thinking budget comes on top), and whether one that repeats itself endlessly is
     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
-    memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
-    `qwen4_turbo`: its faster mode, whose answers may be a little different.
-    `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
-    that is stored."""
+    memory. `qwen4_context`: tokens it reads at once at most. `pool_notice_closed`: the user
+    closed the advice to take the smaller pool. `qwen4_turbo`: its faster mode, whose answers
+    may be a little different. `qwen4_thoughts`: it gets back what it thought before its
+    earlier answers; off, none of that is stored."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
     )
     stop_repeats: bool = True
     qwen4_pool: Pool = POOL
+    qwen4_context: Context = CONTEXT
     pool_notice_closed: bool = False
     qwen4_turbo: bool = False
     qwen4_thoughts: bool = True

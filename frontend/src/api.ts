@@ -1788,20 +1788,19 @@ export const useMlxMemory = () =>
 export const useUnloadMlx = () =>
   useWrite(() => data(api.POST("/api/v1/mlx/unload")), keys.mlxMemory);
 
-export const usePutMlxSettings = () =>
+/** Only what changed is sent: two switches changed quickly do not undo each other. */
+export const usePatchMlxSettings = () =>
   useWrite(
-    (body: MlxSettings) => data(api.PUT("/api/v1/mlx/settings", { body })),
-    keys.mlxSettings,
+    (body: MlxSettings) => data(api.PATCH("/api/v1/mlx/settings", { body })),
+    ["mlx"], // the list too: the memory Qwen4 takes, and whether it fits
   );
 
 /** The server found macOS critically short of memory while Qwen4 worked with the bigger
  * pool: advice only, the user switches. */
 export function advisePool(qc: QueryClient) {
-  const save = async (change: Partial<MlxSettings>, done?: string) => {
+  const save = async (body: MlxSettings, done?: string) => {
     try {
-      const now = await data(api.GET("/api/v1/mlx/settings"));
-      const body = { ...now, ...change };
-      await data(api.PUT("/api/v1/mlx/settings", { body }));
+      await data(api.PATCH("/api/v1/mlx/settings", { body }));
       invalidateFor(qc, "app_setting");
       if (done) showToast({ text: done });
     } catch (error) {

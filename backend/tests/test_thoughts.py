@@ -123,7 +123,7 @@ def test_switched_off_none_are_stored_or_sent(chat: Chat) -> None:
     url = f"{API}/mlx/settings"
     config = chat.client.get(url).json()
     assert config["qwen4_thoughts"] is True
-    assert chat.client.put(url, json={**config, "qwen4_thoughts": False}).status_code == 200
+    assert chat.client.patch(url, json={"qwen4_thoughts": False}).status_code == 200
     assert chat.stored() == []
     chat.say("둘")
     assert chat.told() == [None] and chat.stored() == []

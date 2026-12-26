@@ -271,6 +271,7 @@ def test_mlx_room_follows_the_memory_and_the_model(tmp_path: Path) -> None:
     assert mlx_prompt(hybrid, 8192, 16 * gb) == 32_768
     (tmp_path / "experts.bin").touch()  # its engine keeps one copy, in 8 bits
     assert mlx_prompt(hybrid, 8192, 16 * gb) == 32_000
+    assert mlx_prompt(hybrid, 8192, 16 * gb, 64_000) == 64_000
     (tmp_path / "experts.bin").unlink()
     assert mlx_prompt(config(), 8192, 16 * gb) == 12_288  # every layer grows
     assert mlx_prompt(config(max_position_embeddings=16_384), 8192, 64 * gb) == 8_192

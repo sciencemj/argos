@@ -26,7 +26,8 @@ TEXT = "word " * 200
 class Chat:
     def __init__(self, app: Any, client: TestClient, folder: Path) -> None:
         self.client = client
-        self.runtime, self.aside = MlxLocalRuntime(), False
+        self.runtime: MlxLocalRuntime = app.state.mlx
+        self.aside = False
 
         async def connect(*_: Any) -> MlxChatLLM:  # a new one for each, as in the app
             llm = MlxChatLLM(self.runtime, str(folder))
@@ -196,3 +197,16 @@ def test_memories_do_not_say_in_which_language_the_user_writes(chat: Chat) -> No
     chat.engine.rules.clear()
     chat.say("hello", "</t>hi")
     assert "漢字" in chat.prompt() and chat.engine.rules[-1][0] == "no stray Chinese"
+
+
+def test_the_length_the_user_chose_counts_from_the_next_answer(chat: Chat) -> None:
+    text = "가나다라 " * 1_200  # about 5,200 tokens, as the app counts them
+    chat.say(f"one {text}", "</t>first")
+    chat.say("two", "</t>second")
+    assert f"one {text}".strip() in chat.prompt() and chat.runtime.memo.kept
+    url, engine = "/api/v1/mlx/settings", chat.engine
+    assert chat.client.patch(url, json={"qwen4_context": 12_000}).status_code == 200
+    assert not chat.runtime.memo.kept and chat.runtime.model_id  # its memory is back
+    chat.say("three", "</t>- a fact", "</t>third")
+    assert text.strip() not in chat.prompt()
+    assert "Summary by Argos" in chat.prompt() and not engine.closed

@@ -15,7 +15,7 @@ from argos import services
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
-from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec, on_ssd
+from argos.runtime import CONTEXT, LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec, on_ssd
 
 log = logging.getLogger(__name__)
 
@@ -30,10 +30,6 @@ MIN_HISTORY = 1_000
 # Qwen3.5). An eighth of the Mac's memory may hold the prompt's K/V, of which two copies
 # exist at once (prompt_memo.py keeps one).
 MLX_PROMPT = (12_288, 32_768)
-# dotori's engine keeps one copy however many points are marked in it (prompt_memo.py), and its
-# recurrent layers hold a fixed state: 11.5 KB a token. The whole server takes about 8.75 GB with
-# all of this read and a pool of 4.5 GB, 7.25 with 3.0 (experiments/qwen4/README.md).
-SSD_PROMPT = 32_000
 PICTURE = 1_500
 
 STUB = "[Argos left this older tool result out to save room. Call the tool again if needed.]"
@@ -91,7 +87,7 @@ async def room(
     answer leave is for history, the other half for the tool results of this turn."""
     known = None
     if isinstance(llm, MlxChatLLM):
-        prompt = mlx_prompt(llm.model, llm.answer_tokens, ram_bytes())
+        prompt = mlx_prompt(llm.model, llm.answer_tokens, ram_bytes(), llm.context)
     else:
         known = await _window(provider, model_id, llm, probe)
         window = min(known or UNKNOWN[probe(provider, model_id)], MAX_WINDOW)
@@ -115,10 +111,10 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
     return replace(room, history=max(left // 2, MIN_HISTORY)), kept
 
 
-def mlx_prompt(folder: str, answer: int, ram: int) -> int:
+def mlx_prompt(folder: str, answer: int, ram: int, chosen: int = CONTEXT) -> int:
     low, high = MLX_PROMPT
     if on_ssd(folder):
-        return SSD_PROMPT
+        return chosen  # by the user, who is shown what it takes
     try:
         raw: Any = json.loads((Path(folder) / "config.json").read_text())
         config: dict[str, Any] = raw.get("text_config") or raw

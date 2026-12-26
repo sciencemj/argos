@@ -40,10 +40,13 @@ from argos import services
 from argos.config import Settings
 from argos.files import replace_with, write_new
 from argos.runtime import (
+    ANSWER_TOKENS,
+    CONTEXT,
     EXPERTS,
     GREEDY,
     MATRICES,
     POOL,
+    THINK_TOKENS,
     VISION,
     LLMError,
     MlxLocalRuntime,
@@ -51,6 +54,7 @@ from argos.runtime import (
     Sampling,
     takes_images,
 )
+from argos.schemas import MlxChatConfig
 from argos.supervisor import Job, JobSupervisor
 
 log = logging.getLogger(__name__)
@@ -120,6 +124,15 @@ class ChatModel(Entry):
     memory: int = 0
     # Thinks in a chat turn unless the composer turns it off. Side calls never do.
     thinks: bool = False
+
+
+def peak_memory(pool: Pool, context: int, answer: int) -> int:
+    """Bytes the whole server takes at most with Qwen4, calculated and not measured
+    (experiments/qwen4/README.md): the engine beside its pool, the rest of Argos, the recurrent
+    layers at four marks and in the answer, and 11.5 KB for each token of the prompt, the
+    thoughts and the answer."""
+    fixed = float(pool) + 2.6 + 0.5 + 0.4 + 5 * 0.064
+    return round(fixed * 1e9 + 11_500 * (context + THINK_TOKENS + answer))
 
 
 @dataclass(frozen=True)
@@ -347,10 +360,10 @@ CHAT_CATALOG: dict[str, ChatModel] = {
                     "e7a395b4c33857513f83e6e6d5bcbcf8d4ca25b0e45e6652982a933c7a10dacb",
                 ),
             ),
-            memory=8_750_000_000,
+            memory=peak_memory(POOL, CONTEXT, ANSWER_TOKENS),
             thinks=True,
             license="Apache-2.0",
-            note="큰 모델(35B)을 메모리 약 8GB(긴 대화는 9GB)로 써요. 사진도 읽어요. "
+            note="큰 모델(35B)이지만 일부만 메모리에 올려요. 사진도 읽어요. "
             "답하는 동안 SSD에서 읽어요",
             role="chat",
             family="Qwen4-35B-A3B",
@@ -474,13 +487,12 @@ def ram_bytes() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
 
 
-def with_pool(model: ChatModel, pool: Pool) -> ChatModel:
-    """What the list says of a model on the SSD (`memory` is with the default pool)."""
-    if not model.memory or pool == POOL:
+def with_settings(model: ChatModel, chosen: MlxChatConfig) -> ChatModel:
+    """`memory` of a model on the SSD, as it is set."""
+    if not model.memory:
         return model
-    less = round((float(POOL) - float(pool)) * 1e9)
-    note = model.note.replace("8GB", "6.5GB").replace("9GB", "7.5GB")
-    return replace(model, memory=model.memory - less, note=note)
+    memory = peak_memory(chosen.qwen4_pool, chosen.qwen4_context, chosen.answer_tokens)
+    return replace(model, memory=memory)
 
 
 def fit(model: ChatModel, ram: int) -> Fit:
