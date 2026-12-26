@@ -634,6 +634,39 @@ test("the memory of Qwen4 is chosen where it is installed, and only there", asyn
   );
 });
 
+test("turbo mode is off until it is switched on, and says what the new file adds", async () => {
+  const qwen4 = {
+    ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+    ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
+    ...{ family: "Qwen4-35B-A3B", variant: "4비트", quality: "큰 모델" },
+    ...{ note: "큰 모델", verified: true, recommended: true, vision: true },
+    ...{ state: "ready", in_use: true, provider_id: null, job_id: null },
+    extra_size: 1.6e9,
+  };
+  const settings = { answer_tokens: 4096 };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": () => ({ unavailable: null, models: [qwen4] }),
+    "GET /api/v1/mlx/settings": settings,
+    "PUT /api/v1/mlx/settings": settings,
+  });
+  const { queryClient } = renderApp("/settings");
+  const box = await screen.findByRole("checkbox", { name: "Qwen4 터보 모드" });
+  expect(box).not.toBeChecked();
+  expect(box).toHaveAccessibleDescription(/달라질 수 있어요.*새 파일이 있어야/);
+  qwen4.extra_size = 0;
+  queryClient.invalidateQueries({ queryKey: ["mlx", "models"] });
+  await vi.waitFor(() =>
+    expect(box).not.toHaveAccessibleDescription(/새 파일/),
+  );
+  fireEvent.click(box);
+  await vi.waitFor(async () =>
+    expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+      { ...settings, qwen4_turbo: true },
+    ]),
+  );
+});
+
 test("a downloaded Qwen4 offers its new file, and gets it on a click", async () => {
   const qwen4 = {
     ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },

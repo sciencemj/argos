@@ -230,7 +230,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
             async with sessionmaker() as session:
                 await services.seed_defaults(session, hub)
                 policy = await budgets.global_policy(session, hub)
-            mlx.pool = (await mlx_chat_config()).qwen4_pool
+            chosen = await mlx_chat_config()
+            mlx.pool, mlx.turbo = chosen.qwen4_pool, chosen.qwen4_turbo
             await runner.gate.set_limit(policy.max_concurrent_jobs)
             await runner.recover()
             supervisor.start(

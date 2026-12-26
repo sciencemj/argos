@@ -544,7 +544,7 @@ async def put_mlx_settings(
     """Applies from the next turn on (read when each run starts); another pool once the
     model is not being used."""
     await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
-    runtime.pool = body.qwen4_pool
+    runtime.pool, runtime.turbo = body.qwen4_pool, body.qwen4_turbo
     runtime.apply_pool()
     return body
 

@@ -915,7 +915,8 @@ class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
     thinking budget comes on top), and whether one that repeats itself endlessly is
     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
-    memory. `pool_notice_closed`: the user closed the advice to take the smaller one."""
+    memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
+    `qwen4_turbo`: its faster mode, whose answers may be a little different."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
@@ -923,6 +924,7 @@ class MlxChatConfig(BaseModel):
     stop_repeats: bool = True
     qwen4_pool: Pool = POOL
     pool_notice_closed: bool = False
+    qwen4_turbo: bool = False
 
 
 class VoiceConfig(BaseModel):

@@ -792,6 +792,10 @@ def _behind(before: Any, process: Callable[[Any, Any], Any], tokens: Any, logits
     return process(mx.concatenate([before, tokens]), logits)
 
 
+def _turbo(on: bool) -> Any:
+    return importlib.import_module("dotori.turbo").Turbo() if on else None
+
+
 def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     """The words of dotori's engine as text, in the form mlx-lm gives its own."""
     for word in words:
@@ -801,10 +805,10 @@ def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     yield SimpleNamespace(text=detokenizer.last_segment)
 
 
-def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
+def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
-    in VISION loads the folder with its vision part, for prompts with pictures. `pool` is
-    for a model that stays on the SSD."""
+    in VISION loads the folder with its vision part, for prompts with pictures. `pool` and
+    `turbo` (faster, its answers may be a little different) are for one on the SSD."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
@@ -828,7 +832,10 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
         tokenizer = _tokenizer(Path(source))
         better = Path(source) / MATRICES
         engine = importlib.import_module("dotori.engine").Engine(
-            source, pool_gb=float(pool), matrices=better if better.is_file() else None
+            source,
+            pool_gb=float(pool),
+            matrices=better if better.is_file() else None,
+            turbo=_turbo(turbo),
         )
         dotori = importlib.import_module("dotori.lm")
         model: Any = dotori.Model(engine)
@@ -872,6 +879,14 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
             mx.clear_cache()  # as mlx-lm does between its own prefill chunks
 
         prefill(tokens, step, stop)
+
+    trouble = ""  # what the engine last said is wrong with its turbo mode
+
+    def note_trouble() -> None:
+        nonlocal trouble
+        if engine.trouble != trouble:
+            if trouble := engine.trouble:
+                log.warning("part of turbo mode is off: %s", trouble)
 
     class _Loaded:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
@@ -1027,13 +1042,16 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                             begin = min(begin, again.furthest // 2)
                         raise Circled(made, begin, text(made[:begin]))
 
-                with closing(said):
-                    yield from _answer(
-                        _spoken(words_of(), tokenizer.detokenizer),
-                        hidden,
-                        self.answer_tokens,
-                        self.say,
-                    )
+                try:
+                    with closing(said):
+                        yield from _answer(
+                            _spoken(words_of(), tokenizer.detokenizer),
+                            hidden,
+                            self.answer_tokens,
+                            self.say,
+                        )
+                finally:
+                    note_trouble()  # also from loading and tuning
                 return
             yield from _answer(
                 mlx_lm.stream_generate(
@@ -1050,6 +1068,13 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                 self.stop_repeats,
                 enough,
             )
+
+        def tune(self, on: bool) -> None:
+            """Turbo mode on or off, between two answers. The model stays in memory."""
+            nonlocal turbo
+            if engine and on != turbo:
+                engine.tune(_turbo(on))
+                turbo = on
 
         def close(self) -> None:
             if engine:
@@ -1226,6 +1251,7 @@ class MlxLocalRuntime:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.pool: Pool = POOL  # the setting, for the next load of a model on the SSD
+        self.turbo = False  # likewise, but also for the loaded one, from its next answer on
         self.loader = loader or self._load
         self._pool: Pool | None = None  # what the loaded one has
         # macOS's memory pressure (memory_pressure at startup), and who is told once when it
@@ -1310,7 +1336,7 @@ class MlxLocalRuntime:
             raise asyncio.CancelledError from None
 
     def _load(self, model_id: str) -> MlxModel:
-        return _mlx_load(model_id, self.pool)
+        return _mlx_load(model_id, self.pool, self.turbo)
 
     async def _watch_pressure(self) -> None:
         """While a model on the SSD loads or answers: tells once that memory is critical."""
@@ -1568,6 +1594,8 @@ class MlxChatLLM:
             if hasattr(loaded, "sampling"):
                 pick = self.runtime.sampling(self.model, self.thinking, pictures)
                 setattr(loaded, "sampling", GREEDY if self.greedy else pick)  # noqa: B010
+            if hasattr(loaded, "tune"):
+                getattr(loaded, "tune")(self.runtime.turbo)  # noqa: B009
             if hasattr(loaded, "again"):
                 setattr(loaded, "again", again)  # noqa: B010
                 setattr(loaded, "can_ask", self.can_ask)  # noqa: B010

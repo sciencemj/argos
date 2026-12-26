@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import {
   type Job,
   type MlxModel,
@@ -288,26 +288,39 @@ function Qwen4Pool({ settings }: { settings: MlxSettings }) {
   );
 }
 
-/** Whether an in-app answer that repeats itself endlessly is stopped. */
-function StopRepeats({ settings }: { settings: MlxSettings }) {
+/** An on/off setting of the in-app models, saved at once. */
+function Switch({
+  settings,
+  name,
+  on,
+  title,
+  children,
+}: {
+  settings: MlxSettings;
+  name: "stop_repeats" | "qwen4_turbo";
+  on: boolean;
+  title: string;
+  children: ReactNode;
+}) {
   const put = usePutMlxSettings();
+  const about = useId();
   return (
     <div className="flex flex-col gap-1 border-t border-line-soft pt-3">
       <label className="flex items-center gap-2 text-[13.5px] text-text-2">
         <input
           type="checkbox"
           className="size-4 shrink-0 accent-[var(--cta)]"
-          checked={settings.stop_repeats ?? true}
+          checked={on}
+          aria-describedby={about}
           disabled={put.isPending}
           onChange={(e) =>
-            put.mutate({ ...settings, stop_repeats: e.target.checked })
+            put.mutate({ ...settings, [name]: e.target.checked })
           }
         />
-        같은 말을 반복하면 멈추기
+        {title}
       </label>
-      <p className="m-0 pl-6 text-[12px] text-meta">
-        앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은
-        한 번만 남겨요. Qwen4는 잠시 멈추고, 다시 쓸지 계속할지 끝낼지 물어봐요.
+      <p id={about} className="m-0 pl-6 text-[12px] break-keep text-meta">
+        {children}
       </p>
       <ErrorText error={put.error} />
     </div>
@@ -398,6 +411,9 @@ export function MlxModelsSection() {
   const { data } = useMlxModels();
   const { data: jobs = [] } = useJobs();
   const { data: settings } = useMlxSettings();
+  const qwen4 = data?.models.find(
+    (m) => m.key === "qwen4-35b" && m.state === "ready",
+  );
   return (
     <section
       aria-labelledby="mlx-models"
@@ -431,11 +447,33 @@ export function MlxModelsSection() {
         ))}
       </ul>
       {settings && <AnswerLimit settings={settings} />}
-      {settings && <StopRepeats settings={settings} />}
-      {settings &&
-        data?.models.some(
-          (m) => m.key === "qwen4-35b" && m.state === "ready",
-        ) && <Qwen4Pool settings={settings} />}
+      {settings && (
+        <Switch
+          settings={settings}
+          name="stop_repeats"
+          on={settings.stop_repeats ?? true}
+          title="같은 말을 반복하면 멈추기"
+        >
+          앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된
+          부분은 한 번만 남겨요. Qwen4는 잠시 멈추고, 다시 쓸지 계속할지 끝낼지
+          물어봐요.
+        </Switch>
+      )}
+      {settings && qwen4 && (
+        <>
+          <Qwen4Pool settings={settings} />
+          <Switch
+            settings={settings}
+            name="qwen4_turbo"
+            on={settings.qwen4_turbo ?? false}
+            title="Qwen4 터보 모드"
+          >
+            답이 1.6~2.1배 빨리 나와요. 대신 답이 조금 달라질 수 있어요.
+            {qwen4.extra_size > 0 &&
+              " 이만큼 빨라지려면 위의 새 파일이 있어야 해요."}
+          </Switch>
+        </>
+      )}
       <Unload />
     </section>
   );

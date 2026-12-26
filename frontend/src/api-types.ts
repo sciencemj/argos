@@ -3402,6 +3402,7 @@ export interface components {
          *     thinking budget comes on top), and whether one that repeats itself endlessly is
          *     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
          *     memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
+         *     `qwen4_turbo`: its faster mode, whose answers may be a little different.
          */
         MlxChatConfig: {
             /**
@@ -3425,6 +3426,11 @@ export interface components {
              * @default false
              */
             pool_notice_closed?: boolean;
+            /**
+             * Qwen4 Turbo
+             * @default false
+             */
+            qwen4_turbo?: boolean;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {

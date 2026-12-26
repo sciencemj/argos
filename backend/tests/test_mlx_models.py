@@ -914,12 +914,14 @@ def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
         shown = model_state(client, QWEN4)
         assert shown["fit"] == "tight" and "약 8GB" in shown["note"]
         assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
-        assert client.put(f"{API}/mlx/settings", json={"qwen4_pool": "3.0"}).status_code == 200
+        assert not client.get(f"{API}/mlx/settings").json()["qwen4_turbo"]
+        chosen = {"qwen4_pool": "3.0", "qwen4_turbo": True}
+        assert client.put(f"{API}/mlx/settings", json=chosen).status_code == 200
         shown = model_state(client, QWEN4)
         assert shown["fit"] == "ok" and "약 6.5GB" in shown["note"]
     app = create_app(settings)
     with TestClient(app):
-        assert app.state.mlx.pool == "3.0"
+        assert app.state.mlx.pool == "3.0" and app.state.mlx.turbo
 
 
 def test_a_change_of_the_pool_unloads_an_idle_qwen4(mlx_app: tuple[Any, TestClient]) -> None:

@@ -1012,7 +1012,8 @@ class SsdEngine:
 
     picture_id = ord("#")
 
-    def __init__(self, folder: str, pool_gb: float, matrices: Path | None) -> None:
+    def __init__(self, folder: str, pool_gb: float, matrices: Path | None, turbo: Any) -> None:
+        self.turbos, self.trouble = [turbo], ""
         self.matrices = matrices
         self.folder, self.closed, self.answering = folder, False, False
         self.pool_gb = pool_gb
@@ -1022,6 +1023,11 @@ class SsdEngine:
         self.picks: list[Any] = []
         self.counts: list[int] = []
         self.says: list[str] = []  # its next answers
+
+    def tune(self, turbo: Any) -> None:
+        assert not self.answering
+        self.turbos.append(turbo)
+        self.trouble = "it cannot be loaded" if turbo else ""
 
     def numbers(self, ids: list[Any]) -> list[int]:
         return [ord("#") if isinstance(i, tuple) else i for i in ids]
@@ -1190,6 +1196,7 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
             Repeats=Circles,
             other_than=other_than,
         ),
+        "dotori.turbo": SimpleNamespace(Turbo=lambda: "turbo"),
         "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
     }
     monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
@@ -1379,6 +1386,26 @@ async def test_another_pool_waits_for_the_answer_and_keeps_what_was_read(
     assert [e.matrices for e in engines] == [None, tmp_path / "matrices.safetensors"]
     assert engines[1].pool_gb == 3.0
     assert len(engines[1].read) == 100 + runtime_module.TAIL  # the rest it knew
+
+
+async def test_turbo_mode_is_switched_between_answers_without_another_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens = 2
+    for turbo in (False, False, True, True, False):
+        runtime.turbo = turbo
+        await collect(llm.stream([Msg("user", "hello")], []))
+    (engine,) = engines
+    assert engine.turbos == [None, "turbo", None]
+    told = [r.getMessage() for r in caplog.records if "turbo" in r.getMessage()]
+    assert told == ["part of turbo mode is off: it cannot be loaded"]
+    runtime.unload()
+    runtime.turbo = True
+    await collect(llm.stream([Msg("user", "hello")], []))
+    assert engines[1].turbos == ["turbo"]
 
 
 def test_memory_pressure_is_read_on_macos_only(monkeypatch: pytest.MonkeyPatch) -> None:
