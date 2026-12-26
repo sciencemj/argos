@@ -402,7 +402,7 @@ export interface paths {
         /**
          * Put Mlx Settings
          * @description Applies from the next turn on (read when each run starts); another pool once the
-         *     model is not being used.
+         *     model is not being used. Without `qwen4_thoughts` the stored ones are deleted.
          */
         put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
         post?: never;
@@ -3403,6 +3403,8 @@ export interface components {
          *     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
          *     memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
          *     `qwen4_turbo`: its faster mode, whose answers may be a little different.
+         *     `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
+         *     that is stored.
          */
         MlxChatConfig: {
             /**
@@ -3431,6 +3433,11 @@ export interface components {
              * @default false
              */
             qwen4_turbo?: boolean;
+            /**
+             * Qwen4 Thoughts
+             * @default true
+             */
+            qwen4_thoughts?: boolean;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {

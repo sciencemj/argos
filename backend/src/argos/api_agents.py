@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import (
@@ -48,6 +48,7 @@ from argos.models import (
     Bot,
     BudgetPolicy,
     Message,
+    MessageThoughts,
     ModelProvider,
     Space,
     Task,
@@ -542,8 +543,11 @@ async def put_mlx_settings(
     body: MlxChatConfig, session: Session, hub: HubDep, runtime: RuntimeDep
 ) -> MlxChatConfig:
     """Applies from the next turn on (read when each run starts); another pool once the
-    model is not being used."""
-    await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
+    model is not being used. Without `qwen4_thoughts` the stored ones are deleted."""
+    async with services.write_lock(session):
+        await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
+        if not body.qwen4_thoughts:
+            await session.execute(delete(MessageThoughts))
     runtime.pool, runtime.turbo = body.qwen4_pool, body.qwen4_turbo
     runtime.apply_pool()
     return body

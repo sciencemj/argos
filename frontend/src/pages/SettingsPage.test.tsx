@@ -665,6 +665,16 @@ test("turbo mode is off until it is switched on, and says what the new file adds
       { ...settings, qwen4_turbo: true },
     ]),
   );
+  const thoughts = screen.getByRole("checkbox", { name: /앞에서 한 생각/ });
+  expect(thoughts).toBeChecked();
+  expect(thoughts).toHaveAccessibleDescription(/몇 초 늦게.*지워요/);
+  fireEvent.click(thoughts);
+  await vi.waitFor(async () =>
+    expect((await bodies(requests, "PUT /api/v1/mlx/settings"))[1]).toEqual({
+      ...settings,
+      qwen4_thoughts: false,
+    }),
+  );
 });
 
 test("a downloaded Qwen4 offers its new file, and gets it on a click", async () => {

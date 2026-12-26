@@ -337,6 +337,7 @@ def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
         "qwen4_pool": "4.5",
         "pool_notice_closed": False,
         "qwen4_turbo": False,
+        "qwen4_thoughts": True,
     }
     for wrong in (1023, 32769, "lots"):
         assert client.put(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422

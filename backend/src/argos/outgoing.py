@@ -7,6 +7,7 @@ does not say where it came from counts as unknown, never as public.
 `tests/test_sources.py` fails when a model is reached in another way."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import replace
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -55,6 +56,7 @@ class Outgoing:
             await self.told(sources)
         if self.cloud():  # asked now: a model name may have come to mean a cloud one
             await allow(self.sessionmaker, sources)
+            messages = [replace(m, thoughts="") for m in messages]  # whatever they are about
         async for event in self.inner.stream(messages, tools):
             yield event
 

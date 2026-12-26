@@ -24,6 +24,7 @@ from argos import (
     perception,
     privacy,
     services,
+    thoughts,
     turn_record,
 )
 from argos.agent_browser import AgentBrowser
@@ -56,6 +57,7 @@ from argos.runtime import (
     ToolCall,
     apply_effort,
     complete,
+    on_ssd,
 )
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
@@ -471,6 +473,10 @@ class Runner:
                 },
                 hooks.actor,
             )
+            if hooks.thoughts and status == "done" and not cleared:
+                saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+                if MlxChatConfig.model_validate(saved or {}).qwen4_thoughts:  # still on
+                    thoughts.keep(session, reply, hooks.thoughts)
         if ran is not None:
             self._status(ran)
         return reply.id
@@ -586,6 +592,7 @@ class Runner:
             chosen = MlxChatConfig.model_validate(saved or {})
             llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
             llm.runtime.pool, llm.runtime.turbo = chosen.qwen4_pool, chosen.qwen4_turbo
+            llm.keep_thoughts = chosen.qwen4_thoughts and on_ssd(llm.model)
             if run_id in self.attended:
                 llm.ask, llm.can_ask = hooks.repeating, lambda: self.hub.clients > 0
         see = bool(getattr(llm, "takes_images", False)) and not cloud
@@ -642,7 +649,16 @@ class Runner:
             keep,
         )
         here = frozenset((space.id,))
-        messages = [Msg("system", system, sources=here), *map(told, view.messages)]
+        history = list(map(told, view.messages))
+        if getattr(llm, "keep_thoughts", False) and not cloud:
+            # In what the words leave of their room, so no summary comes sooner for them.
+            used = sum(map(context_window.size, history)) + context_window.tokens(view.note)
+            behind = await thoughts.recall(self.sessionmaker, view.messages, room.history - used)
+            for m, message in zip(view.messages, history, strict=True):
+                if row := behind.get(m.id):
+                    message.thoughts = row.body
+                    message.sources = (message.sources or set()) | set(row.sources)
+        messages = [Msg("system", system, sources=here), *history]
         if view.note:  # with the first question kept, not in the system prompt (its cache)
             if len(messages) < 2 or messages[1].role != "user":
                 messages.insert(1, Msg("user", sources=here))
@@ -678,6 +694,7 @@ class Runner:
             prompt_tokens=room.prompt - context_window.spec_tokens(specs),
             window=room.window,
         )
+        hooks.thoughts = result.thoughts
         return result.text or "(빈 답변)"
 
 
@@ -698,6 +715,7 @@ class _Hooks:
         self.thread = thread
         self.actor = actor
         self.written: list[str] = []  # the text shown so far, over all steps
+        self.thoughts = ""  # behind the answer, once it is there (thoughts.py)
         self.extra = 0  # characters at its end that are a loop, while the user is asked
         # Where all that was in its prompts came from; ToolContext.sources is this set.
         self.sources = set(run.sources)

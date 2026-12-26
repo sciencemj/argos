@@ -297,7 +297,7 @@ function Switch({
   children,
 }: {
   settings: MlxSettings;
-  name: "stop_repeats" | "qwen4_turbo";
+  name: "stop_repeats" | "qwen4_turbo" | "qwen4_thoughts";
   on: boolean;
   title: string;
   children: ReactNode;
@@ -471,6 +471,15 @@ export function MlxModelsSection() {
             답이 1.6~2.1배 빨리 나와요. 대신 답이 조금 달라질 수 있어요.
             {qwen4.extra_size > 0 &&
               " 이만큼 빨라지려면 위의 새 파일이 있어야 해요."}
+          </Switch>
+          <Switch
+            settings={settings}
+            name="qwen4_thoughts"
+            on={settings.qwen4_thoughts ?? true}
+            title="Qwen4가 앞에서 한 생각도 기억하기"
+          >
+            긴 대화가 더 빨리 차고, 답이 몇 초 늦게 시작될 수 있어요. 끄면
+            저장해 둔 생각도 지워요.
           </Switch>
         </>
       )}

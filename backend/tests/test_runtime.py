@@ -1115,7 +1115,9 @@ class Shown:
         return cls(data)
 
 
-def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine]:
+def fake_dotori(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, thinks: bool = False
+) -> list[SsdEngine]:
     """A model folder that stays on the SSD, and the engines opened for it."""
     (folder / "experts.bin").touch()
     (folder / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
@@ -1131,14 +1133,22 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
                 return content
             return "".join("#" if p["type"] == "image" else p["text"] for p in content)
 
-        def render(chat: list[dict[str, Any]], **_: Any) -> str:
-            return "".join(text(m["content"]) for m in chat)
+        def render(chat: list[dict[str, Any]], **options: Any) -> str:
+            if not thinks:
+                return "".join(text(m["content"]) for m in chat)
+            assert options["preserve_thinking"] is True
+            before = "".join(m.get("reasoning_content", "") + text(m["content"]) for m in chat)
+            return before + "<t>"
 
         def encode(text: str, **_: Any) -> list[int]:
             return [ord(c) for c in text]
 
         return SimpleNamespace(
-            has_thinking=False,
+            has_thinking=thinks,
+            think_start="<t>",
+            think_end="</t>",
+            think_start_tokens=encode("<t>"),
+            think_end_tokens=encode("</t>"),
             has_tool_calling=False,
             bos_token=None,
             apply_chat_template=render,
@@ -1386,6 +1396,28 @@ async def test_another_pool_waits_for_the_answer_and_keeps_what_was_read(
     assert [e.matrices for e in engines] == [None, tmp_path / "matrices.safetensors"]
     assert engines[1].pool_gb == 3.0
     assert len(engines[1].read) == 100 + runtime_module.TAIL  # the rest it knew
+
+
+async def test_its_thoughts_come_with_the_answer_and_go_back_with_the_next_question(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path, thinks=True)
+    llm = MlxChatLLM(MlxLocalRuntime(), str(tmp_path))
+    llm.thinking = llm.keep_thoughts = True
+    await llm.runtime.run(str(tmp_path), lambda _m: None)  # opens the engine
+    engines[0].says = ["hm, two</t>\n\n2", "three</t>3", "four</t>4"]
+
+    async def ask(*messages: Msg) -> Completion:
+        return (await collect(llm.stream(list(messages), [])))[-1]
+
+    one = await ask(Msg("user", "1+1?"))
+    assert (one.text, one.thoughts) == ("2", "hm, two")
+    said = Msg("assistant", one.text, thoughts=one.thoughts)
+    await ask(Msg("user", "1+1?"), said, Msg("user", "1+2?"))
+    heard = "".join(map(chr, engines[0].heard[-1]))
+    assert heard.startswith("1+1?hm, two21+2?<t>")
+    llm.keep_thoughts = False
+    assert (await ask(Msg("user", "2+2?"))).thoughts == ""
 
 
 async def test_turbo_mode_is_switched_between_answers_without_another_load(

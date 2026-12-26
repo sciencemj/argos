@@ -102,6 +102,8 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   바깥 에이전트는 클라우드로 본다. 새 삭제 도구는 `TARGETS`에 대상을 적어야 서버가 뜬다.
 - **지식**: `knowledge.py`(업로드·연결 폴더·옵시디언 볼트 → 변경 감지 → 조각 → FTS5 trigram + 로컬 임베딩 RRF,
   두 글자 낱말은 `LIKE`), `parsers.py`(Docling 있으면 사용, 없으면 내장). 원본은 읽기만.
+- **`thoughts.py`**: Qwen4가 답하기 전에 한 생각(`message_thoughts`, 메시지와 함께 지워짐). 그 엔진의 다음 프롬프트에만
+  쓰고 화면·API·`event_log`·클라우드에는 내보내지 않는다.
 - **앱 안 MLX**: `mlx_models.py`(받기 엔진·대화/라우터 목록), `mlx_embed.py`, `mlx_voice.py`. 모두 `MlxLocalRuntime` 하나를
   써서 모델 하나만 메모리에 둔다. Apple Silicon에서만, 테스트는 가짜 로더.
 - **Qwen4 엔진**: 따로 공개한 PyPI 패키지 `dotori`(github.com/sciencemj/dotori). 35B 모델의 전문가를 SSD에 두고 약 7.7GB(긴 대화는

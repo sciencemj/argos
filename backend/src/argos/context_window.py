@@ -72,7 +72,7 @@ def clip(text: str, limit: int) -> str:
 
 def size(m: Msg) -> int:
     calls = "".join(json.dumps(c.arguments, ensure_ascii=False) for c in m.tool_calls)
-    return tokens(m.content + calls) + PICTURE * (len(m.images) + len(m.pictures))
+    return tokens(m.content + m.thoughts + calls) + PICTURE * (len(m.images) + len(m.pictures))
 
 
 def spec_tokens(specs: Sequence[ToolSpec]) -> int:
@@ -193,12 +193,19 @@ async def _listed(llm: OpenAIChatLLM, model_id: str) -> int | None:
 
 
 def bound(messages: list[Msg], limit: int, reads: set[str]) -> list[ToolCall]:
-    """Keeps a growing tool loop within `limit` tokens: older tool results are left out
-    (down to three quarters, so that it does not happen at every step and an in-app model
-    can reuse what it read), then the newest ones are cut to share what is left. Returns the
-    calls to `reads` whose result was left out: only those may be made again."""
+    """Keeps a growing tool loop within `limit` tokens: the oldest thoughts of the model are
+    left out, then older tool results (both down to three quarters, so that it does not happen
+    at every step and an in-app model can reuse what it read), then the newest ones are cut to
+    share what is left. Returns the calls to `reads` whose result was left out: only those may
+    be made again."""
     total = sum(map(size, messages))
     gone: list[ToolCall] = []
+    if total <= limit:
+        return gone
+    for i, m in enumerate(messages):
+        if m.thoughts and total > limit * 3 // 4:
+            messages[i] = replace(m, thoughts="")
+            total -= size(m) - size(messages[i])
     if total <= limit:
         return gone
     newest = max((i for i, m in enumerate(messages) if m.role == "assistant"), default=0)

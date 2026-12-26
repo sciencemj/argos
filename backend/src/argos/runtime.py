@@ -81,6 +81,8 @@ class Msg:
     # Files of the pictures the user attached (images.py); only an in-app model that
     # takes images (`MlxChatLLM.takes_images`) is ever given them.
     pictures: list[str] = field(default_factory=list[str])
+    # What the model thought before it wrote this; only dotori's engine is ever given it.
+    thoughts: str = ""
     # Where all of it came from (privacy.py). None: nobody said, so it counts as unknown.
     sources: Set[str] | None = None
 
@@ -120,6 +122,7 @@ class Completion:
     # Set when the backend reports its own cost (Claude Code); else priced from the table.
     cost_usd: float | None = None
     raw: Any = None
+    thoughts: str = ""  # with `MlxChatLLM.keep_thoughts`: those of its text
 
 
 @dataclass
@@ -523,21 +526,25 @@ def thinking_switch(folder: str) -> bool:
 
 
 class Reasoning:
-    """Drops a model's reasoning (between `start` and `end`) from its streamed text, also
-    when a marker is split across pieces or reasoning is nested. `inside`: the prompt
-    already opened it."""
+    """Takes a model's reasoning (between `start` and `end`) out of its streamed text and
+    into `thoughts`, also when a marker is split across pieces or reasoning is nested.
+    `inside`: the prompt already opened it."""
 
     def __init__(self, start: str, end: str, inside: bool) -> None:
         self.start, self.end = start, end
         self.depth = int(inside)  # open reasoning blocks; the answer is at 0
         self.held = ""
         self.trim = False  # the answer after reasoning starts with blank lines
+        self.thoughts = ""
 
     def feed(self, piece: str) -> str:
         text, out = self.held + piece, ""
         while hits := [(at, m) for m in (self.start, self.end) if (at := text.find(m)) >= 0]:
             at, marker = min(hits)
-            out += "" if self.depth else text[:at]
+            if self.depth:
+                self.thoughts += text[:at]
+            else:
+                out += text[:at]
             text = text[at + len(marker) :]
             if marker == self.start:
                 self.depth += 1
@@ -549,7 +556,10 @@ class Reasoning:
             for m in (self.start, self.end)
         )
         self.held = text[len(text) - keep :]
-        out += "" if self.depth else text[: len(text) - keep]
+        if self.depth:
+            self.thoughts += text[: len(text) - keep]
+        else:
+            out += text[: len(text) - keep]
         if self.trim and out.strip():
             out, self.trim = out.lstrip(), False
         return "" if self.trim else out
@@ -895,6 +905,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
         sampling = GREEDY  # set per call (MlxChatLLM)
         stop_repeats = False  # set per call from the setting (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
+        thoughts = ""  # of the last answer, for dotori's engine
         again: Again | None = None  # set per call: an answer to go on with (MlxChatLLM)
         # Set per call: whether someone can be asked about a loop (`Circled`).
         can_ask: Callable[[], bool] = staticmethod(lambda: False)
@@ -913,6 +924,8 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
             options: dict[str, Any] = {"tools": tools} if tools else {}
             # Always said: left out, mlx-lm turns it on for every model that can think.
             options["enable_thinking"] = thinking
+            if engine:  # those the messages bring (`reasoning_content`)
+                options["preserve_thinking"] = True
 
             def render(chat: list[dict[str, Any]]) -> str:
                 return tokenizer.apply_chat_template(
@@ -1042,6 +1055,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                             begin = min(begin, again.furthest // 2)
                         raise Circled(made, begin, text(made[:begin]))
 
+                self.thoughts = ""
                 try:
                     with closing(said):
                         yield from _answer(
@@ -1052,6 +1066,9 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                         )
                 finally:
                     note_trouble()  # also from loading and tuning
+                # Not those that had to be ended because they went round in circles.
+                if hidden and not (enough and enough.is_set()):
+                    self.thoughts = hidden.thoughts.strip()
                 return
             yield from _answer(
                 mlx_lm.stream_generate(
@@ -1425,6 +1442,8 @@ def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     # Without the screenshots, which that form puts elsewhere: one template message each.
     out = openai_messages([replace(m, images=[]) for m in messages])
     for message, m in zip(out, messages, strict=True):
+        if m.thoughts:
+            message["reasoning_content"] = m.thoughts
         for call in message.get("tool_calls", []):
             call["function"]["arguments"] = _parse_args(call["function"]["arguments"])[0]
         if m.pictures:
@@ -1453,6 +1472,10 @@ class MlxChatLLM:
         # Off for side calls; a chat turn sets it (`apply_effort`). Its reasoning is never
         # shown or saved.
         self.thinking = False
+        # Set by the runner: its thoughts come with the `Completion`, for its later prompts.
+        # Only from dotori's engine.
+        self.keep_thoughts = False
+        self.thoughts = ""  # of the last generation
         # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
         # On for the router, summaries and rewrites: always the most likely token.
@@ -1505,7 +1528,11 @@ class MlxChatLLM:
                 yield TextDelta(answer[shown:])
             answer = "\n\n".join(t for t in (before, answer) if t)
             if problem is None:
-                yield Completion(answer, [replace(c, id=f"call_{i}") for i, c in enumerate(calls)])
+                yield Completion(
+                    answer,
+                    [replace(c, id=f"call_{i}") for i, c in enumerate(calls)],
+                    thoughts=self.thoughts if self.keep_thoughts else "",
+                )
                 return
             # Nothing of the broken call ran or was shown: the model writes it again, told
             # what was wrong (never its own broken text) and shown the right form.
@@ -1604,6 +1631,7 @@ class MlxChatLLM:
                     if stop.is_set():  # the caller went away: end the thread early
                         break
                     loop.call_soon_threadsafe(queue.put_nowait, piece)
+                self.thoughts = getattr(loaded, "thoughts", "")
             except Circled as circled:  # the model is free again before anyone is asked
                 _drop_traceback(circled)
                 loop.call_soon_threadsafe(queue.put_nowait, circled)

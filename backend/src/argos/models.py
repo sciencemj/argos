@@ -185,6 +185,19 @@ class ContextSummary(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class MessageThoughts(Base):
+    """What Qwen4 thought before it wrote a reply (thoughts.py). Never shown: only for the next
+    prompts of that engine. Derived data: not in event_log."""
+
+    __tablename__ = "message_thoughts"
+
+    id: Mapped[str] = mapped_column(  # the message's
+        ForeignKey("message.id", ondelete="CASCADE"), primary_key=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    sources: Mapped[list[str]] = _sources()
+
+
 class FollowUp(Record):
     """A one-shot question Argos promised to ask later ("발표는 어땠어?"). status:
     scheduled | snoozed (due again later) | asked (posted, waiting for an answer) |

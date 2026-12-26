@@ -124,6 +124,7 @@ class Hooks(Protocol):
 @dataclass
 class Result:
     text: str
+    thoughts: str = ""  # behind the text (`Completion.thoughts`)
     input_tokens: int = 0
     output_tokens: int = 0
     # Reported by the backend itself (CLI adapters); None: price from the table.
@@ -487,6 +488,7 @@ async def run_loop(
             result.cost_usd = (result.cost_usd or 0.0) + completion.cost_usd
         result.text = completion.text
         if not completion.tool_calls:
+            result.thoughts = completion.thoughts
             return result
         if looks_once:
             put_away(messages)
@@ -497,6 +499,7 @@ async def run_loop(
                 completion.text,
                 completion.tool_calls,
                 raw=completion.raw,
+                thoughts=completion.thoughts,
                 sources=told,
             )
         )
