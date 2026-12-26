@@ -1011,6 +1011,7 @@ class SsdEngine:
         self.read: list[Any] = []  # since the test last cleared it
         self.heard: list[list[Any]] = []  # the whole prompt of each answer
         self.rules: list[list[Any]] = []
+        self.picks: list[Any] = []
 
     def state(self) -> Any:
         return SimpleNamespace(words=None, layers={}, tokens=[])
@@ -1028,6 +1029,7 @@ class SsdEngine:
         self.read_all(ids, state, lambda: False)
         self.heard.append(list(state.tokens))
         self.rules.append(list(processors))
+        self.picks.append(pick)
         self.answering = True
         try:
             for _ in range(count):
@@ -1111,6 +1113,12 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     def asked_in_chinese(messages: list[dict[str, Any]]) -> bool:
         return "漢字" in messages[-1]["content"]
 
+    def asked_in_korean(messages: list[dict[str, Any]]) -> bool:
+        return "한국어" in messages[-1]["content"]
+
+    def chooser(temperature: float, top_p: float, top_k: int, floor: float = 0) -> Any:
+        return temperature, top_p, top_k, floor
+
     def place(ids: list[int], pictures: list[Shown], mark: int) -> list[Any]:
         left, out = iter(pictures), list[Any]()
         for i in ids:
@@ -1130,8 +1138,13 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
         "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
         "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
         "dotori.engine": SimpleNamespace(Engine=engine),
+        "mlx_lm.sample_utils": SimpleNamespace(),
         "dotori.lm": SimpleNamespace(
-            Model=SsdModel, no_stray_chinese=no_stray_chinese, asked_in_chinese=asked_in_chinese
+            Model=SsdModel,
+            no_stray_chinese=no_stray_chinese,
+            asked_in_chinese=asked_in_chinese,
+            asked_in_korean=asked_in_korean,
+            chooser=chooser,
         ),
         "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
     }
@@ -1174,6 +1187,14 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     await ask("한국어")
     await ask("漢字의 뜻은?")
     assert used.rules == [["no stray Chinese"], []]
+    # Unlikely words are left out where the user writes Korean, with the maker's values kept.
+    runtime.sampling = lambda _model, _thinking, _pictures: Sampling(0.7, 0.8, 20)
+    used.picks.clear()
+    await ask("한국어")
+    await ask("English")
+    llm.greedy = True
+    await ask("한국어")
+    assert used.picks == [(0.7, 0.8, 20, 0.10), (0.7, 0.8, 20, 0), None]
     held = weakref.ref(used)
     runtime.unload()
     assert used.closed and len(engines) == 1

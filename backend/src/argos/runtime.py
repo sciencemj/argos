@@ -22,6 +22,7 @@ import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
 from contextlib import closing, nullcontext
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -626,17 +627,24 @@ class Sampling:
 
 
 GREEDY = Sampling(temperature=0.0)
+# In an answer to Korean, dotori's engine leaves out words less likely than this: English
+# slips in among those.
+KOREAN_FLOOR = 0.10
 
 
-def sampling_options(sampling: Sampling, offset: int | None) -> tuple[dict[str, Any], list[Any]]:
+def sampling_options(
+    sampling: Sampling, offset: int | None, chooser: Callable[..., Any] | None = None
+) -> tuple[dict[str, Any], list[Any]]:
     """The sampler argument and the penalties (logits processors) for mlx-lm and mlx-vlm.
-    `offset`: as in `close_reasoning`."""
+    `offset`: as in `close_reasoning`. `chooser`: dotori's sampler, with its floor set."""
     options: dict[str, Any] = {}
     penalties: list[Any] = []
     if sampling == GREEDY:  # what mlx-lm does when told nothing
         return options, penalties
     utils: Any = importlib.import_module("mlx_lm.sample_utils")
-    if sampling.temperature:
+    if sampling.temperature and chooser and not sampling.min_p:  # it has no min_p
+        options["sampler"] = chooser(sampling.temperature, sampling.top_p, sampling.top_k)
+    elif sampling.temperature:
         options["sampler"] = utils.make_sampler(
             sampling.temperature, sampling.top_p, sampling.min_p, top_k=sampling.top_k
         )
@@ -875,7 +883,11 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                 feed(cache, tokens[:done], self.stop)
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
-            extra, processors = sampling_options(self.sampling, len(tokens) - done)
+            chooser: Any = None
+            if engine:  # it judges what the penalties and `no_stray_chinese` left
+                floor = KOREAN_FLOOR if dotori.asked_in_korean(messages) else 0
+                chooser = partial(dotori.chooser, floor=floor)
+            extra, processors = sampling_options(self.sampling, len(tokens) - done, chooser)
             if engine and not dotori.asked_in_chinese(messages):
                 processors.insert(0, no_stray_chinese)  # first: it judges the model's own logits
             limit = self.answer_tokens
