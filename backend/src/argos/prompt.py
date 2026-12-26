@@ -25,6 +25,11 @@ TOOLS = (
         "documents) and every candidate, not only the first.",
         (),
     ),
+    (
+        "When the user names a date or fact, compare it with what is saved. If they differ, tell "
+        "the user both.",
+        (),
+    ),
     ("Do what was asked and nothing more. Say it is done only after its tool succeeded.", ()),
     ("If a call fails, read the error and change the call.", ()),
     (

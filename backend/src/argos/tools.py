@@ -331,7 +331,8 @@ class RenderArtifactArgs(BaseModel):
         "  const [n, setN] = useState(argos.state ?? 0);\n"
         "  const change = (v) => { setN(v); argos.save(v); };\n"
         "  return <button onClick={() => change(n + 1)}>{n}</button>;\n"
-        "}",
+        "}\n"
+        'Things to tick off are real checkboxes (<input type="checkbox" checked onChange>).',
     )
     state: Any = Field(
         default=None,
@@ -1078,7 +1079,8 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "delete_task",
-                "Delete a task (asks the user first).",
+                "Delete a task. When asked to, call this at once: Argos itself asks the user to "
+                "approve, so do not ask in text.",
                 "destructive",
                 IdArgs,
                 delete_task,
@@ -1104,7 +1106,8 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "delete_event",
-                "Delete an event (asks the user first).",
+                "Delete an event. When asked to, call this at once: Argos itself asks the user to "
+                "approve, so do not ask in text.",
                 "destructive",
                 IdArgs,
                 delete_event,
