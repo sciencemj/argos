@@ -804,13 +804,37 @@ export interface paths {
         /**
          * List Memories
          * @description Newest first, each with the message it came from. With space_id: that space's
-         *     memories and those said in it. status active: in use (not expired, not replaced);
-         *     all includes expired and replaced ones.
+         *     memories and those said in it. scope main: those used everywhere. status active: in
+         *     use (not expired, not replaced); all includes expired and replaced ones.
          */
         get: operations["list_memories_api_v1_memories_get"];
         put?: never;
         /** Create Memory */
         post: operations["create_memory_api_v1_memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Settings
+         * @description Whether a memory an agent saves on its own waits for the user's confirmation.
+         */
+        get: operations["get_memory_settings_api_v1_memories_settings_get"];
+        /**
+         * Put Memory Settings
+         * @description Applies to the next memory; those already waiting still wait.
+         */
+        put: operations["put_memory_settings_api_v1_memories_settings_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3203,6 +3227,18 @@ export interface components {
             kind: "mlx_local" | "ollama" | "openai" | "anthropic" | "claude_code" | "codex" | "strata";
             /** Model Id */
             model_id: string | null;
+        };
+        /**
+         * MemoryConfig
+         * @description app_setting "memory". ask_first: a memory the user did not ask for waits for their
+         *     confirmation instead of being used at once.
+         */
+        MemoryConfig: {
+            /**
+             * Ask First
+             * @default false
+             */
+            ask_first?: boolean;
         };
         /** MemoryIn */
         MemoryIn: {
@@ -5993,6 +6029,7 @@ export interface operations {
                 space_id?: string | null;
                 q?: string | null;
                 status?: "active" | "pending" | "retracted" | "all";
+                scope?: "main" | null;
                 limit?: number;
             };
             header?: never;
@@ -6041,6 +6078,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_settings_api_v1_memories_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConfig"];
+                };
+            };
+        };
+    };
+    put_memory_settings_api_v1_memories_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConfig"];
                 };
             };
             /** @description Validation Error */

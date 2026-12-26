@@ -28,6 +28,7 @@ from argos.schemas import (
     EventOut,
     EventPatch,
     FollowUpOut,
+    MemoryConfig,
     MemoryOut,
     MemorySourceOut,
     SpaceOut,
@@ -254,8 +255,8 @@ class RememberArgs(BaseModel):
     )
     inferred: bool = Field(
         default=False,
-        description="True when you guessed it (a preference the user did not state): it "
-        "waits for the user's confirmation before it is used",
+        description="True when the user did not ask you to save it. The status in the result "
+        "says whether it is in use (active) or waits for the user to confirm it (pending)",
     )
     expires_at: AwareDatetime | None = Field(
         default=None, description="When it stops applying (e.g. the end of this semester)"
@@ -336,6 +337,13 @@ class RenderArtifactArgs(BaseModel):
 
 class OsContextArgs(BaseModel):
     limit: int = Field(default=5, ge=1, le=20)
+
+
+MEMORY_SETTING = "memory"
+
+
+async def memory_config(session: AsyncSession) -> MemoryConfig:
+    return MemoryConfig.model_validate(await services.get_setting(session, MEMORY_SETTING) or {})
 
 
 def memory_scope(space_id: str | None) -> str:
@@ -929,11 +937,12 @@ async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
             raise services.NotFoundError(f"space {args.space_id} not found")
         if args.expires_at is not None and args.expires_at <= utcnow():
             raise services.InvalidError("expires_at is in the past", "memory_expired")
+        waits = args.inferred and (await memory_config(session)).ask_first
         data = {
             "scope": memory_scope(args.space_id),
             "content": args.content,
             "origin": "inferred" if args.inferred else "explicit",
-            "status": "pending" if args.inferred else "active",
+            "status": "pending" if waits else "active",
             "expires_at": args.expires_at,
             # Over MCP there is no message, and the default space is not where it was said.
             "source_message_id": ctx.message_id,
@@ -1087,8 +1096,9 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "remember",
                 "Save a lasting fact about the user or their work (a preference, a decision, "
-                "a name) so later conversations can use it. Only when the user asks you to "
-                "remember or note it: something they merely mention is not a request.",
+                "a name, a habit) so later conversations can use it, also when they only mention "
+                "it. Not the details of the task at hand (options being compared, one-off times "
+                "or amounts), nor what only a page, file or mail says.",
                 "write",
                 RememberArgs,
                 remember,

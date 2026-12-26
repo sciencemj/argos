@@ -58,6 +58,7 @@ from argos.schemas import (
     FollowUpIn,
     FollowUpOut,
     FollowUpPatch,
+    MemoryConfig,
     MemoryIn,
     MemoryOut,
     MemoryPatch,
@@ -67,7 +68,13 @@ from argos.schemas import (
     WeeklyReviewOut,
     WeeklySummaryOut,
 )
-from argos.tools import memories_out, memory_scope, usable_memory
+from argos.tools import (
+    MEMORY_SETTING,
+    memories_out,
+    memory_config,
+    memory_scope,
+    usable_memory,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -134,11 +141,12 @@ async def list_memories(
     space_id: str | None = None,
     q: str | None = None,
     status: Literal["active", "pending", "retracted", "all"] = "active",
+    scope: Literal["main"] | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[MemoryOut]:
     """Newest first, each with the message it came from. With space_id: that space's
-    memories and those said in it. status active: in use (not expired, not replaced);
-    all includes expired and replaced ones."""
+    memories and those said in it. scope main: those used everywhere. status active: in
+    use (not expired, not replaced); all includes expired and replaced ones."""
     query = select(Memory).order_by(Memory.created_at.desc()).limit(limit)
     if status == "active":
         query = query.where(usable_memory())
@@ -148,6 +156,8 @@ async def list_memories(
         query = query.where(
             or_(Memory.scope == memory_scope(space_id), Memory.source_space_id == space_id)
         )
+    if scope is not None:
+        query = query.where(Memory.scope == scope)
     if q:
         query = query.where(Memory.content.icontains(q, autoescape=True))
     return await memories_out(session, await session.scalars(query))
@@ -159,6 +169,19 @@ async def create_memory(body: MemoryIn, session: Session, hub: HubDep) -> Memory
         raise services.NotFoundError(f"space {body.space_id} not found")
     data = {"scope": memory_scope(body.space_id), "content": body.content}
     return MemoryOut.model_validate(await services.create(session, hub, Memory, data, USER))
+
+
+@router.get("/memories/settings")
+async def get_memory_settings(session: Session) -> MemoryConfig:
+    """Whether a memory an agent saves on its own waits for the user's confirmation."""
+    return await memory_config(session)
+
+
+@router.put("/memories/settings")
+async def put_memory_settings(body: MemoryConfig, session: Session, hub: HubDep) -> MemoryConfig:
+    """Applies to the next memory; those already waiting still wait."""
+    await services.set_setting(session, hub, MEMORY_SETTING, body.model_dump(), USER)
+    return body
 
 
 @router.patch("/memories/{memory_id}")

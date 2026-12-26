@@ -500,6 +500,13 @@ class MemoryOut(Out):
     source: MemorySourceOut | None = None
 
 
+class MemoryConfig(BaseModel):
+    """app_setting "memory". ask_first: a memory the user did not ask for waits for their
+    confirmation instead of being used at once."""
+
+    ask_first: bool = False
+
+
 DreamStatus = Literal["pending", "accepted", "dismissed", "expired"]
 
 

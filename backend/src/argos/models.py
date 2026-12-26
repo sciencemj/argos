@@ -142,7 +142,7 @@ class Memory(Record):
     # space may be deleted later and the memory outlives it (a gone space counts as private).
     source_message_id: Mapped[str | None] = mapped_column(String(36))
     source_space_id: Mapped[str | None] = mapped_column(String(36), index=True)
-    # explicit: the user said it (active at once); inferred: a model guessed it (pending).
+    # explicit: the user asked for it; inferred: an agent saved it on its own.
     origin: Mapped[str] = mapped_column(String(20), default="explicit", server_default="explicit")
     # active | pending (waits for the user's 확인) | retracted (사용 중지)
     status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")

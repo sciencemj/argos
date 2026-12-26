@@ -566,10 +566,22 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
   };
   stubApi({
     ...base,
-    "GET /api/v1/memories": rows,
+    "GET /api/v1/memories": (request: Request) =>
+      new URL(request.url).searchParams.get("scope") === "main"
+        ? [
+            rows[0], // said here: listed once, above
+            memory({ id: "g", content: "어디서나 기억", origin: "inferred" }),
+          ]
+        : rows,
     "PATCH /api/v1/memories/a": patch("a"),
   });
   renderApp("/s/s-algo?tab=memories");
+  fireEvent.click(
+    await screen.findByText("다른 곳에서 남긴, 어디서나 쓰는 기억 1"),
+  );
+  expect(
+    screen.getByRole("button", { name: "어디서나 기억 정정" }),
+  ).toBeInTheDocument();
   expect(await screen.findByText("커피는 라떼")).toBeInTheDocument();
   expect(screen.queryByText("옛 기억")).toBeNull(); // replaced by a correction
   expect(screen.getAllByText("출처 미지정").length).toBeGreaterThan(0);
@@ -598,6 +610,26 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
   await vi.waitFor(() =>
     expect(sent[1]).toEqual(["a", { status: "retracted" }]),
   );
+});
+
+test("asking before a memory is saved is a switch in the settings, off at first", async () => {
+  const sent: unknown[] = [];
+  stubApi({
+    ...base,
+    "GET /api/v1/memories/settings": () => ({ ask_first: sent.length > 0 }),
+    "PUT /api/v1/memories/settings": async (request: Request) => {
+      sent.push(await request.json());
+      return sent[0];
+    },
+  });
+  renderApp("/settings?tab=knowledge");
+  const ask = await screen.findByRole("checkbox", {
+    name: /저장하기 전에 묻기/,
+  });
+  expect(ask).not.toBeChecked();
+  fireEvent.click(ask);
+  await vi.waitFor(() => expect(ask).toBeChecked());
+  expect(sent).toEqual([{ ask_first: true }]);
 });
 
 const decision: Today["approvals"][number] = {

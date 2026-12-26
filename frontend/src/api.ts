@@ -258,8 +258,8 @@ export const keys = {
     ["events-log", objectType ?? "all", actor ?? "all"] as const,
   jobs: ["jobs"] as const,
   bots: ["bots"] as const,
-  memories: (spaceId?: string, status = "active") =>
-    ["memories", spaceId ?? "all", status] as const,
+  memories: (spaceId?: string) => ["memories", spaceId ?? "main"] as const,
+  memoryConfig: ["memory-config"] as const,
   today: ["today"] as const,
   dreamConfig: ["today", "dream-config"] as const,
   command: (text: string, spaceId?: string) =>
@@ -1139,19 +1139,36 @@ export const useDeleteBot = () =>
     keys.bots,
   );
 
-export const useMemories = (
-  spaceId?: string,
-  status: "active" | "pending" | "retracted" | "all" = "active",
-) =>
+/** In any status: a space's own and those said in it, or (no space) those used everywhere. */
+export const useMemories = (spaceId?: string) =>
   useQuery({
-    queryKey: keys.memories(spaceId, status),
+    queryKey: keys.memories(spaceId),
     queryFn: () =>
       data(
         api.GET("/api/v1/memories", {
-          params: { query: { space_id: spaceId, status } },
+          params: {
+            query: {
+              ...(spaceId ? { space_id: spaceId } : { scope: "main" as const }),
+              status: "all",
+              limit: 500,
+            },
+          },
         }),
       ),
   });
+
+export const useMemoryConfig = () =>
+  useQuery({
+    queryKey: keys.memoryConfig,
+    queryFn: () => data(api.GET("/api/v1/memories/settings")),
+  });
+
+export const useSaveMemoryConfig = () =>
+  useWrite(
+    (body: Schemas["MemoryConfig"]) =>
+      data(api.PUT("/api/v1/memories/settings", { body })),
+    keys.memoryConfig,
+  );
 
 /** content corrects (a new memory replaces this one); status confirms or retracts. */
 export const useUpdateMemory = () => {

@@ -568,7 +568,8 @@ function EventsTab({ space }: { space: Space }) {
 }
 
 function MemoriesTab({ space }: { space: Space }) {
-  const { data: all = [], isPending } = useMemories(space.id, "all");
+  const { data: all = [], isPending } = useMemories(space.id);
+  const { data: main = [] } = useMemories();
   const create = useCreateMemory();
   const remove = useDeleteMemory();
   const [content, setContent] = useState("");
@@ -586,6 +587,10 @@ function MemoriesTab({ space }: { space: Space }) {
   const inUse = current.filter((m) => m.status === "active" && !isExpired(m));
   const off = current.filter(
     (m) => m.status === "retracted" || (m.status === "active" && isExpired(m)),
+  );
+  // Used everywhere but not said here (in another space, or by an outside agent).
+  const everywhere = main.filter(
+    (m) => !m.superseded_by_id && m.source_space_id !== space.id,
   );
   const row = (m: Memory) => (
     <MemoryRow
@@ -626,8 +631,7 @@ function MemoriesTab({ space }: { space: Space }) {
           {pending.length > 0 && (
             <section aria-label="확인 대기" className="flex flex-col gap-1">
               <h2 className={groupTitle}>
-                확인할 기억 {pending.length}개. 에이전트가 짐작한 기억은
-                확인해야 쓰여요
+                확인할 기억 {pending.length}개. 확인해야 쓰여요
               </h2>
               <ul className={list}>{pending.map(row)}</ul>
             </section>
@@ -642,6 +646,14 @@ function MemoriesTab({ space }: { space: Space }) {
             </details>
           )}
         </>
+      )}
+      {everywhere.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-[12px] text-text-3">
+            다른 곳에서 남긴, 어디서나 쓰는 기억 {everywhere.length}
+          </summary>
+          <ul className={list}>{everywhere.map(row)}</ul>
+        </details>
       )}
     </section>
   );
