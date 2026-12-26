@@ -61,7 +61,7 @@ from argos.runtime import (
 )
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
-from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
+from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools, memory_note
 from argos.ws import Hub
 
 log = logging.getLogger(__name__)
@@ -664,9 +664,14 @@ class Runner:
                 messages.insert(1, Msg("user", sources=here))
             messages[1].sources = view.sources | (messages[1].sources or set())
             messages[1].content = f"{view.note}\n\n{messages[1].content}".strip()
+        more = "Others are not shown: `recall` finds them." if "recall" in offered else ""
+        async with self.sessionmaker() as session:
+            known, came = await memory_note(session, space.id, cloud, room.history // 4, more)
         for message in reversed(messages):
-            if message.role == "user":
+            if message.role == "user":  # like the time, not in the system prompt: they change
+                message.content += f"\n\n{known}" if known else ""
                 message.content += f"\n\n{now_note(self.settings.timezone)}"
+                message.sources = (message.sources or set()) | came
                 break
         ctx = ToolContext(
             guarded,

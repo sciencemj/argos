@@ -5,23 +5,28 @@ one is refused."""
 
 import contextlib
 import json
+import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import reduce
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field
 from pydantic.fields import FieldInfo
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, Integer, and_, func, or_, select
+from sqlalchemy import cast as cast_sql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import drafts, follow_ups, knowledge, page_text, perception, privacy, services
 from argos.agent_browser import AgentBrowser, BrowserError, Driver, Element
 from argos.config import Settings
+from argos.context_window import tokens
 from argos.models import UNKNOWN, Approval, Draft, Event, Memory, Message, Space, Task, utcnow
-from argos.runtime import ToolSpec
+from argos.runtime import MEMORIES, ToolSpec
 from argos.schemas import (
     MAX_DRAFT,
     EventIn,
@@ -264,7 +269,7 @@ class RememberArgs(BaseModel):
 
 
 class RecallArgs(BaseModel):
-    query: str | None = Field(default=None, description="Words the memory contains")
+    query: str | None = Field(default=None, description="Words to look for; any may match")
     space_id: str | None = Field(
         default=None, description="Only main memories and this space's; omit for all"
     )
@@ -358,6 +363,37 @@ def usable_memory(now: datetime | None = None) -> ColumnElement[bool]:
         Memory.superseded_by_id.is_(None),
         or_(Memory.expires_at.is_(None), Memory.expires_at > (now or utcnow())),
     )
+
+
+MEMORY_NOTE = 400  # tokens of a turn that saved memories may take
+
+
+async def memory_note(
+    session: AsyncSession, space_id: str, cloud: bool, room: int, more: str
+) -> tuple[str, set[str]]:
+    """The memories a turn is told, newest first and each one whole, with their sources; empty
+    without any. `room`: at most so many tokens; `more`: said when some are left out."""
+    query = select(Memory).where(
+        usable_memory(), Memory.scope.in_(("main", memory_scope(space_id)))
+    )
+    if cloud:
+        query = query.where(privacy.visible(Memory))
+    # shortcut: no older one is looked at; more than this many never fit.
+    newest = query.order_by(Memory.created_at.desc(), Memory.id.desc()).limit(MEMORY_NOTE // 2)
+    left = min(MEMORY_NOTE, room) - tokens(MEMORIES + more)
+    lines: list[str] = []
+    came: set[str] = set()
+    rows = list(await session.scalars(newest))
+    for memory in rows:
+        line = f"- {' '.join(memory.content.split())}"
+        if (size := tokens(line)) <= left:
+            left -= size
+            lines.append(line)
+            came |= privacy.of(memory)
+    if not lines:
+        return "", came
+    rest = f"\n{more}" if len(lines) < len(rows) else ""
+    return "\n".join([MEMORIES, *lines]) + rest + "]", came
 
 
 async def memories_out(session: AsyncSession, rows: Iterable[Memory]) -> list[MemoryOut]:
@@ -952,14 +988,35 @@ async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
         return MemoryOut.model_validate(memory).model_dump(mode="json")
 
 
+# What Korean puts behind a noun: "이름은" is to find "이름".
+PARTICLE = re.compile(
+    "(?:이?라고|이?랑|이?나|에서|에게|에|한테|께|으?로|까지|부터|처럼|보다|마다|"
+    "이에요|예요|은|는|이|가|을|를|의|와|과|도|만)$"
+)
+
+
+def search_words(query: str) -> list[str]:
+    """The words to look for, without their particles. Single letters and "of" or "is" only
+    when there is nothing else."""
+    words = re.findall(r"\w+", unicodedata.normalize("NFC", query))
+    out: list[str] = []
+    for word in words:
+        while len(short := PARTICLE.sub("", word)) >= 2 and short != word:  # "집에서는"
+            word = short
+        if len(word) > 2 or (len(word) == 2 and (not word.isascii() or word.isupper())):
+            out.append(word)
+    return list(dict.fromkeys(out or words))[:20]
+
+
 async def recall(ctx: ToolContext, args: RecallArgs) -> list[dict[str, Any]]:
-    query = (
-        select(Memory).where(usable_memory()).order_by(Memory.created_at.desc()).limit(args.limit)
-    )
+    query = select(Memory).where(usable_memory()).limit(args.limit)
     if args.space_id:
         query = query.where(Memory.scope.in_(("main", memory_scope(args.space_id))))
-    if args.query:
-        query = query.where(Memory.content.icontains(args.query, autoescape=True))
+    if words := search_words(args.query or ""):
+        hits = [Memory.content.icontains(word, autoescape=True) for word in words]
+        found = reduce(lambda a, b: a + b, (cast_sql(hit, Integer) for hit in hits))
+        query = query.where(or_(*hits)).order_by(found.desc())
+    query = query.order_by(Memory.created_at.desc())
     async with ctx.sessionmaker() as session:
         await _guard(session, ctx, args.space_id)
         if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
@@ -1105,7 +1162,8 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "recall",
-                "Look up saved memories, newest first, optionally by words or space.",
+                "Look up saved memories, optionally by words (those with the most of them first) "
+                "or space; newest first.",
                 "read",
                 RecallArgs,
                 recall,

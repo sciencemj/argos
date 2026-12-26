@@ -188,3 +188,11 @@ def test_dotoris_state_goes_back_and_is_lent_without_a_copy() -> None:
     state.back(mark)
     assert (state.n, state.layers[0], state.layers[1][4]) == (3, ["tail", "memory"], 1)
     assert state.layers[1][0] is keys
+
+
+def test_memories_do_not_say_in_which_language_the_user_writes(chat: Chat) -> None:
+    said = chat.client.post("/api/v1/memories", json={"content": "漢字 이름, 한국어"})
+    assert said.is_success
+    chat.engine.rules.clear()
+    chat.say("hello", "</t>hi")
+    assert "漢字" in chat.prompt() and chat.engine.rules[-1][0] == "no stray Chinese"
