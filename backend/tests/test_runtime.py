@@ -1012,7 +1012,8 @@ class SsdEngine:
 
     picture_id = ord("#")
 
-    def __init__(self, folder: str, pool_gb: float) -> None:
+    def __init__(self, folder: str, pool_gb: float, matrices: Path | None) -> None:
+        self.matrices = matrices
         self.folder, self.closed, self.answering = folder, False, False
         self.pool_gb = pool_gb
         self.read: list[Any] = []  # since the test last cleared it
@@ -1114,8 +1115,8 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     (folder / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
     engines: list[SsdEngine] = []
 
-    def engine(source: str, pool_gb: float) -> SsdEngine:
-        engines.append(SsdEngine(source, pool_gb))
+    def engine(source: str, **options: Any) -> SsdEngine:
+        engines.append(SsdEngine(source, **options))
         return engines[-1]
 
     def load_tokenizer(_folder: Path, eos_token_ids: Any = None) -> Any:
@@ -1373,7 +1374,9 @@ async def test_another_pool_waits_for_the_answer_and_keeps_what_was_read(
     runtime.busy = lambda: False
     runtime.apply_pool()
     assert engines[0].closed and runtime.model_id is None
+    (tmp_path / "matrices.safetensors").touch()  # it came meanwhile
     await ask(first + "y" * 100)
+    assert [e.matrices for e in engines] == [None, tmp_path / "matrices.safetensors"]
     assert engines[1].pool_gb == 3.0
     assert len(engines[1].read) == 100 + runtime_module.TAIL  # the rest it knew
 

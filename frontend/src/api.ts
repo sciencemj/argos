@@ -1667,6 +1667,18 @@ export const useDownloadMlxChatModel = () =>
     keys.mlxModels,
   );
 
+/** The one file a downloaded model lacks (`extra_size`). */
+export const useDownloadMlxExtra = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/mlx/models/{key}/extra", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.mlxModels,
+  );
+
 export const useDeleteMlxChatModel = () =>
   useModelDelete((key: string) =>
     data(api.DELETE("/api/v1/mlx/models/{key}", { params: { path: { key } } })),

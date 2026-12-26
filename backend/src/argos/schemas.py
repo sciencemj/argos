@@ -849,6 +849,8 @@ class MlxModelOut(BaseModel):
     in_use: bool
     provider_id: str | None  # the in-app connection naming this repo, if any
     job_id: str | None  # the running download (progress in its log)
+    # Bytes of a file that came out later and this downloaded model can still get; else 0.
+    extra_size: int
 
 
 class MlxModelsOut(BaseModel):

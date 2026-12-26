@@ -471,6 +471,7 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 VISION = "#vision"
 
 EXPERTS = "experts.bin"  # weights that stay on the SSD (made by dotori.pack)
+MATRICES = "matrices.safetensors"  # better versions of some of its other weights, if there
 
 
 def memory_pressure() -> int | None:
@@ -825,7 +826,10 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
         vlm = (rest[0], rest[1])
     elif on_ssd(source):
         tokenizer = _tokenizer(Path(source))
-        engine = importlib.import_module("dotori.engine").Engine(source, pool_gb=float(pool))
+        better = Path(source) / MATRICES
+        engine = importlib.import_module("dotori.engine").Engine(
+            source, pool_gb=float(pool), matrices=better if better.is_file() else None
+        )
         dotori = importlib.import_module("dotori.lm")
         model: Any = dotori.Model(engine)
         vocab = tokenizer.get_vocab()

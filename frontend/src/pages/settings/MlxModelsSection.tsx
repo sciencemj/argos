@@ -6,6 +6,7 @@ import {
   useBudgets,
   useDeleteMlxChatModel,
   useDownloadMlxChatModel,
+  useDownloadMlxExtra,
   useJobs,
   useMlxMemory,
   useMlxModels,
@@ -89,6 +90,7 @@ function Row({
       .join(" · "),
   }));
   const download = useDownloadMlxChatModel();
+  const extra = useDownloadMlxExtra();
   const remove = useDeleteMlxChatModel();
   const use = useUseMlxModel();
   const [confirm, setConfirm] = useState(false);
@@ -170,7 +172,29 @@ function Row({
           </>
         )}
       </span>
-      <ErrorText error={download.error ?? remove.error ?? use.error} />
+      {model.extra_size > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 basis-60 text-[12px] break-keep text-text-2">
+            답의 정확도를 조금 높이는 파일이 새로 나왔어요. 터보 모드도 더
+            빨라져요. 받지 않아도 지금처럼 쓸 수 있어요.
+          </span>
+          {model.job_id ? (
+            <JobProgress job={progress} label="받는 중" />
+          ) : (
+            <button
+              type="button"
+              className={btn.outline}
+              disabled={extra.isPending || blocked}
+              onClick={() => extra.mutate(model.key)}
+            >
+              새 파일 받기 · {size(model.extra_size)}
+            </button>
+          )}
+        </div>
+      )}
+      <ErrorText
+        error={download.error ?? extra.error ?? remove.error ?? use.error}
+      />
       <ConfirmDialog
         open={confirm}
         title={`${model.label}을(를) 지울까요?`}

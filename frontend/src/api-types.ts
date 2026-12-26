@@ -486,6 +486,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mlx/models/{key}/extra": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Mlx Extra File
+         * @description Gets the one file a downloaded model lacks (`extra_size`), only when asked to. The
+         *     model can be used meanwhile.
+         */
+        post: operations["download_mlx_extra_file_api_v1_mlx_models__key__extra_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mlx/models/{key}": {
         parameters: {
             query?: never;
@@ -3498,6 +3519,8 @@ export interface components {
             provider_id: string | null;
             /** Job Id */
             job_id: string | null;
+            /** Extra Size */
+            extra_size: number;
         };
         /** MlxModelsOut */
         MlxModelsOut: {
@@ -5378,6 +5401,37 @@ export interface operations {
         };
     };
     download_mlx_chat_model_api_v1_mlx_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_mlx_extra_file_api_v1_mlx_models__key__extra_post: {
         parameters: {
             query?: never;
             header?: never;

@@ -410,6 +410,7 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 in_use=_in_use(m.repo, mine, config, bot_models),
                 provider_id=mine[0].id if mine else None,
                 job_id=job.id if job else None,
+                extra_size=extra.file.size if (extra := store.lacks(m.key)) else 0,
             )
         )
     return MlxModelsOut(unavailable=store.check(), models=models)
@@ -584,6 +585,15 @@ async def download_mlx_chat_model(key: str, session: Session, store: MlxDep) -> 
     """Starts the "모델 받기" job (progress in /activity); already downloaded: nothing."""
     async with store.lock:
         store.download(key)
+    return await _mlx_out(session, store)
+
+
+@router.post("/mlx/models/{key}/extra")
+async def download_mlx_extra_file(key: str, session: Session, store: MlxDep) -> MlxModelsOut:
+    """Gets the one file a downloaded model lacks (`extra_size`), only when asked to. The
+    model can be used meanwhile."""
+    async with store.lock:
+        store.download(key, only_extra=True)
     return await _mlx_out(session, store)
 
 

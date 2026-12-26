@@ -266,6 +266,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     in_use: false,
     provider_id: null,
     job_id: null,
+    extra_size: 0,
     ...over,
   });
   const catalog = {
@@ -361,6 +362,7 @@ test("a model's quantizations share a row: the picker shows the recommended one 
     in_use: false,
     provider_id: null,
     job_id: null,
+    extra_size: 0,
     ...over,
   });
   const requests = stubApi({
@@ -630,6 +632,36 @@ test("the memory of Qwen4 is chosen where it is installed, and only there", asyn
       { ...settings, qwen4_pool: "3.0" },
     ]),
   );
+});
+
+test("a downloaded Qwen4 offers its new file, and gets it on a click", async () => {
+  const qwen4 = {
+    ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+    ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
+    ...{ family: "Qwen4-35B-A3B", variant: "4비트", quality: "큰 모델" },
+    ...{ note: "큰 모델", verified: true, recommended: true, vision: true },
+    ...{ state: "ready", in_use: true, provider_id: null, extra_size: 1.6e9 },
+    job_id: null as string | null,
+  };
+  const listed = () => ({ unavailable: null, models: [qwen4] });
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": listed,
+    "GET /api/v1/mlx/settings": {},
+    "POST /api/v1/mlx/models/qwen4-35b/extra": () => {
+      qwen4.job_id = "j1";
+      return listed();
+    },
+  });
+  renderApp("/settings");
+  const button = await screen.findByRole("button", {
+    name: "새 파일 받기 · 1.6 GB",
+  });
+  expect(requests.some((r) => r.method === "POST")).toBe(false);
+  fireEvent.click(button);
+  expect(await screen.findByText(/받는 중/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /새 파일 받기/ })).toBeNull();
+  expect(screen.getByText("사용 중")).toBeInTheDocument();
 });
 
 test("stopping an answer that repeats itself is on, and off with one click", async () => {

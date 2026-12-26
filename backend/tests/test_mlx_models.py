@@ -209,7 +209,7 @@ def test_a_broken_download_goes_on_where_it_broke(
     app, client = mlx_app
     monkeypatch.setattr(mlx_models, "RETRY_WAITS", (0, 0))
     key, mib = "qwen4-35b", 1 << 20
-    monkeypatch.setitem(CHAT_CATALOG, key, replace(CHAT_CATALOG[key], size=5 * mib))
+    monkeypatch.setitem(CHAT_CATALOG, key, replace(CHAT_CATALOG[key], size=5 * mib, extra=None))
     experts = bytes(range(256)) * (5 * mib // 256)
     files = FILES | {"experts.bin": experts, "other.bin": b"not for this engine"}
     hub, _ = fake_hub(files)
@@ -238,6 +238,89 @@ def test_a_broken_download_goes_on_where_it_broke(
     else:
         assert state == "absent" and list(root.iterdir()) == []
         assert len(asked) == (2 if ending == "starts over" else 6)
+
+
+@pytest.fixture
+def with_extra(mlx_app: tuple[Any, TestClient], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Hugging Face with a small Qwen4 and, in another repository, its extra file; returns
+    what is asked of it."""
+    body = b"better" * 100
+    file = mlx_models.RemoteFile("matrices.safetensors", 600, hashlib.sha256(body).hexdigest())
+    extra = mlx_models.Extra("org/new-name", "f" * 40, file)
+    monkeypatch.setitem(CHAT_CATALOG, QWEN4, replace(CHAT_CATALOG[QWEN4], size=5000, extra=extra))
+    mlx_app[0].state.mlx_models.transport, seen = fake_hub(FILES | {file.name: body})
+    return seen
+
+
+def test_a_new_download_brings_the_extra_file(
+    mlx_app: tuple[Any, TestClient], with_extra: list[str]
+) -> None:
+    app, client = mlx_app
+    client.post(f"{API}/mlx/models/{QWEN4}/download")
+    state = wait_download(client, QWEN4)
+    assert (state["state"], state["extra_size"], state["size"]) == ("ready", 0, 5000)
+    assert "matrices.safetensors" in mlx_models.owned_files(app.state.mlx_models.model_dir(QWEN4))
+    assert with_extra[-1].endswith(f"/org/new-name/resolve/{'f' * 40}/matrices.safetensors")
+
+
+def test_a_model_without_the_extra_file_works_on_and_can_get_it_alone(
+    mlx_app: tuple[Any, TestClient], with_extra: list[str]
+) -> None:
+    app, client = mlx_app
+    refused = client.post(f"{API}/mlx/models/{QWEN4}/extra")
+    assert refused.status_code == 409 and refused.json()["code"] == "mlx_not_downloaded"
+    install(app, QWEN4)
+    store, runtime = app.state.mlx_models, app.state.mlx
+    folder = store.model_dir(QWEN4)
+    runtime.model_id, runtime.memo.model_id = str(folder), str(folder)  # it is in memory
+    state = model_state(client, QWEN4)
+    assert (state["state"], state["extra_size"], with_extra) == ("ready", 600, [])  # only offered
+
+    transport, gate = store.transport, threading.Event()
+
+    async def wait(request: httpx2.Request) -> httpx2.Response:
+        await asyncio.to_thread(gate.wait)
+        return transport.handler(request)
+
+    store.transport = httpx2.MockTransport(wait)
+    state = next(
+        m
+        for m in client.post(f"{API}/mlx/models/{QWEN4}/extra").json()["models"]
+        if m["key"] == QWEN4
+    )
+    assert state["state"] == "ready" and state["job_id"]  # usable while it comes
+    assert client.delete(f"{API}/mlx/models/{QWEN4}").json()["code"] == "mlx_downloading"
+    gate.set()
+    for _ in range(500):
+        if (state := model_state(client, QWEN4))["job_id"] is None:
+            break
+        time.sleep(0.01)
+    assert (state["state"], state["extra_size"], len(with_extra)) == ("ready", 0, 1)
+    assert runtime.model_id is None and runtime.memo.model_id is None  # read anew, with it
+    # On the manifest: it is moved and deleted with the model.
+    assert mlx_models.only_owned(folder, CHAT_CATALOG[QWEN4].repo)
+    assert client.delete(f"{API}/mlx/models/{QWEN4}").status_code == 200
+    assert not folder.exists()
+
+
+def test_a_wrong_extra_file_leaves_the_model_as_it_was(
+    mlx_app: tuple[Any, TestClient], with_extra: list[str]
+) -> None:
+    app, client = mlx_app
+    install(app, QWEN4)
+    store = app.state.mlx_models
+    store.transport, _ = fake_hub({"matrices.safetensors": b"wrong!" * 100})
+    before = mlx_models.owned_files(store.model_dir(QWEN4))
+    client.post(f"{API}/mlx/models/{QWEN4}/extra")
+    for _ in range(500):
+        if model_state(client, QWEN4)["job_id"] is None:
+            break
+        time.sleep(0.01)
+    state = model_state(client, QWEN4)
+    assert (state["state"], state["extra_size"]) == ("ready", 600)
+    assert mlx_models.only_owned(store.model_dir(QWEN4))
+    assert mlx_models.owned_files(store.model_dir(QWEN4)) == before
+    assert [p.name for p in store.root().iterdir()] == [QWEN4]
 
 
 def test_experts_without_a_checksum_are_refused(mlx_app: tuple[Any, TestClient]) -> None:
