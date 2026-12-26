@@ -703,6 +703,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/repeating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose For Repeating Run
+         * @description What to do with an answer that keeps saying the same (status `repeating`).
+         */
+        post: operations["choose_for_repeating_run_api_v1_runs__run_id__repeating_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals": {
         parameters: {
             query?: never;
@@ -3834,6 +3854,18 @@ export interface components {
              */
             label?: string;
         };
+        /**
+         * RepeatingIn
+         * @description anew: write on from before the loop, in another way. on: go on as it is, without
+         *     looking for loops in this answer any more. end: end it before the loop.
+         */
+        RepeatingIn: {
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "anew" | "on" | "end";
+        };
         /** RouterConfig */
         RouterConfig: {
             /**
@@ -3876,7 +3908,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "waiting_approval" | "done" | "error" | "cancelled";
+            status: "queued" | "running" | "waiting_approval" | "repeating" | "done" | "error" | "cancelled";
             /**
              * Permission Mode
              * @enum {string}
@@ -5762,6 +5794,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RunOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    choose_for_repeating_run_api_v1_runs__run_id__repeating_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepeatingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

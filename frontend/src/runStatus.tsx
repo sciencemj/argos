@@ -48,6 +48,7 @@ export function RunStatus({
   if (state?.tool) text += ` · ${toolLabel(state.tool)}`;
   if (run.status === "queued") text = "차례를 기다리는 중…";
   if (run.status === "waiting_approval") text = "승인을 기다리는 중…";
+  if (run.status === "repeating") text = "같은 말이 반복되어 잠시 멈췄어요.";
   return (
     <p
       className="working-text m-0 self-start text-[13.5px] text-meta"

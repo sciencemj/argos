@@ -729,7 +729,12 @@ export const threadRunsQuery = (spaceId: string, thread: string) => ({
 });
 
 /** The states of a run that is not over. */
-export const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
+export const ACTIVE = new Set([
+  "queued",
+  "running",
+  "waiting_approval",
+  "repeating",
+]);
 
 /** The runs of the conversation on screen, tool steps included. */
 export function useThreadRuns(spaceId: string) {
@@ -868,6 +873,19 @@ export const useCancelRun = () =>
       data(
         api.POST("/api/v1/runs/{run_id}/cancel", {
           params: { path: { run_id: id } },
+        }),
+      ),
+    ["runs"],
+  );
+
+/** What to do with an answer that keeps saying the same (status `repeating`). */
+export const useChooseForRepeating = () =>
+  useWrite(
+    ({ id, choice }: { id: string } & Schemas["RepeatingIn"]) =>
+      data(
+        api.POST("/api/v1/runs/{run_id}/repeating", {
+          params: { path: { run_id: id } },
+          body: { choice },
         }),
       ),
     ["runs"],

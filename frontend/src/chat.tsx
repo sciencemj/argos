@@ -27,6 +27,7 @@ import {
   useApprovals,
   useBots,
   useCancelRun,
+  useChooseForRepeating,
   useMessageLink,
   useMessages,
   usePickOption,
@@ -567,6 +568,45 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
   );
 }
 
+/** An answer that went round in circles waits here for what the user wants. */
+function RepeatingCard({ run }: { run: Run }) {
+  const choose = useChooseForRepeating();
+  const button = (
+    choice: "anew" | "on" | "end",
+    name: string,
+    className: string,
+  ) => (
+    <button
+      type="button"
+      className={className}
+      disabled={choose.isPending}
+      onClick={() => choose.mutate({ id: run.id, choice })}
+    >
+      {name}
+    </button>
+  );
+  return (
+    <section
+      aria-label="답이 같은 말을 반복할 때"
+      className="rise-in flex flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-4"
+    >
+      <p className="m-0 text-[15px] font-medium break-keep text-ink">
+        답이 같은 말을 반복하는 것 같아요. 어떻게 할까요?
+      </p>
+      <p className="m-0 text-[13.5px] break-keep text-text-2">
+        다시 쓰면 반복하기 전부터 다르게 써요. 몇 분 안에 고르지 않으면 반복하기
+        전까지만 남기고 끝내요.
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        {button("anew", "다시 쓰기", btn.cta)}
+        {button("on", "계속하기", btn.outline)}
+        {button("end", "끝내기", btn.outline)}
+      </div>
+      <ErrorText error={choose.error} />
+    </section>
+  );
+}
+
 function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
   const text = useSmoothText(useStreamText(run.id));
   const waiting = approvals.filter((a) => a.run_id === run.id);
@@ -576,6 +616,7 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
       {text && <Markdown text={text} />}
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <RunStatus run={run} toolLabel={toolLabel} />
+      {run.status === "repeating" && <RepeatingCard run={run} />}
       {waiting.map((a) => (
         <div
           key={a.id}

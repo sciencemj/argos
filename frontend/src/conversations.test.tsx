@@ -189,7 +189,7 @@ test("a message received meanwhile counts as use", async () => {
   expect(shown()).toBeInTheDocument();
 });
 
-test.each(["running", "waiting_approval"])(
+test.each(["running", "waiting_approval", "repeating"])(
   "a run that is %s keeps its conversation",
   async (status) => {
     const { requests } = await reading({

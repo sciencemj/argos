@@ -3,7 +3,7 @@ is left of the answer, its tool call, its reasoning and the summary. Fake models
 
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,11 +18,14 @@ from argos.config import Settings
 from argos.main import create_app
 from argos.repetition import looped
 from argos.runtime import (
+    Again,
+    Circled,
     MlxChatLLM,
     MlxLocalRuntime,
     Msg,
     Reasoning,
     RepeatedError,
+    State,
     TextDelta,
     ToolSpec,
     _answer,  # pyright: ignore[reportPrivateUsage]
@@ -199,3 +202,91 @@ def test_the_saved_answer_has_the_loop_once_and_the_setting_turns_it_off(
     assert ended["status"] == "done" and body.count(TWO.strip()) == 3000
     # What the model read of the stopped answer: the loop once.
     assert json.dumps(model.prompts[-1], ensure_ascii=False).count("손을 뻗었습니다") == 1
+
+
+class Circling(MlxChatLLM):
+    """As with dotori's engine: "좋아요 🙂" and then a loop, until it is told what to do."""
+
+    async def _run(
+        self,
+        messages: list[Msg],
+        specs: list[dict[str, Any]],
+        got: list[str],
+        syntax: Any,
+        again: Again,
+        shown: int,
+    ) -> AsyncGenerator[str | State | Circled]:
+        said = "좋아요 🙂" + ("" if not again.made or again.watch else "빙글빙글")
+        got.append(said + ("빙글빙글" if not again.made else " 끝" if again.watch else "빙글"))
+        yield got[-1][shown:]
+        if not again.made:
+            yield Circled([1, 2, 3], 2, "좋아요 🙂")
+
+
+@pytest.mark.parametrize(
+    ("choice", "status", "body"),
+    [
+        ("anew", "done", "좋아요 🙂 끝"),
+        ("on", "done", "좋아요 🙂빙글빙글빙글"),
+        ("end", "error", "좋아요 🙂"),
+        ("stop", "cancelled", "좋아요 🙂"),
+        ("nothing", "error", "좋아요 🙂"),
+        ("closed", "error", "좋아요 🙂"),
+        ("nobody", "error", "좋아요 🙂"),
+    ],
+)
+def test_the_user_is_asked_about_a_loop(
+    app_client: Any, tmp_path: Path, choice: str, status: str, body: str
+) -> None:
+    app, client = app_client
+    folder = vision_folder(tmp_path)
+    mlx = provider(client, "mlx_local", folder)
+    app.state.llm_factory = Factory(Circling(MlxLocalRuntime(), folder))
+    runner, target = app.state.runner, space(client, "loop")["id"]
+    runner.repeat_poll = 0.01
+    if choice == "nothing":
+        runner.repeat_wait = 0.1
+    if choice == "closed":
+        runner.alone_wait = 0.1
+
+    def ask() -> str:
+        return post(client, target, "써줘", provider_id=mlx["id"]).json()["run"]["id"]
+
+    ended: dict[str, Any] = {}
+    if choice == "nobody":  # no screen is open: not asked
+        run = ask()
+        ended = wait_run(client, run)
+    else:
+        with client.websocket_connect("/ws") as ws:
+            run = ask()
+            assert wait_run(client, run, "repeating")
+            assert runner.gate.active == 0  # another turn may run meanwhile
+            assert (
+                client.post(f"{API}/runs/{run}/repeating", json={"choice": "?"}).status_code == 422
+            )
+            if choice in ("anew", "on", "end"):
+                sent = client.post(f"{API}/runs/{run}/repeating", json={"choice": choice})
+                assert sent.status_code == 204
+            elif choice == "stop":
+                client.post(f"{API}/runs/{run}/cancel")
+            if choice != "closed":
+                ended = wait_run(client, run)
+            seen = ""
+            while choice != "closed" and (event := ws.receive_json())["type"] not in (
+                "agent.done",
+                "agent.error",
+            ):
+                if event["type"] == "agent.token":
+                    seen += event["text"]
+                elif event["type"] == "agent.text":
+                    seen = event["text"]
+            if status == "done":
+                assert seen == body
+        if choice == "closed":
+            ended = wait_run(client, run)
+    late = client.post(f"{API}/runs/{run}/repeating", json={"choice": "on"})
+    assert late.status_code == 409 and late.json()["code"] == "run_inactive"
+    assert ended["status"] == status
+    messages = client.get(f"{API}/spaces/{target}/messages").json()
+    assert [m["body"] for m in messages if m["role"] == "assistant"] == [body]
+    assert not runner.choices and not runner.attended

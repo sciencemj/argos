@@ -23,6 +23,7 @@ from argos.runtime import (
     LLM,
     Completion,
     Msg,
+    Rewind,
     RunState,
     State,
     TextDelta,
@@ -99,6 +100,8 @@ class Hooks(Protocol):
     async def usage(self, completion: Completion) -> None: ...  # after every model call
 
     async def token(self, text: str) -> None: ...
+
+    async def rewind(self, count: int) -> None: ...  # the last `count` characters are gone
 
     async def state(self, name: RunState, tool: str | None = None) -> None: ...
 
@@ -471,6 +474,8 @@ async def run_loop(
                     await hooks.state("writing")
                 if event.text:
                     await hooks.token(event.text)
+            elif isinstance(event, Rewind):
+                await hooks.rewind(event.count)
             else:
                 completion = event
         if completion is None:

@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, POOL, Effort, Pool
+from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, POOL, Effort, Pool, RepeatChoice
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -368,7 +368,16 @@ class StepOut(Out):
     created_at: datetime
 
 
-RunStatus = Literal["queued", "running", "waiting_approval", "done", "error", "cancelled"]
+RunStatus = Literal[
+    "queued", "running", "waiting_approval", "repeating", "done", "error", "cancelled"
+]
+
+
+class RepeatingIn(BaseModel):
+    """anew: write on from before the loop, in another way. on: go on as it is, without
+    looking for loops in this answer any more. end: end it before the loop."""
+
+    choice: RepeatChoice
 
 
 class RunOut(Out):

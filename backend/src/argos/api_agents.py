@@ -62,7 +62,7 @@ from argos.router import (
     route,
     save_config,
 )
-from argos.runner import Runner
+from argos.runner import ACTIVE, Runner
 from argos.runtime import (
     MLX_CHAT_SETTING,
     VISION,
@@ -98,6 +98,7 @@ from argos.schemas import (
     ProviderOut,
     ProviderPatch,
     ProviderProbe,
+    RepeatingIn,
     RunOut,
     StepOut,
     ThreadOut,
@@ -951,7 +952,13 @@ async def begin_turn(
     message = await services.create(session, hub, Message, data, actor)
     try:
         run = await runner.start(
-            session, space=space, message=message, decision=decision, bot=bot, force_mode=force_mode
+            session,
+            space=space,
+            message=message,
+            decision=decision,
+            bot=bot,
+            force_mode=force_mode,
+            attended=not actor.startswith("automation:"),
         )
     except BaseException:
         # No run to answer it (an error or a cancelled request): take the message back so
@@ -1012,6 +1019,13 @@ async def cancel_run(run_id: str, session: Session, runner: RunnerDep) -> RunOut
     if not runner.cancel(run_id):
         raise services.ConflictError("run is not active", "run_inactive")
     return RunOut.model_validate(run)
+
+
+@router.post("/runs/{run_id}/repeating", status_code=204)
+async def choose_for_repeating_run(run_id: str, body: RepeatingIn, runner: RunnerDep) -> None:
+    """What to do with an answer that keeps saying the same (status `repeating`)."""
+    if not runner.choose(run_id, body.choice):
+        raise services.ConflictError("the run is not waiting for a choice", "run_inactive")
 
 
 # Approvals --------------------------------------------------------------------------------
@@ -1194,7 +1208,7 @@ async def wait_on_run(session: AsyncSession, hub: Hub, task_id: str, run_id: str
         if task is None:
             return
         run = await session.get(AgentRun, run_id, populate_existing=True) if run_id else None
-        working = run is not None and run.status in ("queued", "running", "waiting_approval")
+        working = run is not None and run.status in ACTIVE
         changes: dict[str, Any] = {"waiting_on": "bot" if working else "none"}
         if run_id:
             changes["run_id"] = run_id

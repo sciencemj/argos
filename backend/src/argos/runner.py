@@ -50,6 +50,7 @@ from argos.runtime import (
     Completion,
     MlxChatLLM,
     Msg,
+    RepeatChoice,
     RepeatedError,
     RunState,
     ToolCall,
@@ -63,7 +64,7 @@ from argos.ws import Hub
 
 log = logging.getLogger(__name__)
 
-ACTIVE = ("queued", "running", "waiting_approval")
+ACTIVE = ("queued", "running", "waiting_approval", "repeating")
 
 
 class Slot:
@@ -124,6 +125,7 @@ STATUS_NOTE = {
     "queued": "대기 중",
     "running": "실행 중",
     "waiting_approval": "승인 기다리는 중",
+    "repeating": "같은 말을 반복해 멈춰 있음",
     "done": "완료",
     "error": "오류",
     "cancelled": "취소됨",
@@ -171,6 +173,12 @@ class Runner:
         self.waits = ApprovalWaits()
         self.gate = Gate()
         self.jobs: dict[str, str] = {}  # run id -> job id
+        self.attended: set[str] = set()  # active runs the user asked for and may be watching
+        # Runs whose answer went round in circles, waiting for what the user wants. Without an
+        # answer for `repeat_wait` seconds, or for `alone_wait` without an open screen (a
+        # reload is back sooner), the answer ends before the loop.
+        self.choices: dict[str, asyncio.Future[RepeatChoice]] = {}
+        self.repeat_wait, self.alone_wait, self.repeat_poll = 180.0, 10.0, 1.0
 
     def guarded_sessions(self, run_id: str) -> async_sessionmaker[AsyncSession]:
         """Sessions for a run's tool writes and approvals: each write lock re-checks, inside
@@ -261,8 +269,10 @@ class Runner:
         decision: RouteDecision,
         bot: Bot | None,
         force_mode: str | None = None,
+        attended: bool = False,
     ) -> AgentRun:
-        """`force_mode` can only make the run stricter (an automation's approval gate)."""
+        """`force_mode` can only make the run stricter (an automation's approval gate).
+        `attended`: the user asked for it, so it may ask them something in between."""
         inherited = space.permission_mode or self.settings.permission_mode
         mode = stricter(force_mode, bot.permission_mode if bot else None, inherited) or inherited
         run = AgentRun(
@@ -290,6 +300,8 @@ class Runner:
             await asyncio.shield(self._abandon(session, run.id, error))
             raise
         self.jobs[run.id] = job.id
+        if attended:
+            self.attended.add(run.id)
         self.supervisor.note(job, f"{decision.provider_name} · {decision.model_id}")
         return run
 
@@ -315,6 +327,29 @@ class Runner:
             return False
         self.supervisor.cancel(job_id)
         return True
+
+    def choose(self, run_id: str, choice: RepeatChoice) -> bool:
+        """What the user wants of an answer that went round in circles; False when nothing
+        (or no longer) waits for it."""
+        waiting = self.choices.get(run_id)
+        if waiting is None or waiting.done():
+            return False
+        waiting.set_result(choice)
+        return True
+
+    async def wait_for_choice(self, run_id: str) -> RepeatChoice:
+        loop = asyncio.get_running_loop()
+        waiting = self.choices[run_id] = loop.create_future()
+        begun = seen = loop.time()
+        try:
+            while not (await asyncio.wait([waiting], timeout=self.repeat_poll))[0]:
+                now = loop.time()
+                seen = now if self.hub.clients else seen
+                if now - begun >= self.repeat_wait or now - seen >= self.alone_wait:
+                    return "end"
+            return waiting.result()
+        finally:
+            self.choices.pop(run_id, None)
 
     # Execution -------------------------------------------------------------------------
 
@@ -397,6 +432,7 @@ class Runner:
             ending.result()
         finally:
             self.jobs.pop(run_id, None)
+            self.attended.discard(run_id)
             self.states.pop(run_id, None)
             self.writing.pop(run_id, None)
         if stopped:
@@ -466,8 +502,9 @@ class Runner:
             except Exception:
                 log.exception("the approvals of run %s were not voided", run_id)
             written = "".join(hooks.written) if hooks else ""
-            if isinstance(exc, RepeatedError):
-                written = written[: len(written) - exc.extra]
+            # Not the loop it was stopped in, or was waiting in for the user.
+            extra = exc.extra if isinstance(exc, RepeatedError) else hooks.extra if hooks else 0
+            written = written[: len(written) - extra]
             answer = call_markup.without_unfinished(written, self.registry.tools)
         reply_id = None
         if hooks and answer:
@@ -549,6 +586,8 @@ class Runner:
             chosen = MlxChatConfig.model_validate(saved or {})
             llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
             llm.runtime.pool = chosen.qwen4_pool
+            if run_id in self.attended:
+                llm.ask, llm.can_ask = hooks.repeating, lambda: self.hub.clients > 0
         see = bool(getattr(llm, "takes_images", False)) and not cloud
 
         def told(m: Message) -> Msg:
@@ -574,6 +613,8 @@ class Runner:
             try:
                 written = await complete(writer, asked)
             except RepeatedError as exc:
+                if not exc.text:  # a loop from the start: nothing to keep
+                    raise
                 return exc.text
             await hooks.usage(written)
             return written.text
@@ -657,6 +698,7 @@ class _Hooks:
         self.thread = thread
         self.actor = actor
         self.written: list[str] = []  # the text shown so far, over all steps
+        self.extra = 0  # characters at its end that are a loop, while the user is asked
         # Where all that was in its prompts came from; ToolContext.sources is this set.
         self.sources = set(run.sources)
         self._stored = set(run.sources)
@@ -737,6 +779,30 @@ class _Hooks:
         self.runner.hub.publish(
             {"type": "agent.token", "run_id": self.run_id, "space_id": self.space_id, "text": text}
         )
+
+    async def rewind(self, count: int) -> None:
+        text = "".join(self.written)
+        self.written, self.extra = [text[: len(text) - count]], 0
+        # All of it: a screen counts characters in another way.
+        self.runner.hub.publish(
+            {
+                "type": "agent.text",
+                "run_id": self.run_id,
+                "space_id": self.space_id,
+                "text": self.written[0],
+            }
+        )
+
+    async def repeating(self, extra: int) -> RepeatChoice:
+        """The answer goes round in circles: the last `extra` characters shown are that."""
+        runner, self.extra = self.runner, extra
+        await runner.set_run(self.run_id, status="repeating")
+        async with runner.gate.released(self.slot):
+            choice = await runner.wait_for_choice(self.run_id)
+        await runner.set_run(self.run_id, status="running")
+        if choice == "on":
+            self.extra = 0
+        return choice
 
     async def step(
         self,

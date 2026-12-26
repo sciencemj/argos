@@ -7,6 +7,7 @@ import threading
 import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -33,6 +34,9 @@ from argos.runtime import (
     Msg,
     OpenAIChatLLM,
     Reasoning,
+    RepeatChoice,
+    RepeatedError,
+    Rewind,
     Sampling,
     State,
     TextDelta,
@@ -889,7 +893,10 @@ def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
 
         return [at(yes, i) if i == token else at(no, i) for i in range(5)]
 
-    mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
+    def full(shape: tuple[int, int], value: float) -> list[float]:
+        return [value] * shape[-1]
+
+    mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where, full=full)
     monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)
     stuck = threading.Event()
     if budget == STUCK:
@@ -1012,6 +1019,11 @@ class SsdEngine:
         self.heard: list[list[Any]] = []  # the whole prompt of each answer
         self.rules: list[list[Any]] = []
         self.picks: list[Any] = []
+        self.counts: list[int] = []
+        self.says: list[str] = []  # its next answers
+
+    def numbers(self, ids: list[Any]) -> list[int]:
+        return [ord("#") if isinstance(i, tuple) else i for i in ids]
 
     def state(self) -> Any:
         return SimpleNamespace(words=None, layers={}, tokens=[])
@@ -1030,16 +1042,37 @@ class SsdEngine:
         self.heard.append(list(state.tokens))
         self.rules.append(list(processors))
         self.picks.append(pick)
+        self.counts.append(count)
         self.answering = True
+        says = self.says.pop(0) if self.says else None
         try:
-            for _ in range(count):
-                state.tokens.append(ord("a"))
-                yield ord("a")
+            for i in range(count if says is None else min(count, len(says))):
+                token = ord(says[i] if says else "a")
+                state.tokens.append(token)
+                yield token
         finally:
             self.answering = False
 
     def close(self) -> None:
         self.closed = True
+
+
+class Circles:
+    """Stands in for dotori.lm.Repeats: the same letter eight times is a loop."""
+
+    def __init__(self, _vocab: dict[str, int]) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.said: list[int] = []
+
+    def add(self, token: int) -> bool:
+        self.said.append(token)
+        return len(self.said) >= 8 and len(set(self.said[-8:])) == 1
+
+    @property
+    def start(self) -> int:
+        return len(self.said) - 8
 
 
 class SsdModel:
@@ -1119,6 +1152,9 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     def chooser(temperature: float, top_p: float, top_k: int, floor: float = 0) -> Any:
         return temperature, top_p, top_k, floor
 
+    def other_than(words: list[int], said: int) -> Any:
+        return "not", "".join(map(chr, words)), said
+
     def place(ids: list[int], pictures: list[Shown], mark: int) -> list[Any]:
         left, out = iter(pictures), list[Any]()
         for i in ids:
@@ -1129,6 +1165,9 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     def nothing(*_: Any) -> None:
         return None
 
+    def join(parts: list[Any]) -> list[Any]:
+        return [i for part in parts for i in part]
+
     def new_cache(model: Any) -> list[Any]:
         return model.make_cache()
 
@@ -1136,7 +1175,9 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
         "mlx_lm": SimpleNamespace(),
         "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
         "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
-        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
+        "mlx.core": SimpleNamespace(
+            array=Chunk, concatenate=join, eval=nothing, clear_cache=nothing
+        ),
         "dotori.engine": SimpleNamespace(Engine=engine),
         "mlx_lm.sample_utils": SimpleNamespace(),
         "dotori.lm": SimpleNamespace(
@@ -1145,6 +1186,8 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
             asked_in_chinese=asked_in_chinese,
             asked_in_korean=asked_in_korean,
             chooser=chooser,
+            Repeats=Circles,
+            other_than=other_than,
         ),
         "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
     }
@@ -1201,6 +1244,86 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     engines.clear()
     del used
     assert held() is None  # its memory is back, without another collection
+
+
+@pytest.mark.parametrize("prompt", ["question", "x" * 3000])
+async def test_an_answer_that_goes_round_in_circles_asks_what_to_do(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, prompt: str
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.can_ask, llm.answer_tokens = lambda: True, 50
+    choices: list[RepeatChoice] = []
+    asked: list[int] = []
+    says: list[str] = []
+
+    async def ask(extra: int) -> RepeatChoice:
+        async with asyncio.timeout(1), runtime.lock:  # another chat may use the model now
+            asked.append(extra)
+        return choices.pop(0)
+
+    async def answer() -> tuple[str, str]:
+        """What the screen ends up with, and what is saved."""
+        for list_ in (asked, *(getattr(engines[0], n) for n in ("heard", "rules", "counts"))):
+            list_.clear()
+        engines[0].says = list(says)
+        screen, saved = "", ""
+        async for event in llm.stream([Msg("user", prompt)], []):
+            if isinstance(event, Rewind):
+                screen = screen[: len(screen) - event.count]
+            elif isinstance(event, TextDelta):
+                screen += event.text
+            elif isinstance(event, Completion):
+                saved = event.text
+        return screen, saved
+
+    llm.ask = ask
+    async for _ in llm.stream([Msg("user", "hello")], []):
+        pass
+    (engine,) = engines
+    llm.stop_repeats = True
+    seen = min(len(prompt), runtime_module.TAIL)  # of the prompt, by the processors
+
+    # Anew: from before the loop, with another word there; once more: from twice as far back.
+    choices[:], says[:] = ["anew", "anew"], ["12345678bbbbbbbbbb", "9cccccccc", "done"]
+    assert await answer() == ("1234done", "1234done")
+    assert asked == [8, 13]  # what was on the screen of the loop and, then, behind the cut
+    assert ["".join(map(chr, h)) for h in engine.heard] == [
+        prompt,
+        prompt + "12345678",
+        prompt + "1234",
+    ]
+    assert engine.counts == [50, 42, 46]
+    assert [[r for r in rules if r[0] == "not"] for rules in named(engine.rules)] == [
+        [],
+        [("not", "b", seen + 8)],
+        [("not", "5", seen + 4)],
+    ]
+
+    # On: as it was, with all its tokens, and no more questions in this answer.
+    choices[:], says[:] = ["on"], ["ok bbbbbbbb", "bbbbbbbbbb."]
+    assert await answer() == ("ok " + "b" * 18 + ".",) * 2 and asked == [8]
+    assert "".join(map(chr, engine.heard[1])) == prompt + "ok bbbbbbbb"
+
+    # The end: what came before the loop.
+    choices[:], says[:] = ["end"], ["ok bbbbbbbbbb"]
+    with pytest.raises(RepeatedError) as stopped:
+        await answer()
+    assert (stopped.value.text, stopped.value.extra, asked) == ("ok ", 8, [8])
+
+    # Nobody to ask: the same. The switch off: no loop is looked for.
+    llm.can_ask = lambda: False
+    with pytest.raises(RepeatedError) as stopped:
+        await answer()
+    assert (stopped.value.text, asked) == ("ok ", [])
+    llm.stop_repeats = False
+    assert await answer() == ("ok bbbbbbbbbb",) * 2
+
+
+def named(rules: list[list[Any]]) -> list[list[Any]]:
+    """Each answer's rules by what they are, also when they are shown the kept words first."""
+    return [[r.args[1] if isinstance(r, partial) else r for r in given] for given in rules]
 
 
 async def test_an_answer_from_the_ssd_engine_ends_at_once_when_stopped(

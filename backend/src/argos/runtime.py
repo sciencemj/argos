@@ -19,8 +19,16 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
-from contextlib import closing, nullcontext
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Set,
+)
+from contextlib import aclosing, closing
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -114,7 +122,14 @@ class Completion:
     raw: Any = None
 
 
-Event = TextDelta | State | Completion
+@dataclass
+class Rewind:
+    """The last `count` characters it had shown are taken back: it writes on from there."""
+
+    count: int
+
+
+Event = TextDelta | State | Completion | Rewind
 
 
 class LLM(Protocol):
@@ -545,11 +560,45 @@ class Reasoning:
 
 class RepeatedError(LLMError):
     """An in-app model got stuck in a loop. `text` is what it wrote with the repeated part
-    once; the last `extra` characters it had shown are repeats."""
+    once (dotori's engine: without it); the last `extra` characters it had shown are repeats."""
 
     def __init__(self, text: str = "", extra: int = 0) -> None:
         super().__init__("answer_repeated: the model kept writing the same text")
         self.text, self.extra = text, extra
+
+
+# What the user picks when an answer goes round in circles: written anew from before the
+# loop, gone on with as it is, or ended there.
+RepeatChoice = Literal["anew", "on", "end"]
+
+
+@dataclass
+class Again:
+    """An answer of dotori's engine that a loop interrupted, to go on from its tokens `made`."""
+
+    made: list[int] = field(default_factory=list[int])
+    # What it was written on from before -> the words that led into a loop there.
+    tried: dict[tuple[int, ...], list[int]] = field(
+        default_factory=dict[tuple[int, ...], list[int]]
+    )
+    furthest: int | None = None  # where the last new try began
+    watch: bool = True
+
+    def then(self, circled: "Circled", choice: RepeatChoice) -> "Again":
+        if choice == "on":
+            return Again(circled.made, self.tried, self.furthest, watch=False)
+        kept, word = circled.made[: circled.begin], circled.made[circled.begin]
+        self.tried.setdefault(tuple(kept), []).append(word)
+        return Again(kept, self.tried, circled.begin)
+
+
+class Circled(Exception):
+    """dotori's engine wrote the same again and again. Its tokens are `made`; those from
+    `begin` on are the loop, and `text` is the answer without them."""
+
+    def __init__(self, made: list[int], begin: int, text: str) -> None:
+        super().__init__()
+        self.made, self.begin, self.text = made, begin, text
 
 
 DRAFTED = 8  # tokens that may be taken back: dotori guesses up to three ahead
@@ -609,7 +658,9 @@ def close_reasoning(
         at = written - begun
         if at >= len(forced):  # the budget is spent: no new reasoning
             return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
-        return mx.where(mx.arange(logits.shape[-1]) == forced[at], logits, -mx.inf)
+        # Not its own logit: `other_than` may have refused it.
+        none = mx.full(logits.shape, -mx.inf)
+        return mx.where(mx.arange(logits.shape[-1]) == forced[at], 0.0, none)
 
     return process
 
@@ -734,6 +785,12 @@ def _picture_file(source: str) -> bytes:
     return Path(source).read_bytes()
 
 
+def _behind(before: Any, process: Callable[[Any, Any], Any], tokens: Any, logits: Any) -> Any:
+    """`process`, a logits processor, shown the tokens `before` those of its generation too."""
+    mx: Any = importlib.import_module("mlx.core")
+    return process(mx.concatenate([before, tokens]), logits)
+
+
 def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     """The words of dotori's engine as text, in the form mlx-lm gives its own."""
     for word in words:
@@ -762,6 +819,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
     engine: Any = None  # what runs a model that stays on the SSD, and its rule for answers
     dotori: Any = None
     no_stray_chinese: Any = None
+    repeats: Any = None  # its notice of an answer that goes round in circles
     if model_id.endswith(VISION):
         model, tokenizer, *rest = _vlm_load(Path(source))
         vlm = (rest[0], rest[1])
@@ -770,7 +828,8 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
         engine = importlib.import_module("dotori.engine").Engine(source, pool_gb=float(pool))
         dotori = importlib.import_module("dotori.lm")
         model: Any = dotori.Model(engine)
-        no_stray_chinese = dotori.no_stray_chinese(tokenizer.get_vocab())
+        vocab = tokenizer.get_vocab()
+        no_stray_chinese, repeats = dotori.no_stray_chinese(vocab), dotori.Repeats(vocab)
     else:
         try:
             model, tokenizer = mlx_lm.load(source)
@@ -817,6 +876,9 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
         sampling = GREEDY  # set per call (MlxChatLLM)
         stop_repeats = False  # set per call from the setting (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
+        again: Again | None = None  # set per call: an answer to go on with (MlxChatLLM)
+        # Set per call: whether someone can be asked about a loop (`Circled`).
+        can_ask: Callable[[], bool] = staticmethod(lambda: False)
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -911,29 +973,79 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                 limit += len(start) + THINK_TOKENS + len(end)
             if processors:
                 extra["logits_processors"] = processors
-            # Not through mlx-lm, which asks for one token at a time: the engine guesses the
-            # next ones and checks them at once.
-            said = engine and engine.stream(
-                tokens[done:], cache[0].held, limit, extra.get("sampler"), processors
-            )
-            with closing(said) if engine else nullcontext():
-                yield from _answer(
-                    _spoken(said, tokenizer.detokenizer)
-                    if engine
-                    else mlx_lm.stream_generate(
-                        model,
-                        tokenizer,
-                        tokens[done:],
-                        max_tokens=limit,
-                        prompt_cache=cache,
-                        **extra,
-                    ),
-                    hidden,
-                    self.answer_tokens,
-                    self.say,
-                    self.stop_repeats,
-                    enough,
+            if engine:
+                # Not through mlx-lm, which asks for one token at a time: the engine guesses
+                # the next ones and checks them at once.
+                again, ids = self.again or Again(), tokens[done:]
+                if words := again.tried.get(tuple(again.made)):
+                    place = len(processors) - (enough is not None)  # the close stays last
+                    processors.insert(place, dotori.other_than(words, len(ids) + len(again.made)))
+                if again.made:
+                    ids += again.made
+                    feed(cache, ids[:-1], self.stop)
+                    before = mx.array(engine.numbers(ids[:-1]))
+                    processors = [partial(_behind, before, p) for p in processors]
+                    ids = ids[-1:]
+                said = engine.stream(
+                    ids,
+                    cache[0].held,
+                    limit - len(again.made),
+                    extra.get("sampler"),
+                    processors,
                 )
+
+                def text(made: list[int]) -> str:
+                    inside = bool(think and prompt.rstrip().endswith(think[0]))
+                    shown = Reasoning(*think, inside) if think else None
+                    pieces = [str(r.text) for r in _spoken(iter(made), tokenizer.detokenizer)]
+                    if shown:
+                        pieces = [*map(shown.feed, pieces), shown.flush()]
+                    out = "".join(pieces)
+                    return out.rstrip("\ufffd")  # a character cut in two
+
+                def words_of() -> Iterator[int]:
+                    """What it says, after what it had said."""
+                    made = list(again.made)
+                    repeats.reset()
+                    for word in made:
+                        repeats.add(word)
+                    yield from made
+                    for word in said:
+                        made.append(word)
+                        yield word
+                        if not (self.stop_repeats and again.watch and repeats.add(word)):
+                            continue
+                        if enough and hidden and hidden.depth and not self.can_ask():
+                            enough.set()  # its thoughts end, and the answer begins
+                            continue
+                        begin = min(repeats.start, len(made) - 1)
+                        if again.furthest is not None:  # once more: from twice as far back
+                            begin = min(begin, again.furthest // 2)
+                        raise Circled(made, begin, text(made[:begin]))
+
+                with closing(said):
+                    yield from _answer(
+                        _spoken(words_of(), tokenizer.detokenizer),
+                        hidden,
+                        self.answer_tokens,
+                        self.say,
+                    )
+                return
+            yield from _answer(
+                mlx_lm.stream_generate(
+                    model,
+                    tokenizer,
+                    tokens[done:],
+                    max_tokens=limit,
+                    prompt_cache=cache,
+                    **extra,
+                ),
+                hidden,
+                self.answer_tokens,
+                self.say,
+                self.stop_repeats,
+                enough,
+            )
 
         def close(self) -> None:
             if engine:
@@ -1317,6 +1429,11 @@ class MlxChatLLM:
         self.greedy = False
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
         self.stop_repeats = False  # likewise: a loop ends the answer (RepeatedError)
+        # Set by the runner for a turn the user is waiting for. With dotori's engine: what to
+        # do about a loop, given how many characters of it were shown. While it is asked
+        # nothing is held: another chat may use the model.
+        self.ask: Callable[[int], Awaitable[RepeatChoice]] | None = None
+        self.can_ask: Callable[[], bool] = lambda: False  # called in the model's thread too
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -1341,6 +1458,10 @@ class MlxChatLLM:
                 yield TextDelta("\n\n")
             shown = 0
             async for delta in self._generate(asked, specs, got, syntax):
+                if isinstance(delta, Rewind):
+                    shown -= delta.count
+                    yield delta
+                    continue
                 if isinstance(delta, State):
                     if not attempt:  # a second try is "redo" until it writes text
                         yield delta
@@ -1371,14 +1492,54 @@ class MlxChatLLM:
         specs: list[dict[str, Any]],
         got: list[str],
         syntax: list[ToolSyntax],
-    ) -> AsyncIterator[str | State]:
-        """One generation: its pieces collected in `got`, the model's tool syntax in
-        `syntax`; yields the text before any tool call as it comes, holding back what may
-        be the start of one, and what the engine is doing."""
-        queue: asyncio.Queue[str | State | None] = asyncio.Queue()
+    ) -> AsyncIterator[str | State | Rewind]:
+        """One answer: its pieces collected in `got`, the model's tool syntax in `syntax`;
+        yields the text before any tool call as it comes, holding back what may be the start
+        of one, and what the engine is doing. If dotori's engine gets into a loop, the user
+        is asked, and it may go on in another generation."""
+        syntax.append(HERMES_TOOLS)
+        shown, again = 0, Again()
+        while True:
+            circled: Circled | None = None
+            running = self._run(messages, specs, got, syntax, again, shown)
+            async with aclosing(running) as pieces:
+                async for piece in pieces:
+                    if isinstance(piece, Circled):
+                        circled = piece
+                        continue
+                    if isinstance(piece, str):
+                        shown += len(piece)
+                    yield piece
+            if circled is None:
+                return
+            names = [s["function"]["name"] for s in specs]
+            kept = min(shown, _shown_length(circled.text, syntax[0], names))
+            ask = self.ask if self.can_ask() else None
+            choice = await ask(shown - kept) if ask else "end"
+            log.info("in-app model %s repeated itself: %s", self.model, choice)
+            if choice == "end":
+                raise RepeatedError(circled.text, shown - kept)
+            again = again.then(circled, choice)
+            got.clear()  # it says again what it goes on from
+            if choice == "anew":
+                yield Rewind(shown - kept)
+                shown = kept
+
+    async def _run(
+        self,
+        messages: list[Msg],
+        specs: list[dict[str, Any]],
+        got: list[str],
+        syntax: list[ToolSyntax],
+        again: Again,
+        shown: int,
+    ) -> AsyncGenerator[str | State | Circled]:
+        """One generation for `_generate`, after what `again` holds; `shown` characters are
+        on the screen already. A `Circled` is the last it yields."""
+        queue: asyncio.Queue[str | State | Circled | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
-        syntax.append(HERMES_TOOLS)
+        ssd = on_ssd(self.model)
         pictures = any(m.pictures or m.images for m in messages)
 
         def say(state: RunState) -> None:
@@ -1403,15 +1564,22 @@ class MlxChatLLM:
             if hasattr(loaded, "sampling"):
                 pick = self.runtime.sampling(self.model, self.thinking, pictures)
                 setattr(loaded, "sampling", GREEDY if self.greedy else pick)  # noqa: B010
-            for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
-                if stop.is_set():  # the caller went away: end the thread early
-                    break
-                loop.call_soon_threadsafe(queue.put_nowait, piece)
+            if hasattr(loaded, "again"):
+                setattr(loaded, "again", again)  # noqa: B010
+                setattr(loaded, "can_ask", self.can_ask)  # noqa: B010
+            try:
+                for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
+                    if stop.is_set():  # the caller went away: end the thread early
+                        break
+                    loop.call_soon_threadsafe(queue.put_nowait, piece)
+            except Circled as circled:  # the model is free again before anyone is asked
+                _drop_traceback(circled)
+                loop.call_soon_threadsafe(queue.put_nowait, circled)
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
         # Once it is, text goes there too: the next step need not load the model again.
         # dotori's engine reads both as it is.
-        seeing = self.model + ("" if on_ssd(self.model) else VISION)
+        seeing = self.model + ("" if ssd else VISION)
         model_id = seeing if pictures or self.runtime.model_id == seeing else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
@@ -1422,10 +1590,9 @@ class MlxChatLLM:
 
         worker.add_done_callback(finished)
         names = [s["function"]["name"] for s in specs]
-        shown = 0
         try:
             while (piece := await queue.get()) is not None:
-                if isinstance(piece, State):
+                if isinstance(piece, State | Circled):
                     yield piece
                     continue
                 got.append(piece)
@@ -1435,7 +1602,7 @@ class MlxChatLLM:
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
-                if self.stop_repeats and (end := looped(text)) is not None:
+                if self.stop_repeats and not ssd and (end := looped(text)) is not None:
                     log.info("in-app model %s was stopped: it repeated itself", self.model)
                     raise RepeatedError(text[:end], max(shown - end, 0))
                 held = text[safe:]

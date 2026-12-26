@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { clearStream, setRunState } from "./agentStream";
 import type { Run } from "./api";
@@ -46,4 +46,9 @@ test("a run that waits says for what", () => {
   setRunState("r", "tool", "browser_open");
   show("waiting_approval");
   expect(screen.getByText("승인을 기다리는 중…")).toBeInTheDocument();
+  cleanup();
+  show("repeating");
+  expect(
+    screen.getByText("같은 말이 반복되어 잠시 멈췄어요."),
+  ).toBeInTheDocument();
 });

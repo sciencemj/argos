@@ -283,7 +283,7 @@ function StopRepeats({ settings }: { settings: MlxSettings }) {
       </label>
       <p className="m-0 pl-6 text-[12px] text-meta">
         앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은
-        한 번만 남겨요.
+        한 번만 남겨요. Qwen4는 잠시 멈추고, 다시 쓸지 계속할지 끝낼지 물어봐요.
       </p>
       <ErrorText error={put.error} />
     </div>

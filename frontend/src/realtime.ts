@@ -5,6 +5,7 @@ import {
   clearRunStates,
   clearStream,
   setRunState,
+  setStreamText,
 } from "./agentStream";
 import {
   advisePool,
@@ -20,7 +21,7 @@ export type RealtimeStatus = "connecting" | "open" | "closed";
 type Message =
   | { type: `object.${string}`; object_type: string }
   | { type: "job.updated"; job?: Partial<Job> & { kind?: string } }
-  | { type: "agent.token"; run_id: string; text: string }
+  | { type: "agent.token" | "agent.text"; run_id: string; text: string }
   | { type: "agent.state"; run_id: string; state: string; tool?: string | null }
   | {
       type: "agent.step" | "agent.status" | "agent.done" | "agent.error";
@@ -106,6 +107,9 @@ export function handleMessage(queryClient: QueryClient, message: Message) {
       return;
     case "agent.token":
       appendToken(message.run_id, message.text);
+      return;
+    case "agent.text":
+      setStreamText(message.run_id, message.text);
       return;
     case "agent.state":
       setRunState(message.run_id, message.state, message.tool);

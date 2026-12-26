@@ -126,6 +126,44 @@ test("streams a running reply and shows its approval inline", async () => {
   );
 });
 
+test("an answer that repeats itself asks what to do, and is taken back", async () => {
+  const run = {
+    ...doneRun,
+    id: "r9",
+    message_id: "m1",
+    status: "repeating" as const,
+    steps: [],
+  };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": [chat[0]],
+    "GET /api/v1/runs": [run],
+    "POST /api/v1/runs/r9/repeating": () => new Response(null, { status: 204 }),
+  });
+  const { queryClient } = renderApp("/s/s-algo");
+  const card = await screen.findByRole("region", {
+    name: "답이 같은 말을 반복할 때",
+  });
+  const say = (type: "agent.token" | "agent.text", text: string) =>
+    act(() => handleMessage(queryClient, { type, run_id: "r9", text }));
+  say("agent.token", "좋아요 빙글빙글");
+  expect(await screen.findByText("좋아요 빙글빙글")).toBeInTheDocument();
+  say("agent.text", "좋아요");
+  expect(await screen.findByText("좋아요")).toBeInTheDocument();
+  const sent = () => requests.filter((r) => r.url.endsWith("/repeating"));
+  for (const [i, [name, choice]] of [
+    ["다시 쓰기", "anew"],
+    ["계속하기", "on"],
+    ["끝내기", "end"],
+  ].entries()) {
+    const button = within(card).getByRole("button", { name });
+    await vi.waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(sent()).toHaveLength(i + 1));
+    expect(await sent()[i]?.clone().json()).toEqual({ choice });
+  }
+});
+
 test("a refused turn explains itself in Korean", async () => {
   stubApi({
     ...base,

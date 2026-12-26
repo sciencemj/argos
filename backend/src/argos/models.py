@@ -289,8 +289,8 @@ class ModelProvider(Record):
 class AgentRun(Base):
     """One agent turn, or one cloud router call metered on its own (kind="router", so a
     turn refused after routing still counts). Runtime telemetry: written directly, not
-    through event_log. status: queued | running | waiting_approval | done | error |
-    cancelled."""
+    through event_log. status: queued | running | waiting_approval | repeating | done |
+    error | cancelled."""
 
     __tablename__ = "agent_run"
 

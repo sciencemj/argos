@@ -306,7 +306,7 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
             await session.scalars(
                 select(AgentRun.id).where(
                     AgentRun.id.in_(readers),
-                    AgentRun.status.in_(("queued", "running", "waiting_approval")),
+                    AgentRun.status.in_(("queued", "running", "waiting_approval", "repeating")),
                 )
             )
         )
