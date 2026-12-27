@@ -149,7 +149,7 @@ requires-dist = [
     { name = "aiosqlite" },
     { name = "alembic" },
     { name = "anthropic", specifier = ">=2.17.0" },
-    { name = "dotori", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.5.0" },
+    { name = "dotori", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=0.5.2" },
     { name = "fastapi" },
     { name = "icalendar", specifier = ">=7.3.0" },
     { name = "keyring", specifier = ">=25.7.0" },
@@ -421,7 +421,7 @@ wheels = [
 
 [[package]]
 name = "dotori"
-version = "0.5.0"
+version = "0.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub" },
@@ -430,9 +430,9 @@ dependencies = [
     { name = "numpy" },
     { name = "textual" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/99/bd/e9b95df3052fef11e71671232a71071de77648b4b36400559f80f7b04a1c/dotori-0.5.0.tar.gz", hash = "sha256:b6e7341ece0d9fac2b7ce0c652e0c462c8d09b804e02232098c1677c13cd2f3b", size = 89989, upload-time = "2026-12-26T13:50:52.136Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0e/81/63fae9c6c1a20ac99a245d77a36359189623e9b8bffb5914408d419ebe6e/dotori-0.5.2.tar.gz", hash = "sha256:089aa0fe021392e10b3776d7b2a64a75aaa9034e0280a059d80b1f642960ef26", size = 116807, upload-time = "2026-12-27T09:34:02.624Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/cd/dbd35da70e1618d7b2c5a17f4e173529d894647caca9c84e8af1058f104e/dotori-0.5.0-py3-none-macosx_14_0_arm64.whl", hash = "sha256:47d646ceb3fd79d26bb8062f184b8da4c55c785a53c22d0c374dcce862e13424", size = 102573, upload-time = "2026-12-26T13:50:50.891Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/bc/4e91ce22eaad3cb75f981fd1b210e0964f40bc407c63deef38dd436314a3/dotori-0.5.2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:2c3f426d86b812cc50d42ce3757c64f7f4dc1e058bbe0001cc61e9bb69e6007c", size = 120143, upload-time = "2026-12-27T09:34:01.509Z" },
 ]
 
 [[package]]
