@@ -103,7 +103,9 @@ class Home:
         self.work = space(client, "work")["id"]
         self.diary = space(client, "diary", private=True)["id"]
         browser = app.state.browser
-        (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True, exist_ok=True)
+        (browser.browsers / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+            parents=True, exist_ok=True
+        )
         browser.make_driver = lambda _path: FakeDriver()  # pyright: ignore[reportUnknownLambdaType]
         ctx = self.context({self.diary})
         self.ids = {

@@ -159,7 +159,8 @@ const ERROR_TEXT: Record<string, string> = {
   mlx_not_downloaded: "먼저 모델을 받아 주세요.",
   mlx_in_use:
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
-  mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
+  mlx_downloading:
+    "받는 중인 모델이에요. 다 받거나 받기를 취소한 뒤에 다시 해 주세요.",
   mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
   mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync).",
   voice_off:
@@ -485,12 +486,14 @@ export function useUndo() {
 export function useCancelJob() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (jobId: string) =>
-      data(
-        api.POST("/api/v1/jobs/{job_id}/cancel", {
-          params: { path: { job_id: jobId } },
-        }),
-      ),
+    mutationFn: async (jobId: string) => {
+      const sent = api.POST("/api/v1/jobs/{job_id}/cancel", {
+        params: { path: { job_id: jobId } },
+      });
+      // It ended in the meantime: nothing is left to cancel.
+      if ([404, 409].includes((await sent).response.status)) return;
+      await data(sent);
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.jobs }),
   });
 }

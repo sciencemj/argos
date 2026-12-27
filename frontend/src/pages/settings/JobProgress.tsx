@@ -1,4 +1,6 @@
-import type { Job } from "../../api";
+import { useState } from "react";
+import { type Job, useCancelJob } from "../../api";
+import { btn, ConfirmDialog, ErrorText } from "../../ui";
 
 export const bytes = (n: number) =>
   n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
@@ -41,5 +43,47 @@ export function JobProgress({
         />
       </span>
     </span>
+  );
+}
+
+/** A download under way, and its cancel. When it ends, whichever way, the row that shows
+ * this shows something else, and an open question goes with it. */
+export function DownloadProgress({
+  job,
+  stays = "",
+}: {
+  job?: Job;
+  /** What a cancel does not touch. */
+  stays?: string;
+}) {
+  const cancel = useCancelJob();
+  const [asking, setAsking] = useState(false);
+  const sent = cancel.variables === job?.id && !cancel.isError;
+  return (
+    <>
+      <JobProgress job={job} label={job && sent ? "취소하는 중" : "받는 중"} />
+      {job && (
+        <button
+          type="button"
+          className={btn.ghost}
+          aria-label={`${job.name} 취소`}
+          disabled={sent}
+          onClick={() => setAsking(true)}
+        >
+          취소
+        </button>
+      )}
+      <ErrorText error={cancel.error} />
+      <ConfirmDialog
+        open={asking}
+        title="받기를 취소할까요?"
+        message={`지금까지 받은 파일을 지워요. 다시 받으면 처음부터 받아요.${stays && ` ${stays}`}`}
+        confirm="받기 취소"
+        dismiss="계속 받기"
+        danger
+        onConfirm={() => job && cancel.mutate(job.id)}
+        onClose={() => setAsking(false)}
+      />
+    </>
   );
 }

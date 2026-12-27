@@ -16,7 +16,7 @@ import {
   ErrorText,
   SectionTitle,
 } from "../../ui";
-import { JobProgress } from "./JobProgress";
+import { DownloadProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
@@ -67,9 +67,7 @@ function Row({
               </button>
             </>
           )}
-          {model.state === "downloading" && (
-            <JobProgress job={progress} label="받는 중" />
-          )}
+          {model.state === "downloading" && <DownloadProgress job={progress} />}
           {model.state === "in_use" && (
             <>
               <Chip>사용 중</Chip>

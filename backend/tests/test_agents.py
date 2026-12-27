@@ -718,7 +718,9 @@ class PageDriver(FakeDriver):
 
 def use_browser(app: Any) -> None:
     browser = app.state.browser
-    (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True, exist_ok=True)
+    (browser.browsers / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+        parents=True, exist_ok=True
+    )
     browser.make_driver = lambda _path: PageDriver()  # pyright: ignore[reportUnknownLambdaType]
 
 

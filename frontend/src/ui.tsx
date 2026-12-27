@@ -572,6 +572,7 @@ export function ConfirmDialog({
   title,
   message,
   confirm,
+  dismiss = "취소",
   danger,
   onConfirm,
   onClose,
@@ -580,6 +581,7 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirm: string;
+  dismiss?: string;
   danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -591,7 +593,7 @@ export function ConfirmDialog({
       </p>
       <div className="mt-6 flex justify-end gap-2">
         <button type="button" className={btn.ghost} onClick={onClose}>
-          취소
+          {dismiss}
         </button>
         <button
           type="button"

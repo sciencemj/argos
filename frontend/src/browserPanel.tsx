@@ -14,6 +14,7 @@ import {
   useCancelRun,
   useCloseBrowser,
   useInstallBrowser,
+  useJobs,
   useRuns,
 } from "./api";
 import {
@@ -31,6 +32,7 @@ import {
   ReloadIcon,
 } from "./icons";
 import { confirmLink, openable } from "./links";
+import { DownloadProgress } from "./pages/settings/JobProgress";
 import { btn, card, ErrorText, field, SectionTitle } from "./ui";
 
 /** The page's own width; its height (`state.height`) follows the panel, within these.
@@ -334,9 +336,35 @@ function Toolbar({ state }: { state: BrowserState }) {
   );
 }
 
+/** The browser itself comes once, on request. */
+function InstallBrowser({ state }: { state: BrowserState }) {
+  const install = useInstallBrowser();
+  const { data: jobs = [] } = useJobs();
+  if (state.installing)
+    return (
+      <div className="flex w-full max-w-[420px] flex-wrap items-center gap-2">
+        <DownloadProgress
+          job={jobs.find((j) => j.ref === "browser" && j.status === "running")}
+        />
+      </div>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className={btn.cta}
+        disabled={install.isPending}
+        onClick={() => install.mutate(undefined)}
+      >
+        브라우저 내려받기 (약 200MB)
+      </button>
+      <ErrorText error={install.error} />
+    </>
+  );
+}
+
 /** No page is open: what this is, and a way to open one. */
 function StartPage({ state }: { state: BrowserState }) {
-  const install = useInstallBrowser();
   const [address, setAddress] = useState("");
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 pb-24 text-center">
@@ -367,16 +395,8 @@ function StartPage({ state }: { state: BrowserState }) {
           </button>
         </form>
       ) : (
-        <button
-          type="button"
-          className={btn.cta}
-          disabled={state.installing || install.isPending}
-          onClick={() => install.mutate(undefined)}
-        >
-          {state.installing ? "내려받는 중…" : "브라우저 내려받기 (약 200MB)"}
-        </button>
+        <InstallBrowser state={state} />
       )}
-      <ErrorText error={install.error} />
     </div>
   );
 }
@@ -652,7 +672,6 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
 /** Settings: the one-time download and a way to open the browser yourself. */
 export function BrowserSection() {
   const { state } = useBrowser();
-  const install = useInstallBrowser();
   if (!state) return null;
   return (
     <section
@@ -674,16 +693,8 @@ export function BrowserSection() {
           브라우저 패널 열기
         </button>
       ) : (
-        <button
-          type="button"
-          className={btn.cta}
-          disabled={state.installing || install.isPending}
-          onClick={() => install.mutate(undefined)}
-        >
-          {state.installing ? "내려받는 중… (활동에서 진행 확인)" : "내려받기"}
-        </button>
+        <InstallBrowser state={state} />
       )}
-      {install.error && <ErrorText error={install.error} />}
     </section>
   );
 }

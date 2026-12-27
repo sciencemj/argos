@@ -29,7 +29,7 @@ import {
   SelectMenu,
   VisionChip,
 } from "../../ui";
-import { JobProgress } from "./JobProgress";
+import { DownloadProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
 
 const UNAVAILABLE: Record<string, string> = {
@@ -136,9 +136,7 @@ function Row({
               받기
             </button>
           )}
-          {model.state === "downloading" && (
-            <JobProgress job={progress} label="받는 중" />
-          )}
+          {model.state === "downloading" && <DownloadProgress job={progress} />}
           {model.state === "ready" && model.in_use && <Chip>사용 중</Chip>}
           {model.state === "ready" && !model.in_use && (
             <>
@@ -182,7 +180,10 @@ function Row({
             최고 속도도 고를 수 있어요. 받지 않아도 지금처럼 쓸 수 있어요.
           </span>
           {model.job_id ? (
-            <JobProgress job={progress} label="받는 중" />
+            <DownloadProgress
+              job={progress}
+              stays="이미 받은 모델은 그대로 쓸 수 있어요."
+            />
           ) : (
             <button
               type="button"

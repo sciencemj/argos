@@ -1,6 +1,7 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MlxModel, VoiceModel } from "../api";
+import { handleBrowser } from "../browserStore";
 import {
   budget,
   cloudProvider,
@@ -8,6 +9,7 @@ import {
   spaces,
   usage,
 } from "../fixtures";
+import { handleMessage } from "../realtime";
 import { pickOption } from "../test-select";
 import { renderApp, stubApi } from "../test-utils";
 
@@ -739,6 +741,107 @@ test("a downloaded Qwen4 offers its new file, and gets it on a click", async () 
   expect(await screen.findByText(/받는 중/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /새 파일 받기/ })).toBeNull();
   expect(screen.getByText("사용 중")).toBeInTheDocument();
+});
+
+test.each([
+  ["a model", "absent", 202],
+  ["a model, just as it ends", "ready", 409],
+  ["the extra file of a model that stays", "extra", 202],
+])(
+  "cancelling the download of %s asks first and gives the row back",
+  async (_, end, status) => {
+    const extra = end === "extra";
+    const model = {
+      ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+      ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
+      ...{ family: "", variant: "", quality: "", note: "큰 모델" },
+      ...{ verified: true, recommended: true, vision: true, in_use: false },
+      ...{
+        state: extra ? "ready" : "downloading",
+        job_id: "j1" as string | null,
+      },
+      ...{ provider_id: null, extra_size: extra ? 1.6e9 : 0, peak_memory: 0 },
+    };
+    const job = {
+      id: "j1",
+      name: "모델 받기: Qwen4-35B-A3B",
+      kind: "download",
+    };
+    const requests = stubApi({
+      ...base,
+      "GET /api/v1/jobs": [{ ...job, status: "running", log: [] }],
+      "GET /api/v1/mlx/models": () => ({ unavailable: null, models: [model] }),
+      "GET /api/v1/mlx/settings": {},
+      "POST /api/v1/jobs/j1/cancel": () =>
+        Response.json({ detail: "job is not running" }, { status }),
+    });
+    const { queryClient } = renderApp("/settings");
+    const name = "모델 받기: Qwen4-35B-A3B 취소";
+    const cancels = () => requests.filter((r) => r.url.endsWith("/cancel"));
+    fireEvent.click(await screen.findByRole("button", { name }));
+    const dialog = screen.getByRole("dialog", { name: "받기를 취소할까요?" });
+    expect(dialog).toHaveTextContent(/처음부터/);
+    expect(/이미 받은 모델은 그대로/.test(dialog.textContent ?? "")).toBe(
+      extra,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "계속 받기" }));
+    expect(cancels()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "받기 취소" }));
+    expect(await screen.findByText(/취소하는 중/)).toBeInTheDocument();
+    await vi.waitFor(() => expect(cancels()).toHaveLength(1));
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    model.job_id = null;
+    model.state = extra ? "ready" : end;
+    act(() =>
+      handleMessage(queryClient, {
+        type: "job.updated",
+        job: { ...job, status: "cancelled" },
+      }),
+    );
+    const next = { absent: "받기", ready: "기본 모델로 사용" }[end];
+    expect(
+      await screen.findByRole("button", { name: next ?? /새 파일 받기/ }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("a question about a download that ends meanwhile goes away with it", async () => {
+  const state = { installed: false, installing: true, open: false };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/jobs": [
+      {
+        ...{ id: "b1", name: "에이전트 브라우저 내려받기", kind: "download" },
+        ...{ status: "running", ref: "browser", log: ["40% of 90 MiB"] },
+      },
+    ],
+  });
+  renderApp("/settings?tab=system");
+  await screen.findByRole("button", { name: "검색·명령" });
+  const show = (over: object) =>
+    act(() =>
+      handleBrowser({ type: "state", ...state, ...over } as Parameters<
+        typeof handleBrowser
+      >[0]),
+    );
+  show({});
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "에이전트 브라우저 내려받기 취소",
+    }),
+  );
+  expect(screen.getByRole("dialog", { name: /받기를 취소/ })).toBeVisible();
+  show({ installed: true, installing: false });
+  expect(screen.queryByRole("dialog", { name: /받기를 취소/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "브라우저 패널 열기" }),
+  ).toBeInTheDocument();
+  expect(requests.some((r) => r.method === "POST")).toBe(false);
 });
 
 test("stopping an answer that repeats itself is on, and off with one click", async () => {

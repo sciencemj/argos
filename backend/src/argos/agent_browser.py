@@ -9,6 +9,7 @@ import io
 import logging
 import os
 import re
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -471,25 +472,28 @@ async def install_chromium(browsers: Path, note: Callable[[str], None]) -> None:
 
     node, cli = compute_driver_executable()
     driver_env = cast(dict[str, str], get_driver_env())  # pyright: ignore[reportUnknownMemberType]
-    process = await asyncio.create_subprocess_exec(
-        node,
-        cli,
-        "install",
-        "chromium-headless-shell",
-        env={**driver_env, "PLAYWRIGHT_BROWSERS_PATH": str(browsers)},
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    assert process.stdout is not None
-    try:
-        async for line in process.stdout:
-            if text := line.decode(errors="replace").strip():
-                note(text[:200])
-        if await process.wait() != 0:
-            raise BrowserError("브라우저를 내려받지 못했어요")
-    finally:
-        if process.returncode is None:
-            process.kill()
+    # Playwright leaves its archive in TMPDIR when it is stopped.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        process = await asyncio.create_subprocess_exec(
+            node,
+            cli,
+            "install",
+            "chromium-headless-shell",
+            env={**driver_env, "PLAYWRIGHT_BROWSERS_PATH": str(browsers), "TMPDIR": scratch},
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        assert process.stdout is not None
+        try:
+            async for line in process.stdout:
+                if text := line.decode(errors="replace").strip():
+                    note(text[:200])
+            if await process.wait() != 0:
+                raise BrowserError("브라우저를 내려받지 못했어요")
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
 
 
 class AgentBrowser:
@@ -541,7 +545,8 @@ class AgentBrowser:
 
     @property
     def installed(self) -> bool:
-        return any(self.browsers.glob("chromium_headless_shell-*"))
+        """Playwright's mark comes last: without it the folder is half unpacked."""
+        return any(self.browsers.glob("chromium_headless_shell-*/INSTALLATION_COMPLETE"))
 
     @property
     def controlled(self) -> bool:
@@ -844,7 +849,9 @@ class AgentBrowser:
             finally:
                 asyncio.get_running_loop().call_soon(self._changed)
 
-        job = self.supervisor.start("에이전트 브라우저 내려받기", work(), kind="download")
+        job = self.supervisor.start(
+            "에이전트 브라우저 내려받기", work(), kind="download", ref="browser"
+        )
         self._install = job
         self._changed()
 

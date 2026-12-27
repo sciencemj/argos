@@ -304,6 +304,58 @@ def test_a_model_without_the_extra_file_works_on_and_can_get_it_alone(
     assert not folder.exists()
 
 
+@pytest.mark.parametrize("extra", [False, True])
+@pytest.mark.parametrize("late", [False, True])
+def test_a_cancel_leaves_a_whole_model_or_none(
+    mlx_app: tuple[Any, TestClient],
+    with_extra: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    extra: bool,
+    late: bool,
+) -> None:
+    """`extra`: of the one file for a model that is there. `late`: while the checked files are
+    put in place, which goes on to its end."""
+    app, client = mlx_app
+    store = app.state.mlx_models
+    if extra:
+        install(app, QWEN4)
+    begun, go_on, hold = threading.Event(), threading.Event(), asyncio.Event()
+    if late:
+        name = "_add" if extra else "_install"
+        real = getattr(mlx_models, name)
+
+        def slow(*args: Any) -> None:
+            begun.set()
+            assert go_on.wait(5)
+            real(*args)
+
+        monkeypatch.setattr(mlx_models, name, slow)
+    else:
+
+        async def hang(_request: httpx2.Request) -> httpx2.Response:
+            begun.set()
+            await hold.wait()  # never set
+            raise AssertionError
+
+        store.transport = httpx2.MockTransport(hang)
+    client.post(f"{API}/mlx/models/{QWEN4}/{'extra' if extra else 'download'}")
+    assert begun.wait(5)
+    url = f"{API}/jobs/{store.jobs[QWEN4].id}/cancel"
+    assert client.post(url).status_code == 202
+    go_on.set()
+    for _ in range(500):
+        if model_state(client, QWEN4)["job_id"] is None:
+            break
+        time.sleep(0.01)
+    state = model_state(client, QWEN4)
+    assert client.post(url).status_code == 409
+    assert state["state"] == ("ready" if extra or late else "absent")
+    assert state["extra_size"] == (600 if extra and not late else 0)
+    folder = store.model_dir(QWEN4)
+    assert list(store.root().iterdir()) == ([folder] if extra or late else [])
+    assert not folder.exists() or mlx_models.only_owned(folder)
+
+
 def test_a_wrong_extra_file_leaves_the_model_as_it_was(
     mlx_app: tuple[Any, TestClient], with_extra: list[str]
 ) -> None:
