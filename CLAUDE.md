@@ -128,7 +128,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
 - `realtime.ts`: `/ws` 하나로 `object.*` → `invalidateFor`, `agent.*` → `agentStream.ts`. 재연결 시 전체 refetch.
 - 라우트(`routes.tsx`): `/today`, `/s/:spaceId?tab=`(채팅·할 일·일정·기억·자료), `/activity`, `/approvals`, `/review`,
   `/settings?tab=`, `/quick`. 셸은 `layout/Shell.tsx` + `Sidebar.tsx`.
-- `chat.tsx`(대화·입력창·결정 카드), `modelPicker.tsx`(모델 메뉴, 채팅에서 고른 모델은 스페이스별로 기억), `commandBar.tsx`, `DraftPanel.tsx`, `artifact.tsx`(sandbox iframe + 네트워크 없는 CSP),
+- `chat.tsx`(대화·입력창·결정 카드), `modelPicker.tsx`(봇·모델·생각·터보 패널, 채팅에서 고른 모델은 스페이스별로 기억), `commandBar.tsx`, `DraftPanel.tsx`, `artifact.tsx`(sandbox iframe + 네트워크 없는 CSP),
   `quickAdd.tsx`, `motion.tsx`.
 - `ui.tsx` 공용 컴포넌트: 네이티브 `<select>`·`window.confirm` 대신 `SelectMenu`·`ConfirmDialog`
   (테스트는 `test-select.ts`).
