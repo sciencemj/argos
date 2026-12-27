@@ -3967,6 +3967,10 @@ export interface components {
             output_tokens: number;
             /** Cost Usd */
             cost_usd: number;
+            /** Context Used */
+            context_used?: number | null;
+            /** Context Room */
+            context_room?: number | null;
             /** Error Text */
             error_text: string | null;
             /**

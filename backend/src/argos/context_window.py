@@ -15,7 +15,17 @@ from argos import services
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
-from argos.runtime import CONTEXT, LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec, on_ssd
+from argos.runtime import (
+    CONTEXT,
+    LLM,
+    Completion,
+    MlxChatLLM,
+    Msg,
+    OpenAIChatLLM,
+    ToolCall,
+    ToolSpec,
+    on_ssd,
+)
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +83,16 @@ def clip(text: str, limit: int) -> str:
 def size(m: Msg) -> int:
     calls = "".join(json.dumps(c.arguments, ensure_ascii=False) for c in m.tool_calls)
     return tokens(m.content + m.thoughts + calls) + PICTURE * (len(m.images) + len(m.pictures))
+
+
+def used(completion: Completion, asked: int) -> int:
+    """What one request took with its answer: the provider's count of the prompt, else
+    `asked`, our estimate. Of the answer only what the next request holds again: providers
+    count hidden reasoning as output too."""
+    answer = Msg("assistant", completion.text, completion.tool_calls, thoughts=completion.thoughts)
+    if completion.summed or not completion.input_tokens:
+        return asked + size(answer)
+    return completion.input_tokens + min(size(answer), completion.output_tokens or size(answer))
 
 
 def spec_tokens(specs: Sequence[ToolSpec]) -> int:

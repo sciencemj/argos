@@ -637,6 +637,7 @@ class Runner:
         fixed = words + context_window.spec_tokens(specs)
         room = await context_window.room(provider, model_id, llm, self.where, fixed)
         room, specs = context_window.fitting(room, words, specs)
+        hooks.room = room.prompt
         offered = {s.name for s in specs}
         system = system_prompt(space, bot, offered)  # no rules for tools it does not get
         registry = ToolRegistry([t for t in self.registry.tools.values() if t.name in offered])
@@ -739,6 +740,7 @@ class _Hooks:
         self.cloud = cloud
         self.slot = slot
         self.seq = 0
+        self.room: int | None = None  # tokens one request of this turn may have
 
     async def before_call(self) -> None:
         """Before every cloud request, a summary's too: a long tool loop stops at the
@@ -772,8 +774,9 @@ class _Hooks:
             asked.sources = sorted({*asked.sources, *now})
         self._stored = set(now)
 
-    async def usage(self, completion: Completion) -> None:
-        """Metered per call, so budgets see a run's spending while it runs."""
+    async def usage(self, completion: Completion, asked: int | None = None) -> None:
+        """Metered per call, so budgets see a run's spending while it runs. `asked`: our
+        estimate of the request, for a call of the turn itself (not a summary's)."""
         spent = completion.input_tokens + completion.output_tokens
         cost = completion.cost_usd
         if cost is None:
@@ -785,11 +788,18 @@ class _Hooks:
                 completion.output_tokens,
                 where,
             )
+        last: dict[str, Any] = {}
+        if asked is not None:
+            last = {
+                "context_used": context_window.used(completion, asked),
+                "context_room": self.room,
+            }
         async with self.runner.sessionmaker() as session:
             await session.execute(
                 update(AgentRun)
                 .where(AgentRun.id == self.run_id)
                 .values(
+                    **last,
                     input_tokens=AgentRun.input_tokens + completion.input_tokens,
                     output_tokens=AgentRun.output_tokens + completion.output_tokens,
                     cloud_tokens=AgentRun.cloud_tokens + (spent if self.cloud else 0),

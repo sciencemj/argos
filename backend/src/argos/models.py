@@ -327,6 +327,10 @@ class AgentRun(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     # Tokens this run sent to or got from cloud models: what budgets count.
     cloud_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Of its last model call alone (the counts above are sums over all of them): how much that
+    # request and its answer took, of what the model was planned to read at once.
+    context_used: Mapped[int | None] = mapped_column(Integer)
+    context_room: Mapped[int | None] = mapped_column(Integer)
     error_text: Mapped[str | None] = mapped_column(Text)
     # Of everything that was ever in its prompts; what it writes gets them (runner.py).
     sources: Mapped[list[str]] = _sources()

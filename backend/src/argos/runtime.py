@@ -123,6 +123,7 @@ class Completion:
     cost_usd: float | None = None
     raw: Any = None
     thoughts: str = ""  # with `MlxChatLLM.keep_thoughts`: those of its text
+    summed: bool = False  # its counts may be of several requests, not of this one alone
 
 
 @dataclass
@@ -423,7 +424,9 @@ class AnthropicLLM:
                 calls[-1].error = CALL_CUT
         raw = [b.model_dump(exclude_none=True) for b in final.content]
         usage = final.usage
-        yield Completion(text, calls, usage.input_tokens, usage.output_tokens, raw=raw)
+        # What a cache gave is not in `input_tokens`, but the model read it too.
+        cached = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
+        yield Completion(text, calls, usage.input_tokens + cached, usage.output_tokens, raw=raw)
 
 
 # In-app MLX ------------------------------------------------------------------------------
@@ -923,6 +926,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
         stop_repeats = False  # set per call from the setting (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
         thoughts = ""  # of the last answer, for dotori's engine
+        read = 0  # tokens of the last prompt; 0: not known (pictures through mlx-vlm)
         before = 0  # set per call: how many messages stand before the newest question
         again: Again | None = None  # set per call: an answer to go on with (MlxChatLLM)
         # Set per call: whether someone can be asked about a loop (`Circled`).
@@ -1011,11 +1015,13 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
                 model.plain_positions()
             prompt = render(messages)
             pictures = _pictures(messages)
+            self.read = 0
             if pictures and not engine:
                 reuse = kept if self.memo is not None else None
                 yield from self.read_pictures(prompt, pictures, thinking, reuse)
                 return
             tokens: list[Any] = placed(messages) if engine else encode(messages)
+            self.read = len(tokens)
             state: Any = None
             cache: list[Any] = []
             if engine and self.memo is not None:
@@ -1532,6 +1538,7 @@ class MlxChatLLM:
         # Only from dotori's engine.
         self.keep_thoughts = False
         self.thoughts = ""  # of the last generation
+        self.read = 0  # tokens of its prompt, if known
         self.before = 0  # messages before the newest question
         # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
@@ -1591,6 +1598,7 @@ class MlxChatLLM:
                 yield Completion(
                     answer,
                     [replace(c, id=f"call_{i}") for i, c in enumerate(calls)],
+                    input_tokens=self.read,
                     thoughts=self.thoughts if self.keep_thoughts else "",
                 )
                 return
@@ -1693,6 +1701,7 @@ class MlxChatLLM:
                         break
                     loop.call_soon_threadsafe(queue.put_nowait, piece)
                 self.thoughts = getattr(loaded, "thoughts", "")
+                self.read = getattr(loaded, "read", 0)
             except Circled as circled:  # the model is free again before anyone is asked
                 _drop_traceback(circled)
                 loop.call_soon_threadsafe(queue.put_nowait, circled)
@@ -2226,6 +2235,7 @@ class CodexAdapter:
                     "".join(parts),
                     input_tokens=int(usage.get("input_tokens", 0)),
                     output_tokens=int(usage.get("output_tokens", 0)),
+                    summed=True,
                 )
                 return
             elif kind in ("turn.failed", "error"):

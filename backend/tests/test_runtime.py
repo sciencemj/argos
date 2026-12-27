@@ -207,7 +207,11 @@ async def test_anthropic_streams_text_tool_use_and_usage() -> None:
                     "model": "m",
                     "stop_reason": None,
                     "stop_sequence": None,
-                    "usage": {"input_tokens": 12, "output_tokens": 1},
+                    "usage": {
+                        "input_tokens": 2,
+                        "cache_read_input_tokens": 10,
+                        "output_tokens": 1,
+                    },
                 },
             },
             {
@@ -1450,6 +1454,7 @@ async def test_its_thoughts_come_with_the_answer_and_go_back_with_the_next_quest
 
     one = await ask(Msg("user", "1+1?"))
     assert (one.text, one.thoughts) == ("2", "hm, two")
+    assert one.input_tokens == len(engines[0].heard[-1])  # all of it, also what it knew
     said = Msg("assistant", one.text, thoughts=one.thoughts)
     await ask(Msg("user", "1+1?"), said, Msg("user", "1+2?"))
     heard = "".join(map(chr, engines[0].heard[-1]))

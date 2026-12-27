@@ -97,7 +97,8 @@ class ApprovalWaits:
 class Hooks(Protocol):
     async def before_call(self) -> None: ...  # may raise to stop the loop (budget)
 
-    async def usage(self, completion: Completion) -> None: ...  # after every model call
+    # After every model call; `asked`: our estimate of the request's tokens.
+    async def usage(self, completion: Completion, asked: int | None = None) -> None: ...
 
     async def token(self, text: str) -> None: ...
 
@@ -494,7 +495,7 @@ async def run_loop(
                 completion = event
         if completion is None:
             raise services.KernelError("the model returned nothing", "model_empty")
-        await hooks.usage(completion)
+        await hooks.usage(completion, spec_tokens(specs) + sum(map(size, messages)))
         result.input_tokens += completion.input_tokens
         result.output_tokens += completion.output_tokens
         if completion.cost_usd is not None:

@@ -404,6 +404,10 @@ class RunOut(Out):
     input_tokens: int
     output_tokens: int
     cost_usd: float
+    # Tokens of the last model call with its answer, and how many the model may read at once;
+    # None before the first call.
+    context_used: int | None = None
+    context_room: int | None = None
     error_text: str | None
     created_at: datetime
     finished_at: datetime | None
