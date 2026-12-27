@@ -92,25 +92,50 @@ def test_the_newest_that_fit_are_told_whole(home: Home) -> None:
     assert note.endswith("`recall` finds them.]")
 
 
-def test_a_private_memory_stays_here_and_does_not_stop_a_cloud_turn(home: Home) -> None:
+def test_a_private_memory_is_told_only_in_its_own_space(home: Home) -> None:
     home.save("공개 기억")
-    said = home.ask(where=home.secret)[-1]
     home.save("비밀 기억", home.secret)
-    assert "비밀 기억" in home.ask(where=home.secret)[-1].content
-    # A main memory that was said in a private space, too.
+    # A memory used everywhere that was said in the private space.
     with sqlite3.connect(home.app.state.settings.db_file) as db:
         db.execute(
             "UPDATE memory SET scope = 'main', source_space_id = ? WHERE content = '비밀 기억'",
             (home.secret,),
         )
-    said = home.ask(cloud=True)[-1]
-    assert "공개 기억" in said.content and "비밀" not in said.content
-    assert home.secret not in (said.sources or ()) and home.secret not in home.sources()[-1]
-    # A model on this Mac is told it, and question and answer say where it came from.
-    said = home.ask("또 있어?")[-1]
+    said = home.ask(where=home.secret)[-1]
     assert "비밀 기억" in said.content and home.secret in (said.sources or ())
-    assert all(home.secret in s for s in home.sources()[-2:])
-    assert "또 있어?" not in str(home.ask(cloud=True))
+    for cloud in (False, True):
+        said = home.ask("또 있어?", cloud=cloud)[-1]
+        assert "공개 기억" in said.content and "비밀" not in said.content
+        assert home.secret not in (said.sources or ())
+        assert all(home.secret not in s for s in home.sources()[-2:])
+    assert "또 있어?" in str(home.ask(cloud=True))  # a cloud model chosen later sees all of it
+    assert home.recall("비밀") == ["비밀 기억"]
+
+
+def test_a_space_counts_as_it_is_now(home: Home) -> None:
+    home.save("비밀 기억", home.secret)
+    with sqlite3.connect(home.app.state.settings.db_file) as db:
+        db.execute("UPDATE memory SET scope = 'main'")
+
+    def private(space_id: str, value: bool) -> None:
+        url = f"{API}/spaces/{space_id}"
+        assert home.client.patch(url, json={"private": value}).is_success
+
+    assert "비밀 기억" not in home.ask()[-1].content
+    private(home.secret, False)
+    assert "비밀 기억" in home.ask()[-1].content
+    private(home.secret, True)
+    assert "비밀 기억" not in home.ask()[-1].content
+    private(home.space, True)  # another private space is not its own either
+    assert "비밀 기억" not in home.ask()[-1].content
+
+
+def test_a_sensitive_memory_is_still_told_on_this_mac(home: Home) -> None:
+    home.save("공개 기억")
+    with sqlite3.connect(home.app.state.settings.db_file) as db:
+        db.execute("UPDATE memory SET sources = '[\"local\"]'")
+    assert "공개 기억" in home.ask()[-1].content
+    assert "공개 기억" not in home.ask(cloud=True)[-1].content
 
 
 @pytest.mark.parametrize(

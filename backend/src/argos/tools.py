@@ -373,12 +373,14 @@ async def memory_note(
     session: AsyncSession, space_id: str, cloud: bool, room: int, more: str
 ) -> tuple[str, set[str]]:
     """The memories a turn is told, newest first and each one whole, with their sources; empty
-    without any. `room`: at most so many tokens; `more`: said when some are left out."""
+    without any. Not those from another private space, on this Mac neither: question and answer
+    would carry that source, and no cloud model could see them later. `room`: at most so many
+    tokens; `more`: said when some are left out."""
     query = select(Memory).where(
-        usable_memory(), Memory.scope.in_(("main", memory_scope(space_id)))
+        usable_memory(),
+        Memory.scope.in_(("main", memory_scope(space_id))),
+        privacy.visible(Memory, *(() if cloud else (space_id, privacy.LOCAL))),
     )
-    if cloud:
-        query = query.where(privacy.visible(Memory))
     # shortcut: no older one is looked at; more than this many never fit.
     newest = query.order_by(Memory.created_at.desc(), Memory.id.desc()).limit(MEMORY_NOTE // 2)
     left = min(MEMORY_NOTE, room) - tokens(MEMORIES + more)
