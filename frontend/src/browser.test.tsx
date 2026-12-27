@@ -11,6 +11,7 @@ import { renderApp, stubApi } from "./test-utils";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const state = {
@@ -86,6 +87,48 @@ test("the agent's pointer moves to each press and hides while the user drives", 
   expect(pointer).toHaveStyle({ left: "50%", top: "50%" });
   act(() => handleBrowser({ ...state, controlled: true, action: "" }));
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
+});
+
+test.each([
+  // page, the conversation in it, and the width its text gives up: none, some, all, no room
+  [1376, 760, "0px"],
+  [1056, 760, "104px"],
+  [652, 572, "212px"],
+  [650, 570, null],
+])("the small laptop on a page of %ipx", async (page, talk, given) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const isPage = (el: Element) => el.hasAttribute("data-scroller");
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return isPage(this) ? page : talk;
+    },
+  );
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      const right = isPage(this) ? page : (page + talk) / 2;
+      return { left: 0, right, top: 0, bottom: 0 } as DOMRect;
+    },
+  );
+  stubApi({ "GET /api/v1/spaces": spaces });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => handleBrowser(state));
+  const laptop = await screen.findByRole("button", { name: /크게 보기/ });
+  const width = () =>
+    document.documentElement.style.getPropertyValue("--laptop");
+  expect(width()).toBe(given ?? "0px");
+  // Beside the text it needs no room under the last message.
+  expect(laptop.classList.contains("left-2")).toBe(given === null);
+  const under = document.querySelector("section[aria-label=대화] .h-40");
+  expect(under !== null).toBe(given === null);
+  act(() => handleBrowser({ ...state, open: false }));
+  expect(width()).toBe("");
 });
 
 test("a press on a taller page lands where it was made", async () => {

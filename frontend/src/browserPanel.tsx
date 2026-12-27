@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -617,7 +618,55 @@ export function useBrowserMini(spaceId: string) {
   return !!state?.open && state.space_id === spaceId && !shown;
 }
 
-export function BrowserMini({ spaceId }: { spaceId: string }) {
+/** What the laptop takes at the right of the text: 20px between, itself, 12px to the edge. */
+const LAPTOP = 20 + 220 + 12;
+/** The narrowest the text beside it may get. */
+const TEXT = 360;
+/** For all that scrolls past the laptop: what of its room the page's margin does not give. */
+export const pastLaptop = "pr-(--laptop,0px)";
+
+/** Whether the laptop has room beside the conversation (`content`), and `--laptop`: the
+ * width the text gives up for it. `split`: the draft is on the right, not a free margin. */
+export function useLaptopRoom(
+  on: boolean,
+  content: RefObject<HTMLElement | null>,
+  split: boolean,
+) {
+  const [aside, setAside] = useState(false);
+  // Before the first paint with the laptop, so the text moves once.
+  useLayoutEffect(() => {
+    const box = content.current;
+    const page = box?.closest<HTMLElement>("[data-scroller]");
+    if (!on || !box || !page || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const measure = () => {
+      const edge = page.getBoundingClientRect().left + page.clientWidth;
+      const free = split ? 12 : edge - box.getBoundingClientRect().right;
+      const given = Math.max(0, LAPTOP - free);
+      const fits = box.clientWidth - given >= TEXT;
+      root.style.setProperty("--laptop", fits ? `${given}px` : "0px");
+      setAside(fits);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--laptop");
+    };
+  }, [on, split, content]);
+  return aside;
+}
+
+/** `aside`: at the right of the text, else above the composer on the left. */
+export function BrowserMini({
+  spaceId,
+  aside,
+}: {
+  spaceId: string;
+  aside: boolean;
+}) {
   const { state, frame, pointer } = useBrowser();
   if (!useBrowserMini(spaceId) || !state) return null;
   // The lid keeps a laptop's shape: of a taller page, the part around the last press.
@@ -630,7 +679,12 @@ export function BrowserMini({ spaceId }: { spaceId: string }) {
       type="button"
       aria-label="에이전트 브라우저 크게 보기"
       data-opens-browser
-      className="laptop group absolute bottom-full left-2 flex w-[min(220px,55%)] cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left"
+      className={`laptop group absolute bottom-full flex cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left ${
+        // The composer's box is 8px wider than the text on each side.
+        aside
+          ? "right-[calc(var(--laptop)-232px)] w-[220px]"
+          : "left-2 w-[min(220px,55%)]"
+      }`}
       onClick={() => showBrowser(true)}
     >
       <span

@@ -42,7 +42,12 @@ import {
   useUploadImage,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
-import { BrowserMini, useBrowserMini } from "./browserPanel";
+import {
+  BrowserMini,
+  pastLaptop,
+  useBrowserMini,
+  useLaptopRoom,
+} from "./browserPanel";
 import {
   conversation,
   openedAt,
@@ -1394,6 +1399,7 @@ export function SpaceChat({
     }
   }, [thread, linked]);
   const laptop = useBrowserMini(space.id);
+  const aside = useLaptopRoom(laptop, follow.content, !!beside);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
@@ -1545,112 +1551,118 @@ export function SpaceChat({
             )}
           </>
         )}
-        {/* All at once: the row above and the replies' details would move the messages. */}
-        {isLoading || listing || loadingRuns || linked ? (
-          <Skeleton />
-        ) : messages.length === 0 ? (
-          <div className="content-in flex flex-col items-center gap-4 py-6">
-            <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
-            {thread === "new" && threads.length > 0 && (
-              <section
-                aria-label="지난 대화"
-                className="flex w-full max-w-[420px] flex-col"
-              >
-                <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
-                  지난 대화
-                </h2>
-                {threads.slice(0, RECENT).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
-                    onClick={() => setThread(t.id)}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                    <span className="shrink-0 text-[12px] text-meta">
-                      {formatTime(t.last_at)}
-                    </span>
-                  </button>
-                ))}
-              </section>
-            )}
-          </div>
-        ) : (
-          <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
-            {messages.map((message) => {
-              if (message.role === "assistant")
+        <div className={`flex flex-col gap-4 ${pastLaptop}`}>
+          {/* All at once: the row above and the replies' details would move the messages. */}
+          {isLoading || listing || loadingRuns || linked ? (
+            <Skeleton />
+          ) : messages.length === 0 ? (
+            <div className="content-in flex flex-col items-center gap-4 py-6">
+              <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
+              {thread === "new" && threads.length > 0 && (
+                <section
+                  aria-label="지난 대화"
+                  className="flex w-full max-w-[420px] flex-col"
+                >
+                  <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
+                    지난 대화
+                  </h2>
+                  {threads.slice(0, RECENT).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+                      onClick={() => setThread(t.id)}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      <span className="shrink-0 text-[12px] text-meta">
+                        {formatTime(t.last_at)}
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              )}
+            </div>
+          ) : (
+            <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
+              {messages.map((message) => {
+                if (message.role === "assistant")
+                  return (
+                    <li key={message.id}>
+                      <Reply
+                        message={message}
+                        run={byId.get(message.run_id ?? "")}
+                        escalate={escalateFor(byId.get(message.run_id ?? ""))}
+                      />
+                    </li>
+                  );
+                const run = byMessage.get(message.id);
                 return (
-                  <li key={message.id}>
-                    <Reply
-                      message={message}
-                      run={byId.get(message.run_id ?? "")}
-                      escalate={escalateFor(byId.get(message.run_id ?? ""))}
-                    />
+                  <li key={message.id} className="flex flex-col gap-6">
+                    {(message.images ?? []).length > 0 && (
+                      <ul className="m-0 -mb-4 flex max-w-[80%] list-none flex-wrap justify-end gap-2 self-end p-0">
+                        {(message.images ?? []).map((id, i) => (
+                          <li key={id}>
+                            <a
+                              href={imageUrl(id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => {
+                                if (!inDesktopApp()) return; // the app's webview opens no new windows
+                                e.preventDefault();
+                                void openExternal(
+                                  new URL(imageUrl(id), window.location.href)
+                                    .href,
+                                );
+                              }}
+                            >
+                              <img
+                                src={imageUrl(id)}
+                                alt={`보낸 사진 ${i + 1}`}
+                                className="max-h-48 max-w-60 rounded-2xl border border-line-soft object-cover"
+                              />
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p
+                      className={`${isUnsent(message) ? "sent-in" : ""} m-0 max-w-[80%] self-end rounded-2xl rounded-br-md bg-inset px-4 py-2.5 text-[15px] break-keep wrap-anywhere whitespace-pre-wrap text-text select-text`}
+                    >
+                      {message.body}
+                    </p>
+                    {!run && send.isPending && message === messages.at(-1) && (
+                      <p
+                        className="rise-in m-0 text-[13.5px] text-meta"
+                        aria-live="polite"
+                      >
+                        <span className="working-text">생각하는 중…</span>
+                      </p>
+                    )}
+                    {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
+                      <PendingReply run={run} approvals={approvals} />
+                    )}
+                    {run &&
+                      !replied.has(run.id) &&
+                      (run.status === "error" ||
+                        run.status === "cancelled") && (
+                        <Failed
+                          run={run}
+                          escalate={
+                            run.status === "error"
+                              ? escalateFor(run)
+                              : undefined
+                          }
+                        />
+                      )}
                   </li>
                 );
-              const run = byMessage.get(message.id);
-              return (
-                <li key={message.id} className="flex flex-col gap-6">
-                  {(message.images ?? []).length > 0 && (
-                    <ul className="m-0 -mb-4 flex max-w-[80%] list-none flex-wrap justify-end gap-2 self-end p-0">
-                      {(message.images ?? []).map((id, i) => (
-                        <li key={id}>
-                          <a
-                            href={imageUrl(id)}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => {
-                              if (!inDesktopApp()) return; // the app's webview opens no new windows
-                              e.preventDefault();
-                              void openExternal(
-                                new URL(imageUrl(id), window.location.href)
-                                  .href,
-                              );
-                            }}
-                          >
-                            <img
-                              src={imageUrl(id)}
-                              alt={`보낸 사진 ${i + 1}`}
-                              className="max-h-48 max-w-60 rounded-2xl border border-line-soft object-cover"
-                            />
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p
-                    className={`${isUnsent(message) ? "sent-in" : ""} m-0 max-w-[80%] self-end rounded-2xl rounded-br-md bg-inset px-4 py-2.5 text-[15px] break-keep wrap-anywhere whitespace-pre-wrap text-text select-text`}
-                  >
-                    {message.body}
-                  </p>
-                  {!run && send.isPending && message === messages.at(-1) && (
-                    <p
-                      className="rise-in m-0 text-[13.5px] text-meta"
-                      aria-live="polite"
-                    >
-                      <span className="working-text">생각하는 중…</span>
-                    </p>
-                  )}
-                  {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
-                    <PendingReply run={run} approvals={approvals} />
-                  )}
-                  {run &&
-                    !replied.has(run.id) &&
-                    (run.status === "error" || run.status === "cancelled") && (
-                      <Failed
-                        run={run}
-                        escalate={
-                          run.status === "error" ? escalateFor(run) : undefined
-                        }
-                      />
-                    )}
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        {/* Room under the last message for the laptop floating above the composer. */}
-        {laptop && <div aria-hidden="true" className="h-40" />}
+              })}
+            </ol>
+          )}
+          {/* No room beside the messages: under the last one, for the laptop above the
+            composer. */}
+          {laptop && !aside && <div aria-hidden="true" className="h-40" />}
+        </div>
       </section>
       {/* The room the composer takes at the end of the page. */}
       <div
@@ -1663,7 +1675,7 @@ export function SpaceChat({
             ref={follow.dock}
             className={`${half} pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
           >
-            <BrowserMini spaceId={space.id} />
+            <BrowserMini spaceId={space.id} aside={aside} />
             <button
               type="button"
               aria-label="맨 아래로"
