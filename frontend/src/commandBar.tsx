@@ -13,6 +13,7 @@ import {
   useRunCommand,
   useSpaces,
 } from "./api";
+import { showBrowser, useBrowser } from "./browserStore";
 import { hideQuickWindow, inDesktopApp, openMainWindow } from "./desktop";
 import { CloseIcon, MicIcon, StopIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
@@ -122,6 +123,7 @@ function Bar({ quick }: { quick?: Quick }) {
   const settled = useSettled(text.trim());
   const preview = useCommandPreview(settled, spaceId);
   const runCommand = useRunCommand();
+  const browser = useBrowser();
   const input = useRef<HTMLInputElement>(null);
   const slash = text.trimStart().startsWith("/");
 
@@ -244,6 +246,20 @@ function Bar({ quick }: { quick?: Quick }) {
       tag: "이동",
       run: () => go("/settings"),
     },
+    // The quick window has no panel of its own.
+    ...(quick
+      ? []
+      : [
+          {
+            id: "a-browser",
+            label: browser.shown ? "브라우저 접기" : "브라우저 열기",
+            tag: "이동",
+            run: () => {
+              close();
+              showBrowser(!browser.shown);
+            },
+          },
+        ]),
     {
       id: "t-light",
       label: "라이트 테마",

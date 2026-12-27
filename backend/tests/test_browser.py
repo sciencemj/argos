@@ -646,10 +646,11 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
             assert socket.receive_json()["open"] is False
             socket.send_json({"type": "control", "on": True})
             assert socket.receive_json()["controlled"] is True
-            socket.send_json({"type": "goto", "url": "example.com"})
+            socket.send_json({"type": "goto", "url": "example.com", "space_id": "s"})
             assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 1}
             shown = socket.receive_json()
             assert shown["url"] == "https://example.com"
+            assert shown["space_id"] == "s"  # opened by hand: shown where they were
             assert (shown["can_back"], shown["can_forward"]) == (True, False)
             for kind in ("back", "forward", "reload"):
                 socket.send_json({"type": kind})

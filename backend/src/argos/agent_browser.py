@@ -795,6 +795,8 @@ class AgentBrowser:
             if kind in ("goto", "back", "forward", "reload"):
                 self._missed = False
             if kind == "goto":
+                if self._driver is None:  # opened by hand: shown where they were
+                    self.space_id = message.get("space_id") or None
                 driver = await self._open()
                 url = str(message.get("url", ""))
                 try:

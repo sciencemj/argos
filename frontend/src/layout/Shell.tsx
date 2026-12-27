@@ -7,7 +7,11 @@ import {
 } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useSetup, useSpaces } from "../api";
-import { BrowserPanel } from "../browserPanel";
+import {
+  BrowserPanel,
+  OpenBrowserButton,
+  useBrowserShortcut,
+} from "../browserPanel";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
 import { dragRegion, inDesktopApp, onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
@@ -41,6 +45,7 @@ function useCollapsed(): [boolean, () => void] {
   // biome-ignore lint/correctness/useExhaustiveDependencies: toggle only uses the setter
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.altKey) return; // the browser panel's
       if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
         event.preventDefault();
         toggle();
@@ -139,6 +144,7 @@ export function Shell() {
   const title = usePageTitle(pathname);
   const { data: setup } = useSetup();
   useCommandShortcut();
+  useBrowserShortcut();
   const navigate = useNavigate();
   // biome-ignore lint/correctness/useExhaustiveDependencies: subscribe once
   useEffect(() => onMainNavigate((path) => navigate(path)), []);
@@ -193,6 +199,7 @@ export function Shell() {
         >
           검색·명령
         </button>
+        <OpenBrowserButton className="-mr-2" />
       </header>
       <main
         data-folded={(collapsed && inDesktopApp()) || undefined}

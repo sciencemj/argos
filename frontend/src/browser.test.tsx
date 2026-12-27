@@ -142,20 +142,93 @@ test("a press on a taller page lands where it was made", async () => {
   expect(screen.queryByTestId("agent-pointer")).not.toBeInTheDocument();
 });
 
-test("folding the panel with the keyboard leaves the focus on what opens it", async () => {
-  stubApi({ "GET /api/v1/spaces": spaces });
-  renderApp("/s/s-algo");
+test("the panel opens without an agent, folds at the same place, and is told by its words", async () => {
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  const requests = stubApi({
+    "GET /api/v1/spaces": spaces,
+    "DELETE /api/v1/browser": {},
+  });
+  const stop = connectBrowser();
+  renderApp("/activity");
   await screen.findByRole("button", { name: "검색·명령" });
+  const empty = {
+    ...state,
+    open: false,
+    url: "",
+    title: "",
+    action: "",
+    run_id: null,
+    space_id: null,
+  };
+  act(() => handleBrowser(empty));
+  // One in the phone's top bar, one at the edge of the window.
+  const openers = () =>
+    screen.getAllByRole("button", { name: "브라우저 열기" });
+  const phones = openers()[0];
+  expect(phones).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(openers()[1]); // no pointer: `detail` is 0
+  const fold = screen.getByRole("button", { name: "브라우저 접기" });
+  expect(fold).toHaveFocus();
+  expect(phones).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("textbox", { name: "주소" })).toBeInTheDocument();
+
+  // A page the user opened: nobody works, so nothing is stopped.
+  const mine = { ...state, action: "", run_id: null, controlled: true };
+  act(() => handleBrowser(mine));
+  const close = screen.getByRole("button", { name: "페이지 닫기" });
+  expect(screen.queryByRole("button", { name: "중지하고 닫기" })).toBeNull();
+  fireEvent.click(close);
+  await vi.waitFor(() =>
+    expect(requests.some((r) => r.method === "DELETE")).toBe(true),
+  );
+  expect(requests.some((r) => r.url.endsWith("/cancel"))).toBe(false);
+
+  sent.length = 0;
+  fireEvent.click(fold);
+  expect(screen.queryByRole("button", { name: "브라우저 접기" })).toBeNull();
+  expect(openers()).toContain(document.activeElement);
+  // Out of sight it is not the user's any more: an agent may be asked about it.
+  expect(sent).toMatchObject([{ type: "control", on: false }]);
+
+  // While an agent waits for the user, folding hands nothing over.
   act(() => {
-    handleBrowser(state);
+    handleBrowser({ ...state, controlled: true });
     showBrowser(true);
   });
-  const fold = await screen.findByRole("button", { name: "브라우저 접기" });
-  fold.focus();
-  fireEvent.click(fold); // no pointer: `detail` is 0
-  expect(
-    screen.getByRole("button", { name: "에이전트 브라우저 크게 보기" }),
-  ).toHaveFocus();
+  sent.length = 0;
+  fireEvent.click(screen.getByRole("button", { name: "브라우저 접기" }));
+  expect(sent).toEqual([]);
+  act(() => handleBrowser(empty));
+  stop();
+});
+
+test("the browser panel has a shortcut of its own and a line in the command bar", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  renderApp("/activity");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => handleBrowser(state));
+  const panel = () => screen.queryByRole("button", { name: "브라우저 접기" });
+  const keys = { key: "«", code: "Backslash", metaKey: true, altKey: true };
+  fireEvent.keyDown(window, keys);
+  expect(panel()).toBeInTheDocument();
+  fireEvent.keyDown(window, keys);
+  expect(panel()).toBeNull();
+  fireEvent.keyDown(window, { key: "\\", code: "Backslash", metaKey: true });
+  expect(panel()).toBeNull(); // the sidebar's
+  localStorage.clear();
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  fireEvent.click(await screen.findByRole("option", { name: /브라우저 열기/ }));
+  expect(panel()).toBeInTheDocument();
+  act(() => showBrowser(false));
 });
 
 test("a click says which picture it was made on", async () => {
@@ -316,7 +389,7 @@ test("the panel's width is remembered and a double click resets it", async () =>
   act(() => showBrowser(false));
 });
 
-test("what the user does in the browser says which space they are in", () => {
+test("what the user does in the browser says which space they are in", async () => {
   const sent: unknown[] = [];
   class Socket {
     static OPEN = 1;
@@ -325,17 +398,20 @@ test("what the user does in the browser says which space they are in", () => {
     close = () => {};
   }
   vi.stubGlobal("WebSocket", Socket);
+  stubApi({ "GET /api/v1/spaces": spaces });
   const stop = connectBrowser();
-  const from = (path: string) => {
-    history.replaceState(null, "", path);
+  const { router } = renderApp("/s/s-personal?tab=tasks");
+  await screen.findByRole("button", { name: "검색·명령" });
+  const from = async (path?: string) => {
+    if (path) await act(() => router.navigate(path));
     sendBrowser({ type: "goto", url: "example.com" });
     return (sent.at(-1) as { space_id: unknown }).space_id;
   };
-  handleBrowser({ ...state, space_id: "s-algo" });
-  expect(from("/argos/s/s-diary?tab=tasks")).toBe("s-diary");
-  expect(from("/argos/today")).toBe("s-algo"); // whose conversation opened it
-  handleBrowser({ ...state, space_id: null });
-  expect(from("/argos/today")).toBeNull();
-  history.replaceState(null, "", "/");
+  act(() => handleBrowser({ ...state, space_id: "s-algo" }));
+  expect(await from()).toBe("s-personal");
+  await vi.waitFor(async () => expect(await from("/today")).toBe("s-today"));
+  expect(await from("/activity")).toBe("s-algo"); // whose conversation opened it
+  act(() => handleBrowser({ ...state, open: false, space_id: null }));
+  expect(await from()).toBeNull(); // nobody's
   stop();
 });

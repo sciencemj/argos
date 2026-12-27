@@ -39,6 +39,9 @@ export const useBrowser = () =>
     () => view,
   );
 
+/** As it is now, outside of rendering. */
+export const readBrowser = () => view;
+
 export const showBrowser = (shown: boolean) => set({ shown });
 
 export function handleBrowser(
@@ -72,10 +75,14 @@ export function handleBrowser(
   }
 }
 
-/** The space the user is in: where their hand leads the browser belongs to it. Outside
- * the spaces, the one whose conversation opened the panel. */
-const currentSpace = () =>
-  /\/s\/([^/]+)/.exec(location.pathname)?.[1] ?? view.state?.space_id ?? null;
+let here: string | undefined;
+/** The space whose page is on screen (BrowserPanel keeps it): where the user's hand leads
+ * the browser belongs to it. */
+export const setBrowserSpace = (id?: string) => {
+  here = id;
+};
+/** Outside the spaces, the one whose conversation opened the page; else nobody's. */
+const currentSpace = () => here ?? view.state?.space_id ?? null;
 
 export const sendBrowser = (message: Record<string, unknown>) => {
   if (socket?.readyState === WebSocket.OPEN)
