@@ -80,19 +80,23 @@ def clip(text: str, limit: int) -> str:
     return text.encode()[: max(limit, 0) * 3].decode(errors="ignore")
 
 
+def _written(text: str, calls: Sequence[ToolCall]) -> int:
+    return tokens(text + "".join(json.dumps(c.arguments, ensure_ascii=False) for c in calls))
+
+
 def size(m: Msg) -> int:
-    calls = "".join(json.dumps(c.arguments, ensure_ascii=False) for c in m.tool_calls)
-    return tokens(m.content + m.thoughts + calls) + PICTURE * (len(m.images) + len(m.pictures))
+    pictures = PICTURE * (len(m.images) + len(m.pictures))
+    return _written(m.content + m.thoughts, m.tool_calls) + pictures
 
 
 def used(completion: Completion, asked: int) -> int:
     """What one request took with its answer: the provider's count of the prompt, else
     `asked`, our estimate. Of the answer only what the next request holds again: providers
     count hidden reasoning as output too."""
-    answer = Msg("assistant", completion.text, completion.tool_calls, thoughts=completion.thoughts)
+    answer = _written(completion.text + completion.thoughts, completion.tool_calls)
     if completion.summed or not completion.input_tokens:
-        return asked + size(answer)
-    return completion.input_tokens + min(size(answer), completion.output_tokens or size(answer))
+        return asked + answer
+    return completion.input_tokens + min(answer, completion.output_tokens or answer)
 
 
 def spec_tokens(specs: Sequence[ToolSpec]) -> int:
