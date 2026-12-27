@@ -442,6 +442,18 @@ def put_away(messages: list[Msg]) -> None:
             messages[i] = replace(m, images=[], content=m.content + PUT_AWAY)
 
 
+def _said(kept: list[Completion], new: Completion) -> list[Completion]:
+    """What the answer is made of, once `new` is in it. A model may write its answer again in
+    the next step: said twice, it is in there once."""
+
+    def words(step: Completion) -> str:
+        return " ".join(step.text.split())
+
+    if any(words(new) in words(k) for k in kept):  # also when it says nothing
+        return kept
+    return [*(k for k in kept if words(k) not in words(new)), new]
+
+
 async def run_loop(
     llm: LLM,
     messages: list[Msg],
@@ -458,6 +470,7 @@ async def run_loop(
     ctx.sees = any(s.name == "browser_screenshot" for s in specs)
     looks_once = bool(getattr(llm, "looks_once", False))
     repeats, finished, guesses = Repeats(), Finished(), Guesses()
+    kept: list[Completion] = []
     for _ in range(max_steps):
         completion: Completion | None = None
         if prompt_tokens is not None:
@@ -486,10 +499,15 @@ async def run_loop(
         result.output_tokens += completion.output_tokens
         if completion.cost_usd is not None:
             result.cost_usd = (result.cost_usd or 0.0) + completion.cost_usd
-        result.text = completion.text
+        said = _said(kept, completion)
+        result.text = "\n\n".join(s.text.strip() for s in said) if said[1:] else said[0].text
         if not completion.tool_calls:
-            result.thoughts = completion.thoughts
+            result.thoughts = "\n\n".join(s.thoughts for s in said if s.thoughts)
             return result
+        # What is written beside a lookup is a note on the way to the answer. But nothing is
+        # looked up by saving a memory: what stands beside that is the answer.
+        if all(call.name == "remember" for call in completion.tool_calls):
+            kept = said
         if looks_once:
             put_away(messages)
         told = frozenset(ctx.sources)  # it may quote anything it was sent

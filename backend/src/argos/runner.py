@@ -701,7 +701,10 @@ class Runner:
             window=room.window,
         )
         hooks.thoughts = result.thoughts
-        return result.text or "(빈 답변)"
+        body = result.text or "(빈 답변)"
+        if body != "".join(hooks.written):  # the screen ends with what is saved
+            hooks.show(body)
+        return body
 
 
 class _Hooks:
@@ -806,7 +809,11 @@ class _Hooks:
 
     async def rewind(self, count: int) -> None:
         text = "".join(self.written)
-        self.written, self.extra = [text[: len(text) - count]], 0
+        self.extra = 0
+        self.show(text[: len(text) - count])
+
+    def show(self, text: str) -> None:
+        self.written = [text]
         # All of it: a screen counts characters in another way.
         self.runner.hub.publish(
             {
@@ -838,7 +845,7 @@ class _Hooks:
     ) -> None:
         self.seq += 1
         if self.written and self.written[-1] != "\n\n":
-            self.written.append("\n\n")
+            await self.token("\n\n")
         if tool_name == "os_context" and kind == "tool_result":
             # The captured OS context goes to the model only: never into agent_run_step or
             # /ws, so "최근 감지 맥락 지우기" leaves no copy behind.

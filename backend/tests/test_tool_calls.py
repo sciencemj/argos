@@ -18,10 +18,10 @@ from test_runtime import OWN_CALLS, TOOL, collect, mlx_syntax, sse
 
 from argos import context_window, runtime, services
 from argos.config import Settings
-from argos.harness import Finished, check_call, run_loop, run_tool
+from argos.harness import REPEATED, Finished, check_call, run_loop, run_tool
 from argos.main import create_app
 from argos.models import Task
-from argos.runtime import Msg, ToolCall
+from argos.runtime import Completion, Msg, ToolCall
 from argos.tools import NoArgs, ToolContext, ToolDef, ToolRegistry, core_tools
 
 
@@ -487,3 +487,95 @@ def test_a_corrected_call_runs_and_the_same_wrong_one_is_stopped(tmp_path: Path)
     assert [("error" in r) for r in results] == [True, True, False, False] and result.text == ""
     result, results = browse(bad, bad, bad, bad)
     assert len(results) == 3 and "되풀이해 멈췄어요" in result.text
+
+
+# An answer beside a memory call -----------------------------------------------------------
+
+FULL = "분리수거는 화요일과 금요일 저녁이에요."
+SAVED = "3동에 사신다는 것도 기억해 둘게요."
+
+
+def step(text: str, *names: str, thoughts: str = "") -> Completion:
+    """One step of a model: a call's argument is new each time, unless its name ends in !."""
+    calls = [
+        ToolCall(f"{text}{i}", n.strip("!"), {"a": "" if n.endswith("!") else f"{text}{i}"})
+        for i, n in enumerate(names)
+    ]
+    return Completion(text, calls, thoughts=thoughts)
+
+
+@pytest.mark.parametrize(
+    ("steps", "text", "thoughts"),
+    [
+        # The answer stays, and what comes after it follows, each with its thoughts.
+        ([step(FULL, "remember", thoughts="a"), step(SAVED, thoughts="b")],
+         f"{FULL}\n\n{SAVED}", "a\n\nb"),
+        ([step(FULL, "remember", "remember"), step("")], FULL, ""),
+        ([step(FULL, "remember", thoughts="a"), step("", thoughts="b")], FULL, "a"),
+        # Written again: once, with the thoughts behind the one that is shown.
+        ([step(FULL, "remember", thoughts="a"), step(f"{FULL}\n{SAVED}", thoughts="b")],
+         f"{FULL}\n{SAVED}", "b"),
+        ([step(f"{FULL}  {SAVED}", "remember", thoughts="a"), step(SAVED, thoughts="b")],
+         f"{FULL}  {SAVED}", "a"),
+        # A note on the way to the answer is not part of it, whatever else is called with it.
+        ([step("찾아볼게요.", "read", thoughts="a"), step(FULL, thoughts="b")], FULL, "b"),
+        ([step("찾아볼게요.", "read", "remember"), step(FULL)], FULL, ""),
+        ([step("찾아볼게요.", "read"), step(FULL, "remember"), step("더 볼게요.", "read"),
+          step(SAVED)], f"{FULL}\n\n{SAVED}", ""),
+        # The other ways out: the same call again and again, and no steps left.
+        ([step(FULL, "remember!")] * 9, FULL + REPEATED.format(name="remember"), ""),
+        ([step(FULL, "remember"), *[step("", "read!")] * 9],
+         FULL + REPEATED.format(name="read"), ""),
+        ([step(FULL, "remember"), step(SAVED, "remember")],
+         f"{FULL}\n\n{SAVED}\n\n(도구 단계 한도에 도달해 멈췄습니다.)", ""),
+    ],
+)  # fmt: skip
+def test_an_answer_written_beside_a_memory_call_is_kept(
+    steps: list[Completion], text: str, thoughts: str
+) -> None:
+    async def fn(_ctx: Any, _args: Any) -> Any:
+        return {"ok": True}
+
+    tools = [
+        ToolDef("read", "", "read", AnyArgs, fn),
+        ToolDef("remember", "", "write", AnyArgs, fn),
+    ]
+    ctx = ToolContext(None, None, "agent:argos", "s")  # type: ignore[arg-type]
+    ctx.sessionmaker = NoLedger  # type: ignore[assignment]
+    result = asyncio.run(
+        run_loop(FakeLLM(*steps), [], ToolRegistry(tools), ctx, "full_auto", Hooks(), len(steps))
+    )
+    assert (result.text, result.thoughts) == (text, thoughts)
+
+
+@pytest.mark.parametrize("approve", [True, False, None])
+def test_the_screen_ends_with_the_answer_that_is_saved(
+    desk: tuple[Any, TestClient], approve: bool | None
+) -> None:
+    """Also when saving a memory waited for the user (`approve`)."""
+    app, client = desk
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "home")["id"]
+    look = call("recall", {"query": "주소"})
+    look.text = "찾아볼게요."
+    save = call("remember", {"content": "3동에 산다"})
+    save.text = FULL
+    app.state.llm_factory = Factory(FakeLLM(look, save, answer(SAVED)))
+    if approve is not None:
+        client.patch(f"{API}/spaces/{target}", json={"permission_mode": "ask"})
+    shown = ""
+    with client.websocket_connect("/ws") as ws:
+        run = post(client, target, "분리수거 언제야? 난 3동 살아").json()["run"]["id"]
+        if approve is not None:
+            wait_run(client, run, "waiting_approval")
+            asked = client.get(f"{API}/approvals").json()[0]["id"]
+            sent = client.post(f"{API}/approvals/{asked}/resolve", json={"approve": approve})
+            assert sent.status_code == 200, sent.text
+        while (event := ws.receive_json())["type"] != "agent.done":
+            if event["type"] == "agent.token":
+                shown += event["text"]
+            elif event["type"] == "agent.text":
+                shown = event["text"]
+    saved = client.get(f"{API}/spaces/{target}/messages").json()[-1]["body"]
+    assert shown == saved == f"{FULL}\n\n{SAVED}"
