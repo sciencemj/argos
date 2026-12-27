@@ -43,6 +43,7 @@ from argos.runtime import (
     TextDelta,
     ToolCall,
     ToolSpec,
+    TurboMode,
     anthropic_messages,
     apply_effort,
     close_reasoning,
@@ -1143,6 +1144,10 @@ class Shown:
         return cls(data)
 
 
+def turbo_of(*, experts: int) -> int:
+    return experts
+
+
 def fake_dotori(
     monkeypatch: pytest.MonkeyPatch, folder: Path, thinks: bool = False
 ) -> list[SsdEngine]:
@@ -1234,7 +1239,7 @@ def fake_dotori(
             Repeats=Circles,
             other_than=other_than,
         ),
-        "dotori.turbo": SimpleNamespace(Turbo=lambda: "turbo"),
+        "dotori.turbo": SimpleNamespace(Turbo=turbo_of),
         "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
     }
     real = runtime_module.importlib.import_module
@@ -1453,24 +1458,31 @@ async def test_its_thoughts_come_with_the_answer_and_go_back_with_the_next_quest
     assert (await ask(Msg("user", "2+2?"))).thoughts == ""
 
 
+@pytest.mark.parametrize("fewest", [8, 5])  # 5: only with the file of better weights
 async def test_turbo_mode_is_switched_between_answers_without_another_load(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    fewest: int,
 ) -> None:
+    if fewest == 5:
+        (tmp_path / "matrices.safetensors").touch()
     engines = fake_dotori(monkeypatch, tmp_path)
     runtime = MlxLocalRuntime()
     llm = MlxChatLLM(runtime, str(tmp_path))
     llm.answer_tokens = 2
-    for turbo in (False, False, True, True, False):
+    assert runtime.turbo == "on"
+    modes: list[TurboMode] = ["off", "off", "on", "on", "extreme", "off", "extreme"]
+    for turbo in modes:
         runtime.turbo = turbo
         await collect(llm.stream([Msg("user", "hello")], []))
     (engine,) = engines
-    assert engine.turbos == [None, "turbo", None]
+    assert engine.turbos == [None, 8, fewest, None, fewest]
     told = [r.getMessage() for r in caplog.records if "turbo" in r.getMessage()]
-    assert told == ["part of turbo mode is off: it cannot be loaded"]
+    assert set(told) == {"part of turbo mode is off: it cannot be loaded"}
     runtime.unload()
-    runtime.turbo = True
     await collect(llm.stream([Msg("user", "hello")], []))
-    assert engines[1].turbos == ["turbo"]
+    assert engines[1].turbos == [fewest]
 
 
 def test_memory_pressure_is_read_on_macos_only(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -178,8 +178,8 @@ function Row({
       {model.extra_size > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 basis-60 text-[12px] break-keep text-text-2">
-            답의 정확도를 조금 높이는 파일이 새로 나왔어요. 터보 모드도 더
-            빨라져요. 받지 않아도 지금처럼 쓸 수 있어요.
+            답의 정확도를 조금 높이는 파일이 새로 나왔어요. 받으면 터보 모드에서
+            최고 속도도 고를 수 있어요. 받지 않아도 지금처럼 쓸 수 있어요.
           </span>
           {model.job_id ? (
             <JobProgress job={progress} label="받는 중" />
@@ -273,6 +273,12 @@ const CONTEXTS: Option<Context>[] = [
   { value: "64000", label: "아주 길게 · 64,000토큰" },
 ];
 
+const TURBO: Option<NonNullable<MlxSettings["qwen4_turbo"]>>[] = [
+  { value: "off", label: "끄기" },
+  { value: "on", label: "켜기 (기본)" },
+  { value: "extreme", label: "최고 속도" },
+];
+
 /** All that is set for Qwen4 only: its weights stay on the SSD, so the user chooses what it
  * may take. */
 function Qwen4Settings({ model }: { model: MlxModel }) {
@@ -281,6 +287,15 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
   const [open, setOpen] = useState(false);
   const more = useId();
   if (!settings) return null;
+  // The fastest mode needs a file that comes with the model, or later on its own. Without it
+  // the server runs "on" in its place.
+  const why =
+    model.state !== "ready"
+      ? "Qwen4를 받으면 고를 수 있어요."
+      : model.extra_size > 0
+        ? "아래의 새 파일을 받으면 고를 수 있어요."
+        : undefined;
+  const turbo = settings.qwen4_turbo ?? "on";
   return (
     <div className="flex flex-col gap-2 pt-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -308,6 +323,20 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
             pill
           />
         </span>
+        <span className="flex items-center gap-2">
+          <span className={label}>터보 모드</span>
+          <SelectMenu
+            label="Qwen4 터보 모드"
+            value={why && turbo === "extreme" ? "on" : turbo}
+            options={TURBO.map((o) =>
+              why && o.value === "extreme"
+                ? { ...o, hint: why, disabled: true }
+                : o,
+            )}
+            onChange={(qwen4_turbo) => put.mutate({ qwen4_turbo })}
+            pill
+          />
+        </span>
         <button
           type="button"
           className={btn.ghost}
@@ -332,15 +361,14 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
           3.0 GB로 줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의
           내용은 그대로예요. 답하는 중이 아닐 때 바뀌어요.
         </p>
-        <Switch
-          name="qwen4_turbo"
-          on={settings.qwen4_turbo ?? false}
-          title="터보 모드"
-        >
-          답이 1.6~2.1배 빨리 나와요. 대신 답이 조금 달라질 수 있어요.
-          {model.extra_size > 0 &&
-            " 이만큼 빨라지려면 아래의 새 파일이 있어야 해요."}
-        </Switch>
+        <p className="m-0 text-[12px] break-keep text-meta">
+          터보 모드를 켜면 답이 약 1.7배 빨리 나와요
+          {model.extra_size > 0 && "(아래의 새 파일이 있을 때 잰 값)"}. 최고
+          속도는 약 2배예요. 생각하지 않는 짧은 답에 알맞고, 생각하고 답할 때는
+          결론이 늦어져 켜기보다 오래 걸릴 수 있어요. 끄기와는 답이 조금 다를 수
+          있어요. 다음 답부터 써요.
+          {why && ` 최고 속도는 ${why}`}
+        </p>
         <Switch
           name="qwen4_thoughts"
           on={settings.qwen4_thoughts ?? true}
@@ -362,7 +390,7 @@ function Switch({
   title,
   children,
 }: {
-  name: "stop_repeats" | "qwen4_turbo" | "qwen4_thoughts";
+  name: "stop_repeats" | "qwen4_thoughts";
   on: boolean;
   title: string;
   children: ReactNode;

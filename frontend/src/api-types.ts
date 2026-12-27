@@ -3403,9 +3403,10 @@ export interface components {
          *     thinking budget comes on top), and whether one that repeats itself endlessly is
          *     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
          *     memory. `qwen4_context`: tokens it reads at once at most. `pool_notice_closed`: the user
-         *     closed the advice to take the smaller pool. `qwen4_turbo`: its faster mode, whose answers
-         *     may be a little different. `qwen4_thoughts`: it gets back what it thought before its
-         *     earlier answers; off, none of that is stored.
+         *     closed the advice to take the smaller pool. `qwen4_turbo`: its faster modes, whose
+         *     answers may be a little different (`extreme` is `on` without `matrices.safetensors`).
+         *     `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
+         *     that is stored.
          */
         MlxChatConfig: {
             /**
@@ -3437,9 +3438,10 @@ export interface components {
             pool_notice_closed?: boolean;
             /**
              * Qwen4 Turbo
-             * @default false
+             * @default on
+             * @enum {string}
              */
-            qwen4_turbo?: boolean;
+            qwen4_turbo?: "off" | "on" | "extreme";
             /**
              * Qwen4 Thoughts
              * @default true

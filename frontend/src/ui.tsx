@@ -389,6 +389,7 @@ export type Option<T extends string> = {
   value: T;
   label: string;
   hint?: string;
+  disabled?: boolean; // shown, but not to be had now: `hint` says why
 };
 
 /** The themed select (docs/design-system.md 5.3): an underlined field that opens a
@@ -458,6 +459,7 @@ export function SelectMenu<T extends string>({
     setOpen(true);
   };
   const choose = (option: Option<T>) => {
+    if (option.disabled) return;
     setOpen(false);
     button.current?.focus();
     if (option.value !== value) onChange(option.value);
@@ -530,21 +532,24 @@ export function SelectMenu<T extends string>({
                 role="option"
                 tabIndex={-1}
                 aria-selected={selected}
+                aria-disabled={option.disabled}
                 onMouseEnter={() => setActive(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
-                className={`flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-2 ${
+                className={`flex items-start gap-2 rounded-xl px-2.5 py-2 ${
                   index === active ? "bg-inset" : ""
-                }`}
+                } ${option.disabled ? "cursor-default" : "cursor-pointer"}`}
               >
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span
-                    className={`text-[13.5px] ${selected ? "font-medium text-ink" : "text-text"}`}
+                    className={`text-[13.5px] ${option.disabled ? "text-meta" : selected ? "font-medium text-ink" : "text-text"}`}
                   >
                     {option.label}
                   </span>
                   {option.hint && (
-                    <span className="text-[12px] text-meta">{option.hint}</span>
+                    <span className="text-[12px] break-keep text-meta">
+                      {option.hint}
+                    </span>
                   )}
                 </span>
                 {selected && (

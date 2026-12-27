@@ -655,7 +655,7 @@ test("Qwen4's length and memory are chosen in its row, also before the download"
   );
 });
 
-test("turbo mode is off until it is switched on, and says what the new file adds", async () => {
+test("turbo mode is on, and its fastest step waits for the new file", async () => {
   const qwen4 = {
     ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
     ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
@@ -665,7 +665,7 @@ test("turbo mode is off until it is switched on, and says what the new file adds
     extra_size: 1.6e9,
     peak_memory: 8.8e9,
   };
-  const settings = { answer_tokens: 4096 };
+  const settings = { answer_tokens: 4096, qwen4_turbo: "extreme" };
   const requests = stubApi({
     ...base,
     "GET /api/v1/mlx/models": () => ({ unavailable: null, models: [qwen4] }),
@@ -673,29 +673,38 @@ test("turbo mode is off until it is switched on, and says what the new file adds
     "PATCH /api/v1/mlx/settings": settings,
   });
   const { queryClient } = renderApp("/settings");
-  const more = await screen.findByRole("button", { name: "설정" });
-  expect(screen.queryByRole("checkbox", { name: "터보 모드" })).toBeNull();
-  fireEvent.click(more);
-  const box = await screen.findByRole("checkbox", { name: "터보 모드" });
-  expect(box).not.toBeChecked();
-  expect(box).toHaveAccessibleDescription(/달라질 수 있어요.*새 파일이 있어야/);
+  // Saved, but without its file: what runs is shown.
+  const turbo = await screen.findByRole("button", { name: "Qwen4 터보 모드" });
+  expect(turbo).toHaveTextContent("켜기");
+  fireEvent.click(turbo);
+  const fastest = screen.getByRole("option", { name: /최고 속도.*새 파일/ });
+  expect(fastest).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(fastest);
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "End" });
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Enter" });
+  expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([]);
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+
   qwen4.extra_size = 0;
   queryClient.invalidateQueries({ queryKey: ["mlx", "models"] });
-  await vi.waitFor(() =>
-    expect(box).not.toHaveAccessibleDescription(/새 파일/),
-  );
-  fireEvent.click(box);
+  await vi.waitFor(() => expect(turbo).toHaveTextContent("최고 속도"));
+  settings.qwen4_turbo = "off";
+  await pickOption("Qwen4 터보 모드", "끄기");
+  await vi.waitFor(() => expect(turbo).toHaveTextContent("끄기"));
+  await pickOption("Qwen4 터보 모드", "최고 속도");
   await vi.waitFor(async () =>
     expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
-      { qwen4_turbo: true },
+      { qwen4_turbo: "off" },
+      { qwen4_turbo: "extreme" },
     ]),
   );
+  fireEvent.click(screen.getByRole("button", { name: "설정" }));
   const thoughts = screen.getByRole("checkbox", { name: /앞에서 한 생각/ });
   expect(thoughts).toBeChecked();
   expect(thoughts).toHaveAccessibleDescription(/몇 초 늦게.*지워요/);
   fireEvent.click(thoughts);
   await vi.waitFor(async () =>
-    expect((await bodies(requests, "PATCH /api/v1/mlx/settings"))[1]).toEqual({
+    expect((await bodies(requests, "PATCH /api/v1/mlx/settings"))[2]).toEqual({
       qwen4_thoughts: false,
     }),
   );

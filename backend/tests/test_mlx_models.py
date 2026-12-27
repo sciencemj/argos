@@ -40,6 +40,7 @@ from argos.runtime import (
     ToolCall,
     ToolSyntax,
 )
+from argos.schemas import MlxChatConfig
 
 API = "/api/v1"
 QWEN, PHI, TEV = "qwen3.5-2b", "phi-4-mini", "tev1-0.8b"
@@ -915,15 +916,15 @@ def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
         assert shown["fit"] == "tight" and round(shown["peak_memory"] / 1e9, 1) == 8.8
         assert model_state(client, QWEN)["peak_memory"] == 0
         assert client.patch(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
-        assert not client.get(f"{API}/mlx/settings").json()["qwen4_turbo"]
-        chosen = {"qwen4_pool": "3.0", "qwen4_turbo": True}
+        assert client.get(f"{API}/mlx/settings").json()["qwen4_turbo"] == "on"
+        chosen = {"qwen4_pool": "3.0", "qwen4_turbo": "extreme"}
         assert client.patch(f"{API}/mlx/settings", json=chosen).status_code == 200
         shown = model_state(client, QWEN4)
         assert shown["fit"] == "ok" and round(shown["peak_memory"] / 1e9, 1) == 7.3
         # The others stay when one is changed, and all of them count.
         longest = {"qwen4_context": 64_000, "answer_tokens": 32_768}
         now = client.patch(f"{API}/mlx/settings", json=longest).json()
-        assert (now["qwen4_pool"], now["qwen4_turbo"]) == ("3.0", True)
+        assert (now["qwen4_pool"], now["qwen4_turbo"]) == ("3.0", "extreme")
         shown = model_state(client, QWEN4)
         assert shown["fit"] == "tight" and round(shown["peak_memory"] / 1e9, 1) == 8.0
         for wrong in (32_001, "64000 tokens", None):
@@ -931,7 +932,17 @@ def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
             assert client.patch(f"{API}/mlx/settings", json=body).status_code == 422
     app = create_app(settings)
     with TestClient(app):
-        assert app.state.mlx.pool == "3.0" and app.state.mlx.turbo
+        assert app.state.mlx.pool == "3.0" and app.state.mlx.turbo == "extreme"
+
+
+@pytest.mark.parametrize(
+    ("saved", "mode"),
+    [(True, "on"), (False, "off"), ("off", "off"), ("extreme", "extreme"), ("fast", "on"),
+     (None, "on"), ([], "on")],
+)  # fmt: skip
+def test_a_turbo_mode_saved_in_another_form_never_stops_the_settings(saved: Any, mode: str) -> None:
+    kept = MlxChatConfig.model_validate({"qwen4_turbo": saved, "qwen4_pool": "3.0"})
+    assert (kept.qwen4_turbo, kept.qwen4_pool) == (mode, "3.0")
 
 
 def test_a_change_of_the_pool_unloads_an_idle_qwen4(mlx_app: tuple[Any, TestClient]) -> None:

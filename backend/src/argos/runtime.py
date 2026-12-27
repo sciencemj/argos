@@ -446,6 +446,9 @@ POOL: Pool = "4.5"
 # Tokens Qwen4 is sent at once at most (`mlx_models.peak_memory` says what that takes).
 Context = Literal[12_000, 16_000, 32_000, 64_000]
 CONTEXT: Context = 32_000
+# Qwen4's faster modes, whose answers may be a little different.
+TurboMode = Literal["off", "on", "extreme"]
+TURBO: TurboMode = "on"
 CRITICAL = 4  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
 # own limit; the line before the end marker is the one Qwen's docs use for a budget.
@@ -810,8 +813,13 @@ def _behind(before: Any, process: Callable[[Any, Any], Any], tokens: Any, logits
     return process(mx.concatenate([before, tokens]), logits)
 
 
-def _turbo(on: bool) -> Any:
-    return importlib.import_module("dotori.turbo").Turbo() if on else None
+def _turbo(mode: TurboMode, better: Path | None) -> Any:
+    """`mode` for dotori's engine. Fewer experts only with the `better` weights (MATRICES).
+    Always with their number: the one `Turbo()` stands for differs between its versions."""
+    if mode == "off":
+        return None
+    experts = 5 if mode == "extreme" and better else 8
+    return importlib.import_module("dotori.turbo").Turbo(experts=experts)
 
 
 def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
@@ -823,10 +831,10 @@ def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     yield SimpleNamespace(text=detokenizer.last_segment)
 
 
-def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel:
+def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
     in VISION loads the folder with its vision part, for prompts with pictures. `pool` and
-    `turbo` (faster, its answers may be a little different) are for one on the SSD."""
+    `turbo` are for one on the SSD."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
@@ -840,6 +848,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
         )
     vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
     engine: Any = None  # what runs a model that stays on the SSD, and its rule for answers
+    better: Path | None = None
     dotori: Any = None
     no_stray_chinese: Any = None
     repeats: Any = None  # its notice of an answer that goes round in circles
@@ -848,12 +857,12 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
         vlm = (rest[0], rest[1])
     elif on_ssd(source):
         tokenizer = _tokenizer(Path(source))
-        better = Path(source) / MATRICES
+        better = file if (file := Path(source) / MATRICES).is_file() else None
         engine = importlib.import_module("dotori.engine").Engine(
             source,
             pool_gb=float(pool),
-            matrices=better if better.is_file() else None,
-            turbo=_turbo(turbo),
+            matrices=better,
+            turbo=_turbo(turbo, better),
         )
         dotori = importlib.import_module("dotori.lm")
         model: Any = dotori.Model(engine)
@@ -1130,12 +1139,12 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: bool = False) -> MlxModel
                 enough,
             )
 
-        def tune(self, on: bool) -> None:
-            """Turbo mode on or off, between two answers. The model stays in memory."""
+        def tune(self, mode: TurboMode) -> None:
+            """Another turbo mode, between two answers. The model stays in memory."""
             nonlocal turbo
-            if engine and on != turbo:
-                engine.tune(_turbo(on))
-                turbo = on
+            if engine and mode != turbo:
+                engine.tune(_turbo(mode, better))
+                turbo = mode
 
         def close(self) -> None:
             if engine:
@@ -1312,7 +1321,8 @@ class MlxLocalRuntime:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.pool: Pool = POOL  # the setting, for the next load of a model on the SSD
-        self.turbo = False  # likewise, but also for the loaded one, from its next answer on
+        # Likewise, but also for the loaded one, from its next answer on.
+        self.turbo: TurboMode = TURBO
         self.loader = loader or self._load
         self._pool: Pool | None = None  # what the loaded one has
         # macOS's memory pressure (memory_pressure at startup), and who is told once when it

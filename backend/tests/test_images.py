@@ -337,7 +337,7 @@ def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
         "qwen4_pool": "4.5",
         "qwen4_context": 32_000,
         "pool_notice_closed": False,
-        "qwen4_turbo": False,
+        "qwen4_turbo": "on",
         "qwen4_thoughts": True,
     }
     for wrong in (1023, 32769, "lots"):

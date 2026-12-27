@@ -17,10 +17,12 @@ from argos.runtime import (
     ANSWER_TOKENS_RANGE,
     CONTEXT,
     POOL,
+    TURBO,
     Context,
     Effort,
     Pool,
     RepeatChoice,
+    TurboMode,
 )
 
 SpaceKind = Literal["system", "personal", "workspace"]
@@ -923,14 +925,23 @@ class DeleteModelsIn(BaseModel):
 # Voice: in-app speech recognition and dictation cleanup ----------------------------------
 
 
+def _turbo_mode(value: Any) -> Any:
+    """It was a yes or no in trial builds. What it cannot be is the default: a wrong word here
+    must not keep the settings from loading."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return value if value in ("off", "extreme") else TURBO
+
+
 class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
     thinking budget comes on top), and whether one that repeats itself endlessly is
     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
     memory. `qwen4_context`: tokens it reads at once at most. `pool_notice_closed`: the user
-    closed the advice to take the smaller pool. `qwen4_turbo`: its faster mode, whose answers
-    may be a little different. `qwen4_thoughts`: it gets back what it thought before its
-    earlier answers; off, none of that is stored."""
+    closed the advice to take the smaller pool. `qwen4_turbo`: its faster modes, whose
+    answers may be a little different (`extreme` is `on` without `matrices.safetensors`).
+    `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
+    that is stored."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
@@ -939,7 +950,7 @@ class MlxChatConfig(BaseModel):
     qwen4_pool: Pool = POOL
     qwen4_context: Context = CONTEXT
     pool_notice_closed: bool = False
-    qwen4_turbo: bool = False
+    qwen4_turbo: Annotated[TurboMode, BeforeValidator(_turbo_mode)] = TURBO
     qwen4_thoughts: bool = True
 
 
