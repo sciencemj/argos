@@ -618,48 +618,43 @@ export function useBrowserMini(spaceId: string) {
   return !!state?.open && state.space_id === spaceId && !shown;
 }
 
-/** What the laptop takes at the right of the text: 20px between, itself, 12px to the edge. */
-const LAPTOP = 20 + 220 + 12;
+/** What the text gives up for the laptop at its right: 20px between, and its width. */
+const LAPTOP = 20 + 220;
 /** The narrowest the text beside it may get. */
 const TEXT = 360;
-/** For all that scrolls past the laptop: what of its room the page's margin does not give. */
+/** For all that scrolls past the laptop. */
 export const pastLaptop = "pr-(--laptop,0px)";
 
 /** Whether the laptop has room beside the conversation (`content`), and `--laptop`: the
- * width the text gives up for it. `split`: the draft is on the right, not a free margin. */
+ * width the text gives up for it. */
 export function useLaptopRoom(
   on: boolean,
   content: RefObject<HTMLElement | null>,
-  split: boolean,
 ) {
   const [aside, setAside] = useState(false);
   // Before the first paint with the laptop, so the text moves once.
   useLayoutEffect(() => {
     const box = content.current;
-    const page = box?.closest<HTMLElement>("[data-scroller]");
-    if (!on || !box || !page || typeof ResizeObserver === "undefined") return;
+    if (!on || !box || typeof ResizeObserver === "undefined") return;
     const root = document.documentElement;
     const measure = () => {
-      const edge = page.getBoundingClientRect().left + page.clientWidth;
-      const free = split ? 12 : edge - box.getBoundingClientRect().right;
-      const given = Math.max(0, LAPTOP - free);
-      const fits = box.clientWidth - given >= TEXT;
-      root.style.setProperty("--laptop", fits ? `${given}px` : "0px");
+      const fits = box.clientWidth >= TEXT + LAPTOP;
+      root.style.setProperty("--laptop", fits ? `${LAPTOP}px` : "0px");
       setAside(fits);
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(page);
     observer.observe(box);
     return () => {
       observer.disconnect();
       root.style.removeProperty("--laptop");
     };
-  }, [on, split, content]);
+  }, [on, content]);
   return aside;
 }
 
-/** `aside`: at the right of the text, else above the composer on the left. */
+/** Stands on the composer's box, edge on edge with it. `aside`: at its right end, beside the
+ * text, else at its left. */
 export function BrowserMini({
   spaceId,
   aside,
@@ -679,46 +674,46 @@ export function BrowserMini({
       type="button"
       aria-label="에이전트 브라우저 크게 보기"
       data-opens-browser
-      className={`laptop group absolute bottom-full flex cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left ${
-        // The composer's box is 8px wider than the text on each side.
-        aside
-          ? "right-[calc(var(--laptop)-232px)] w-[220px]"
-          : "left-2 w-[min(220px,55%)]"
+      className={`laptop group absolute bottom-[calc(100%+1px)] flex cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left ${
+        aside ? "-right-px w-[220px]" : "-left-px w-[min(220px,55%)]"
       }`}
       onClick={() => showBrowser(true)}
     >
-      <span
-        className="laptop-lid relative block w-[88%] overflow-hidden rounded-t-xl border-[5px] border-b-[7px] border-ink bg-card transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none"
-        style={{ aspectRatio: `${WIDTH} / ${HEIGHT[0]}` }}
-      >
+      <span className="laptop-lid block w-[88%] rounded-t-xl bg-ink px-[5px] pt-[5px] transition-transform duration-150 group-hover:scale-[1.03] motion-reduce:transition-none">
         <span
-          className="absolute inset-x-0 top-0 block transition-[translate] duration-300 motion-reduce:transition-none"
-          style={{
-            aspectRatio: `${WIDTH} / ${state.height}`,
-            translate: `0 ${(-above / state.height) * 100}%`,
-          }}
+          className="relative block overflow-hidden rounded-t-[7px] bg-card"
+          style={{ aspectRatio: `${WIDTH} / ${HEIGHT[0]}` }}
         >
-          {frame && (
-            <img
-              alt=""
-              draggable={false}
-              className="laptop-screen block w-full"
-              src={`data:image/jpeg;base64,${frame.data}`}
-            />
-          )}
-          {!state.controlled && <AgentPointer small />}
+          <span
+            className="absolute inset-x-0 top-0 block transition-[translate] duration-300 motion-reduce:transition-none"
+            style={{
+              aspectRatio: `${WIDTH} / ${state.height}`,
+              translate: `0 ${(-above / state.height) * 100}%`,
+            }}
+          >
+            {frame && (
+              <img
+                alt=""
+                draggable={false}
+                className="laptop-screen block w-full"
+                src={`data:image/jpeg;base64,${frame.data}`}
+              />
+            )}
+            {!state.controlled && <AgentPointer small />}
+          </span>
+        </span>
+        {/* On the lid's own edge, so it covers nothing of the conversation. */}
+        <span className="block truncate px-1 text-center text-[11px] leading-5 text-on-dark">
+          {state.controlled
+            ? "직접 조작 중"
+            : state.action || state.title || "브라우저 열림"}{" "}
+          · 눌러서 크게 보기
         </span>
       </span>
       <span
         aria-hidden="true"
-        className="relative block h-2.5 w-full rounded-b-xl rounded-t-sm bg-step-3 after:absolute after:top-0 after:left-1/2 after:h-1 after:w-14 after:-translate-x-1/2 after:rounded-b-md after:bg-line"
+        className="relative block h-2.5 w-full rounded-t-sm bg-step-3 after:absolute after:top-0 after:left-1/2 after:h-1 after:w-14 after:-translate-x-1/2 after:rounded-b-md after:bg-line"
       />
-      <span className="mt-1 w-full truncate rounded-md bg-page text-center text-[12px] text-meta">
-        {state.controlled
-          ? "직접 조작 중"
-          : state.action || state.title || "브라우저 열림"}{" "}
-        · 눌러서 크게 보기
-      </span>
     </button>
   );
 }

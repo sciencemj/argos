@@ -1406,7 +1406,7 @@ export function SpaceChat({
     }
   }, [thread, linked]);
   const laptop = useBrowserMini(space.id);
-  const aside = useLaptopRoom(laptop, follow.content, !!beside);
+  const aside = useLaptopRoom(laptop, follow.content);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
@@ -1668,7 +1668,7 @@ export function SpaceChat({
           )}
           {/* No room beside the messages: under the last one, for the laptop above the
             composer. */}
-          {laptop && !aside && <div aria-hidden="true" className="h-40" />}
+          {laptop && !aside && <div aria-hidden="true" className="h-32" />}
         </div>
       </section>
       {/* The room the composer takes at the end of the page. */}
@@ -1682,13 +1682,12 @@ export function SpaceChat({
             ref={follow.dock}
             className={`${half} pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
           >
-            <BrowserMini spaceId={space.id} aside={aside} />
             <button
               type="button"
               aria-label="맨 아래로"
               title="맨 아래로"
               hidden={!follow.away}
-              className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
+              className={`clear-motion absolute -top-4 ${laptop && !aside ? "left-3/4" : "left-1/2"} inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink`}
               onClick={(event) => {
                 // Chrome drops the smooth scroll when the focused button hides on the way.
                 event.currentTarget.blur();
@@ -1699,8 +1698,11 @@ export function SpaceChat({
                 <ArrowUpIcon size={16} />
               </span>
             </button>
-            <ErrorText error={send.error} />
-            <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+            {/* What stands on it has a corner to stand on. */}
+            <div
+              className={`desk relative rounded-[18px] ${laptop ? (aside ? "rounded-tr-md" : "rounded-tl-md") : ""} border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3`}
+            >
+              <BrowserMini spaceId={space.id} aside={aside} />
               <AnswerContext value={setAnswering}>
                 <DecisionTray asks={waiting} />
               </AnswerContext>
@@ -1718,6 +1720,7 @@ export function SpaceChat({
                 textareaRef={textarea}
               />
             </div>
+            <ErrorText error={send.error} />
             {elsewhere > 0 && (
               <p className="m-0 px-2 text-[12px] text-meta">
                 승인을 기다리는 요청 {elsewhere}개 ·{" "}
