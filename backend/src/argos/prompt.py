@@ -26,9 +26,11 @@ TOOLS = (
         (),
     ),
     (
-        "When the user names a date or fact, compare it with what is saved. If they differ, tell "
-        "the user both.",
-        (),
+        "When a request rests on another task or event (the day before it, half an hour before "
+        'it, "it is due on ..."), list that one before you act, even if the user names its date. '
+        "Work from what is saved, and tell the user when they or your own earlier answer were "
+        "wrong. A request with its own date needs no lookup.",
+        ("list_tasks", "list_events"),
     ),
     ("Do what was asked and nothing more. Say it is done only after its tool succeeded.", ()),
     ("If a call fails, read the error and change the call.", ()),
