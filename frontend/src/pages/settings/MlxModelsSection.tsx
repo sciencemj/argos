@@ -16,6 +16,7 @@ import {
   useUnloadMlx,
   useUseMlxModel,
 } from "../../api";
+import { useTurbo } from "../../turbo";
 import {
   btn,
   Chip,
@@ -285,18 +286,16 @@ const TURBO: Option<NonNullable<MlxSettings["qwen4_turbo"]>>[] = [
 function Qwen4Settings({ model }: { model: MlxModel }) {
   const { data: settings } = useMlxSettings();
   const put = usePatchMlxSettings();
+  const turbo = useTurbo(model);
   const [open, setOpen] = useState(false);
   const more = useId();
   if (!settings) return null;
-  // The fastest mode needs a file that comes with the model, or later on its own. Without it
-  // the server runs "on" in its place.
   const why =
-    model.state !== "ready"
+    turbo?.missing === "model"
       ? "Qwen4를 받으면 고를 수 있어요."
-      : model.extra_size > 0
+      : turbo?.missing === "file"
         ? "아래의 새 파일을 받으면 고를 수 있어요."
         : undefined;
-  const turbo = settings.qwen4_turbo ?? "on";
   return (
     <div className="flex flex-col gap-2 pt-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -328,13 +327,13 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
           <span className={label}>터보 모드</span>
           <SelectMenu
             label="Qwen4 터보 모드"
-            value={why && turbo === "extreme" ? "on" : turbo}
+            value={turbo?.value}
             options={TURBO.map((o) =>
               why && o.value === "extreme"
                 ? { ...o, hint: why, disabled: true }
                 : o,
             )}
-            onChange={(qwen4_turbo) => put.mutate({ qwen4_turbo })}
+            onChange={(mode) => turbo?.set(mode)}
             pill
           />
         </span>
@@ -379,7 +378,7 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
           둔 생각도 지워요.
         </Switch>
       </div>
-      <ErrorText error={put.error} />
+      <ErrorText error={put.error ?? turbo?.error} />
     </div>
   );
 }

@@ -389,6 +389,7 @@ export type Option<T extends string> = {
   value: T;
   label: string;
   hint?: string;
+  icon?: ReactNode;
   disabled?: boolean; // shown, but not to be had now: `hint` says why
 };
 
@@ -404,6 +405,8 @@ export function SelectMenu<T extends string>({
   pill = false,
   up = false,
   end = false,
+  icon,
+  title,
 }: {
   value: T | undefined;
   options: Option<T>[];
@@ -417,6 +420,9 @@ export function SelectMenu<T extends string>({
   up?: boolean;
   /** Lines its list up with the button's right edge (controls on the right of a row). */
   end?: boolean;
+  /** An icon button, in place of one with the chosen option's name. */
+  icon?: ReactNode;
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -491,22 +497,31 @@ export function SelectMenu<T extends string>({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-label={name}
+        title={title}
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : show())}
-        className={`${
-          pill
-            ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
-            : field
-        } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
+        className={
+          icon
+            ? `${btn.icon} disabled:opacity-50`
+            : `${
+                pill
+                  ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+                  : field
+              } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`
+        }
       >
-        <span className={`truncate ${current ? "" : "text-meta"}`}>
-          {current?.label ?? placeholder}
-        </span>
-        <span
-          className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-        >
-          <ChevronDownIcon />
-        </span>
+        {icon ?? (
+          <>
+            <span className={`truncate ${current ? "" : "text-meta"}`}>
+              {current?.label ?? placeholder}
+            </span>
+            <span
+              className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+            >
+              <ChevronDownIcon />
+            </span>
+          </>
+        )}
       </button>
       {mounted && (
         <div
@@ -540,6 +555,11 @@ export function SelectMenu<T extends string>({
                   index === active ? "bg-inset" : ""
                 } ${option.disabled ? "cursor-default" : "cursor-pointer"}`}
               >
+                {option.icon && (
+                  <span className="mt-0.5 shrink-0 text-text-2">
+                    {option.icon}
+                  </span>
+                )}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span
                     className={`text-[13.5px] ${option.disabled ? "text-meta" : selected ? "font-medium text-ink" : "text-text"}`}

@@ -232,3 +232,70 @@ export const CopyIcon = ({ size = 14 }: P) => (
     <path d="M5 15V6a2 2 0 0 1 2-2h9" />
   </Stroke>
 );
+
+export const SearchIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4.5 4.5" />
+  </Stroke>
+);
+
+// Tool permission: it asks, it edits, it does all by itself.
+export const ShieldAskIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z" />
+    <path d="M9.8 9.6a2.3 2.3 0 1 1 3.3 2.1c-.7.35-1.1.8-1.1 1.5M12 16v.01" />
+  </Stroke>
+);
+
+export const BoltIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M13 3 5 13.5h6L10.5 21 19 10.5h-6z" />
+  </Stroke>
+);
+
+// Kinds of model connections (no company's logo).
+export const ChipIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <rect x="6" y="6" width="12" height="12" rx="2.5" />
+    <path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3" />
+  </Stroke>
+);
+
+export const BoxIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" />
+  </Stroke>
+);
+
+export const KeyIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <circle cx="8" cy="15.5" r="4" />
+    <path d="m11 12.5 8-8M16 7.5l2.5 2.5" />
+  </Stroke>
+);
+
+export const CloudIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="M7 18.5a4 4 0 0 1-.4-8A5.5 5.5 0 0 1 17.2 9.8 4.4 4.4 0 0 1 17 18.5z" />
+  </Stroke>
+);
+
+export const TerminalIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <rect x="3" y="4.5" width="18" height="15" rx="3" />
+    <path d="m7 9.5 3 2.5-3 2.5M12.5 15H17" />
+  </Stroke>
+);
+
+export const CodeIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14" />
+  </Stroke>
+);
+
+export const LayersIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8zM3.5 12l8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5" />
+  </Stroke>
+);

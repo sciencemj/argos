@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useRef,
@@ -8,17 +9,41 @@ import {
 } from "react";
 import {
   type Bot,
+  type Effort,
   errorText,
   type Pin,
   type Provider,
   type ProviderModel,
   type ProviderModels,
   type Space,
+  useMlxModels,
   useProviderLists,
   useProviderModels,
 } from "./api";
-import { CheckIcon, ChevronDownIcon } from "./icons";
-import { field, LocalityBadge, localityLabel, popover, VisionChip } from "./ui";
+import {
+  BoxIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChipIcon,
+  CloudIcon,
+  CodeIcon,
+  KeyIcon,
+  LayersIcon,
+  SearchIcon,
+  TerminalIcon,
+} from "./icons";
+import { useTurbo } from "./turbo";
+import {
+  BotDot,
+  botColor,
+  ErrorText,
+  field,
+  LocalityBadge,
+  localityLabel,
+  popover,
+  segment,
+  VisionChip,
+} from "./ui";
 
 type Item = { value: string; label: string; hint?: string; vision?: boolean };
 type Group = {
@@ -30,46 +55,54 @@ type Group = {
   items: Item[];
   /** Other names work too: the typed one becomes this value. */
   custom?: (name: string) => string;
-  /** Before a search only the first few show, so a long list hides no other group. */
-  short?: boolean;
 };
 
-const FEW = 8;
+/** Closes what is open in `root` when something outside is pressed. */
+function useAway(
+  root: RefObject<HTMLElement | null>,
+  open: boolean,
+  close: () => void,
+) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) latest.current();
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open, root]);
+}
 
-/** A button that opens a searchable list of models in groups. The search field keeps the
- * focus: ↑↓ Enter Esc. */
-function ModelMenu({
+/** A search field over a list of models in groups. The field keeps the focus: ↑↓ Enter.
+ * `children` stands between the two; `beside` at the left of the list. */
+function ModelSearch({
   label: name,
-  text,
-  title,
+  placeholder,
   value,
-  groups,
-  onChange,
-  onOpen,
-  pill = false,
+  groupsFor,
+  onChoose,
+  children,
+  beside,
 }: {
   label: string;
-  text: ReactNode;
-  title?: string;
+  placeholder: string;
   value: string;
-  groups: Group[];
-  onChange: (value: string) => void;
-  onOpen?: () => void;
-  /** The composer's chip: the list opens above the whole (positioned) composer. */
-  pill?: boolean;
+  /** What there is to search with these words, or all to show without any. */
+  groupsFor: (searching: boolean) => Group[];
+  onChoose: (value: string) => void;
+  children?: ReactNode;
+  beside?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<number>();
   const listId = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
 
   const typed = query.trim();
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = groups
+  const shown = groupsFor(typed !== "")
     .map((group) => {
       const items = group.items.filter((item) => {
         const text = `${group.title ?? ""} ${item.label} ${item.value}`;
@@ -80,11 +113,7 @@ function ModelMenu({
           value: group.custom(typed),
           label: `“${typed}” 직접 쓰기`,
         });
-      if (typed || !group.short || items.length <= FEW + 1)
-        return { ...group, items };
-      const few = items.filter((item, i) => i < FEW || item.value === value);
-      const note = `검색하면 ${items.length - few.length}개가 더 나와요.`;
-      return { ...group, items: few, note };
+      return { ...group, items };
     })
     .filter((group) => group.items.length > 0 || (!typed && group.note));
   const flat = shown.flatMap((group) => group.items);
@@ -92,47 +121,19 @@ function ModelMenu({
   const start = typed ? 0 : flat.findIndex((item) => item.value === value);
   const at = Math.min(active ?? Math.max(0, start), flat.length - 1);
 
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    // A dialog scrolls to show the whole list.
-    if (!pill) menu.current?.scrollIntoView?.({ block: "nearest" });
-    return () => document.removeEventListener("mousedown", away);
-  }, [open, pill]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follows the active row
   useEffect(() => {
     list.current
       ?.querySelector("[data-active]")
       ?.scrollIntoView?.({ block: "nearest" });
-  }, [at, open]);
+  }, [at]);
 
-  const show = () => {
-    onOpen?.();
-    setQuery("");
-    setActive(undefined);
-    setOpen(true);
-  };
-  const close = () => {
-    setOpen(false);
-    button.current?.focus();
-  };
-  const choose = (item?: Item) => {
-    if (!item) return;
-    close();
-    if (item.value !== value) onChange(item.value);
-  };
   const onKey = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown") setActive(Math.min(flat.length - 1, at + 1));
     else if (event.key === "ArrowUp") setActive(Math.max(0, at - 1));
-    else if (event.key === "Enter") choose(flat[at]);
-    else if (event.key === "Escape") close();
-    else if (event.key === "Tab") {
-      setOpen(false);
-      return;
+    else if (event.key === "Enter") {
+      if (flat[at]) onChoose(flat[at].value);
     } else return;
     event.preventDefault();
     event.stopPropagation();
@@ -140,137 +141,190 @@ function ModelMenu({
 
   let index = -1;
   return (
-    <div ref={root} className={pill ? "" : "relative"}>
+    <>
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line-soft px-4 text-text-3">
+        <SearchIcon size={15} />
+        <input
+          // biome-ignore lint/a11y/noAutofocus: the list was just opened to pick from
+          autoFocus
+          role="combobox"
+          aria-label={`${name} 검색`}
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-activedescendant={flat[at] ? `${listId}-${at}` : undefined}
+          className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[13.5px] text-text outline-none placeholder:text-meta focus-visible:outline-none"
+          placeholder={placeholder}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(undefined);
+          }}
+          onKeyDown={onKey}
+        />
+      </div>
+      {children}
+      <div className="flex min-h-0 flex-1">
+        {beside}
+        <div
+          ref={list}
+          id={listId}
+          role="listbox"
+          aria-label={name}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5"
+        >
+          {flat.length === 0 && typed && (
+            <p className="m-0 px-2.5 py-2 text-[13.5px] text-meta">
+              맞는 모델이 없어요.
+            </p>
+          )}
+          {shown.map((group) => (
+            // biome-ignore lint/a11y/useSemanticElements: a listbox groups with role=group
+            <div
+              key={group.id}
+              role="group"
+              aria-label={group.title}
+              className="flex flex-col gap-0.5"
+            >
+              {group.title && (
+                <div className="flex items-center gap-2 px-2.5 pt-2.5 pb-1">
+                  <span className="min-w-0 truncate text-[12px] text-meta">
+                    {group.title}
+                  </span>
+                  {group.locality && (
+                    <LocalityBadge locality={group.locality} />
+                  )}
+                </div>
+              )}
+              {group.items.map((item) => {
+                index += 1;
+                const mine = index;
+                const selected = item.value === value;
+                return (
+                  // Keys go to the search field (aria-activedescendant).
+                  // biome-ignore lint/a11y/useKeyWithClickEvents: see above
+                  <div
+                    key={item.value}
+                    id={`${listId}-${mine}`}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={selected}
+                    data-active={mine === at ? "" : undefined}
+                    onMouseMove={() => setActive(mine)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => onChoose(item.value)}
+                    className={`flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 ${mine === at ? "bg-inset" : ""}`}
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span
+                        className={`text-[13.5px] wrap-anywhere ${selected ? "font-medium text-ink" : "text-text"}`}
+                      >
+                        {item.label}
+                      </span>
+                      {item.hint && (
+                        <span className="text-[12px] text-meta">
+                          {item.hint}
+                        </span>
+                      )}
+                    </span>
+                    {item.vision && <VisionChip />}
+                    {selected && (
+                      <span className="text-ink">
+                        <CheckIcon size={15} />
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+              {group.note && !typed && (
+                <p className="m-0 px-2.5 py-1 text-[12px] break-keep text-meta">
+                  {group.note}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** A field that opens a searchable list of models in groups. */
+function ModelMenu({
+  label: name,
+  text,
+  value,
+  groups,
+  onChange,
+}: {
+  label: string;
+  text: ReactNode;
+  value: string;
+  groups: Group[];
+  onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useAway(root, open, () => setOpen(false));
+  // A dialog scrolls to show the whole list.
+  useEffect(() => {
+    if (open) menu.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  return (
+    <div ref={root} className="relative">
       <button
         ref={button}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={name}
-        title={title}
-        onClick={() => (open ? close() : show())}
-        className={`${
-          pill
-            ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
-            : field
-        } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left`}
+        onClick={() => (open ? close() : setOpen(true))}
+        className={`${field} flex max-w-full cursor-pointer items-center justify-between gap-2 text-left`}
       >
         <span className="truncate">{text}</span>
-        <span
-          className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-        >
-          <ChevronDownIcon />
-        </span>
+        <Chevron open={open} />
       </button>
       {open && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: keys of the field inside
         <div
           ref={menu}
-          className={`${popover} menu-motion absolute z-30 flex max-h-[min(360px,60vh)] flex-col overflow-hidden ${
-            pill
-              ? "bottom-full left-2 mb-1 w-[min(360px,calc(100%-16px))] origin-bottom-left"
-              : "top-full left-0 mt-1 w-full min-w-[240px] origin-top-left"
-          }`}
+          onKeyDown={(event) => {
+            if (event.key === "Tab") setOpen(false);
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }}
+          className={`${popover} menu-motion absolute top-full left-0 z-30 mt-1 flex max-h-[min(360px,60vh)] w-full min-w-[240px] origin-top-left flex-col overflow-hidden`}
         >
-          <input
-            // biome-ignore lint/a11y/noAutofocus: the list was just opened to pick from
-            autoFocus
-            role="combobox"
-            aria-label={`${name} 검색`}
-            aria-expanded="true"
-            aria-controls={listId}
-            aria-activedescendant={flat[at] ? `${listId}-${at}` : undefined}
-            className="h-10 w-full shrink-0 border-0 border-b border-line-soft bg-transparent px-4 text-[13.5px] text-text outline-none placeholder:text-meta focus-visible:outline-none"
+          <ModelSearch
+            label={name}
             placeholder="모델 검색"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActive(undefined);
+            value={value}
+            groupsFor={() => groups}
+            onChoose={(next) => {
+              close();
+              if (next !== value) onChange(next);
             }}
-            onKeyDown={onKey}
           />
-          <div
-            ref={list}
-            id={listId}
-            role="listbox"
-            aria-label={name}
-            className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5"
-          >
-            {flat.length === 0 && typed && (
-              <p className="m-0 px-2.5 py-2 text-[13.5px] text-meta">
-                맞는 모델이 없어요.
-              </p>
-            )}
-            {shown.map((group) => (
-              // biome-ignore lint/a11y/useSemanticElements: a listbox groups with role=group
-              <div
-                key={group.id}
-                role="group"
-                aria-label={group.title}
-                className="flex flex-col gap-0.5"
-              >
-                {group.title && (
-                  <div className="flex items-center gap-2 px-2.5 pt-2.5 pb-1">
-                    <span className="min-w-0 truncate text-[12px] text-meta">
-                      {group.title}
-                    </span>
-                    {group.locality && (
-                      <LocalityBadge locality={group.locality} />
-                    )}
-                  </div>
-                )}
-                {group.items.map((item) => {
-                  index += 1;
-                  const mine = index;
-                  const selected = item.value === value;
-                  return (
-                    // Keys go to the search field (aria-activedescendant).
-                    // biome-ignore lint/a11y/useKeyWithClickEvents: see above
-                    <div
-                      key={item.value}
-                      id={`${listId}-${mine}`}
-                      role="option"
-                      tabIndex={-1}
-                      aria-selected={selected}
-                      data-active={mine === at ? "" : undefined}
-                      onMouseMove={() => setActive(mine)}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => choose(item)}
-                      className={`flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 ${mine === at ? "bg-inset" : ""}`}
-                    >
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span
-                          className={`text-[13.5px] wrap-anywhere ${selected ? "font-medium text-ink" : "text-text"}`}
-                        >
-                          {item.label}
-                        </span>
-                        {item.hint && (
-                          <span className="text-[12px] text-meta">
-                            {item.hint}
-                          </span>
-                        )}
-                      </span>
-                      {item.vision && <VisionChip />}
-                      {selected && (
-                        <span className="text-ink">
-                          <CheckIcon size={15} />
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-                {group.note && !typed && (
-                  <p className="m-0 px-2.5 py-1 text-[12px] break-keep text-meta">
-                    {group.note}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
         </div>
       )}
     </div>
   );
 }
+
+const Chevron = ({ open }: { open: boolean }) => (
+  <span
+    className={`shrink-0 text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+  >
+    <ChevronDownIcon />
+  </span>
+);
 
 const LOADING = "모델을 불러오는 중…";
 
@@ -401,30 +455,318 @@ const split = (value: string): Pin | undefined => {
     : { provider_id: value.slice(0, at), model_id: value.slice(at + 1) };
 };
 
-/** The composer's model: automatic (or the bot's own), or any model of any connection. */
-export function ChatModelMenu({
+// Order and words of the thinking choice ("" keeps the connection's or the model's own).
+export const EFFORT_LABEL: Record<Effort, string> = {
+  off: "생각 안 함",
+  on: "생각함",
+  low: "생각 낮게",
+  medium: "생각 보통",
+  high: "생각 높게",
+  xhigh: "생각 아주 높게",
+  max: "생각 최대",
+};
+/** Beside a model's name: "보통", but "생각 안 함" in full. */
+const shortEffort = (effort: Effort) =>
+  effort === "off"
+    ? EFFORT_LABEL.off
+    : EFFORT_LABEL[effort].replace("생각 ", "");
+
+/** Our own drawings: what kind of connection it is. */
+const KIND_ICON: Record<Provider["kind"], ReactNode> = {
+  mlx_local: <ChipIcon />,
+  ollama: <BoxIcon />,
+  openai: <KeyIcon />,
+  anthropic: <CloudIcon />,
+  claude_code: <TerminalIcon />,
+  codex: <CodeIcon />,
+  strata: <LayersIcon />,
+};
+
+/** Native radio buttons drawn as segments, so the arrow keys work. */
+function Segments<T extends string>({
+  label: name,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: ReactNode; disabled?: boolean; why?: string }[];
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div role="radiogroup" aria-label={name} className="flex flex-wrap gap-1">
+      {options.map((option) => (
+        <label
+          key={option.value}
+          title={option.why}
+          className={`${segment(option.value === value)} flex max-w-full items-center gap-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-cta has-disabled:cursor-default has-disabled:text-meta has-disabled:opacity-60`}
+        >
+          <input
+            type="radio"
+            className="sr-only"
+            name={id}
+            checked={option.value === value}
+            disabled={option.disabled}
+            onChange={() => onChange(option.value)}
+          />
+          {option.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** How long it thinks, as steps on a line: press, drag or ← →. Without a chosen step the
+ * line is empty, and the connection's or the model's own way counts. */
+function EffortSteps({
+  steps,
+  value,
+  onChange,
+}: {
+  steps: Effort[];
+  value?: Effort;
+  onChange: (value: Effort | "") => void;
+}) {
+  const id = useId();
+  const at = value ? steps.indexOf(value) : -1;
+  const middle = `${((at + 0.5) / steps.length) * 100}%`;
+  return (
+    <div className="flex items-center gap-3">
+      <span className="w-[88px] shrink-0 text-[13px] font-medium text-text">
+        {value ? EFFORT_LABEL[value] : "생각 기본"}
+      </span>
+      <div
+        role="radiogroup"
+        aria-label="생각"
+        className="relative flex h-6 max-w-[240px] min-w-0 flex-1 touch-none rounded-full bg-inset has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-cta"
+      >
+        {at >= 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-0 left-0 rounded-l-full bg-step-2 transition-[width] duration-150 motion-reduce:transition-none"
+            style={{ width: middle }}
+          />
+        )}
+        {steps.map((step) => (
+          <label
+            key={step}
+            title={EFFORT_LABEL[step]}
+            className="relative flex flex-1 cursor-pointer items-center justify-center"
+            // Dragged over with the button down. A finger would stay with the first one.
+            onPointerDown={(event) =>
+              event.currentTarget.releasePointerCapture?.(event.pointerId)
+            }
+            onPointerEnter={(event) => {
+              if (event.buttons === 1) onChange(step);
+            }}
+          >
+            <input
+              type="radio"
+              className="sr-only"
+              name={id}
+              aria-label={EFFORT_LABEL[step]}
+              checked={step === value}
+              onChange={() => onChange(step)}
+            />
+            <span
+              aria-hidden="true"
+              className="size-1.5 rounded-full bg-step-3"
+            />
+          </label>
+        ))}
+        {at >= 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 size-7 -translate-1/2 rounded-full border-2 border-ink bg-card shadow-raised transition-[left] duration-150 motion-reduce:transition-none"
+            style={{ left: middle }}
+          />
+        )}
+      </div>
+      <button
+        type="button"
+        aria-pressed={!value}
+        title="연결이나 모델에 정해 둔 대로"
+        className={`h-7 shrink-0 cursor-pointer rounded-full border px-3 text-[12px] whitespace-nowrap transition-colors ${value ? "border-line text-text-2 hover:border-step-3 hover:text-ink" : "border-transparent bg-inset font-medium text-ink"}`}
+        onClick={() => onChange("")}
+      >
+        기본
+      </button>
+    </div>
+  );
+}
+
+/** Qwen4's turbo mode: the setting of the settings page, here too. */
+function TurboRow({ repo }: { repo?: string }) {
+  const { data: mlx } = useMlxModels();
+  const model = mlx?.models.find((m) => m.repo === repo && m.peak_memory > 0);
+  const turbo = useTurbo(model);
+  if (!model || !turbo) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-3">
+        <span className="w-[88px] shrink-0 text-[13px] font-medium text-text">
+          터보 모드
+        </span>
+        <Segments
+          label="Qwen4 터보 모드"
+          value={turbo.value}
+          options={[
+            { value: "off", label: "끄기" },
+            { value: "on", label: "켜기" },
+            {
+              value: "extreme",
+              label: "최고 속도",
+              disabled: !!turbo.missing,
+              why: turbo.missing && FASTEST,
+            },
+          ]}
+          onChange={turbo.set}
+        />
+      </div>
+      <p className="m-0 text-[12px] break-keep text-meta">
+        {turbo.missing && `${FASTEST} `}
+        다음 답부터 써요.
+      </p>
+      <ErrorText error={turbo.error} />
+    </div>
+  );
+}
+const FASTEST =
+  "최고 속도는 설정의 앱 안 모델에서 새 파일을 받으면 고를 수 있어요.";
+
+/** The composer's one button for who answers and how. Its panel: the bots, any model of any
+ * connection or the automatic choice, how long it thinks, and Qwen4's turbo mode. */
+export function ModelPicker({
   space,
   providers,
+  bots,
   bot,
+  onBot,
   chosen,
+  efforts,
+  effort,
+  onEffort,
 }: {
   space: Space;
   providers: Provider[];
+  bots: Bot[];
   bot?: Bot;
+  onBot: (id?: string) => void;
   chosen: ReturnType<typeof useChatModel>;
+  /** The steps the chosen model takes. */
+  efforts: Effort[];
+  effort?: Effort;
+  onEffort: (effort: Effort | "") => void;
 }) {
-  const [asked, setAsked] = useState(false);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useAway(root, open, () => setOpen(false));
+  const own = providers.find((p) => p.id === bot?.provider_id);
+  const auto = own
+    ? { label: "봇 모델", hint: `${own.name} · ${bot?.model || own.model_id}` }
+    : { label: "모델 자동", hint: "라우터가 메시지마다 골라요" };
+  const { pin, provider, model } = chosen;
+  const name = pin ? (model?.label ?? pin.model_id) : auto.label;
+  const how = effort && EFFORT_LABEL[effort];
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: watches what is inside it
+    <div
+      ref={root}
+      className="min-w-0"
+      onBlur={(event) => {
+        const to = event.relatedTarget;
+        if (to && !event.currentTarget.contains(to)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (!open || event.key !== "Escape" || event.nativeEvent.isComposing)
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={["모델: ", name, how && ` · ${how}`]
+          .filter(Boolean)
+          .join("")}
+        title={[
+          pin
+            ? `${provider?.name} · ${pin.model_id}`
+            : `${auto.label}: ${auto.hint}`,
+          how,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        onClick={() => setOpen(!open)}
+        className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] text-text transition-colors hover:bg-inset hover:text-ink"
+      >
+        <span className="truncate">{name}</span>
+        {effort && (
+          <span className="shrink-0 text-meta">{shortEffort(effort)}</span>
+        )}
+        <Chevron open={open} />
+      </button>
+      {open && (
+        <Panel
+          space={space}
+          providers={providers}
+          bots={bots}
+          bot={bot}
+          onBot={onBot}
+          auto={auto}
+          own={own}
+          chosen={chosen}
+          efforts={efforts}
+          effort={effort}
+          onEffort={onEffort}
+        />
+      )}
+    </div>
+  );
+}
+
+function Panel({
+  space,
+  providers,
+  bots,
+  bot,
+  onBot,
+  auto,
+  own,
+  chosen,
+  efforts,
+  effort,
+  onEffort,
+}: Parameters<typeof ModelPicker>[0] & {
+  auto: { label: string; hint: string };
+  /** The bot's own connection. */
+  own?: Provider;
+}) {
   const enabled = providers.filter((p) => p.enabled);
   // A private space does not even ask the cloud what it has.
   const barred = (locality: string) => space.private && locality === "cloud";
   const lists = useProviderLists(
     enabled.map((p) => p.id),
-    (id) => asked && !barred(enabled.find((p) => p.id === id)?.locality ?? ""),
+    (id) => !barred(enabled.find((p) => p.id === id)?.locality ?? ""),
   );
-  const own = providers.find((p) => p.id === bot?.provider_id);
-  const auto = own
-    ? { label: "봇 모델", hint: `${own.name} · ${bot?.model || own.model_id}` }
-    : { label: "모델 자동", hint: "라우터가 메시지마다 골라요" };
+  const { pin } = chosen;
+  const [connection, setConnection] = useState(
+    () =>
+      (
+        chosen.provider ??
+        enabled.find((p) => p.id === own?.id) ??
+        enabled.find((p) => !barred(p.locality)) ??
+        enabled[0]
+      )?.id,
+  );
 
   const groupOf = (provider: Provider, i: number): Group => {
     const head = {
@@ -458,7 +800,6 @@ export function ChatModelMenu({
     return {
       ...head,
       items,
-      short: true,
       note: !list
         ? LOADING
         : list.error
@@ -470,24 +811,98 @@ export function ChatModelMenu({
     };
   };
 
-  const { pin, provider, model } = chosen;
+  // What answers without a pick here: a bot's own model.
+  const runs =
+    pin ??
+    (bot?.provider_id
+      ? { provider_id: bot.provider_id, model_id: bot.model || own?.model_id }
+      : undefined);
+  const inApp =
+    providers.find((p) => p.id === runs?.provider_id)?.kind === "mlx_local";
   return (
-    <ModelMenu
-      pill
-      label="모델"
-      title={
-        pin
-          ? `${provider?.name} · ${pin.model_id}`
-          : `${auto.label}: ${auto.hint}`
-      }
-      text={pin ? (model?.label ?? pin.model_id) : auto.label}
-      value={pin ? join(pin.provider_id, pin.model_id) : AUTO}
-      groups={[
-        { id: "auto", items: [{ value: AUTO, ...auto }] },
-        ...enabled.map(groupOf),
-      ]}
-      onChange={(value) => chosen.pick(split(value))}
-      onOpen={() => setAsked(true)}
-    />
+    <div
+      role="dialog"
+      aria-label="답할 모델과 방식"
+      className={`${popover} menu-motion absolute right-2 bottom-full z-30 mb-1 flex max-h-[min(480px,70dvh)] w-[min(460px,calc(100%-16px))] origin-bottom-right flex-col overflow-hidden`}
+    >
+      <ModelSearch
+        label="모델"
+        placeholder={
+          enabled.length > 1 ? "모든 연결에서 모델 검색" : "모델 검색"
+        }
+        value={pin ? join(pin.provider_id, pin.model_id) : AUTO}
+        groupsFor={(searching) => [
+          { id: "auto", items: [{ value: AUTO, ...auto }] },
+          ...enabled
+            .map(groupOf)
+            .filter((g) => searching || g.id === connection),
+        ]}
+        onChoose={(value) => chosen.pick(split(value))}
+        beside={
+          enabled.length > 1 && (
+            <fieldset
+              aria-label="연결"
+              className="m-0 flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-0 border-r border-line-soft p-0 py-1.5"
+            >
+              {enabled.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-label={p.name}
+                  aria-pressed={p.id === connection}
+                  title={`${p.name} · ${localityLabel(p.locality)}`}
+                  className={`flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors ${p.id === connection ? "bg-inset text-ink" : "text-text-3 hover:text-ink"}`}
+                  onClick={() => setConnection(p.id)}
+                >
+                  {KIND_ICON[p.kind]}
+                </button>
+              ))}
+            </fieldset>
+          )
+        }
+      >
+        {bots.length > 0 && (
+          <div className="flex max-h-[84px] shrink-0 items-start gap-2 overflow-y-auto border-b border-line-soft px-4 py-2">
+            <span className="shrink-0 pt-1.5 text-[12px] text-meta">
+              답할 봇
+            </span>
+            <Segments
+              label="답할 봇"
+              value={bot?.id ?? ""}
+              options={[
+                { value: "", label: "Argos" },
+                ...bots.map((b) => ({
+                  value: b.id,
+                  why: `@${b.name}`,
+                  label: (
+                    <>
+                      <BotDot color={botColor(bots, b.id)} />
+                      <span className="truncate">{b.display_name}</span>
+                    </>
+                  ),
+                })),
+              ]}
+              onChange={(id) => onBot(id || undefined)}
+            />
+          </div>
+        )}
+      </ModelSearch>
+      {(efforts.length > 0 || inApp) && (
+        <div className="flex shrink-0 flex-col gap-3 border-t border-line-soft px-4 py-3 empty:hidden">
+          {efforts.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <EffortSteps steps={efforts} value={effort} onChange={onEffort} />
+              {/* The router may pick a model that cannot take it: then it is skipped. */}
+              {!runs && effort && (
+                <p className="m-0 text-[12px] text-meta">
+                  이 단계를 받는 모델에만 적용돼요.
+                </p>
+              )}
+            </div>
+          )}
+          {inApp && <TurboRow repo={runs?.model_id} />}
+        </div>
+      )}
+    </div>
   );
 }

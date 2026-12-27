@@ -15,7 +15,6 @@ import {
   spaces,
 } from "./fixtures";
 import { handleMessage } from "./realtime";
-import { pickOption } from "./test-select";
 import { renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -205,7 +204,7 @@ test("a private space on my network is not labelled as this Mac", async () => {
   expect(await screen.findByText("내 네트워크에서 답함")).toBeInTheDocument();
   // The composer's chip (the space settings dialog has the same words, closed).
   expect(
-    screen.getByText("비공개 · 클라우드 안 씀", { selector: "span[title]" }),
+    screen.getByRole("img", { name: "비공개 · 클라우드 안 씀" }),
   ).toBeInTheDocument();
   expect(screen.queryByText(/이 기기/)).not.toBeInTheDocument();
 });
@@ -465,8 +464,11 @@ test("the thinking choice offers what the models take and says what was applied"
     await screen.findByText(/이 기기에서 답함 · 생각함/),
   ).toBeInTheDocument();
   // Auto routing: only what an enabled connection takes, and only where it is taken.
-  await pickOption("생각", "생각함");
-  expect(screen.queryByRole("option", { name: /생각 높게/ })).toBeNull();
+  fireEvent.click(await modelButton());
+  fireEvent.click(await screen.findByRole("radio", { name: "생각함" }));
+  expect(screen.queryByRole("radio", { name: "생각 높게" })).toBeNull();
+  expect(screen.getByText(/받는 모델에만 적용/)).toBeInTheDocument();
+  expect(await modelButton()).toHaveTextContent("모델 자동생각함");
   const box = screen.getByRole("textbox", { name: "메시지" });
   fireEvent.change(box, { target: { value: "풀어서 생각해 줘" } });
   fireEvent.keyDown(box, { key: "Enter" });
@@ -510,14 +512,17 @@ test("a bot with its own model offers only what that model takes", async () => {
   });
   renderApp("/s/s-algo");
   await screen.findByRole("textbox", { name: "메시지" });
-  await pickOption("답할 봇", "생각 도우미");
-  fireEvent.click(screen.getByRole("button", { name: "생각" }));
-  expect(
-    await screen.findByRole("option", { name: /생각함/ }),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: /생각 높게/ })).toBeNull();
+  fireEvent.click(await modelButton());
+  fireEvent.click(await screen.findByRole("radio", { name: "생각 도우미" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "생각함" }));
+  expect(screen.queryByRole("radio", { name: "생각 높게" })).toBeNull();
   // A pinned model takes it for sure: no "받는 모델에만" hint.
-  expect(screen.queryByText("받는 모델에만 적용")).toBeNull();
+  expect(screen.queryByText(/받는 모델에만 적용/)).toBeNull();
+  // Who answers is seen without the panel, and is taken back there too.
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(screen.getByText("답할 봇: 생각 도우미")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /봇 빼고/ }));
+  expect(screen.queryByText(/답할 봇/)).toBeNull();
 });
 
 test("pictures go with the message only to a model that reads them, never silently dropped", async () => {
@@ -531,7 +536,7 @@ test("pictures go with the message only to a model that reads them, never silent
   });
   renderApp("/s/s-algo");
   const box = await screen.findByRole("textbox", { name: "메시지" });
-  expect(screen.queryByRole("button", { name: "사진 붙이기" })).toBeNull();
+  expect(await canAttachPictures()).toBe(false);
   fireEvent.paste(box, { clipboardData: { files: [picture] } });
   expect(
     await screen.findByText(/지금 고른 모델은 사진을 볼 수 없어요/),
@@ -557,9 +562,7 @@ test("a picture is uploaded, shown and sent with the message", async () => {
     "POST /api/v1/spaces/s-algo/messages": { message: chat[0], run: doneRun },
   });
   renderApp("/s/s-algo");
-  expect(
-    await screen.findByRole("button", { name: "사진 붙이기" }),
-  ).toBeInTheDocument();
+  await vi.waitFor(async () => expect(await canAttachPictures()).toBe(true));
   fireEvent.change(screen.getByTestId("composer-pictures"), {
     target: { files: [picture] },
   });
@@ -608,7 +611,14 @@ const withModels = {
   "GET /api/v1/spaces/s-algo/messages": [],
   "GET /api/v1/runs": [],
 };
-const modelButton = () => screen.findByRole("button", { name: "모델" });
+const modelButton = () => screen.findByRole("button", { name: /^모델: / });
+const canAttachPictures = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "붙이기" }));
+  await screen.findByRole("option", { name: /파일을 자료로 올리기/ });
+  const found = screen.queryByRole("option", { name: /사진 붙이기/ });
+  fireEvent.click(screen.getByRole("button", { name: "붙이기" }));
+  return found !== null;
+};
 
 async function say(text: string) {
   const box = screen.getByRole("textbox", { name: "메시지" });
@@ -628,12 +638,18 @@ test("the composer picks any model of any connection and the space remembers it"
   expect(
     await screen.findByRole("option", { name: /claude-opus-5-5\s*기본 모델/ }),
   ).toBeInTheDocument();
+  // The panel stays for the rest of the choices; another connection is one press away.
+  fireEvent.click(screen.getByRole("button", { name: "Ollama" }));
   await screen.findByRole("option", { name: "gemma4" });
+  expect(screen.queryByRole("option", { name: /claude/ })).toBeNull();
   const search = screen.getByRole("combobox", { name: "모델 검색" });
   fireEvent.change(search, { target: { value: "claude hai" } });
   expect(screen.getAllByRole("option")).toHaveLength(1);
   fireEvent.keyDown(search, { key: "Enter" });
   expect(await modelButton()).toHaveTextContent("claude-haiku-5-5");
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await modelButton()).toHaveFocus();
   await say("안녕");
   await vi.waitFor(async () => {
     const sent = requests.find((r) => r.method === "POST");
@@ -702,32 +718,11 @@ test("a private space offers no cloud model and does not ask the cloud", async (
   fireEvent.click(await modelButton());
   await screen.findByRole("option", { name: "gemma4" });
   expect(screen.queryByRole("option", { name: /claude|cloud/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Claude" }));
   expect(
     screen.getByText("비공개 스페이스에서는 쓸 수 없어요."),
   ).toBeInTheDocument();
   expect(requests.some((r) => r.url.includes("p-cloud/models"))).toBe(false);
-});
-
-test("a long list leaves room for the other connections until it is searched", async () => {
-  localStorage.clear();
-  const many = Array.from({ length: 40 }, (_, i): [string, "cloud"] => [
-    `m-${i}`,
-    "cloud",
-  ]);
-  stubApi({
-    ...withModels,
-    "GET /api/v1/providers/p-cloud/models": listOf(...many),
-  });
-  renderApp("/s/s-algo");
-  fireEvent.click(await modelButton());
-  expect(
-    await screen.findByText("검색하면 32개가 더 나와요."),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "m-20" })).toBeNull();
-  fireEvent.change(screen.getByRole("combobox", { name: "모델 검색" }), {
-    target: { value: "m-2" },
-  });
-  expect(screen.getByRole("option", { name: "m-20" })).toBeInTheDocument();
 });
 
 test("the model menu marks the models that see", async () => {
@@ -741,6 +736,7 @@ test("the model menu marks the models that see", async () => {
   });
   renderApp("/s/s-algo");
   fireEvent.click(await modelButton());
+  fireEvent.click(screen.getByRole("button", { name: "Ollama" }));
   const sees = await screen.findByRole("option", { name: /gemma4/ });
   expect(within(sees).getByText("비전")).toBeInTheDocument();
   expect(screen.getAllByText("비전")).toHaveLength(1);
@@ -768,12 +764,7 @@ test.each([
     await vi.waitFor(async () =>
       expect(await modelButton()).toHaveTextContent(id),
     );
-    if (reads)
-      expect(
-        await screen.findByRole("button", { name: "사진 붙이기" }),
-      ).toBeInTheDocument();
-    else
-      expect(screen.queryByRole("button", { name: "사진 붙이기" })).toBeNull();
+    expect(await canAttachPictures()).toBe(reads);
     localStorage.clear();
   },
 );
@@ -840,4 +831,113 @@ test("an answer stopped for repeating itself says so under what it wrote", async
     await screen.findByText("같은 말이 반복되어 멈췄어요."),
   ).toBeInTheDocument();
   expect(screen.queryByText(/모델 연결을 확인해 주세요/)).toBeNull();
+});
+
+const qwen4 = {
+  key: "qwen4",
+  label: "Qwen4-35B-A3B",
+  repo: "org/qwen4",
+  role: "chat",
+  state: "ready",
+  peak_memory: 8.8e9,
+  extra_size: 0,
+};
+
+test.each([
+  ["with the file", 0],
+  ["without the file", 1.6e9],
+])("Qwen4's turbo mode is set beside its model, %s", async (_, extra) => {
+  localStorage.setItem(
+    "argos.model.s-algo",
+    JSON.stringify({ provider_id: "p-mlx", model_id: "org/qwen4" }),
+  );
+  let turbo = "on";
+  const mlx = {
+    ...localProvider,
+    id: "p-mlx",
+    name: "이 Mac",
+    kind: "mlx_local" as const,
+  };
+  const requests = stubApi({
+    ...withModels,
+    "GET /api/v1/providers": [mlx, localProvider],
+    "GET /api/v1/providers/p-mlx/models": listOf(["org/qwen4", "device"]),
+    "GET /api/v1/mlx/models": {
+      unavailable: null,
+      models: [{ ...qwen4, extra_size: extra }],
+    },
+    "GET /api/v1/mlx/settings": () => ({ qwen4_turbo: turbo }),
+    "PATCH /api/v1/mlx/settings": async (r: Request) => {
+      turbo = (await r.clone().json()).qwen4_turbo;
+      return { qwen4_turbo: turbo };
+    },
+  });
+  renderApp("/s/s-algo");
+  await vi.waitFor(async () =>
+    expect(await modelButton()).toHaveTextContent("org/qwen4"),
+  );
+  fireEvent.click(await modelButton());
+  const fastest = await screen.findByRole("radio", { name: "최고 속도" });
+  if (extra) {
+    expect(fastest).toBeDisabled();
+    expect(screen.getByText(/새 파일을 받으면/)).toBeInTheDocument();
+  } else {
+    fireEvent.click(fastest);
+    await vi.waitFor(() => expect(fastest).toBeChecked());
+    const sent = requests.find((r) => r.method === "PATCH");
+    expect(await sent?.clone().json()).toEqual({ qwen4_turbo: "extreme" });
+  }
+  // Another model has no such mode.
+  fireEvent.click(screen.getByRole("button", { name: "Ollama" }));
+  fireEvent.click(await screen.findByRole("option", { name: "gemma4" }));
+  expect(screen.queryByRole("radio", { name: "최고 속도" })).toBeNull();
+  localStorage.clear();
+});
+
+test("the permission mode is chosen from a menu that says what each does", async () => {
+  const requests = stubApi({
+    ...withModels,
+    "PATCH /api/v1/spaces/s-algo": spaces[2],
+  });
+  renderApp("/s/s-algo");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "도구 실행 권한: 자동 편집" }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: /매번 묻기/ }));
+  await vi.waitFor(async () => {
+    const sent = requests.find((r) => r.method === "PATCH");
+    expect(await sent?.clone().json()).toEqual({ permission_mode: "ask" });
+  });
+});
+
+test("the circle says how much the last request took, and never guesses", async () => {
+  const runs = [
+    // Still before its first request: the one before it counts.
+    { ...doneRun, id: "r2", message_id: "m3", status: "running" },
+    { ...doneRun, context_used: 12_437, context_room: 32_000 },
+  ];
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": runs,
+  });
+  renderApp("/s/s-algo");
+  const amount = "약 12,400 / 32,000토큰 (39%)";
+  const circle = await screen.findByRole("button", {
+    name: `대화가 차지한 길이: ${amount}`,
+  });
+  fireEvent.focus(circle);
+  expect(screen.getByRole("tooltip")).toHaveTextContent(amount);
+  cleanup();
+
+  stubApi({
+    ...base,
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [doneRun],
+  });
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", {
+    name: "대화가 차지한 길이: 아직 몰라요",
+  });
+  expect(screen.queryByTestId("context-used")).toBeNull();
 });

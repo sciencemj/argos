@@ -48,6 +48,7 @@ import {
   useBrowserMini,
   useLaptopRoom,
 } from "./browserPanel";
+import { ContextRing } from "./contextRing";
 import {
   conversation,
   openedAt,
@@ -58,15 +59,19 @@ import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import {
   ArrowUpIcon,
+  BoltIcon,
   CloseIcon,
   ImageIcon,
+  LockIcon,
   MicIcon,
   PaperclipIcon,
+  PencilIcon,
   PlusIcon,
+  ShieldAskIcon,
   StopIcon,
 } from "./icons";
 import { Markdown } from "./markdown";
-import { ChatModelMenu, useChatModel } from "./modelPicker";
+import { EFFORT_LABEL, ModelPicker, useChatModel } from "./modelPicker";
 import { useFollowEnd, usePassed, useSmoothText } from "./motion";
 import { RunStatus } from "./runStatus";
 import {
@@ -87,6 +92,7 @@ import {
   field,
   formatTime,
   localityLabel,
+  type Option,
   SelectMenu,
   Skeleton,
 } from "./ui";
@@ -122,13 +128,30 @@ export const TOOL_LABEL: Record<string, string> = {
 const toolLabel = (name?: string | null) =>
   name ? (TOOL_LABEL[name] ?? name) : "도구";
 
-const MODE_ORDER: readonly PermissionMode[] = ["auto_edit", "ask", "full_auto"];
-
-const MODE_LABEL: Record<PermissionMode, string> = {
-  ask: "매번 묻기",
-  auto_edit: "자동 편집",
-  full_auto: "전부 자동",
-};
+const MODES: Option<PermissionMode>[] = [
+  {
+    value: "ask",
+    label: "매번 묻기",
+    hint: "추가하고 고치고 지우기 전에 늘 물어요",
+    icon: <ShieldAskIcon />,
+  },
+  {
+    value: "auto_edit",
+    label: "자동 편집",
+    hint: "추가하고 고치는 일은 바로 하고, 지우기 전에는 물어요",
+    icon: <PencilIcon size={16} />,
+  },
+  {
+    value: "full_auto",
+    label: "전부 자동",
+    hint: "추가하고 고치는 일을 모두 바로 해요. 지우기 전에는 그래도 물어요",
+    icon: (
+      <span className="text-warn">
+        <BoltIcon />
+      </span>
+    ),
+  },
+];
 
 const ADAPTER_LABEL: Record<string, string> = {
   tev: "Tev1",
@@ -148,17 +171,6 @@ type Decision = {
   reason?: string;
   downgraded?: boolean;
   effort?: Effort | null;
-};
-
-// Order and words of the composer's thinking choice ("" keeps the connection's or the model's own).
-const EFFORT_LABEL: Record<Effort, string> = {
-  off: "생각 안 함",
-  on: "생각함",
-  low: "생각 낮게",
-  medium: "생각 보통",
-  high: "생각 높게",
-  xhigh: "생각 아주 높게",
-  max: "생각 최대",
 };
 
 /** Where the turn ran, in quiet words ("이 기기에서 답함", "클라우드 · 대체"); who routed
@@ -731,16 +743,15 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
 
 const AUTO = "auto";
 const MAX_PICTURES = 4;
-const quiet =
-  "inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[12px] whitespace-nowrap text-text-2";
 
-/** The chat composer: a growing textarea and a bottom bar (attach,
- * who answers and how on the left; send, or stop while a reply is being written, on the
- * right). Files attached or dropped go to the space's 자료 (knowledge), where the agent
+/** The chat composer: a growing textarea and one row (what to add and what the agent may do
+ * by itself on the left; the model, how full its reading is, voice and send, or stop while a
+ * reply is being written, on the right). Files attached or dropped go to the space's 자료 (knowledge), where the agent
  * can search them. */
 function Composer({
   space,
   active,
+  runs,
   placeholder,
   send,
   answering,
@@ -750,6 +761,8 @@ function Composer({
 }: {
   space: Space;
   active?: Run;
+  /** The conversation's, newest first. */
+  runs: Run[];
   placeholder: string;
   send: (message: {
     body: string;
@@ -787,10 +800,11 @@ function Composer({
     : picked?.provider_id
       ? (picked.efforts ?? [])
       : undefined;
-  const routed = !pinned;
   const taken = new Set(
     pinned ??
-      providers.filter((p) => p.enabled).flatMap((p) => p.efforts ?? []),
+      providers
+        .filter((p) => p.enabled && !(space.private && p.locality === "cloud"))
+        .flatMap((p) => p.efforts ?? []),
   );
   const efforts = (Object.keys(EFFORT_LABEL) as Effort[]).filter((e) =>
     taken.has(e),
@@ -904,13 +918,7 @@ function Composer({
     if (seesPictures) void addPictures(files);
     if (rest.length && !upload.isPending) upload.mutate(rest);
   };
-  const currentMode: PermissionMode =
-    (space.permission_mode as PermissionMode | null) ?? "auto_edit";
-  const cycleMode = () => {
-    const next =
-      MODE_ORDER[(MODE_ORDER.indexOf(currentMode) + 1) % MODE_ORDER.length];
-    updateSpace.mutate({ spaceId: space.id, body: { permission_mode: next } });
-  };
+  const mode = MODES.find((m) => m.value === space.permission_mode) ?? MODES[1];
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const attached = answering ? [] : pictures;
@@ -986,6 +994,23 @@ function Composer({
             title="답하기 그만두기 (Esc)"
             className={btn.icon}
             onClick={() => onAnswering(null)}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </p>
+      )}
+      {picked && !answering && (
+        <p className="rise-in m-0 flex items-center gap-2 px-1 text-[12px] text-text-2">
+          <BotDot color={botColor(bots, picked.id)} />
+          <span className="min-w-0 flex-1 truncate">
+            답할 봇: {picked.display_name}
+          </span>
+          <button
+            type="button"
+            aria-label="봇 빼고 Argos에게 묻기"
+            title="봇 빼고 Argos에게 묻기"
+            className={btn.icon}
+            onClick={() => setBotId(AUTO)}
           >
             <CloseIcon size={14} />
           </button>
@@ -1100,128 +1125,110 @@ function Composer({
             : `파일 ${upload.data?.length}개를 자료에 올렸어요. 색인이 끝나면 대화에서 찾아 쓸 수 있어요.`}
         </p>
       )}
-      <div className="flex items-center gap-1.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="파일 첨부"
-            title="파일을 자료로 올리기 (끌어다 놓아도 돼요)"
-            disabled={upload.isPending}
-            onClick={() => fileInput.current?.click()}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-inset hover:text-ink disabled:opacity-50"
-          >
-            <PaperclipIcon />
-          </button>
-          {seesPictures && !answering && (
-            <button
-              type="button"
-              aria-label="사진 붙이기"
-              title="사진 붙이기 (붙여 넣거나 끌어다 놓아도 돼요)"
-              disabled={
-                uploadImage.isPending || pictures.length >= MAX_PICTURES
-              }
-              onClick={() => pictureInput.current?.click()}
-              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-inset hover:text-ink disabled:opacity-50"
-            >
-              <ImageIcon />
-            </button>
-          )}
-          <input
-            ref={pictureInput}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            multiple
-            hidden
-            data-testid="composer-pictures"
-            onChange={(event) => {
-              void addPictures([...(event.target.files ?? [])]);
-              event.target.value = "";
-            }}
-          />
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            data-testid="composer-files"
-            onChange={(event) => {
-              attach([...(event.target.files ?? [])]);
-              event.target.value = "";
-            }}
-          />
-          <div className="max-w-[160px] min-w-0 shrink">
-            <SelectMenu
-              label="답할 봇"
-              pill
-              up
-              value={bots.some((b) => b.id === botId) ? botId : AUTO}
-              onChange={setBotId}
-              options={[
-                { value: AUTO, label: "Argos", hint: "기본 지침" },
-                ...bots.map((b) => ({
-                  value: b.id,
-                  label: b.display_name,
-                  hint: `@${b.name}`,
-                })),
-              ]}
-            />
-          </div>
-          {providers.some((p) => p.enabled) && (
-            <div className="max-w-[200px] min-w-0 shrink">
-              <ChatModelMenu
-                space={space}
-                providers={providers}
-                bot={picked}
-                chosen={model}
-              />
-            </div>
-          )}
-          {efforts.length > 0 && (
-            <div className="max-w-[140px] min-w-0 shrink">
-              <SelectMenu<Effort | "">
-                label="생각"
-                pill
-                up
-                value={chosen ?? ""}
-                onChange={setEffort}
-                options={[
+      <input
+        ref={pictureInput}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        hidden
+        data-testid="composer-pictures"
+        onChange={(event) => {
+          void addPictures([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        data-testid="composer-files"
+        onChange={(event) => {
+          attach([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      {/* One row at every width: only the model's name gives way. */}
+      <div className="@container flex items-center gap-0.5">
+        <SelectMenu<"file" | "picture">
+          label="붙이기"
+          title="파일이나 사진 붙이기"
+          icon={<PlusIcon size={18} />}
+          up
+          value={undefined}
+          onChange={(what) =>
+            (what === "file" ? fileInput : pictureInput).current?.click()
+          }
+          options={[
+            {
+              value: "file",
+              label: "파일을 자료로 올리기",
+              hint: "끌어다 놓아도 돼요",
+              icon: <PaperclipIcon />,
+              disabled: upload.isPending,
+            },
+            ...(seesPictures && !answering
+              ? [
                   {
-                    value: "",
-                    label: "생각 기본",
-                    hint: "연결이나 모델에 정해 둔 대로",
+                    value: "picture" as const,
+                    label: "사진 붙이기",
+                    hint: "붙여 넣거나 끌어다 놓아도 돼요",
+                    icon: <ImageIcon />,
+                    disabled:
+                      uploadImage.isPending || pictures.length >= MAX_PICTURES,
                   },
-                  ...efforts.map((e) => ({
-                    value: e,
-                    label: EFFORT_LABEL[e],
-                    // The router may pick a model that cannot take it: then it is skipped.
-                    hint: routed ? "받는 모델에만 적용" : undefined,
-                  })),
-                ]}
-              />
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={cycleMode}
-            disabled={updateSpace.isPending}
-            className={`${quiet} cursor-pointer transition-colors hover:bg-inset hover:text-ink disabled:opacity-50`}
-            aria-label={`도구 실행 권한: ${MODE_LABEL[currentMode]} (눌러서 전환)`}
-            title="눌러서 도구 실행 권한 전환 (자동 편집 → 매번 묻기 → 전부 자동)"
+                ]
+              : []),
+          ]}
+        />
+        <SelectMenu
+          label={`도구 실행 권한: ${mode.label}`}
+          title={`도구 실행 권한: ${mode.label}`}
+          icon={
+            mode.value === "full_auto" ? (
+              <span className="flex size-7 items-center justify-center rounded-lg bg-warn/20 text-warn">
+                <BoltIcon />
+              </span>
+            ) : (
+              mode.icon
+            )
+          }
+          up
+          disabled={updateSpace.isPending}
+          value={mode.value}
+          onChange={(permission_mode) =>
+            updateSpace.mutate({ spaceId: space.id, body: { permission_mode } })
+          }
+          options={MODES}
+        />
+        {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
+        {space.private && (
+          <span
+            role="img"
+            aria-label="비공개 · 클라우드 안 씀"
+            title="비공개 · 클라우드 안 씀: 이 Mac이나 내 네트워크의 모델만 써요"
+            className="flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap text-text-2"
           >
-            <span key={currentMode} className="swap-in inline-block">
-              {MODE_LABEL[currentMode]}
-            </span>
-          </button>
-          {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
-          {space.private && (
-            <span
-              className={quiet}
-              title="이 Mac이나 내 네트워크의 모델만 써요"
-            >
-              비공개 · 클라우드 안 씀
-            </span>
+            <LockIcon size={14} />
+            <span className="hidden @lg:inline">비공개 · 클라우드 안 씀</span>
+          </span>
+        )}
+        <div className="flex min-w-0 flex-1 justify-end">
+          {providers.some((p) => p.enabled) && (
+            <ModelPicker
+              space={space}
+              providers={providers}
+              bots={bots}
+              bot={picked}
+              onBot={(id) => setBotId(id ?? AUTO)}
+              chosen={model}
+              efforts={efforts}
+              effort={chosen}
+              onEffort={setEffort}
+            />
           )}
         </div>
+        <ContextRing runs={runs} pin={model.pin} />
         <button
           type="button"
           aria-label="음성으로 말하기"
@@ -1700,6 +1707,7 @@ export function SpaceChat({
               <Composer
                 space={space}
                 active={active}
+                runs={runs}
                 placeholder={placeholder}
                 send={post}
                 answering={answering}

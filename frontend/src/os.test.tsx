@@ -363,18 +363,18 @@ test("clearing a command removes its preview and keeps the input focused", async
   expect(screen.queryByRole("option", { name: /숙제/ })).toBeNull();
 });
 
-test("Escape returns focus to the bot selector and allows reopening", async () => {
+test("Escape returns focus to a menu's button and allows reopening", async () => {
   stubApi(base);
   renderApp("/s/s-algo");
-  const button = await screen.findByRole("button", { name: "답할 봇" });
+  const button = await screen.findByRole("button", { name: "붙이기" });
   fireEvent.click(button);
-  const list = screen.getByRole("listbox", { name: "답할 봇" });
+  const list = screen.getByRole("listbox", { name: "붙이기" });
   expect(list).toHaveFocus();
   fireEvent.keyDown(list, { key: "Escape" });
   expect(button).toHaveFocus();
   expect(screen.queryByRole("listbox")).toBeNull();
   fireEvent.click(button);
-  expect(screen.getByRole("listbox", { name: "답할 봇" })).toHaveFocus();
+  expect(screen.getByRole("listbox", { name: "붙이기" })).toHaveFocus();
 });
 
 test("the command bar runs a command once while it is pending", async () => {
