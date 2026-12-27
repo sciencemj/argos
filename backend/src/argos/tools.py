@@ -1156,9 +1156,10 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "remember",
                 "Save a lasting fact about the user or their work (a preference, a decision, "
-                "a name, a habit) so later conversations can use it, also when they only mention "
-                "it. Not the details of the task at hand (options being compared, one-off times "
-                "or amounts), nor what only a page, file or mail says.",
+                "a name, a habit, where they live) so later conversations can use it, also when "
+                "they only mention it. Unless the user asks you to remember it, never save: a "
+                "price or another amount that soon changes; the date of a single event (an exam, "
+                "an appointment); options being compared; what only a page, file or mail says.",
                 "write",
                 RememberArgs,
                 remember,
