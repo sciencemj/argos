@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useStreamText } from "./agentStream";
 import {
   ACTIVE,
@@ -28,6 +28,7 @@ import {
   useBots,
   useCancelRun,
   useChooseForRepeating,
+  useFullAuto,
   useMessageLink,
   useMessages,
   usePickOption,
@@ -57,6 +58,7 @@ import {
 } from "./conversation";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
+import { FULL_AUTO_SETTING, lockFullAuto } from "./fullAuto";
 import {
   ArrowUpIcon,
   CloseIcon,
@@ -144,7 +146,7 @@ const MODES: Option<PermissionMode>[] = [
   {
     value: "full_auto",
     label: "전부 자동",
-    hint: "추가하고 고치는 일을 모두 바로 해요. 지우기 전에는 그래도 물어요",
+    hint: "지우는 일까지 묻지 않고 해요. 자동화가 지우거나 웹사이트에서 보내고 지울 때는 물어요",
     icon: (
       <span className="text-warn">
         <ForwardIcon />
@@ -351,12 +353,19 @@ function Steps({
         <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
           {calls.map((step, index) => {
             const result = results[index]?.result_json as
-              | { error?: string }
+              | { error?: string; deleted?: string; title?: string }
               | undefined;
             return (
               <li key={step.id} className="flex flex-wrap items-baseline gap-2">
                 <Chip>{toolLabel(step.tool_name)}</Chip>
-                <Args args={step.args_json} />
+                <Args
+                  // What was deleted is not there any more: its name, not its id.
+                  args={
+                    result?.deleted && result.title
+                      ? { title: result.title }
+                      : step.args_json
+                  }
+                />
                 <span className={result?.error ? "text-danger" : "text-meta"}>
                   {result === undefined
                     ? "실행 중…"
@@ -916,6 +925,8 @@ function Composer({
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, [voice]);
+  const { data: fullAuto } = useFullAuto();
+  const navigate = useNavigate();
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const attach = (files: File[]) => {
@@ -1207,7 +1218,9 @@ function Composer({
           onChange={(permission_mode) =>
             updateSpace.mutate({ spaceId: space.id, body: { permission_mode } })
           }
-          options={MODES}
+          options={lockFullAuto(MODES, fullAuto?.allowed, () =>
+            navigate(FULL_AUTO_SETTING),
+          )}
         />
         {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
         {space.private && (

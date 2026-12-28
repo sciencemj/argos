@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { dragRegion } from "./desktop";
-import { CheckIcon, ChevronDownIcon } from "./icons";
+import { CheckIcon, ChevronDownIcon, LockIcon } from "./icons";
 import { formatWhen } from "./when";
 
 // Shared class strings (docs/design-system.md 5): pill buttons, 24px cards, orange only
@@ -392,6 +392,8 @@ export type Option<T extends string> = {
   hint?: string;
   icon?: ReactNode;
   disabled?: boolean; // shown, but not to be had now: `hint` says why
+  /** Behind a padlock: picking it does this (goes to where it is unlocked) instead. */
+  locked?: () => void;
 };
 
 /** The themed select (docs/design-system.md 5.3): an underlined field that opens a
@@ -469,7 +471,8 @@ export function SelectMenu<T extends string>({
     if (option.disabled) return;
     setOpen(false);
     button.current?.focus();
-    if (option.value !== value) onChange(option.value);
+    if (option.locked) option.locked();
+    else if (option.value !== value) onChange(option.value);
   };
   const onKey = (event: KeyboardEvent) => {
     const last = options.length - 1;
@@ -563,7 +566,7 @@ export function SelectMenu<T extends string>({
                 )}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span
-                    className={`text-[13.5px] ${option.disabled ? "text-meta" : selected ? "font-medium text-ink" : "text-text"}`}
+                    className={`text-[13.5px] ${option.disabled || option.locked ? "text-meta" : selected ? "font-medium text-ink" : "text-text"}`}
                   >
                     {option.label}
                   </span>
@@ -576,6 +579,11 @@ export function SelectMenu<T extends string>({
                 {selected && (
                   <span className="text-ink">
                     <CheckIcon size={15} />
+                  </span>
+                )}
+                {option.locked && (
+                  <span className="mt-0.5 shrink-0 text-text-2">
+                    <LockIcon size={15} />
                   </span>
                 )}
               </div>
@@ -609,7 +617,7 @@ export function ConfirmDialog({
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={title}>
-      <p className="m-0 whitespace-pre-line text-[13.5px] text-text-2">
+      <p className="m-0 whitespace-pre-line break-keep text-[13.5px] text-text-2">
         {message}
       </p>
       <div className="mt-6 flex justify-end gap-2">

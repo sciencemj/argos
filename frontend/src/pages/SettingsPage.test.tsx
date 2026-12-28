@@ -863,3 +863,32 @@ test("stopping an answer that repeats itself is on, and off with one click", asy
     ]),
   );
 });
+
+test("전부 자동 is allowed after a question that says what it means, and taken back without one", async () => {
+  let allowed = false;
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/settings/full-auto": () => ({ allowed }),
+    "PUT /api/v1/settings/full-auto": () => {
+      allowed = !allowed;
+      return { allowed };
+    },
+  });
+  const key = "PUT /api/v1/settings/full-auto";
+  renderApp("/settings?tab=automation");
+  const box = () => screen.findByRole("checkbox", { name: /전부 자동/ });
+  fireEvent.click(await box());
+  const dialog = await screen.findByRole("dialog", {
+    name: "'전부 자동'을 허용할까요?",
+  });
+  expect(dialog).toHaveTextContent("할 일과 일정을 묻지 않고 지워요");
+  expect(await bodies(requests, key)).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "허용" }));
+  await vi.waitFor(async () => expect(await box()).toBeChecked());
+  fireEvent.click(await box());
+  await vi.waitFor(async () => expect(await box()).not.toBeChecked());
+  expect(await bodies(requests, key)).toEqual([
+    { allowed: true },
+    { allowed: false },
+  ]);
+});

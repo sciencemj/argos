@@ -138,6 +138,9 @@ const ERROR_TEXT: Record<string, string> = {
   command_date: "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
   command_time: "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
   approval_tool: "승인된 도구를 실행할 수 없어요.",
+  full_auto_locked:
+    "'전부 자동'은 잠겨 있어요. 설정 → 자동화 · 알림에서 허용한 뒤 골라 주세요.",
+  undo_full_auto: "'전부 자동' 허용은 설정 → 자동화 · 알림에서 켜고 꺼 주세요.",
   undo_unsupported:
     "이 기록은 되돌릴 수 없어요. 자료 색인은 파일에서 다시 만들어져요.",
   file_name: "파일 이름에 폴더나 숨김 표시(/, \\, 맨 앞 .)를 쓸 수 없어요.",
@@ -261,6 +264,7 @@ export const keys = {
   bots: ["bots"] as const,
   memories: (spaceId?: string) => ["memories", spaceId ?? "main"] as const,
   memoryConfig: ["memory-config"] as const,
+  fullAuto: ["full-auto"] as const,
   today: ["today"] as const,
   dreamConfig: ["today", "dream-config"] as const,
   command: (text: string, spaceId?: string) =>
@@ -317,6 +321,10 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
     keys.notifications,
     keys.backups,
     keys.perception,
+    // The permission mode spaces and bots show depends on it.
+    keys.fullAuto,
+    keys.spaces,
+    keys.bots,
   ],
   automation_rule: [keys.automations],
   budget_policy: [keys.budgets],
@@ -1190,6 +1198,22 @@ export const useSaveMemoryConfig = () =>
       data(api.PUT("/api/v1/memories/settings", { body })),
     keys.memoryConfig,
   );
+
+/** Whether the permission mode "전부 자동" (it deletes without asking) can be chosen. */
+export const useFullAuto = () =>
+  useQuery({
+    queryKey: keys.fullAuto,
+    queryFn: () => data(api.GET("/api/v1/settings/full-auto")),
+  });
+
+export const useAllowFullAuto = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (allowed: boolean) =>
+      data(api.PUT("/api/v1/settings/full-auto", { body: { allowed } })),
+    onSuccess: () => invalidateFor(queryClient, "app_setting"),
+  });
+};
 
 /** content corrects (a new memory replaces this one); status confirms or retracts. */
 export const useUpdateMemory = () => {

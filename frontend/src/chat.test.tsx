@@ -986,6 +986,74 @@ test("the permission mode is chosen from a menu that says what each does", async
   });
 });
 
+const fullAutoMenu = async () => {
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^도구 실행 권한/ }),
+  );
+  return screen.findByRole("option", { name: /전부 자동/ });
+};
+
+test("전부 자동 is locked until the settings allow it, and says so to a keyboard too", async () => {
+  const requests = stubApi({
+    ...withModels,
+    "GET /api/v1/settings/full-auto": { allowed: false },
+  });
+  renderApp("/s/s-algo");
+  const locked = await fullAutoMenu();
+  expect(locked).toHaveTextContent("지금은 잠겨 있어서");
+  const list = screen.getByRole("listbox");
+  fireEvent.keyDown(list, { key: "End" });
+  expect(list).toHaveAttribute("aria-activedescendant", locked.id);
+  fireEvent.keyDown(list, { key: "Enter" });
+  expect(
+    await screen.findByRole("checkbox", { name: /전부 자동/ }),
+  ).not.toBeChecked();
+  expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+});
+
+test("전부 자동 is chosen once it is allowed, and a deletion is told by its name", async () => {
+  const requests = stubApi({
+    ...withModels,
+    "GET /api/v1/settings/full-auto": { allowed: true },
+    "PATCH /api/v1/spaces/s-algo": spaces[2],
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        steps: [
+          {
+            ...doneRun.steps?.[0],
+            id: "d1",
+            kind: "tool_call",
+            tool_name: "delete_task",
+            args_json: { id: "t-1" },
+          },
+          {
+            ...doneRun.steps?.[0],
+            id: "d2",
+            kind: "tool_result",
+            tool_name: "delete_task",
+            result_json: { deleted: "t-1", title: "우유 사기" },
+          },
+        ],
+      },
+    ],
+  });
+  renderApp("/s/s-algo");
+  expect(await screen.findByText("우유 사기")).toBeInTheDocument();
+  await vi.waitFor(async () => {
+    const option = await fullAutoMenu();
+    expect(option).not.toHaveTextContent("잠겨");
+    fireEvent.click(option);
+  });
+  await vi.waitFor(async () => {
+    const sent = requests.find((r) => r.method === "PATCH");
+    expect(await sent?.clone().json()).toEqual({
+      permission_mode: "full_auto",
+    });
+  });
+});
+
 test("the circle says how much the last request took, and never guesses", async () => {
   const runs = [
     // Still before its first request: the one before it counts.

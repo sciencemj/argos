@@ -22,6 +22,7 @@ import { MemorySection } from "./settings/MemorySection";
 import { MlxModelsSection } from "./settings/MlxModelsSection";
 import { NotificationsSection } from "./settings/NotificationsSection";
 import { PerceptionSection } from "./settings/PerceptionSection";
+import { PermissionSection } from "./settings/PermissionSection";
 import { ProvidersSection } from "./settings/ProvidersSection";
 import { RouterSection } from "./settings/RouterSection";
 import { VoiceSection } from "./settings/VoiceSection";
@@ -74,6 +75,7 @@ export function SettingsPage() {
       )}
       {tab === "automation" && (
         <>
+          <PermissionSection />
           <DreamSection />
           <AutomationsSection />
           <NotificationsSection />

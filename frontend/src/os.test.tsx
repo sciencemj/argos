@@ -341,6 +341,33 @@ test("봇 + creates a bot that the chat can pick", async () => {
   expect(await within(sidebar).findByText("논문 도우미")).toBeInTheDocument();
 });
 
+test("the bot dialog keeps 전부 자동 locked and asks before it leaves for the setting", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/today": today,
+    "GET /api/v1/settings/full-auto": { allowed: false },
+  });
+  renderApp("/today");
+  fireEvent.click(await screen.findByRole("button", { name: "봇 추가" }));
+  const dialog = await screen.findByRole("dialog", { name: "봇 추가" });
+  fireEvent.change(within(dialog).getByPlaceholderText("예: 논문 도우미"), {
+    target: { value: "논문 도우미" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "권한" }));
+  fireEvent.click(
+    within(dialog).getByRole("option", { name: /전부 자동.*잠겨 있어서/ }),
+  );
+  expect(
+    within(dialog).getByRole("button", { name: "권한" }),
+  ).toHaveTextContent("스페이스 설정 따르기");
+  const leave = await screen.findByRole("dialog", { name: "설정으로 갈까요?" });
+  fireEvent.click(within(leave).getByRole("button", { name: "설정으로 가기" }));
+  expect(
+    await screen.findByRole("checkbox", { name: /전부 자동/ }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "봇 추가" })).toBeNull();
+});
+
 test("clearing a command removes its preview and keeps the input focused", async () => {
   stubApi({
     ...base,
