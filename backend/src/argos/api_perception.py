@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 
-from argos import perception, services, today
+from argos import full_auto, perception, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import RunnerDep, Secrets, begin_turn
 from argos.models import Memory, Space, Task
@@ -176,6 +176,7 @@ async def shortcut(
             space_id,
             MessageIn(body=text, new_thread=True),
             actor=ACTOR,
+            force_mode=full_auto.NEXT,  # it may run by itself: it asks before it deletes
         )
         return ShortcutOut(action="ask", id=posted.message.id, space_id=space_id)
     if body.action == "note":

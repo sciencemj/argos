@@ -47,12 +47,13 @@ MAX_RESULT_CHARS = 20_000
 
 
 def decide(kind: ToolKind, mode: PermissionMode) -> Literal["run", "ask"]:
-    """Reads always run; writes run unless the mode is ask; deletes always ask."""
+    """Reads always run; writes run unless the mode is ask; deletes only run in full_auto
+    (and there the run's hooks look again whether that still counts)."""
     if kind == "read":
         return "run"
     if kind == "write":
         return "ask" if mode == "ask" else "run"
-    return "ask"
+    return "run" if mode == "full_auto" else "ask"
 
 
 class ApprovalWaits:

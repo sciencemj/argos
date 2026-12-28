@@ -350,8 +350,6 @@ def test_destructive_tool_waits_for_approval(
     task = client.post(f"{API}/tasks", json={"space_id": target["id"], "title": "old"}).json()
     llm = FakeLLM(call("delete_task", {"id": task["id"]}), answer("처리했어요"))
     app.state.llm_factory = Factory(llm)
-    # full_auto still asks before deleting.
-    client.patch(f"{API}/spaces/{target['id']}", json={"permission_mode": "full_auto"})
 
     run = post(client, target["id"], "old 지워줘").json()["run"]
     wait_run(client, run["id"], "waiting_approval")

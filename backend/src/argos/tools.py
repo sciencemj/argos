@@ -21,7 +21,7 @@ from sqlalchemy import ColumnElement, Integer, and_, func, or_, select
 from sqlalchemy import cast as cast_sql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import drafts, follow_ups, knowledge, page_text, perception, privacy, services
+from argos import drafts, follow_ups, full_auto, knowledge, page_text, perception, privacy, services
 from argos.agent_browser import AgentBrowser, BrowserError, Driver, Element
 from argos.config import Settings
 from argos.context_window import tokens
@@ -469,8 +469,9 @@ async def list_spaces(ctx: ToolContext, _: NoArgs) -> list[dict[str, Any]]:
         query = query.where(Space.private.is_(False))
     async with ctx.sessionmaker() as session:
         rows = list(await session.scalars(query))
+        spaces = await full_auto.shown(session, *map(SpaceOut.model_validate, rows))
     ctx.came(*(r.id for r in rows))
-    return [SpaceOut.model_validate(r).model_dump(mode="json") for r in rows]
+    return [s.model_dump(mode="json") for s in spaces]
 
 
 async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, Any]]:
@@ -898,10 +899,10 @@ async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
 
 async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     async with ctx.sessionmaker() as session, services.write_lock(session):
-        await _guard_item(session, ctx, Task, args.id)
+        title = (await _guard_item(session, ctx, Task, args.id)).title
         await services.delete(session, ctx.hub, Task, args.id, ctx.actor)
         await _stamp_approval(session, ctx)
-    return {"deleted": args.id}
+    return {"deleted": args.id, "title": title}
 
 
 def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
@@ -963,10 +964,10 @@ async def update_event(ctx: ToolContext, args: UpdateEventArgs) -> dict[str, Any
 
 async def delete_event(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     async with ctx.sessionmaker() as session, services.write_lock(session):
-        await _guard_item(session, ctx, Event, args.id)
+        title = (await _guard_item(session, ctx, Event, args.id)).title
         await services.delete(session, ctx.hub, Event, args.id, ctx.actor)
         await _stamp_approval(session, ctx)
-    return {"deleted": args.id}
+    return {"deleted": args.id, "title": title}
 
 
 async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
@@ -1046,6 +1047,15 @@ async def os_context(ctx: ToolContext, args: OsContextArgs) -> list[dict[str, An
         return (await perception.recent(session))[: args.limit]
 
 
+# What a delete tool says of the approval, and in a run that needs none (full_auto.py).
+APPROVED = "call this at once: Argos itself asks the user to approve, so do not ask in text."
+UNASKED = "call this at once, without asking in text: the user can undo it."
+
+
+def unasked(tool: ToolDef) -> ToolDef:
+    return replace(tool, description=tool.description.replace(APPROVED, UNASKED))
+
+
 def core_tools() -> ToolRegistry:
     return ToolRegistry(
         [
@@ -1081,8 +1091,7 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "delete_task",
-                "Delete a task. When asked to, call this at once: Argos itself asks the user to "
-                "approve, so do not ask in text.",
+                f"Delete a task. When asked to, {APPROVED}",
                 "destructive",
                 IdArgs,
                 delete_task,
@@ -1108,8 +1117,7 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "delete_event",
-                "Delete an event. When asked to, call this at once: Argos itself asks the user to "
-                "approve, so do not ask in text.",
+                f"Delete an event. When asked to, {APPROVED}",
                 "destructive",
                 IdArgs,
                 delete_event,

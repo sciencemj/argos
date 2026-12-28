@@ -534,6 +534,13 @@ class MemoryConfig(BaseModel):
     ask_first: bool = False
 
 
+class FullAutoConfig(BaseModel):
+    """app_setting "full_auto". allowed: the permission mode of that name can be chosen, in
+    which Argos deletes without asking (full_auto.py)."""
+
+    allowed: bool = False
+
+
 DreamStatus = Literal["pending", "accepted", "dismissed", "expired"]
 
 

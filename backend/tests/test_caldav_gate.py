@@ -463,3 +463,30 @@ def test_skipped_days_are_sent_once_and_stay(desk: Desk, server: DavServer) -> N
         there = caldav_sync.parse(only(server, "Argos · Work")[1], caldav_sync.ZoneInfo("UTC"))
         assert there and (there[1].exdates or []) == sorted(skipped)
         assert (events(client)[0]["exdates"] or []) == skipped
+
+
+def test_an_undone_event_goes_back_to_the_calendar(desk: Desk, server: DavServer) -> None:
+    """Back in the calendar, without what only the
+    calendar knew."""
+    client = desk.client
+    desk.add("회의")
+    connect(client)
+    [(href, ics)] = server.in_calendar("Argos · Work").items()
+    alarm = b"BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\nEND:VEVENT"
+    server.resources.pop(href)
+    server.store(
+        next(c for c in server.calendars_.values() if c.name == "Argos · Work"),
+        href.rsplit("/", 1)[1].removesuffix(".ics"),
+        ics.replace(b"END:VEVENT", alarm),
+    )
+    sync(client)
+    [row] = events(client)
+    client.delete(f"{API}/events/{row['id']}")
+    sync(client)
+    assert server.in_calendar("Argos · Work") == {}
+    log = client.get(f"{API}/events-log", params={"object_type": "event"}).json()
+    client.post(f"{API}/events-log/{log[0]['id']}/undo")
+    sync(client)
+    [back] = server.in_calendar("Argos · Work").values()
+    assert "회의".encode() in back and b"VALARM" not in back
+    assert [e["id"] for e in events(client)] == [row["id"]]

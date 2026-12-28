@@ -59,6 +59,7 @@ def test_bots_crud_and_the_stricter_permission_mode(app_client: tuple[Any, TestC
     app, client = app_client
     local = provider(client, "ollama", "qwen3")
     body = {"name": "tutor", "display_name": "튜터", "provider_id": local["id"]}
+    client.put(f"{API}/settings/full-auto", json={"allowed": True})
     created = client.post(f"{API}/bots", json={**body, "permission_mode": "full_auto"})
     assert created.status_code == 201, created.text
     bot = created.json()
@@ -229,7 +230,11 @@ def test_dreaming_caps_dedupes_expires_and_resolves(app_client: tuple[Any, TestC
     assert len(jobs) == 2 and jobs[0]["status"] == "done" and "제안 1개" in jobs[0]["log"]
 
     pending = client.get(f"{API}/today").json()["suggestions"]
+    client.put(f"{API}/settings/full-auto", json={"allowed": True})
+    here = {"permission_mode": "full_auto"}
+    client.patch(f"{API}/spaces/{spaces_by_slug(client)['today']['id']}", json=here)
     accepted = client.post(f"{API}/today/dream/{pending[0]['id']}/accept").json()
+    assert accepted["posted"]["run"]["permission_mode"] == "auto_edit"  # a model wrote it
     assert accepted["suggestion"]["status"] == "accepted"
     assert accepted["suggestion"]["prompt"] == pending[0]["prompt"]
     assert accepted["space_id"] == spaces_by_slug(client)["today"]["id"]
@@ -533,6 +538,7 @@ def test_a_bot_never_loosens_the_app_wide_permission_mode(settings: Settings) ->
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         local = provider(client, "ollama", "qwen3")
         body = {"name": "loose", "display_name": "느슨", "provider_id": local["id"]}
+        client.put(f"{API}/settings/full-auto", json={"allowed": True})
         bot = client.post(f"{API}/bots", json={**body, "permission_mode": "full_auto"}).json()
         target = space(client, "inherits")  # no mode of its own: the app's "ask"
         app.state.llm_factory = Factory(FakeLLM(answer("네")))

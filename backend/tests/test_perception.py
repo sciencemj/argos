@@ -238,12 +238,17 @@ def test_shortcut_makes_a_task_a_note_or_a_turn(app_client: tuple[Any, TestClien
     provider(client, "ollama", "qwen3")
     client.put(f"{API}/router", json={"adapter": "rule"})
     app.state.llm_factory = Factory(FakeLLM(answer("봤어요")))
+    client.put(f"{API}/settings/full-auto", json={"allowed": True})
+    spaces = client.get(f"{API}/spaces").json()
+    here = next(s["id"] for s in spaces if s["slug"] == "today")
+    client.patch(f"{API}/spaces/{here}", json={"permission_mode": "full_auto"})
     asked = client.post(
         f"{API}/perception/shortcut", json={"text": "이거 요약해 줘", "action": "ask"}, headers=auth
     ).json()
     today = next(s for s in client.get(f"{API}/spaces").json() if s["slug"] == "today")
     assert asked["space_id"] == today["id"]
     run = next(r for r in client.get(f"{API}/runs").json() if r["message_id"] == asked["id"])
+    assert run["permission_mode"] == "auto_edit"  # a Shortcut may run by itself
     assert wait_run(client, run["id"])["status"] == "done"
 
 

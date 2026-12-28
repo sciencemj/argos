@@ -929,7 +929,7 @@ async def begin_turn(
     sources: Set[str] = frozenset(),
 ) -> PostedOut:
     """start_turn without a request (`state` is app.state): automations post as
-    `actor`, `force_mode` ("ask") makes every write of the run wait for approval,
+    `actor`, `force_mode` makes the run stricter ("ask": every write waits for approval),
     `message_id` names the message so a restart can tell whether it was posted, and
     `sources` is where the text came from (privacy.py) when it is not the user's own."""
     space = await session.get(Space, space_id)

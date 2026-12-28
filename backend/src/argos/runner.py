@@ -19,6 +19,7 @@ from argos import (
     call_markup,
     compaction,
     context_window,
+    full_auto,
     images,
     outgoing,
     perception,
@@ -62,7 +63,7 @@ from argos.runtime import (
 )
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
-from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools, memory_note
+from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools, memory_note, unasked
 from argos.ws import Hub
 
 log = logging.getLogger(__name__)
@@ -277,9 +278,14 @@ class Runner:
         attended: bool = False,
     ) -> AgentRun:
         """`force_mode` can only make the run stricter (an automation's approval gate).
-        `attended`: the user asked for it, so it may ask them something in between."""
+        `attended`: the user asked for it, so it may ask them something in between, and
+        only then may it delete without asking (full_auto.py)."""
         inherited = space.permission_mode or self.settings.permission_mode
         mode = stricter(force_mode, bot.permission_mode if bot else None, inherited) or inherited
+        # Chosen for this space itself: ARGOS_PERMISSION_MODE alone opens nothing.
+        chosen = attended and space.permission_mode == full_auto.FULL
+        if mode == full_auto.FULL and not (chosen and await full_auto.allowed(session)):
+            mode = full_auto.NEXT
         run = AgentRun(
             id=new_id(),  # known before the commit, to clean up after a cancelled one
             space_id=space.id,
@@ -642,7 +648,10 @@ class Runner:
             part = past.messages[:covered]
             await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body, came)
 
-        specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
+        tools = list(self.registry.tools.values())
+        if run.permission_mode == full_auto.FULL:
+            tools = [unasked(t) for t in tools]
+        specs = ToolRegistry(tools).specs(cloud=cloud, vision=getattr(llm, "vision", True))
         system = system_prompt(space, bot, {s.name for s in specs})
         words = context_window.tokens(system)
         fixed = words + context_window.spec_tokens(specs)
@@ -656,7 +665,7 @@ class Runner:
         hooks.room = room.prompt
         offered = {s.name for s in specs}
         system = system_prompt(space, bot, offered)  # no rules for tools it does not get
-        registry = ToolRegistry([t for t in self.registry.tools.values() if t.name in offered])
+        registry = ToolRegistry([t for t in tools if t.name in offered])
         view = await compaction.choose(
             past,
             lambda m: told(m).content,
@@ -946,6 +955,10 @@ class _Hooks:
             if read and await perception.read_then_cleared(session, decision_json):
                 return "refuse"
             if tool.name == "browser_type" and await privacy.hidden(session, self.sources):
+                return "ask"
+            if tool.kind == "destructive" and not (
+                run and await full_auto.may_delete(session, run)
+            ):
                 return "ask"
         return "ask" if read and tool.kind != "read" else decision
 

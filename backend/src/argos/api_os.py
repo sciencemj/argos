@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import command, drafts, dreaming, follow_ups, privacy, review, services, today
+from argos import command, drafts, dreaming, follow_ups, full_auto, privacy, review, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import (
     EffortsDep,
@@ -96,7 +96,7 @@ async def _check_provider(session: Session, provider_id: str | None) -> None:
 
 
 async def _bot_out(session: Session, efforts: Efforts, bot: Bot) -> BotOut:
-    out = BotOut.model_validate(bot)
+    [out] = await full_auto.shown(session, BotOut.model_validate(bot))
     provider = await session.get(ModelProvider, bot.provider_id or "")
     if provider is not None:  # its model override decides (an MLX template may differ)
         steps = efforts.of(provider, bot.model or provider.model_id)
@@ -114,7 +114,9 @@ async def list_bots(session: Session, efforts: EffortsDep) -> list[BotOut]:
 @router.post("/bots", status_code=201)
 async def create_bot(body: BotIn, session: Session, hub: HubDep, efforts: EffortsDep) -> BotOut:
     await _check_provider(session, body.provider_id)
-    bot = await services.create(session, hub, Bot, body.model_dump(), USER)
+    async with services.write_lock(session):
+        await full_auto.check(session, body.permission_mode)
+        bot = await services.create(session, hub, Bot, body.model_dump(), USER)
     return await _bot_out(session, efforts, bot)
 
 
@@ -124,7 +126,9 @@ async def update_bot(
 ) -> BotOut:
     changes = body.model_dump(exclude_unset=True)
     await _check_provider(session, changes.get("provider_id"))
-    bot = await services.update(session, hub, Bot, bot_id, changes, USER)
+    async with services.write_lock(session):
+        await full_auto.check(session, body.permission_mode)
+        bot = await services.update(session, hub, Bot, bot_id, changes, USER)
     return await _bot_out(session, efforts, bot)
 
 
@@ -502,14 +506,15 @@ async def accept_dream(
     suggestion = await _resolve_dream(session, hub, dream_id, "accepted")
     made = await session.get_one(DreamSuggestion, dream_id)
     try:
-        posted = await start_turn(
-            request,
+        posted = await begin_turn(
+            request.app.state,
             session,
             hub,
             runner,
             space_id,
             MessageIn(body=suggestion.prompt, new_thread=True),
             sources=privacy.of(made),
+            force_mode=full_auto.NEXT,  # a model wrote it: it asks before it deletes
         )
     except BaseException:  # refused or cancelled: the suggestion can be accepted again
 

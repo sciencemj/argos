@@ -57,6 +57,30 @@ export interface paths {
         patch: operations["update_space_api_v1_spaces__space_id__patch"];
         trace?: never;
     };
+    "/api/v1/settings/full-auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Full Auto
+         * @description Whether the permission mode full_auto can be chosen (it deletes without asking).
+         */
+        get: operations["get_full_auto_api_v1_settings_full_auto_get"];
+        /**
+         * Put Full Auto
+         * @description Off -> on: spaces and bots still saved as full_auto become auto_edit.
+         */
+        put: operations["put_full_auto_api_v1_settings_full_auto_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks": {
         parameters: {
             query?: never;
@@ -3002,6 +3026,18 @@ export interface components {
             /** Due At */
             due_at?: string | null;
         };
+        /**
+         * FullAutoConfig
+         * @description app_setting "full_auto". allowed: the permission mode of that name can be chosen, in
+         *     which Argos deletes without asking (full_auto.py).
+         */
+        FullAutoConfig: {
+            /**
+             * Allowed
+             * @default false
+             */
+            allowed?: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -4541,6 +4577,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_full_auto_api_v1_settings_full_auto_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullAutoConfig"];
+                };
+            };
+        };
+    };
+    put_full_auto_api_v1_settings_full_auto_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FullAutoConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullAutoConfig"];
                 };
             };
             /** @description Validation Error */
