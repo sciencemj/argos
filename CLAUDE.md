@@ -98,7 +98,8 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   Ollama는 서버가 말한 것에서 읽는다. 모델이 거절한 단계는 `runtime.py`가 단계 없이 한 번 더 묻고, 앱이 켜져 있는 동안 기억한다.
 - **`model_list.py`**: 연결이 쓸 수 있는 모델 목록을 프로바이더에 물어본다(저장하지 않음). `model_provider.model_id`는 기본 모델.
 - **`harness.py`·`tools.py`**: 네이티브 도구 루프와 도메인 도구(한 번 작성해 MCP와 공유). `decide()`가 권한 모드로
-  자동 실행/승인을 정한다. 삭제는 항상 `approval`. 클라우드 run은 비공개 스페이스를 못 본다.
+  자동 실행/승인을 정한다. 삭제는 `approval`을 기다린다. 예외는 설정에서 허용하고 스페이스에서 고른
+  `full_auto`(전부 자동)뿐이고, 지우기 직전에 `full_auto.py`가 다시 확인한다. 클라우드 run은 비공개 스페이스를 못 본다.
 - **`budgets.py`**: 클라우드 토큰·비용·동시 실행 한도.
 - **`mcp_server.py`**: 같은 프로세스의 `/mcp`(Streamable HTTP). `?agent=` 또는 `X-Argos-Agent`로 호출자 식별.
   바깥 에이전트는 클라우드로 본다. 새 삭제 도구는 `TARGETS`에 대상을 적어야 서버가 뜬다.
