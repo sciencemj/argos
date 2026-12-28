@@ -125,3 +125,27 @@ class FakeOsPerceptionReader:
 
     async def active_window(self) -> ActiveWindow | None:
         return self.window
+
+
+# How Qwen4's chat template reads its steps, as it stands at its head.
+QWEN4_STEPS = """
+{%- set enable_thinking = enable_thinking | default(none) -%}
+{%- set reasoning_effort = reasoning_effort | default(none) -%}
+{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}
+    {{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '.') -}}
+{%- endif -%}
+{%- if enable_thinking is none -%}
+    {%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}
+{%- elif enable_thinking -%}
+    {%- if reasoning_effort == 'off' -%}
+        {{- raise_exception('Conflicting thinking settings.') -}}
+    {%- endif -%}
+    {%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}
+{%- else -%}
+    {%- if reasoning_effort is not none and reasoning_effort != 'off' -%}
+        {{- raise_exception('Conflicting thinking settings.') -}}
+    {%- endif -%}
+    {%- set effort = 'off' -%}
+{%- endif -%}
+{{- effort -}}
+"""

@@ -27,6 +27,7 @@ from argos import (
 )
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
+from argos.efforts import Efforts
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
 from argos.mlx_models import (
@@ -68,7 +69,6 @@ from argos.runtime import (
     MLX_CHAT_SETTING,
     VISION,
     MlxLocalRuntime,
-    efforts_for,
     images_for,
 )
 from argos.schemas import (
@@ -128,7 +128,14 @@ def _mlx(request: Request) -> MlxChatModels:
 
 
 Secrets = Annotated[SecretStore, Depends(_secrets)]
+
+
+def _efforts(request: Request) -> Efforts:
+    return request.app.state.efforts
+
+
 RuntimeDep = Annotated[MlxLocalRuntime, Depends(_runtime)]
+EffortsDep = Annotated[Efforts, Depends(_efforts)]
 MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 RunnerDep = Annotated[Runner, Depends(_runner)]
 
@@ -152,12 +159,13 @@ def _picture_model(
 
 
 async def _provider_out(
-    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime, store: MlxChatModels
+    provider: ModelProvider, secrets: SecretStore, efforts: Efforts, store: MlxChatModels
 ) -> ProviderOut:
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
-    out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
-    out.images = _picture_model(provider, store, mlx) is not None
+    steps = efforts.of(provider, provider.model_id)
+    out.efforts, out.effort_default = steps.steps, steps.default
+    out.images = _picture_model(provider, store, efforts.mlx) is not None
     return out
 
 
@@ -166,10 +174,10 @@ async def _provider_out(
 
 @router.get("/providers")
 async def list_providers(
-    session: Session, secrets: Secrets, mlx: RuntimeDep, store: MlxDep
+    session: Session, secrets: Secrets, efforts: EffortsDep, store: MlxDep
 ) -> list[ProviderOut]:
     rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
-    return [await _provider_out(p, secrets, mlx, store) for p in rows]
+    return [await _provider_out(p, secrets, efforts, store) for p in rows]
 
 
 @router.post("/providers", status_code=201)
@@ -178,7 +186,7 @@ async def create_provider(
     session: Session,
     hub: HubDep,
     secrets: Secrets,
-    mlx: RuntimeDep,
+    efforts: EffortsDep,
     store: MlxDep,
 ) -> ProviderOut:
     _check_url(body.base_url)
@@ -187,7 +195,7 @@ async def create_provider(
     provider = await services.create(session, hub, ModelProvider, data, USER)
     if body.api_key:
         await secrets.set(provider_key(provider.id), body.api_key)
-    return await _provider_out(provider, secrets, mlx, store)
+    return await _provider_out(provider, secrets, efforts, store)
 
 
 @router.patch("/providers/{provider_id}")
@@ -197,7 +205,7 @@ async def update_provider(
     session: Session,
     hub: HubDep,
     secrets: Secrets,
-    mlx: RuntimeDep,
+    efforts: EffortsDep,
     store: MlxDep,
 ) -> ProviderOut:
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
@@ -213,7 +221,7 @@ async def update_provider(
             await secrets.set(provider_key(provider_id), body.api_key)
         else:
             await secrets.delete(provider_key(provider_id))
-    return await _provider_out(provider, secrets, mlx, store)
+    return await _provider_out(provider, secrets, efforts, store)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
@@ -250,13 +258,15 @@ async def _models_out(
         first = next((row for row in listed if row[0] == default), (default, default, False))
         listed = [first] + [row for row in listed if row[0] != default]
     await state.locality.refresh([provider])
+    steps = {name: state.efforts.of(provider, name) for name, _, _ in listed}
     return ProviderModels(
         models=[
             ProviderModel(
                 id=name,
                 label=label,
                 locality=state.locality(provider, name),
-                efforts=efforts_for(provider.kind, name, state.mlx),
+                efforts=steps[name].steps,
+                effort_default=steps[name].default,
                 images=images_for(provider.kind, name, state.mlx),
                 vision=vision,
             )
@@ -959,7 +969,7 @@ async def begin_turn(
         await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
         chosen = await session.get(ModelProvider, decision.provider_id)
-        if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
+        if chosen and state.efforts.of(chosen, decision.model_id).take(body.effort):
             decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
     data["sources"] = came

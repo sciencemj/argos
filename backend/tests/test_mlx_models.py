@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx2
 import pytest
+from fakes import QWEN4_STEPS
 from fastapi.testclient import TestClient
 from test_agents import provider, wait_run
 from test_mlx_embed import fake_hub
@@ -611,6 +612,18 @@ def test_qwen4_thinks_in_chat_turns_unless_told_not_to_and_never_in_side_calls(
     assert turn(provider_id=qwen4, effort="off") == [off]
     assert turn(provider_id=qwen4, effort="on") == [on]
     assert turn(provider_id=made[QWEN]) == [off]
+
+    # A template that names steps: they are offered, and an older "on" still works.
+    steps = client.get(f"{API}/providers/{qwen4}/models").json()["models"][0]
+    assert (steps["efforts"], steps["effort_default"]) == (["off", "on"], "on")
+    template = app.state.mlx_models.model_dir("qwen4-35b") / "chat_template.jinja"
+    template.write_text(QWEN4_STEPS)
+    steps = client.get(f"{API}/providers/{qwen4}/models").json()["models"][0]
+    assert (steps["efforts"], steps["effort_default"]) == (["off", "low", "high", "xhigh"], "high")
+    for effort, how in (("off", off), ("on", on), ("xhigh", on)):
+        assert turn(provider_id=qwen4, effort=effort) == [how]
+        run = client.get(f"{API}/runs", params={"space_id": space}).json()[0]
+        assert run["router_decision_json"]["effort"] == effort
     bot = {"name": "b", "display_name": "봇", "provider_id": qwen4}
     assert turn(bot_id=client.post(f"{API}/bots", json=bot).json()["id"]) == [on]
 
@@ -965,14 +978,14 @@ def test_the_pool_is_kept_over_a_restart_and_the_list_follows_it(
     with TestClient(create_app(settings)) as client:
         assert client.get(f"{API}/mlx/settings").json()["qwen4_pool"] == "4.5"
         shown = model_state(client, QWEN4)
-        assert shown["fit"] == "tight" and round(shown["peak_memory"] / 1e9, 1) == 8.8
+        assert shown["fit"] == "tight" and round(shown["peak_memory"] / 1e9, 1) == 8.9
         assert model_state(client, QWEN)["peak_memory"] == 0
         assert client.patch(f"{API}/mlx/settings", json={"qwen4_pool": "2.0"}).status_code == 422
         assert client.get(f"{API}/mlx/settings").json()["qwen4_turbo"] == "on"
         chosen = {"qwen4_pool": "3.0", "qwen4_turbo": "extreme"}
         assert client.patch(f"{API}/mlx/settings", json=chosen).status_code == 200
         shown = model_state(client, QWEN4)
-        assert shown["fit"] == "ok" and round(shown["peak_memory"] / 1e9, 1) == 7.3
+        assert shown["fit"] == "ok" and round(shown["peak_memory"] / 1e9, 1) == 7.4
         # The others stay when one is changed, and all of them count.
         longest = {"qwen4_context": 64_000, "answer_tokens": 32_768}
         now = client.patch(f"{API}/mlx/settings", json=longest).json()

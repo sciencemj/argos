@@ -253,7 +253,8 @@ class ProviderOut(Out):
     enabled: bool
     config_json: dict[str, Any]
     has_key: bool = False
-    efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
+    efforts: list[Effort] = []  # what the composer may ask of it (`efforts.py`)
+    effort_default: Effort | None = None  # what no choice stands for, when that is known
     # It runs an in-app model that reads attached pictures (its default, or for the in-app
     # connection another downloaded one): a routed turn with pictures goes there.
     images: bool = False
@@ -277,6 +278,7 @@ class ProviderModel(BaseModel):
     label: str
     locality: Locality
     efforts: list[Effort] = []
+    effort_default: Effort | None = None
     images: bool = False  # an in-app model that reads the pictures attached to a message
     vision: bool = False  # it can see: an in-app model with eyes, or the provider says so
 
@@ -479,6 +481,7 @@ class BotOut(Out):
     updated_at: datetime
     # What the composer may ask of its own connection and model; None: routed.
     efforts: list[Effort] | None = None
+    effort_default: Effort | None = None
     images: bool | None = None  # its model reads attached pictures; None: routed
 
 

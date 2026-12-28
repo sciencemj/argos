@@ -2243,6 +2243,8 @@ export interface components {
             updated_at: string;
             /** Efforts */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
+            /** Effort Default */
+            effort_default?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /** Images */
             images?: boolean | null;
         };
@@ -3762,6 +3764,8 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /** Effort Default */
+            effort_default?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /**
              * Images
              * @default false
@@ -3821,6 +3825,8 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /** Effort Default */
+            effort_default?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /**
              * Images
              * @default false

@@ -795,11 +795,12 @@ function Composer({
   // taken.
   const picked = bots.find((b) => b.id === botId);
   const model = useChatModel(space, providers);
-  const pinned = model.pin
-    ? (model.model?.efforts ?? model.provider?.efforts ?? [])
+  const answers = model.pin
+    ? (model.model ?? model.provider)
     : picked?.provider_id
-      ? (picked.efforts ?? [])
+      ? picked
       : undefined;
+  const pinned = answers && (answers.efforts ?? []);
   const taken = new Set(
     pinned ??
       providers
@@ -1224,6 +1225,7 @@ function Composer({
               chosen={model}
               efforts={efforts}
               effort={chosen}
+              effortDefault={answers?.effort_default}
               onEffort={setEffort}
             />
           )}

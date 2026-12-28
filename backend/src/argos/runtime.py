@@ -456,6 +456,9 @@ CRITICAL = 4  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 crit
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
 # own limit; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
+# At the highest step the thoughts are what was asked for: with the same budget it would end
+# where the step below it does.
+THINK_TOKENS_MOST = 8192
 # A reply that ends inside a tool call, or with one that cannot be read, is asked for again
 # this many times (never run, shown or saved), then the turn fails with TOOL_CALL_CUT.
 TOOL_RETRIES = 2
@@ -470,17 +473,8 @@ WRAP_UP = (
     "the thinking directly now.\n"
 )
 
-# What the composer can ask for. Each connection kind takes only some (`EFFORTS`); in-app
-# MLX takes on/off only when the model's chat template has the switch.
+# What the composer can ask for; which of them a model takes says `efforts.py`.
 Effort = Literal["off", "on", "low", "medium", "high", "xhigh", "max"]
-EFFORTS: dict[str, tuple[Effort, ...]] = {
-    "mlx_local": ("off", "on"),
-    "strata": ("off", "low", "medium", "high"),  # off: reasoning_effort "none"
-    "claude_code": ("low", "medium", "high", "xhigh", "max"),  # `claude --help`, 2.1
-    # `codex exec --effort`: the docs (developers.openai.com/codex/config-reference) leave
-    # the levels to the model; only the common three, not the newer xhigh/max/ultra.
-    "codex": ("low", "medium", "high"),
-}
 
 
 # A chat model loaded with its vision part (through mlx-vlm), for prompts with pictures:
@@ -530,13 +524,6 @@ def _tensors(file: Path) -> list[str]:
         if length > 100_000_000:  # the format's own limit: this is something else
             raise ValueError("not a safetensors file")
         return list(json.loads(f.read(length)))
-
-
-def thinking_switch(folder: str) -> bool:
-    """The installed chat template reads `enable_thinking` (Qwen3.5, LFM, Gemma 4)."""
-    root = Path(folder)
-    texts = [root / "chat_template.jinja", root / "tokenizer_config.json"]
-    return any(f.is_file() and "enable_thinking" in f.read_text(errors="replace") for f in texts)
 
 
 class Reasoning:
@@ -627,6 +614,10 @@ class Circled(Exception):
 
 
 DRAFTED = 8  # tokens that may be taken back: dotori guesses up to three ahead
+
+
+def think_tokens(effort: str | None) -> int:
+    return THINK_TOKENS_MOST if effort in ("xhigh", "max") else THINK_TOKENS
 
 
 def close_reasoning(
@@ -928,6 +919,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
         thoughts = ""  # of the last answer, for dotori's engine
         read = 0  # tokens of the last prompt; 0: not known (pictures through mlx-vlm)
         before = 0  # set per call: how many messages stand before the newest question
+        effort: str | None = None  # set per call: how deep it thinks, if a step was named
         again: Again | None = None  # set per call: an answer to go on with (MlxChatLLM)
         # Set per call: whether someone can be asked about a loop (`Circled`).
         can_ask: Callable[[], bool] = staticmethod(lambda: False)
@@ -946,6 +938,8 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
             options: dict[str, Any] = {"tools": tools} if tools else {}
             # Always said: left out, mlx-lm turns it on for every model that can think.
             options["enable_thinking"] = thinking
+            if thinking and self.effort:  # its template names steps (`efforts.py`)
+                options["reasoning_effort"] = self.effort
             if engine:  # those the messages bring (`reasoning_content`)
                 options["preserve_thinking"] = True
 
@@ -1047,6 +1041,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
                 processors.insert(0, no_stray_chinese)  # first: it judges the model's own logits
             limit = self.answer_tokens
             enough = threading.Event() if hidden and thinking else None
+            budget = think_tokens(self.effort)
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -1057,13 +1052,13 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
                     tokenizer.encode("\n\n", add_special_tokens=False),
                     bool(hidden.depth),
                     len(tokens) - done,
-                    THINK_TOKENS,
+                    budget,
                     enough,
                 )
                 processors.append(closer)  # last: what it forces is not penalised
                 # All reasoning with its forced close, and slack for a block opened just as
                 # the close begins (its opening and one more end marker).
-                limit += len(start) + THINK_TOKENS + len(end)
+                limit += len(start) + budget + len(end)
             if processors:
                 extra["logits_processors"] = processors
             if engine:
@@ -1174,6 +1169,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
             extra, processors = sampling_options(self.sampling, None)
             limit = self.answer_tokens
             enough = threading.Event() if hidden and thinking else None
+            budget = think_tokens(self.effort)
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -1184,11 +1180,11 @@ def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> Mlx
                     tokenizer.encode("\n\n", add_special_tokens=False),
                     bool(hidden.depth),
                     None,  # the expanded prompt's length: known at the first call
-                    THINK_TOKENS,
+                    budget,
                     enough,
                 )
                 processors.append(closer)
-                limit += len(start) + THINK_TOKENS + len(end)
+                limit += len(start) + budget + len(end)
             if processors:
                 extra["logits_processors"] = processors
 
@@ -1531,9 +1527,10 @@ class MlxChatLLM:
         # Pictures the user attached can be shown to it (`Msg.pictures`), and `vision`: the
         # screenshot tool is offered.
         self.takes_images = self.vision = takes_images(model)
-        # Off for side calls; a chat turn sets it (`apply_effort`). Its reasoning is never
+        # Off for side calls; a chat turn sets it (`efforts.apply_effort`). Its reasoning is never
         # shown or saved.
         self.thinking = False
+        self.effort: str | None = None  # how deep, where the model's template names steps
         # Set by the runner: its thoughts come with the `Completion`, for its later prompts.
         # Only from dotori's engine.
         self.keep_thoughts = False
@@ -1684,6 +1681,8 @@ class MlxChatLLM:
                 setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
+            if hasattr(loaded, "effort"):
+                setattr(loaded, "effort", self.effort)  # noqa: B010
             if hasattr(loaded, "stop_repeats"):
                 setattr(loaded, "stop_repeats", self.stop_repeats)  # noqa: B010
             if hasattr(loaded, "sampling"):
@@ -2055,30 +2054,10 @@ def redo_prompt(problem: Problem, syntax: ToolSyntax, specs: list[dict[str, Any]
     )
 
 
-def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
-    """What a connection takes from the composer (in-app MLX: its installed template)."""
-    if kind == "mlx_local" and not thinking_switch(mlx.resolve(model_id)):
-        return []
-    return list(EFFORTS.get(kind, ()))
-
-
 def images_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> bool:
     """Whether a connection's model reads the pictures attached to a message: in-app
     models with a vision part only (pictures never go to a cloud or network model)."""
     return kind == "mlx_local" and takes_images(mlx.resolve(model_id))
-
-
-def apply_effort(llm: object, effort: str | None) -> None:
-    """For a chat turn: the composer's choice, already checked against `efforts_for`; None:
-    as configured, or for an in-app model its own default."""
-    if isinstance(llm, MlxChatLLM):
-        llm.thinking = llm.runtime.thinks(llm.model) if effort is None else effort == "on"
-    elif effort is None:
-        return
-    elif isinstance(llm, OpenAIChatLLM):  # Strata
-        llm.reasoning_effort = "none" if effort == "off" else effort
-    elif isinstance(llm, ClaudeCodeAdapter | CodexAdapter):
-        llm.effort = effort
 
 
 # Agent CLIs (Claude Code, Codex): text only in this phase --------------------------------

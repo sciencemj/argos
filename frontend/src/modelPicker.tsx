@@ -524,10 +524,13 @@ function Segments<T extends string>({
 function EffortSteps({
   steps,
   value,
+  usual,
   onChange,
 }: {
   steps: Effort[];
   value?: Effort;
+  /** What it does without a choice, if that is known. */
+  usual?: Effort | null;
   onChange: (value: Effort | "") => void;
 }) {
   const id = useId();
@@ -592,7 +595,7 @@ function EffortSteps({
         className={`h-7 shrink-0 cursor-pointer rounded-full border px-3 text-[12px] whitespace-nowrap transition-colors ${value ? "border-line text-text-2 hover:border-step-3 hover:text-ink" : "border-transparent bg-inset font-medium text-ink"}`}
         onClick={() => onChange("")}
       >
-        기본
+        기본{usual && ` · ${shortEffort(usual)}`}
       </button>
     </div>
   );
@@ -645,6 +648,7 @@ export function ModelPicker({
   chosen,
   efforts,
   effort,
+  effortDefault,
   onEffort,
 }: {
   space: Space;
@@ -656,6 +660,7 @@ export function ModelPicker({
   /** The steps the chosen model takes. */
   efforts: Effort[];
   effort?: Effort;
+  effortDefault?: Effort | null;
   onEffort: (effort: Effort | "") => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -741,6 +746,7 @@ export function ModelPicker({
           chosen={chosen}
           efforts={efforts}
           effort={effort}
+          effortDefault={effortDefault}
           onEffort={onEffort}
           routed={!pin && !bot?.provider_id}
           turbo={turbo}
@@ -761,6 +767,7 @@ function Panel({
   chosen,
   efforts,
   effort,
+  effortDefault,
   onEffort,
   routed,
   turbo,
@@ -905,7 +912,12 @@ function Panel({
         <div className="flex shrink-0 flex-col gap-3 border-t border-line-soft px-4 py-3 empty:hidden">
           {efforts.length > 0 && (
             <div className="flex flex-col gap-1">
-              <EffortSteps steps={efforts} value={effort} onChange={onEffort} />
+              <EffortSteps
+                steps={efforts}
+                value={effort}
+                usual={effortDefault}
+                onChange={onEffort}
+              />
               {/* The router may pick a model that cannot take it: then it is skipped. */}
               {routed && effort && (
                 <p className="m-0 text-[12px] text-meta">

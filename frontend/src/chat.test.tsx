@@ -908,6 +908,48 @@ test.each([
   localStorage.clear();
 });
 
+test("a model's own steps are offered, and which one the default stands for", async () => {
+  localStorage.setItem(
+    "argos.model.s-algo",
+    JSON.stringify({ provider_id: "p-mlx", model_id: "org/qwen4" }),
+  );
+  const steps = {
+    efforts: [
+      "off" as const,
+      "low" as const,
+      "high" as const,
+      "xhigh" as const,
+    ],
+    effort_default: "high" as const,
+  };
+  const listed = listOf(["org/qwen4", "device"]);
+  stubApi({
+    ...withModels,
+    "GET /api/v1/providers": [
+      { ...localProvider, id: "p-mlx", kind: "mlx_local" as const },
+    ],
+    "GET /api/v1/providers/p-mlx/models": {
+      ...listed,
+      models: listed.models.map((m) => ({ ...m, ...steps })),
+    },
+    "GET /api/v1/mlx/models": { unavailable: null, models: [] },
+  });
+  renderApp("/s/s-algo");
+  await vi.waitFor(async () =>
+    expect(await modelButton()).toHaveTextContent("org/qwen4"),
+  );
+  fireEvent.click(await modelButton());
+  const usual = await screen.findByRole("button", { name: "기본 · 높게" });
+  expect(usual).toHaveAttribute("aria-pressed", "true");
+  const line = within(screen.getByRole("radiogroup", { name: "생각" }));
+  expect(
+    line.getAllByRole("radio").map((r) => r.getAttribute("aria-label")),
+  ).toEqual(["생각 안 함", "생각 낮게", "생각 높게", "생각 아주 높게"]);
+  fireEvent.click(line.getByRole("radio", { name: "생각 아주 높게" }));
+  expect(await modelButton()).toHaveTextContent("org/qwen4아주 높게");
+  localStorage.clear();
+});
+
 test("the permission mode is chosen from a menu that says what each does", async () => {
   const requests = stubApi({
     ...withModels,

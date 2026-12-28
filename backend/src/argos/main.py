@@ -34,6 +34,7 @@ from argos.config import Settings, settings
 from argos.connectors import Connectors
 from argos.db import make_engine, make_sessionmaker
 from argos.dreaming import Dreamer
+from argos.efforts import Efforts
 from argos.follow_ups import FollowUps
 from argos.github_sync import GitHubConnector
 from argos.keychain import KeyringStore, MemoryStore, SecretStore
@@ -97,6 +98,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # Live model locality (and Ollama's native API); tests give it a fake transport.
         locality = LocalityProbe()
         app.state.locality = locality
+        app.state.efforts = Efforts(mlx)
         # Tests swap app.state.embedder_factory (fake embeddings) and knowledge.parser.
         app.state.embedder_factory = make_embedder_factory(secrets)
         # Where every in-app model lives (Settings can move it); v0.3 chat models first

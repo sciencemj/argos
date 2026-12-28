@@ -46,7 +46,7 @@ from argos.runtime import (
     GREEDY,
     MATRICES,
     POOL,
-    THINK_TOKENS,
+    THINK_TOKENS_MOST,
     VISION,
     LLMError,
     MlxLocalRuntime,
@@ -132,7 +132,7 @@ def peak_memory(pool: Pool, context: int, answer: int) -> int:
     layers at four marks and in the answer, and 11.5 KB for each token of the prompt, the
     thoughts and the answer."""
     fixed = float(pool) + 2.6 + 0.5 + 0.4 + 5 * 0.064
-    return round(fixed * 1e9 + 11_500 * (context + THINK_TOKENS + answer))
+    return round(fixed * 1e9 + 11_500 * (context + THINK_TOKENS_MOST + answer))
 
 
 @dataclass(frozen=True)

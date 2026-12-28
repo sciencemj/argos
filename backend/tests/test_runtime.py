@@ -19,6 +19,7 @@ from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
 from argos import runtime as runtime_module
+from argos.efforts import apply_effort
 from argos.keychain import MemoryStore, provider_key
 from argos.models import ModelProvider
 from argos.prompt_memo import PromptMemo
@@ -45,10 +46,8 @@ from argos.runtime import (
     ToolSpec,
     TurboMode,
     anthropic_messages,
-    apply_effort,
     close_reasoning,
     complete,
-    efforts_for,
     prefill,
     read_tool_calls,
     sampling_options,
@@ -847,6 +846,56 @@ async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
     assert "".join(map(chr, prompts[0])).endswith("<think>\n")
 
 
+async def test_a_named_step_reaches_the_template_and_the_highest_may_think_longer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    told: list[dict[str, Any]] = []
+    limits: list[int] = []
+
+    def render(_chat: Any, **options: Any) -> str:
+        told.append({k: options.get(k) for k in ("enable_thinking", "reasoning_effort")})
+        return "u<think>"
+
+    def stream_generate(*_: Any, **kw: Any) -> Iterator[Any]:
+        limits.append(kw["max_tokens"] - runtime_module.ANSWER_TOKENS)
+        yield SimpleNamespace(text="</think>네")
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(
+        monkeypatch,
+        stream_generate,
+        has_thinking=True,
+        think_start="<think>",
+        think_end="</think>",
+        think_start_tokens=(1,),
+        think_end_tokens=(2,),
+        apply_chat_template=render,
+    )
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    runtime = MlxLocalRuntime(lambda _m: loaded)
+    seen: list[tuple[Any, Any, int]] = []
+    # In turn on the same loaded model: no step stays behind for the next call.
+    for effort in ("low", "xhigh", "on", "high", "off", None):
+        llm = MlxChatLLM(runtime, "m")  # None: a side call, which nothing is applied to
+        if effort:
+            apply_effort(llm, effort)
+        told.clear()
+        await complete(llm, [Msg("user", "a")])
+        assert all(t == told[0] for t in told)  # the marks of the kept prompt too
+        seen.append((*told[0].values(), limits[-1]))
+    short, long = runtime_module.THINK_TOKENS + 2, runtime_module.THINK_TOKENS_MOST + 2
+    assert seen == [
+        (True, "low", short),
+        (True, "xhigh", long),
+        (True, None, short),
+        (True, "high", short),
+        (False, None, 0),
+        (False, None, 0),
+    ]
+
+
 class Logits(list[float]):
     shape = (1, 5)
 
@@ -918,27 +967,6 @@ def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
         got.append(next(i for i, v in enumerate(logits) if v == max(logits)))
         tokens = Ids([*tokens, got[-1]])
     assert got == picked
-
-
-def test_effort_is_offered_only_where_the_connection_takes_it(tmp_path: Path) -> None:
-    switch, plain = tmp_path / "qwen", tmp_path / "phi"
-    switch.mkdir()
-    plain.mkdir()
-    (switch / "chat_template.jinja").write_text("{% if enable_thinking %}<think>{% endif %}")
-    (plain / "tokenizer_config.json").write_text('{"chat_template": "{{ messages }}"}')
-    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]))
-    assert efforts_for("mlx_local", str(switch), runtime) == ["off", "on"]
-    assert efforts_for("mlx_local", str(plain), runtime) == []
-    assert efforts_for("ollama", "qwen3", runtime) == []
-    assert efforts_for("strata", "m", runtime) == ["off", "low", "medium", "high"]
-    strata = OpenAIChatLLM(Any, "m", reasoning_effort="high")  # pyright: ignore[reportArgumentType]
-    apply_effort(strata, "off")
-    codex, claude = CodexAdapter("gpt-5"), ClaudeCodeAdapter("sonnet")
-    apply_effort(codex, "low")
-    apply_effort(claude, "max")
-    assert strata.reasoning_effort == "none"
-    assert codex.argv()[-3:] == ["--effort", "low", "-"]
-    assert claude.argv("")[-2:] == ["--effort", "max"]
 
 
 def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(

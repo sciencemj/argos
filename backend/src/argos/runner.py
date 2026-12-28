@@ -29,6 +29,7 @@ from argos import (
 )
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
+from argos.efforts import apply_effort
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
 from argos.knowledge import QueryEmbed
 from argos.models import (
@@ -55,7 +56,6 @@ from argos.runtime import (
     RepeatedError,
     RunState,
     ToolCall,
-    apply_effort,
     complete,
     on_ssd,
 )
