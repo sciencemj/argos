@@ -58,8 +58,7 @@ import {
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import {
-  ArrowUpIcon,
-  BoltIcon,
+  ArrowUpIcon, BoltIcon,
   CloseIcon,
   ImageIcon,
   LockIcon,
@@ -1668,7 +1667,7 @@ export function SpaceChat({
           )}
           {/* No room beside the messages: under the last one, for the laptop above the
             composer. */}
-          {laptop && !aside && <div aria-hidden="true" className="h-32" />}
+          {laptop && !aside && <div aria-hidden="true" className="h-36" />}
         </div>
       </section>
       {/* The room the composer takes at the end of the page. */}
@@ -1698,10 +1697,7 @@ export function SpaceChat({
                 <ArrowUpIcon size={16} />
               </span>
             </button>
-            {/* What stands on it has a corner to stand on. */}
-            <div
-              className={`desk relative rounded-[18px] ${laptop ? (aside ? "rounded-tr-md" : "rounded-tl-md") : ""} border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3`}
-            >
+            <div className="desk relative rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
               <BrowserMini spaceId={space.id} aside={aside} />
               <AnswerContext value={setAnswering}>
                 <DecisionTray asks={waiting} />

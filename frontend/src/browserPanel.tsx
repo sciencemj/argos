@@ -741,8 +741,8 @@ export function useLaptopRoom(
   return aside;
 }
 
-/** Stands on the composer's box, edge on edge with it. `aside`: at its right end, beside the
- * text, else at its left. */
+/** Stands a little above the composer's box, its side in line with it. `aside`: at its right
+ * end, beside the text, else at its left. */
 export function BrowserMini({
   spaceId,
   aside,
@@ -761,7 +761,7 @@ export function BrowserMini({
     <button
       type="button"
       aria-label="에이전트 브라우저 크게 보기"
-      className={`laptop group absolute bottom-[calc(100%+1px)] flex cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left ${
+      className={`laptop group absolute bottom-[calc(100%+12px)] flex cursor-pointer flex-col items-center border-0 bg-transparent p-0 text-left ${
         aside ? "-right-px w-[220px]" : "-left-px w-[min(220px,55%)]"
       }`}
       onClick={() => showBrowser(true)}

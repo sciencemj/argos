@@ -113,9 +113,10 @@ test.each([
   expect(width()).toBe(given ?? "0px");
   // Beside the text it needs no room under the last message.
   expect(laptop.classList.contains("-left-px")).toBe(given === null);
-  // It stands on the composer's box, whatever that holds.
+  // It stands above the composer's box with a gap, whatever that holds.
+  expect(laptop).toHaveClass("bottom-[calc(100%+12px)]");
   expect(laptop.parentElement).toHaveClass("desk");
-  const under = document.querySelector("section[aria-label=대화] .h-32");
+  const under = document.querySelector("section[aria-label=대화] .h-36");
   expect(under !== null).toBe(given === null);
   act(() => handleBrowser({ ...state, open: false }));
   expect(width()).toBe("");
