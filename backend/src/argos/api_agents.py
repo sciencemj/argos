@@ -255,10 +255,13 @@ async def _models_out(
             raise
         listed, error = [], exc.code
     if default is not None and not state.mlx_models.is_router(default):
-        first = next((row for row in listed if row[0] == default), (default, default, False))
+        first = next((row for row in listed if row[0] == default), (default, default, False, None))
         listed = [first] + [row for row in listed if row[0] != default]
     await state.locality.refresh([provider])
-    steps = {name: state.efforts.of(provider, name) for name, _, _ in listed}
+    for name, _, _, told in listed:
+        if told is not None:
+            state.efforts.tell(provider, name, told)
+    steps = {name: state.efforts.of(provider, name) for name, _, _, _ in listed}
     return ProviderModels(
         models=[
             ProviderModel(
@@ -270,7 +273,7 @@ async def _models_out(
                 images=images_for(provider.kind, name, state.mlx),
                 vision=vision,
             )
-            for name, label, vision in listed
+            for name, label, vision, _ in listed
         ],
         complete=error is None and provider.kind not in PARTIAL_KINDS,
         error=error,

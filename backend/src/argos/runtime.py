@@ -123,6 +123,7 @@ class Completion:
     cost_usd: float | None = None
     raw: Any = None
     thoughts: str = ""  # with `MlxChatLLM.keep_thoughts`: those of its text
+    cut: bool = False  # stopped at the length limit
     summed: bool = False  # its counts may be of several requests, not of this one alone
 
 
@@ -237,6 +238,10 @@ def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     return out
 
 
+# In a refusal: it is about the step of thinking, whatever the server calls it.
+STEP_NAMED = re.compile(r"reasoning|effort|think", re.I)
+
+
 class OpenAIChatLLM:
     """chat.completions streaming with tool calls and usage."""
 
@@ -251,6 +256,7 @@ class OpenAIChatLLM:
         self.model = model
         self.max_tokens = max_tokens
         self.reasoning_effort = reasoning_effort
+        self.refused = False  # the model does not take the step it was asked for
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         import openai
@@ -283,20 +289,31 @@ class OpenAIChatLLM:
         cut = False  # stopped at the length limit
 
         try:
-            try:
-                response = cast(Any, await self.client.chat.completions.create(**params))
-            except openai.APIStatusError:
-                if not any(m.images for m in messages):
-                    raise
-                # A model that cannot take pictures refuses the request: ask again without.
-                note = "\n(The screenshot could not be shown to this model. Use browser_read.)"
-                params["messages"] = openai_messages(
-                    [
-                        replace(m, content=m.content + note, images=[]) if m.images else m
-                        for m in messages
-                    ]
-                )
-                response = cast(Any, await self.client.chat.completions.create(**params))
+            asked, tried = messages, False  # tried: asked again without the step
+            while True:
+                try:
+                    response = cast(Any, await self.client.chat.completions.create(**params))
+                    break
+                except openai.APIStatusError as exc:
+                    step = "reasoning_effort" in params and exc.status_code in (400, 422)
+                    named = step and STEP_NAMED.search(str(exc))
+                    if not named and any(m.images for m in asked):
+                        # A model that cannot take pictures refuses the request: once more
+                        # without.
+                        note = "\n(The screenshot could not be shown to this model. "
+                        note += "Use browser_read.)"
+                        asked = [
+                            replace(m, content=m.content + note, images=[]) if m.images else m
+                            for m in asked
+                        ]
+                        params["messages"] = openai_messages(asked)
+                        continue
+                    elif not step:
+                        raise
+                    del params["reasoning_effort"]
+                    tried = True
+            if tried:  # it passes without: not asked of it again in this turn
+                self.refused, self.reasoning_effort = True, None
             stream = cast("AsyncStream[ChatCompletionChunk]", response)
             async for chunk in stream:
                 if chunk.usage is not None:
@@ -329,7 +346,7 @@ class OpenAIChatLLM:
             if cut and index == max(slots) and (error or not args):
                 error = CALL_CUT
             calls.append(ToolCall(slot["id"] or f"call_{index}", slot["name"], args, error))
-        yield Completion("".join(text), calls, usage[0], usage[1])
+        yield Completion("".join(text), calls, usage[0], usage[1], cut=cut)
 
 
 # Anthropic Messages API -----------------------------------------------------------------
@@ -375,11 +392,32 @@ def anthropic_messages(messages: list[Msg]) -> tuple[str, list[dict[str, Any]]]:
     return system, out
 
 
+# What an answer may take, its thoughts included, which are most of it at the high steps: the
+# effort docs advise the larger one there. Only what is written is paid for.
+ANTHROPIC_TOKENS = 16_000
+ANTHROPIC_TOKENS_DEEP = 64_000
+
+
 class AnthropicLLM:
-    def __init__(self, client: "AsyncAnthropic", model: str, max_tokens: int = 16000) -> None:
+    def __init__(self, client: "AsyncAnthropic", model: str, max_tokens: int | None = None) -> None:
         self.client = client
         self.model = model
-        self.max_tokens = max_tokens
+        self.max_tokens = max_tokens  # the connection's own, if it has one
+        # Set for a chat turn (`efforts.apply_effort`).
+        self.effort: str | None = None
+        self.adaptive = False  # the model takes `thinking: adaptive`
+        self.deep = False  # it thinks at a high step, also when nothing was chosen
+        self.refused = False  # the model does not take the step it was asked for
+
+    def _thinking(self) -> dict[str, Any]:
+        """Never a budget: the newest models refuse one, and the effort stands for it."""
+        if self.effort is None:
+            return {}
+        if self.effort == "off":
+            return {"thinking": {"type": "disabled"}}
+        # Some models do not think unless told to; for the others it changes nothing.
+        adaptive = {"thinking": {"type": "adaptive"}} if self.adaptive else {}
+        return {"output_config": {"effort": self.effort}, **adaptive}
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         import anthropic
@@ -387,7 +425,8 @@ class AnthropicLLM:
         system, turns = anthropic_messages(messages)
         params: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.max_tokens
+            or (ANTHROPIC_TOKENS_DEEP if self.deep else ANTHROPIC_TOKENS),
             "messages": turns,
         }
         if system:
@@ -397,17 +436,30 @@ class AnthropicLLM:
                 {"name": t.name, "description": t.description, "input_schema": t.parameters}
                 for t in tools
             ]
+        thinking, tried = self._thinking(), False
         try:
-            async with self.client.messages.stream(**params) as stream:
-                async for event in stream:
-                    if event.type == "text":
-                        yield TextDelta(event.text)
-                    elif event.type == "content_block_start":
-                        if event.content_block.type == "thinking":
-                            yield State("thinking")
-                        elif event.content_block.type == "tool_use":
-                            yield State("tool_prep", event.content_block.name)
-                final = await stream.get_final_message()
+            while True:
+                begun = False
+                try:
+                    async with self.client.messages.stream(**params, **thinking) as stream:
+                        begun = True
+                        if tried:  # it passes without: not asked of it again in this turn
+                            self.refused, self.effort = True, None
+                        async for event in stream:
+                            if event.type == "text":
+                                yield TextDelta(event.text)
+                            elif event.type == "content_block_start":
+                                if event.content_block.type == "thinking":
+                                    yield State("thinking")
+                                elif event.content_block.type == "tool_use":
+                                    yield State("tool_prep", event.content_block.name)
+                        final = await stream.get_final_message()
+                    break
+                except anthropic.BadRequestError:
+                    if begun or not thinking:
+                        raise
+                    thinking, tried, self.deep = {}, True, False
+                    params["max_tokens"] = self.max_tokens or ANTHROPIC_TOKENS
         except anthropic.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
         if final.stop_reason == "refusal":
@@ -426,7 +478,14 @@ class AnthropicLLM:
         usage = final.usage
         # What a cache gave is not in `input_tokens`, but the model read it too.
         cached = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
-        yield Completion(text, calls, usage.input_tokens + cached, usage.output_tokens, raw=raw)
+        yield Completion(
+            text,
+            calls,
+            usage.input_tokens + cached,
+            usage.output_tokens,
+            raw=raw,
+            cut=final.stop_reason == "max_tokens",
+        )
 
 
 # In-app MLX ------------------------------------------------------------------------------

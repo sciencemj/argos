@@ -73,6 +73,7 @@ def ollama_root(base_url: str | None) -> str:
     return url.removesuffix("/v1")
 
 
+CANNOT_THINK = {"values": [False]}
 _CLOUD_SUFFIX = re.compile(r"[-:]cloud$")
 
 
@@ -95,6 +96,8 @@ class LocalityProbe:
         self.clock = clock
         # root -> (checked at, names of models that run on that server); None: unknown
         self._local: dict[str, tuple[float, frozenset[str] | None]] = {}
+        # (root, model) -> how it can think, as /api/show writes it (efforts.py reads it)
+        self.thinking: dict[tuple[str, str], Any] = {}
 
     async def _fetch(self, root: str) -> None:
         try:
@@ -103,6 +106,12 @@ class LocalityProbe:
             response.raise_for_status()
             models = _obj(response.json())["models"]
             rows = [_obj(m) for m in cast(list[Any], models)]
+            for m in rows:  # the list only says whether
+                told, key = m.get("capabilities"), (root, str(m.get("name")))
+                if isinstance(told, list) and "thinking" not in told:
+                    self.thinking[key] = CANNOT_THINK
+                elif told and self.thinking.get(key) == CANNOT_THINK:  # another one by now
+                    del self.thinking[key]
             names: frozenset[str] | None = frozenset(
                 str(m.get(key))
                 for m in rows
@@ -178,14 +187,14 @@ def make_llm_factory(
                 signed = await asyncio.to_thread(ant_login.credentials)
                 # The sign-in token only ever goes to Anthropic, never to a typed address.
                 client = AsyncAnthropic(credentials=signed, base_url=DEFAULT_URLS["anthropic"])
-                return AnthropicLLM(client, model_id, int(max_tokens or 16000))
+                return AnthropicLLM(client, model_id, max_tokens)
             key = await secrets.get(provider_key(provider.id))
             if not key:
                 raise LLMError("no API key saved for this connection")
             client = AsyncAnthropic(
                 api_key=key, base_url=provider.base_url or DEFAULT_URLS["anthropic"]
             )
-            return AnthropicLLM(client, model_id, int(max_tokens or 16000))
+            return AnthropicLLM(client, model_id, max_tokens)
         if provider.kind == "mlx_local":
             return MlxChatLLM(mlx, mlx.resolve(model_id))
         if provider.kind == "claude_code":

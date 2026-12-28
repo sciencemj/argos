@@ -171,6 +171,8 @@ type Decision = {
   reason?: string;
   downgraded?: boolean;
   effort?: Effort | null;
+  /** A step the model turned out not to take: it answered without. */
+  effort_refused?: Effort | null;
 };
 
 /** Where the turn ran, in quiet words ("이 기기에서 답함", "클라우드 · 대체"); who routed
@@ -183,6 +185,8 @@ export function RouterBadge({ run }: { run: Run }) {
     d.provider_name,
     d.model_id,
     d.reason,
+    d.effort_refused &&
+      `이 모델은 "${EFFORT_LABEL[d.effort_refused]}"를 받지 않아 단계 없이 답했어요`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -191,6 +195,7 @@ export function RouterBadge({ run }: { run: Run }) {
     d.source === "fallback" && "대체",
     d.downgraded && "예산 한도로 로컬",
     d.effort && EFFORT_LABEL[d.effort],
+    d.effort_refused && "생각 단계를 받지 않는 모델",
   ].filter(Boolean);
   return (
     <span
@@ -705,6 +710,8 @@ const FAILURES: Record<string, string> = {
   tool_call_cut:
     "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요.",
   answer_repeated: "같은 말이 반복되어 멈췄어요.",
+  no_room_to_answer:
+    "생각하는 데 길이를 다 써서 답을 쓰지 못했어요. 생각 단계를 낮추거나 질문을 나눠서 보내 주세요.",
   context_too_small:
     "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. 메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
   became_private:

@@ -1255,13 +1255,16 @@ def test_the_composer_effort_reaches_only_a_model_that_takes_it(
     cli = CodexAdapter("gpt-5-codex", fixture_runner("codex_exec.jsonl", record))
     app.state.llm_factory = Factory(FakeLLM(answer("ok")), gpt_5_codex=cli)
     efforts = {p["id"]: p["efforts"] for p in client.get(f"{API}/providers").json()}
-    assert efforts[codex["id"]] == ["low", "medium", "high"] and efforts[local["id"]] == []
+    assert (
+        efforts[codex["id"]] == ["low", "medium", "high"]
+        and efforts[local["id"]] == efforts[codex["id"]]
+    )
     run = post(client, target["id"], "hi", provider_id=codex["id"], effort="high").json()["run"]
     assert run["router_decision_json"]["effort"] == "high"
     wait_run(client, run["id"])
     assert record[0][0][-3:] == ["--effort", "high", "-"]
-    # Ollama takes no effort: the choice is dropped, the turn runs as configured.
-    run = post(client, target["id"], "hi", provider_id=local["id"], effort="high").json()["run"]
+    # A step this connection does not have: the choice is dropped, the turn runs as configured.
+    run = post(client, target["id"], "hi", provider_id=local["id"], effort="max").json()["run"]
     assert run["router_decision_json"]["effort"] is None
 
 

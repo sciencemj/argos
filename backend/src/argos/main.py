@@ -98,7 +98,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # Live model locality (and Ollama's native API); tests give it a fake transport.
         locality = LocalityProbe()
         app.state.locality = locality
-        app.state.efforts = Efforts(mlx)
+        app.state.efforts = Efforts(mlx, locality)
         # Tests swap app.state.embedder_factory (fake embeddings) and knowledge.parser.
         app.state.embedder_factory = make_embedder_factory(secrets)
         # Where every in-app model lives (Settings can move it); v0.3 chat models first
@@ -137,6 +137,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
             where=locality,
             embed_query=knowledge.embed_query,
             browser=browser,
+            efforts=app.state.efforts,
         )
         app.state.runner = runner
         dreamer = Dreamer(

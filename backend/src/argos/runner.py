@@ -29,7 +29,7 @@ from argos import (
 )
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
-from argos.efforts import apply_effort
+from argos.efforts import Efforts, apply_effort
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
 from argos.knowledge import QueryEmbed
 from argos.models import (
@@ -51,6 +51,7 @@ from argos.runtime import (
     MLX_CHAT_SETTING,
     Completion,
     MlxChatLLM,
+    MlxLocalRuntime,
     Msg,
     RepeatChoice,
     RepeatedError,
@@ -160,6 +161,7 @@ class Runner:
         where: LocalityProbe | None = None,
         embed_query: QueryEmbed | None = None,
         browser: AgentBrowser | None = None,
+        efforts: Efforts | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.embed_query = embed_query
@@ -172,6 +174,7 @@ class Runner:
         self.states: dict[str, tuple[RunState, str | None]] = {}  # last told, by run
         self.writing: dict[str, _Hooks] = {}  # what the active runs wrote so far, by run
         self.where = where or LocalityProbe()
+        self.efforts = efforts or Efforts(MlxLocalRuntime(), self.where)
         self.waits = ApprovalWaits()
         self.gate = Gate()
         self.jobs: dict[str, str] = {}  # run id -> job id
@@ -411,6 +414,15 @@ class Runner:
                 self._status(run)
             return run
 
+    async def _without_effort(self, run: AgentRun, provider: ModelProvider, wanted: str) -> None:
+        """The model does not take the step that was asked for: the answer says so, and the
+        composer offers it no longer."""
+        decision = {**(run.router_decision_json or {}), "effort": None, "effort_refused": wanted}
+        await self.set_run(run.id, router_decision_json=decision)
+        self.hub.publish(
+            {"type": "object.updated", "object_type": "model_provider", "object_id": provider.id}
+        )
+
     async def execute(self, run_id: str) -> None:
         answer, status, failed, stopped = "", "done", None, False
         try:
@@ -585,7 +597,6 @@ class Runner:
 
         gated = await connect()
         llm = gated.inner
-        apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
             async with self.sessionmaker() as session:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
@@ -636,6 +647,11 @@ class Runner:
         words = context_window.tokens(system)
         fixed = words + context_window.spec_tokens(specs)
         room = await context_window.room(provider, model_id, llm, self.where, fixed)
+        # Now: Ollama may just have said how this model can think.
+        steps = self.efforts.of(provider, model_id)
+        wanted = (run.router_decision_json or {}).get("effort")
+        taken = bool(wanted) and steps.take(wanted)
+        apply_effort(llm, wanted if taken else None, steps)
         room, specs = context_window.fitting(room, words, specs)
         hooks.room = room.prompt
         offered = {s.name for s in specs}
@@ -690,17 +706,24 @@ class Runner:
             timezone=self.settings.timezone,
         )
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
-        result = await run_loop(
-            gated,
-            messages,
-            registry,
-            ctx,
-            mode,
-            hooks,
-            self.settings.max_tool_steps,
-            prompt_tokens=room.prompt - context_window.spec_tokens(specs),
-            window=room.window,
-        )
+        try:
+            result = await run_loop(
+                gated,
+                messages,
+                registry,
+                ctx,
+                mode,
+                hooks,
+                self.settings.max_tool_steps,
+                prompt_tokens=room.prompt - context_window.spec_tokens(specs),
+                window=room.window,
+            )
+        finally:
+            refused = bool(getattr(llm, "refused", False))
+            if refused:
+                self.efforts.refuse(provider, model_id)
+            if wanted and (refused or not taken):
+                await self._without_effort(run, provider, wanted)
         hooks.thoughts = result.thoughts
         body = result.text or "(빈 답변)"
         if body != "".join(hooks.written):  # the screen ends with what is saved

@@ -503,6 +503,11 @@ async def run_loop(
         said = _said(kept, completion)
         result.text = "\n\n".join(s.text.strip() for s in said) if said[1:] else said[0].text
         if not completion.tool_calls:
+            if completion.cut and not result.text.strip():
+                raise services.KernelError(
+                    "no_room_to_answer: the length was used up before the answer",
+                    "no_room_to_answer",
+                )
             result.thoughts = "\n\n".join(s.thoughts for s in said if s.thoughts)
             return result
         # What is written beside a lookup is a note on the way to the answer. But nothing is

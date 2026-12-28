@@ -482,6 +482,26 @@ test("the thinking choice offers what the models take and says what was applied"
   });
 });
 
+test("an answer says that its model did not take the step", async () => {
+  const decision = { ...doneRun.router_decision_json, effort: null };
+  stubApi({
+    ...base,
+    "GET /api/v1/providers": [localProvider],
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [
+      {
+        ...doneRun,
+        router_decision_json: { ...decision, effort_refused: "high" },
+      },
+    ],
+  });
+  renderApp("/s/s-algo");
+  const said = await screen.findByText(/생각 단계를 받지 않는 모델/);
+  expect(said.title).toContain(
+    '이 모델은 "생각 높게"를 받지 않아 단계 없이 답했어요',
+  );
+});
+
 test("a bot with its own model offers only what that model takes", async () => {
   const codex = {
     ...localProvider,

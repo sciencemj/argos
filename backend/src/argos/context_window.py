@@ -170,7 +170,7 @@ async def _window(
         if provider.kind == "ollama":
             root = ollama_root(provider.base_url)
             key = (root, model_id)
-            if found := await _ollama(root, model_id, probe.transport):
+            if found := await _ollama(root, model_id, probe):
                 _seen[key] = found
             return _seen.get(key)
         if isinstance(llm, OpenAIChatLLM):
@@ -180,13 +180,11 @@ async def _window(
     return None
 
 
-async def _ollama(
-    root: str, model_id: str, transport: httpx2.AsyncBaseTransport | None
-) -> int | None:
+async def _ollama(root: str, model_id: str, probe: LocalityProbe) -> int | None:
     """The window a loaded model runs with (it depends on the server's settings and memory,
     and Ollama silently drops what does not fit), else the one its Modelfile sets."""
     names = {model_id, model_id if ":" in model_id else f"{model_id}:latest"}
-    async with httpx2.AsyncClient(transport=transport, timeout=2.0) as http:
+    async with httpx2.AsyncClient(transport=probe.transport, timeout=2.0) as http:
         response = await http.get(f"{root}/api/ps")
         if response.is_success:
             for row in cast(list[dict[str, Any]], response.json().get("models") or []):
@@ -194,6 +192,8 @@ async def _ollama(
                     return int(row["context_length"])
         response = await http.post(f"{root}/api/show", json={"model": model_id})
         if response.is_success:
+            if thinking := response.json().get("thinking"):
+                probe.thinking[root, model_id] = thinking
             for line in str(response.json().get("parameters") or "").splitlines():
                 name, _, value = line.strip().partition(" ")
                 if name == "num_ctx":
