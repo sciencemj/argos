@@ -1479,7 +1479,7 @@ export function SpaceChat({
   // all of it when there is no room for both.
   const rowBox = `pointer-events-none @container z-5 flex has-[[aria-expanded=true]]:z-20 h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
   const row = (
-    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 @max-xl:w-full @max-xl:bg-page">
+    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 md:in-data-folded:pl-16 @max-xl:w-full @max-xl:bg-page">
       <div className="min-w-0">
         <SelectMenu
           pill

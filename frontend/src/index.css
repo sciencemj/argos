@@ -778,10 +778,3 @@ body {
     pointer-events: none;
   }
 }
-
-/* Leave room for the floating sidebar toggle in the desktop window. */
-@media (min-width: 48rem) {
-  main[data-folded] [data-tauri-drag-region="deep"] {
-    padding-left: 16px;
-  }
-}

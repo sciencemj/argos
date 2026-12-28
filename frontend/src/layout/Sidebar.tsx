@@ -10,6 +10,7 @@ import {
   useTasks,
 } from "../api";
 import { BotDialog } from "../botDialog";
+import { BrowserSwitch } from "../browserPanel";
 import { setCommandBar } from "../commandBar";
 import { dragRegion } from "../desktop";
 import {
@@ -169,6 +170,14 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             </span>
           )}
         </Item>
+        {/* A switch, not a page: open it is outlined, and the page stays marked. */}
+        <BrowserSwitch
+          className={(shown) =>
+            `${row} cursor-pointer border-0 bg-transparent text-left hover:bg-inset ${shown ? "text-ink shadow-[inset_0_0_0_1px_var(--line)]" : "text-text-2"}`
+          }
+        >
+          <span className="flex-1">브라우저</span>
+        </BrowserSwitch>
       </div>
       <Group
         title="스페이스"

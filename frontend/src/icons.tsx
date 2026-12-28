@@ -153,6 +153,13 @@ export const ShieldIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
+export const GlobeIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18" />
+  </Stroke>
+);
+
 export const ChartIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />

@@ -95,7 +95,8 @@ export const VisionChip = () => (
 /** Every page sits in this one column, so titles never jump between screens. */
 export const column =
   "mx-auto flex w-full max-w-[840px] flex-col px-10 max-md:px-4";
-export const page = `${column} pt-10 max-md:pt-6`;
+/** With the sidebar folded it starts below the buttons at the top left. */
+export const page = `${column} pt-10 max-md:pt-6 md:in-data-folded:pt-14`;
 
 /** The layer over a page's scroller. What must stand still lives there: inside the
  * scroller, even a sticky element moves with the bounce at either end. */

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   connectBrowser,
@@ -171,12 +171,20 @@ test("the panel opens without an agent, folds at the same place, and is told by 
     space_id: null,
   };
   act(() => handleBrowser(empty));
-  // One in the phone's top bar, one at the edge of the window.
-  const openers = () =>
-    screen.getAllByRole("button", { name: "브라우저 열기" });
-  const phones = openers()[0];
+  // In the sidebar's list, and in the phone's top bar.
+  const [item, phones] = screen.getAllByRole("button", { name: "브라우저" });
+  expect(item.previousElementSibling).toHaveTextContent("승인 대기");
+  expect(item).toHaveAttribute(
+    "title",
+    expect.stringMatching(/^브라우저 열기 \(.+\)$/),
+  );
   expect(phones).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(openers()[1]); // no pointer: `detail` is 0
+  fireEvent.click(item); // no pointer: `detail` is 0
+  // The page behind it stays the marked one.
+  expect(screen.getByRole("link", { name: "활동/프로세스" })).toHaveClass(
+    "bg-inset",
+  );
+  expect(item).not.toHaveClass("bg-inset");
   const fold = screen.getByRole("button", { name: "브라우저 접기" });
   expect(fold).toHaveFocus();
   expect(phones).toHaveAttribute("aria-expanded", "true");
@@ -185,6 +193,7 @@ test("the panel opens without an agent, folds at the same place, and is told by 
   // A page the user opened: nobody works, so nothing is stopped.
   const mine = { ...state, action: "", run_id: null, controlled: true };
   act(() => handleBrowser(mine));
+  expect(item.title).toMatch(/^브라우저 접기 .*열린 페이지가 있어요$/);
   const close = screen.getByRole("button", { name: "페이지 닫기" });
   expect(screen.queryByRole("button", { name: "중지하고 닫기" })).toBeNull();
   fireEvent.click(close);
@@ -196,7 +205,7 @@ test("the panel opens without an agent, folds at the same place, and is told by 
   sent.length = 0;
   fireEvent.click(fold);
   expect(screen.queryByRole("button", { name: "브라우저 접기" })).toBeNull();
-  expect(openers()).toContain(document.activeElement);
+  expect(item).toHaveFocus();
   // Out of sight it is not the user's any more: an agent may be asked about it.
   expect(sent).toMatchObject([{ type: "control", on: false }]);
 
@@ -208,7 +217,28 @@ test("the panel opens without an agent, folds at the same place, and is told by 
   sent.length = 0;
   fireEvent.click(screen.getByRole("button", { name: "브라우저 접기" }));
   expect(sent).toEqual([]);
-  act(() => handleBrowser(empty));
+
+  // With the sidebar folded the focus goes to the switch that stands in for it.
+  fireEvent.click(screen.getByRole("button", { name: "사이드바 접기" }));
+  const unfold = screen.getByRole("button", { name: "사이드바 펼치기" });
+  const beside = unfold.nextElementSibling as HTMLElement;
+  fireEvent.click(beside);
+  expect(beside).toHaveAttribute("aria-expanded", "true");
+  phones.style.display = "none"; // as on a wide screen
+  fireEvent.click(screen.getByRole("button", { name: "브라우저 접기" }));
+  expect(beside).toHaveFocus();
+  fireEvent.click(unfold);
+
+  // On a phone the menu makes way for the browser opened from it.
+  fireEvent.click(screen.getByRole("button", { name: "메뉴 열기" }));
+  const menu = within(screen.getByRole("dialog", { name: "메뉴" }));
+  fireEvent.click(menu.getByRole("button", { name: "브라우저" }));
+  expect(screen.getByTestId("drawer")).toHaveAttribute("inert");
+  act(() => {
+    showBrowser(false);
+    handleBrowser(empty);
+  });
+  localStorage.clear();
   stop();
 });
 

@@ -32,6 +32,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ExternalIcon,
+  GlobeIcon,
   LockIcon,
   PanelRightIcon,
   ReloadIcon,
@@ -273,8 +274,8 @@ function Address({ state }: { state: BrowserState }) {
   );
 }
 
-/** Opens or folds the panel. Both buttons stand at the same place, and with the keyboard
- * (`keys`) the focus goes from the one to the other. */
+/** Opens or folds the panel. With the keyboard (`keys`) the focus goes to its fold button,
+ * and back to the switch that is on screen. */
 export function toggleBrowser(shown: boolean, keys: boolean) {
   const { state } = readBrowser();
   if (!state) return;
@@ -284,10 +285,12 @@ export function toggleBrowser(shown: boolean, keys: boolean) {
     sendBrowser({ type: "control", on: false });
   flushSync(() => showBrowser(shown));
   if (!keys) return;
-  // One of them is for phones: only the one on screen takes the focus.
+  // The switch stands in the sidebar, beside the folded one and in the phone's top bar: only
+  // the one on screen takes the focus.
   for (const button of document.querySelectorAll<HTMLElement>(
     shown ? "[data-folds-browser]" : "[data-opens-browser]",
   )) {
+    if (button.closest("[inert]")) continue;
     button.focus();
     if (document.activeElement === button) return;
   }
@@ -316,26 +319,33 @@ export function useBrowserShortcut() {
   }, []);
 }
 
-/** Always there, at the top right: opens the panel where the panel's own button folds it.
- * A dot says that a page is open. */
-export function OpenBrowserButton({ className = "" }: { className?: string }) {
+/** A switch for the panel, wherever it stands: `children` when it has more than its icon. A
+ * dot says that a page is open. */
+export function BrowserSwitch({
+  className,
+  children,
+}: {
+  className: (shown: boolean) => string;
+  children?: ReactNode;
+}) {
   const { state, shown } = useBrowser();
   return (
     <button
       type="button"
       data-opens-browser
-      aria-label="브라우저 열기"
+      aria-label="브라우저"
       aria-expanded={shown}
-      title={`브라우저 열기 (${SHORTCUT})${state?.open ? " · 열린 페이지가 있어요" : ""}`}
+      title={`브라우저 ${shown ? "접기" : "열기"} (${SHORTCUT})${state?.open ? " · 열린 페이지가 있어요" : ""}`}
       disabled={!state}
-      className={`${btn.icon} relative disabled:opacity-35 ${className}`}
-      onClick={(event) => toggleBrowser(true, event.detail === 0)}
+      className={`relative disabled:opacity-35 ${className(shown)}`}
+      onClick={(event) => toggleBrowser(!shown, event.detail === 0)}
     >
-      <PanelRightIcon />
+      <GlobeIcon />
+      {children}
       {state?.open && (
         <span
           aria-hidden="true"
-          className="absolute top-1 right-1 size-2 rounded-full bg-cta"
+          className={`size-2 shrink-0 rounded-full bg-cta ${children ? "" : "absolute top-1 right-1"}`}
         />
       )}
     </button>
@@ -575,14 +585,8 @@ export function BrowserPanel() {
             : `clamp(${NARROWEST}px, 42vw, 760px)`,
         } as CSSProperties
       }
-      className={`relative min-h-0 overflow-x-clip ease-out motion-reduce:transition-none max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full ${dragging ? "" : "transition-[width,visibility] duration-200"} ${shown ? "w-(--panel)" : "w-12 max-md:invisible"}`}
+      className={`relative min-h-0 overflow-x-clip ease-out motion-reduce:transition-none max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-full ${dragging ? "" : "transition-[width,visibility] duration-200"} ${shown ? "w-(--panel)" : "w-0 max-md:invisible"}`}
     >
-      {/* Folded, a strip of its own at the edge of the window: the button covers nothing. */}
-      {!shown && (
-        <div className="absolute top-0 right-0 z-10 flex h-[52px] items-center px-2 pt-2">
-          <OpenBrowserButton />
-        </div>
-      )}
       {state && (shown || inside) && (
         <aside
           aria-label="에이전트 브라우저"
