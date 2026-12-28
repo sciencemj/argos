@@ -248,9 +248,26 @@ export const ShieldAskIcon = ({ size = 16 }: P) => (
   </Stroke>
 );
 
+/** Runs on by itself: the permission mode that asks least. */
+export const ForwardIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path d="m5 6 6 6-6 6M13 6l6 6-6 6" />
+  </Stroke>
+);
+
 export const BoltIcon = ({ size = 16 }: P) => (
   <Stroke size={size}>
     <path d="M13 3 5 13.5h6L10.5 21 19 10.5h-6z" />
+  </Stroke>
+);
+
+/** Turbo at its fastest: two bolts, filled. */
+export const DoubleBoltIcon = ({ size = 16 }: P) => (
+  <Stroke size={size}>
+    <path
+      fill="currentColor"
+      d="M9.5 4 3 13h4.5L7 20l6.5-9H9zM18 4l-6.5 9H16l-.5 7 6.5-9h-4.5z"
+    />
   </Stroke>
 );
 

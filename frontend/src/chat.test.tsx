@@ -876,6 +876,10 @@ test.each([
   await vi.waitFor(async () =>
     expect(await modelButton()).toHaveTextContent("org/qwen4"),
   );
+  // A sign beside the name, another one for the fastest.
+  expect(
+    await screen.findByRole("img", { name: "터보 모드 켜짐" }),
+  ).toHaveAttribute("title", "터보 모드 켜짐");
   fireEvent.click(await modelButton());
   const fastest = await screen.findByRole("radio", { name: "최고 속도" });
   if (extra) {
@@ -886,11 +890,21 @@ test.each([
     await vi.waitFor(() => expect(fastest).toBeChecked());
     const sent = requests.find((r) => r.method === "PATCH");
     expect(await sent?.clone().json()).toEqual({ qwen4_turbo: "extreme" });
+    expect(
+      screen.getByRole("img", { name: "터보 모드: 최고 속도" }),
+    ).toBeInTheDocument();
   }
+  fireEvent.click(screen.getByRole("radio", { name: "끄기" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("img", { name: /터보 모드/ })).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "켜기" }));
+  await screen.findByRole("img", { name: "터보 모드 켜짐" });
   // Another model has no such mode.
   fireEvent.click(screen.getByRole("button", { name: "Ollama" }));
   fireEvent.click(await screen.findByRole("option", { name: "gemma4" }));
   expect(screen.queryByRole("radio", { name: "최고 속도" })).toBeNull();
+  expect(screen.queryByRole("img", { name: /터보 모드/ })).toBeNull();
   localStorage.clear();
 });
 

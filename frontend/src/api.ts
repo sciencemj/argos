@@ -1653,8 +1653,9 @@ export const useDeleteMlxModel = () =>
 
 // In-app MLX chat and router models ----------------------------------------------------
 
-export const useMlxModels = () =>
+export const useMlxModels = (enabled = true) =>
   useQuery({
+    enabled,
     queryKey: keys.mlxModels,
     queryFn: () => data(api.GET("/api/v1/mlx/models")),
   });

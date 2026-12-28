@@ -1,4 +1,9 @@
-import { type MlxModel, useMlxSettings, usePatchMlxSettings } from "./api";
+import {
+  type MlxModel,
+  useMlxModels,
+  useMlxSettings,
+  usePatchMlxSettings,
+} from "./api";
 
 /** Qwen4's turbo mode, for the settings page and the composer alike. The fastest one needs a
  * file that comes with the model, or later on its own: `missing` says which of them is not
@@ -20,4 +25,12 @@ export function useTurbo(model?: MlxModel) {
     set: (qwen4_turbo: typeof saved) => put.mutate({ qwen4_turbo }),
     error: put.error,
   };
+}
+
+/** The same by the model's name (undefined: not an in-app one). */
+export function useTurboOf(repo?: string) {
+  const { data: mlx } = useMlxModels(!!repo);
+  return useTurbo(
+    mlx?.models.find((m) => m.repo === repo && m.peak_memory > 0),
+  );
 }

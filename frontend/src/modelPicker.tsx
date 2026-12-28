@@ -16,23 +16,24 @@ import {
   type ProviderModel,
   type ProviderModels,
   type Space,
-  useMlxModels,
   useProviderLists,
   useProviderModels,
 } from "./api";
 import {
+  BoltIcon,
   BoxIcon,
   CheckIcon,
   ChevronDownIcon,
   ChipIcon,
   CloudIcon,
   CodeIcon,
+  DoubleBoltIcon,
   KeyIcon,
   LayersIcon,
   SearchIcon,
   TerminalIcon,
 } from "./icons";
-import { useTurbo } from "./turbo";
+import { useTurboOf } from "./turbo";
 import {
   BotDot,
   botColor,
@@ -598,11 +599,8 @@ function EffortSteps({
 }
 
 /** Qwen4's turbo mode: the setting of the settings page, here too. */
-function TurboRow({ repo }: { repo?: string }) {
-  const { data: mlx } = useMlxModels();
-  const model = mlx?.models.find((m) => m.repo === repo && m.peak_memory > 0);
-  const turbo = useTurbo(model);
-  if (!model || !turbo) return null;
+function TurboRow({ turbo }: { turbo: ReturnType<typeof useTurboOf> }) {
+  if (!turbo) return null;
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-3">
@@ -670,6 +668,15 @@ export function ModelPicker({
     : { label: "모델 자동", hint: "라우터가 메시지마다 골라요" };
   const { pin, provider, model } = chosen;
   const name = pin ? (model?.label ?? pin.model_id) : auto.label;
+  // What answers without a pick here: a bot's own model.
+  const runs = pin?.model_id ?? (own && (bot?.model || own.model_id));
+  const turbo = useTurboOf(
+    (pin ? provider : own)?.kind === "mlx_local" ? runs : undefined,
+  );
+  const fast =
+    turbo?.value === "on"
+      ? "터보 모드 켜짐"
+      : turbo?.value === "extreme" && "터보 모드: 최고 속도";
   const how = effort && EFFORT_LABEL[effort];
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: watches what is inside it
@@ -694,14 +701,13 @@ export function ModelPicker({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={["모델: ", name, how && ` · ${how}`]
-          .filter(Boolean)
-          .join("")}
+        aria-label={`모델: ${[name, how, fast].filter(Boolean).join(" · ")}`}
         title={[
           pin
             ? `${provider?.name} · ${pin.model_id}`
             : `${auto.label}: ${auto.hint}`,
           how,
+          fast,
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -709,6 +715,15 @@ export function ModelPicker({
         className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] text-text transition-colors hover:bg-inset hover:text-ink"
       >
         <span className="truncate">{name}</span>
+        {fast && (
+          <span role="img" aria-label={fast} title={fast} className="shrink-0">
+            {turbo?.value === "on" ? (
+              <BoltIcon size={13} />
+            ) : (
+              <DoubleBoltIcon size={15} />
+            )}
+          </span>
+        )}
         {effort && (
           <span className="shrink-0 text-meta">{shortEffort(effort)}</span>
         )}
@@ -727,6 +742,8 @@ export function ModelPicker({
           efforts={efforts}
           effort={effort}
           onEffort={onEffort}
+          routed={!pin && !bot?.provider_id}
+          turbo={turbo}
         />
       )}
     </div>
@@ -745,8 +762,13 @@ function Panel({
   efforts,
   effort,
   onEffort,
+  routed,
+  turbo,
 }: Parameters<typeof ModelPicker>[0] & {
   auto: { label: string; hint: string };
+  /** The router picks the model for each message. */
+  routed: boolean;
+  turbo: ReturnType<typeof useTurboOf>;
   /** The bot's own connection. */
   own?: Provider;
 }) {
@@ -811,14 +833,6 @@ function Panel({
     };
   };
 
-  // What answers without a pick here: a bot's own model.
-  const runs =
-    pin ??
-    (bot?.provider_id
-      ? { provider_id: bot.provider_id, model_id: bot.model || own?.model_id }
-      : undefined);
-  const inApp =
-    providers.find((p) => p.id === runs?.provider_id)?.kind === "mlx_local";
   return (
     <div
       role="dialog"
@@ -887,20 +901,20 @@ function Panel({
           </div>
         )}
       </ModelSearch>
-      {(efforts.length > 0 || inApp) && (
+      {(efforts.length > 0 || turbo) && (
         <div className="flex shrink-0 flex-col gap-3 border-t border-line-soft px-4 py-3 empty:hidden">
           {efforts.length > 0 && (
             <div className="flex flex-col gap-1">
               <EffortSteps steps={efforts} value={effort} onChange={onEffort} />
               {/* The router may pick a model that cannot take it: then it is skipped. */}
-              {!runs && effort && (
+              {routed && effort && (
                 <p className="m-0 text-[12px] text-meta">
                   이 단계를 받는 모델에만 적용돼요.
                 </p>
               )}
             </div>
           )}
-          {inApp && <TurboRow repo={runs?.model_id} />}
+          <TurboRow turbo={turbo} />
         </div>
       )}
     </div>

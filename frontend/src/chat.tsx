@@ -58,8 +58,9 @@ import {
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import {
-  ArrowUpIcon, BoltIcon,
+  ArrowUpIcon,
   CloseIcon,
+  ForwardIcon,
   ImageIcon,
   LockIcon,
   MicIcon,
@@ -146,7 +147,7 @@ const MODES: Option<PermissionMode>[] = [
     hint: "추가하고 고치는 일을 모두 바로 해요. 지우기 전에는 그래도 물어요",
     icon: (
       <span className="text-warn">
-        <BoltIcon />
+        <ForwardIcon />
       </span>
     ),
   },
@@ -1186,7 +1187,7 @@ function Composer({
           icon={
             mode.value === "full_auto" ? (
               <span className="flex size-7 items-center justify-center rounded-lg bg-warn/20 text-warn">
-                <BoltIcon />
+                <ForwardIcon />
               </span>
             ) : (
               mode.icon
