@@ -1,6 +1,7 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MlxModel, VoiceModel } from "../api";
+import { handleBrowser } from "../browserStore";
 import {
   budget,
   cloudProvider,
@@ -8,6 +9,7 @@ import {
   spaces,
   usage,
 } from "../fixtures";
+import { handleMessage } from "../realtime";
 import { pickOption } from "../test-select";
 import { renderApp, stubApi } from "../test-utils";
 
@@ -266,6 +268,8 @@ test("in-app MLX models download, go to use in one click and delete after a conf
     in_use: false,
     provider_id: null,
     job_id: null,
+    extra_size: 0,
+    peak_memory: 0,
     ...over,
   });
   const catalog = {
@@ -361,6 +365,8 @@ test("a model's quantizations share a row: the picker shows the recommended one 
     in_use: false,
     provider_id: null,
     job_id: null,
+    extra_size: 0,
+    peak_memory: 0,
     ...over,
   });
   const requests = stubApi({
@@ -575,7 +581,7 @@ test("the in-app answer limit is saved for in-app models only", async () => {
     ...base,
     "GET /api/v1/mlx/models": { unavailable: null, models: [] },
     "GET /api/v1/mlx/settings": { answer_tokens: 8192 },
-    "PUT /api/v1/mlx/settings": { answer_tokens: 4096 },
+    "PATCH /api/v1/mlx/settings": { answer_tokens: 4096 },
   });
   renderApp("/settings");
   const section = await screen.findByRole("region", { name: "앱 안 MLX 모델" });
@@ -593,43 +599,249 @@ test("the in-app answer limit is saved for in-app models only", async () => {
   expect(
     await within(section).findByText("저장했어요. 다음 답부터 써요."),
   ).toBeInTheDocument();
-  expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
+  expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
     { answer_tokens: 4096 },
   ]);
 });
 
-test("the memory of Qwen4 is chosen where it is installed, and only there", async () => {
+test("Qwen4's length and memory are chosen in its row, also before the download", async () => {
   const qwen4 = {
     ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
     ...{ role: "chat", size: 32.7e9, fit: "tight", license: "Apache-2.0" },
     ...{ family: "Qwen4-35B-A3B", variant: "4비트", quality: "큰 모델" },
     ...{ note: "큰 모델", verified: true, recommended: true, vision: true },
     ...{ state: "absent", in_use: false, provider_id: null, job_id: null },
+    ...{ extra_size: 0, peak_memory: 8.8e9 },
   };
-  const settings = { answer_tokens: 4096, stop_repeats: false };
+  const other = {
+    ...{ ...qwen4, key: "small", label: "Small", family: "Small", fit: "ok" },
+    ...{ repo: "org/small", peak_memory: 0 },
+  };
+  const listed = { unavailable: null as string | null };
+  const settings = { qwen4_context: 32000, qwen4_pool: "4.5" };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": () => ({ ...listed, models: [qwen4, other] }),
+    "GET /api/v1/mlx/settings": () => settings,
+    "PATCH /api/v1/mlx/settings": () => {
+      qwen4.peak_memory += 0.4e9;
+      return settings;
+    },
+  });
+  const { queryClient } = renderApp("/settings");
+  const row = (await screen.findByText("Qwen4-35B-A3B")).closest("li");
+  if (!row) throw new Error("no row");
+  const length = "Qwen4 대화 길이";
+  expect(
+    await within(row).findByRole("button", { name: length }),
+  ).toHaveTextContent("길게 · 32,000토큰 (기본)");
+  expect(within(row).getByText(/최대 약 8.8 GB/)).toBeInTheDocument();
+  expect(within(row).getByText("이 Mac에는 빠듯해요")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: length })).toHaveLength(1);
+
+  // The amount is the server's, asked again at once.
+  await pickOption(length, "아주 길게 · 64,000토큰");
+  expect(await within(row).findByText(/최대 약 9.2 GB/)).toBeInTheDocument();
+  await pickOption("Qwen4를 담아 둘 메모리", "3.0 GB");
+  expect(await within(row).findByText(/최대 약 9.6 GB/)).toBeInTheDocument();
+  expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
+    { qwen4_context: 64000 },
+    { qwen4_pool: "3.0" },
+  ]);
+
+  // Where it cannot be had there is nothing to set.
+  listed.unavailable = "mlx_platform";
+  queryClient.invalidateQueries({ queryKey: ["mlx", "models"] });
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("button", { name: length })).toBeNull(),
+  );
+});
+
+test("turbo mode is on, and its fastest step waits for the new file", async () => {
+  const qwen4 = {
+    ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+    ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
+    ...{ family: "Qwen4-35B-A3B", variant: "4비트", quality: "큰 모델" },
+    ...{ note: "큰 모델", verified: true, recommended: true, vision: true },
+    ...{ state: "ready", in_use: true, provider_id: null, job_id: null },
+    extra_size: 1.6e9,
+    peak_memory: 8.8e9,
+  };
+  const settings = { answer_tokens: 4096, qwen4_turbo: "extreme" };
   const requests = stubApi({
     ...base,
     "GET /api/v1/mlx/models": () => ({ unavailable: null, models: [qwen4] }),
     "GET /api/v1/mlx/settings": settings,
-    "PUT /api/v1/mlx/settings": settings,
+    "PATCH /api/v1/mlx/settings": settings,
   });
   const { queryClient } = renderApp("/settings");
-  await screen.findByRole("button", { name: "받기" });
-  await screen.findByRole("checkbox", { name: "같은 말을 반복하면 멈추기" });
-  const name = "Qwen4를 담아 둘 메모리";
-  expect(screen.queryByRole("button", { name })).toBeNull();
+  // Saved, but without its file: what runs is shown.
+  const turbo = await screen.findByRole("button", { name: "Qwen4 터보 모드" });
+  expect(turbo).toHaveTextContent("켜기");
+  fireEvent.click(turbo);
+  const fastest = screen.getByRole("option", { name: /최고 속도.*새 파일/ });
+  expect(fastest).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(fastest);
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "End" });
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Enter" });
+  expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([]);
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
 
-  qwen4.state = "ready";
+  qwen4.extra_size = 0;
   queryClient.invalidateQueries({ queryKey: ["mlx", "models"] });
-  expect(await screen.findByRole("button", { name })).toHaveTextContent(
-    "4.5 GB (기본)",
-  );
-  await pickOption(name, "3.0 GB");
+  await vi.waitFor(() => expect(turbo).toHaveTextContent("최고 속도"));
+  settings.qwen4_turbo = "off";
+  await pickOption("Qwen4 터보 모드", "끄기");
+  await vi.waitFor(() => expect(turbo).toHaveTextContent("끄기"));
+  await pickOption("Qwen4 터보 모드", "최고 속도");
   await vi.waitFor(async () =>
-    expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
-      { ...settings, qwen4_pool: "3.0" },
+    expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
+      { qwen4_turbo: "off" },
+      { qwen4_turbo: "extreme" },
     ]),
   );
+  fireEvent.click(screen.getByRole("button", { name: "설정" }));
+  const thoughts = screen.getByRole("checkbox", { name: /앞에서 한 생각/ });
+  expect(thoughts).toBeChecked();
+  expect(thoughts).toHaveAccessibleDescription(/몇 초 늦게.*지워요/);
+  fireEvent.click(thoughts);
+  await vi.waitFor(async () =>
+    expect((await bodies(requests, "PATCH /api/v1/mlx/settings"))[2]).toEqual({
+      qwen4_thoughts: false,
+    }),
+  );
+});
+
+test("a downloaded Qwen4 offers its new file, and gets it on a click", async () => {
+  const qwen4 = {
+    ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+    ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
+    ...{ family: "Qwen4-35B-A3B", variant: "4비트", quality: "큰 모델" },
+    ...{ note: "큰 모델", verified: true, recommended: true, vision: true },
+    ...{ state: "ready", in_use: true, provider_id: null, extra_size: 1.6e9 },
+    peak_memory: 8.8e9,
+    job_id: null as string | null,
+  };
+  const listed = () => ({ unavailable: null, models: [qwen4] });
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/mlx/models": listed,
+    "GET /api/v1/mlx/settings": {},
+    "POST /api/v1/mlx/models/qwen4-35b/extra": () => {
+      qwen4.job_id = "j1";
+      return listed();
+    },
+  });
+  renderApp("/settings");
+  const button = await screen.findByRole("button", {
+    name: "새 파일 받기 · 1.6 GB",
+  });
+  expect(requests.some((r) => r.method === "POST")).toBe(false);
+  fireEvent.click(button);
+  expect(await screen.findByText(/받는 중/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /새 파일 받기/ })).toBeNull();
+  expect(screen.getByText("사용 중")).toBeInTheDocument();
+});
+
+test.each([
+  ["a model", "absent", 202],
+  ["a model, just as it ends", "ready", 409],
+  ["the extra file of a model that stays", "extra", 202],
+])(
+  "cancelling the download of %s asks first and gives the row back",
+  async (_, end, status) => {
+    const extra = end === "extra";
+    const model = {
+      ...{ key: "qwen4-35b", label: "Qwen4-35B-A3B", repo: "org/qwen4" },
+      ...{ role: "chat", size: 34.3e9, fit: "ok", license: "Apache-2.0" },
+      ...{ family: "", variant: "", quality: "", note: "큰 모델" },
+      ...{ verified: true, recommended: true, vision: true, in_use: false },
+      ...{
+        state: extra ? "ready" : "downloading",
+        job_id: "j1" as string | null,
+      },
+      ...{ provider_id: null, extra_size: extra ? 1.6e9 : 0, peak_memory: 0 },
+    };
+    const job = {
+      id: "j1",
+      name: "모델 받기: Qwen4-35B-A3B",
+      kind: "download",
+    };
+    const requests = stubApi({
+      ...base,
+      "GET /api/v1/jobs": [{ ...job, status: "running", log: [] }],
+      "GET /api/v1/mlx/models": () => ({ unavailable: null, models: [model] }),
+      "GET /api/v1/mlx/settings": {},
+      "POST /api/v1/jobs/j1/cancel": () =>
+        Response.json({ detail: "job is not running" }, { status }),
+    });
+    const { queryClient } = renderApp("/settings");
+    const name = "모델 받기: Qwen4-35B-A3B 취소";
+    const cancels = () => requests.filter((r) => r.url.endsWith("/cancel"));
+    fireEvent.click(await screen.findByRole("button", { name }));
+    const dialog = screen.getByRole("dialog", { name: "받기를 취소할까요?" });
+    expect(dialog).toHaveTextContent(/처음부터/);
+    expect(/이미 받은 모델은 그대로/.test(dialog.textContent ?? "")).toBe(
+      extra,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "계속 받기" }));
+    expect(cancels()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "받기 취소" }));
+    expect(await screen.findByText(/취소하는 중/)).toBeInTheDocument();
+    await vi.waitFor(() => expect(cancels()).toHaveLength(1));
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    model.job_id = null;
+    model.state = extra ? "ready" : end;
+    act(() =>
+      handleMessage(queryClient, {
+        type: "job.updated",
+        job: { ...job, status: "cancelled" },
+      }),
+    );
+    const next = { absent: "받기", ready: "기본 모델로 사용" }[end];
+    expect(
+      await screen.findByRole("button", { name: next ?? /새 파일 받기/ }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);
+
+test("a question about a download that ends meanwhile goes away with it", async () => {
+  const state = { installed: false, installing: true, open: false };
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/jobs": [
+      {
+        ...{ id: "b1", name: "에이전트 브라우저 내려받기", kind: "download" },
+        ...{ status: "running", ref: "browser", log: ["40% of 90 MiB"] },
+      },
+    ],
+  });
+  renderApp("/settings?tab=system");
+  await screen.findByRole("button", { name: "검색·명령" });
+  const show = (over: object) =>
+    act(() =>
+      handleBrowser({ type: "state", ...state, ...over } as Parameters<
+        typeof handleBrowser
+      >[0]),
+    );
+  show({});
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "에이전트 브라우저 내려받기 취소",
+    }),
+  );
+  expect(screen.getByRole("dialog", { name: /받기를 취소/ })).toBeVisible();
+  show({ installed: true, installing: false });
+  expect(screen.queryByRole("dialog", { name: /받기를 취소/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "브라우저 패널 열기" }),
+  ).toBeInTheDocument();
+  expect(requests.some((r) => r.method === "POST")).toBe(false);
 });
 
 test("stopping an answer that repeats itself is on, and off with one click", async () => {
@@ -637,7 +849,7 @@ test("stopping an answer that repeats itself is on, and off with one click", asy
     ...base,
     "GET /api/v1/mlx/models": { unavailable: null, models: [] },
     "GET /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: true },
-    "PUT /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: false },
+    "PATCH /api/v1/mlx/settings": { answer_tokens: 4096, stop_repeats: false },
   });
   renderApp("/settings");
   const box = await screen.findByRole("checkbox", {
@@ -646,8 +858,37 @@ test("stopping an answer that repeats itself is on, and off with one click", asy
   expect(box).toBeChecked();
   fireEvent.click(box);
   await vi.waitFor(async () =>
-    expect(await bodies(requests, "PUT /api/v1/mlx/settings")).toEqual([
-      { answer_tokens: 4096, stop_repeats: false }, // the limit stays
+    expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
+      { stop_repeats: false }, // nothing else is sent
     ]),
   );
+});
+
+test("전부 자동 is allowed after a question that says what it means, and taken back without one", async () => {
+  let allowed = false;
+  const requests = stubApi({
+    ...base,
+    "GET /api/v1/settings/full-auto": () => ({ allowed }),
+    "PUT /api/v1/settings/full-auto": () => {
+      allowed = !allowed;
+      return { allowed };
+    },
+  });
+  const key = "PUT /api/v1/settings/full-auto";
+  renderApp("/settings?tab=automation");
+  const box = () => screen.findByRole("checkbox", { name: /전부 자동/ });
+  fireEvent.click(await box());
+  const dialog = await screen.findByRole("dialog", {
+    name: "'전부 자동'을 허용할까요?",
+  });
+  expect(dialog).toHaveTextContent("할 일과 일정을 묻지 않고 지워요");
+  expect(await bodies(requests, key)).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "허용" }));
+  await vi.waitFor(async () => expect(await box()).toBeChecked());
+  fireEvent.click(await box());
+  await vi.waitFor(async () => expect(await box()).not.toBeChecked());
+  expect(await bodies(requests, key)).toEqual([
+    { allowed: true },
+    { allowed: false },
+  ]);
 });

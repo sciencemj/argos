@@ -5,13 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import __version__, drafts, services
+from argos import __version__, drafts, full_auto, services
 from argos.models import Event, EventLog, Space, Task
 from argos.schemas import (
     EventIn,
     EventLogOut,
     EventOut,
     EventPatch,
+    FullAutoConfig,
     Health,
     JobOut,
     JobStatus,
@@ -60,7 +61,7 @@ async def health(request: Request) -> Health:
 @router.get("/spaces")
 async def list_spaces(session: Session) -> list[SpaceOut]:
     rows = await session.scalars(select(Space).order_by(Space.position, Space.created_at))
-    return [SpaceOut.model_validate(r) for r in rows]
+    return await full_auto.shown(session, *map(SpaceOut.model_validate, rows))
 
 
 @router.post("/spaces", status_code=201)
@@ -69,21 +70,38 @@ async def create_space(body: SpaceIn, session: Session, hub: HubDep) -> SpaceOut
     if data["position"] is None:
         data["position"] = (await session.scalar(select(func.max(Space.position)))) or 0
         data["position"] += 1
-    space = await services.create(session, hub, Space, data, USER)
+    async with services.write_lock(session):
+        await full_auto.check(session, body.permission_mode)
+        space = await services.create(session, hub, Space, data, USER)
     return SpaceOut.model_validate(space)
 
 
 @router.patch("/spaces/{space_id}")
 async def update_space(space_id: str, body: SpacePatch, session: Session, hub: HubDep) -> SpaceOut:
     changes = body.model_dump(exclude_unset=True)
-    space = await services.update(session, hub, Space, space_id, changes, USER)
-    return SpaceOut.model_validate(space)
+    async with services.write_lock(session):
+        await full_auto.check(session, body.permission_mode)
+        space = await services.update(session, hub, Space, space_id, changes, USER)
+    return (await full_auto.shown(session, SpaceOut.model_validate(space)))[0]
 
 
 @router.delete("/spaces/{space_id}", status_code=204)
 async def delete_space(space_id: str, session: Session, hub: HubDep) -> Response:
     await services.delete(session, hub, Space, space_id, USER)
     return Response(status_code=204)
+
+
+@router.get("/settings/full-auto")
+async def get_full_auto(session: Session) -> FullAutoConfig:
+    """Whether the permission mode full_auto can be chosen (it deletes without asking)."""
+    return FullAutoConfig(allowed=await full_auto.allowed(session))
+
+
+@router.put("/settings/full-auto")
+async def put_full_auto(body: FullAutoConfig, session: Session, hub: HubDep) -> FullAutoConfig:
+    """Off -> on: spaces and bots still saved as full_auto become auto_edit."""
+    await full_auto.allow(session, hub, body.allowed, USER)
+    return body
 
 
 # Tasks -------------------------------------------------------------------------------

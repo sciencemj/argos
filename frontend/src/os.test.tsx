@@ -341,6 +341,33 @@ test("봇 + creates a bot that the chat can pick", async () => {
   expect(await within(sidebar).findByText("논문 도우미")).toBeInTheDocument();
 });
 
+test("the bot dialog keeps 전부 자동 locked and asks before it leaves for the setting", async () => {
+  stubApi({
+    ...base,
+    "GET /api/v1/today": today,
+    "GET /api/v1/settings/full-auto": { allowed: false },
+  });
+  renderApp("/today");
+  fireEvent.click(await screen.findByRole("button", { name: "봇 추가" }));
+  const dialog = await screen.findByRole("dialog", { name: "봇 추가" });
+  fireEvent.change(within(dialog).getByPlaceholderText("예: 논문 도우미"), {
+    target: { value: "논문 도우미" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "권한" }));
+  fireEvent.click(
+    within(dialog).getByRole("option", { name: /전부 자동.*잠겨 있어서/ }),
+  );
+  expect(
+    within(dialog).getByRole("button", { name: "권한" }),
+  ).toHaveTextContent("스페이스 설정 따르기");
+  const leave = await screen.findByRole("dialog", { name: "설정으로 갈까요?" });
+  fireEvent.click(within(leave).getByRole("button", { name: "설정으로 가기" }));
+  expect(
+    await screen.findByRole("checkbox", { name: /전부 자동/ }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "봇 추가" })).toBeNull();
+});
+
 test("clearing a command removes its preview and keeps the input focused", async () => {
   stubApi({
     ...base,
@@ -363,18 +390,18 @@ test("clearing a command removes its preview and keeps the input focused", async
   expect(screen.queryByRole("option", { name: /숙제/ })).toBeNull();
 });
 
-test("Escape returns focus to the bot selector and allows reopening", async () => {
+test("Escape returns focus to a menu's button and allows reopening", async () => {
   stubApi(base);
   renderApp("/s/s-algo");
-  const button = await screen.findByRole("button", { name: "답할 봇" });
+  const button = await screen.findByRole("button", { name: "붙이기" });
   fireEvent.click(button);
-  const list = screen.getByRole("listbox", { name: "답할 봇" });
+  const list = screen.getByRole("listbox", { name: "붙이기" });
   expect(list).toHaveFocus();
   fireEvent.keyDown(list, { key: "Escape" });
   expect(button).toHaveFocus();
   expect(screen.queryByRole("listbox")).toBeNull();
   fireEvent.click(button);
-  expect(screen.getByRole("listbox", { name: "답할 봇" })).toHaveFocus();
+  expect(screen.getByRole("listbox", { name: "붙이기" })).toHaveFocus();
 });
 
 test("the command bar runs a command once while it is pending", async () => {
@@ -566,10 +593,22 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
   };
   stubApi({
     ...base,
-    "GET /api/v1/memories": rows,
+    "GET /api/v1/memories": (request: Request) =>
+      new URL(request.url).searchParams.get("scope") === "main"
+        ? [
+            rows[0], // said here: listed once, above
+            memory({ id: "g", content: "어디서나 기억", origin: "inferred" }),
+          ]
+        : rows,
     "PATCH /api/v1/memories/a": patch("a"),
   });
   renderApp("/s/s-algo?tab=memories");
+  fireEvent.click(
+    await screen.findByText("다른 곳에서 남긴, 어디서나 쓰는 기억 1"),
+  );
+  expect(
+    screen.getByRole("button", { name: "어디서나 기억 정정" }),
+  ).toBeInTheDocument();
   expect(await screen.findByText("커피는 라떼")).toBeInTheDocument();
   expect(screen.queryByText("옛 기억")).toBeNull(); // replaced by a correction
   expect(screen.getAllByText("출처 미지정").length).toBeGreaterThan(0);
@@ -598,6 +637,26 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
   await vi.waitFor(() =>
     expect(sent[1]).toEqual(["a", { status: "retracted" }]),
   );
+});
+
+test("asking before a memory is saved is a switch in the settings, off at first", async () => {
+  const sent: unknown[] = [];
+  stubApi({
+    ...base,
+    "GET /api/v1/memories/settings": () => ({ ask_first: sent.length > 0 }),
+    "PUT /api/v1/memories/settings": async (request: Request) => {
+      sent.push(await request.json());
+      return sent[0];
+    },
+  });
+  renderApp("/settings?tab=knowledge");
+  const ask = await screen.findByRole("checkbox", {
+    name: /저장하기 전에 묻기/,
+  });
+  expect(ask).not.toBeChecked();
+  fireEvent.click(ask);
+  await vi.waitFor(() => expect(ask).toBeChecked());
+  expect(sent).toEqual([{ ask_first: true }]);
 });
 
 const decision: Today["approvals"][number] = {

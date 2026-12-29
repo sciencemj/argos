@@ -73,7 +73,10 @@ if importlib.util.find_spec("mlx"):
         hidden += [*collect_submodules("mlx_lm"), *collect_submodules("mlx_lm.models")]
         dists.append("mlx-lm")
     if importlib.util.find_spec("dotori"):  # runtime.py, for a model on the SSD
-        hidden += ["dotori.engine", "dotori.lm", "dotori.pictures"]
+        hidden += ["dotori.engine", "dotori.lm", "dotori.pictures", "dotori.turbo"]
+        # nonstop.dylib, which turbo mode looks for beside its module. As a binary, not as
+        # data: PyInstaller then signs it like the others.
+        binaries += collect_dynamic_libs("dotori")
     if importlib.util.find_spec("mlx_embeddings"):
         hidden += collect_submodules("mlx_embeddings")
         dists.append("mlx-embeddings")

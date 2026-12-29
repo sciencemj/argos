@@ -30,7 +30,7 @@ import stat
 import sys
 import uuid
 from collections.abc import AsyncGenerator, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -40,9 +40,13 @@ from argos import services
 from argos.config import Settings
 from argos.files import replace_with, write_new
 from argos.runtime import (
+    ANSWER_TOKENS,
+    CONTEXT,
     EXPERTS,
     GREEDY,
+    MATRICES,
     POOL,
+    THINK_TOKENS_MOST,
     VISION,
     LLMError,
     MlxLocalRuntime,
@@ -50,6 +54,7 @@ from argos.runtime import (
     Sampling,
     takes_images,
 )
+from argos.schemas import MlxChatConfig
 from argos.supervisor import Job, JobSupervisor
 
 log = logging.getLogger(__name__)
@@ -72,6 +77,23 @@ LOCATION_FILE = "models-location.json"
 
 
 @dataclass(frozen=True)
+class RemoteFile:
+    name: str
+    size: int
+    sha256: str | None  # Git LFS files (the weights) publish one
+
+
+@dataclass(frozen=True)
+class Extra:
+    """A file of a model that came out later, in a revision of its own. New downloads have
+    it; a copy without it is complete, and may get it alone."""
+
+    repo: str
+    revision: str
+    file: RemoteFile
+
+
+@dataclass(frozen=True)
 class Entry:
     key: str
     label: str
@@ -80,6 +102,7 @@ class Entry:
     size: int  # bytes of the files kept (disk check, progress, byte cap)
     license: str
     note: str
+    extra: Extra | None = field(default=None, kw_only=True)  # counted in `size`
 
 
 @dataclass(frozen=True)
@@ -101,6 +124,15 @@ class ChatModel(Entry):
     memory: int = 0
     # Thinks in a chat turn unless the composer turns it off. Side calls never do.
     thinks: bool = False
+
+
+def peak_memory(pool: Pool, context: int, answer: int) -> int:
+    """Bytes the whole server takes at most with Qwen4, calculated and not measured
+    (experiments/qwen4/README.md): the engine beside its pool, the rest of Argos, the recurrent
+    layers at four marks and in the answer, and 11.5 KB for each token of the prompt, the
+    thoughts and the answer."""
+    fixed = float(pool) + 2.6 + 0.5 + 0.4 + 5 * 0.064
+    return round(fixed * 1e9 + 11_500 * (context + THINK_TOKENS_MOST + answer))
 
 
 @dataclass(frozen=True)
@@ -314,13 +346,25 @@ CHAT_CATALOG: dict[str, ChatModel] = {
         ChatModel(
             key="qwen4-35b",
             label="Qwen4-35B-A3B",
+            # Its name when it came out (Hugging Face leads on to the new one): connections and
+            # the manifests of downloads have it.
             repo="sciencemj/Qwen4-35B-A3B-4bit-on-ssd",
             revision="c17e8bf3afde8bd1135e4bdd6c086b6d8e8a506c",
-            size=32_662_624_429,
-            memory=8_500_000_000,
+            size=32_662_624_429 + 1_606_396_624,
+            extra=Extra(
+                repo="sciencemj/Qwen4-35B-A3B-4bit-dotori-16GB-Mac",
+                revision="4d2ed1d574d410220e85194270a5897f4a0c6a36",
+                file=RemoteFile(
+                    MATRICES,
+                    1_606_396_624,
+                    "e7a395b4c33857513f83e6e6d5bcbcf8d4ca25b0e45e6652982a933c7a10dacb",
+                ),
+            ),
+            memory=peak_memory(POOL, CONTEXT, ANSWER_TOKENS),
             thinks=True,
             license="Apache-2.0",
-            note="큰 모델(35B)을 메모리 약 8GB로 써요. 사진도 읽어요. 답하는 동안 SSD에서 읽어요",
+            note="큰 모델(35B)이지만 일부만 메모리에 올려요. 사진도 읽어요. "
+            "답하는 동안 SSD에서 읽어요",
             role="chat",
             family="Qwen4-35B-A3B",
             variant="4비트",
@@ -443,12 +487,12 @@ def ram_bytes() -> int:
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
 
 
-def with_pool(model: ChatModel, pool: Pool) -> ChatModel:
-    """What the list says of a model on the SSD (`memory` is with the default pool)."""
-    if not model.memory or pool == POOL:
+def with_settings(model: ChatModel, chosen: MlxChatConfig) -> ChatModel:
+    """`memory` of a model on the SSD, as it is set."""
+    if not model.memory:
         return model
-    less = round((float(POOL) - float(pool)) * 1e9)
-    return replace(model, memory=model.memory - less, note=model.note.replace("8GB", "6.5GB"))
+    memory = peak_memory(chosen.qwen4_pool, chosen.qwen4_context, chosen.answer_tokens)
+    return replace(model, memory=memory)
 
 
 def fit(model: ChatModel, ram: int) -> Fit:
@@ -507,13 +551,6 @@ def is_complete(folder: Path, model: Entry) -> bool:
         return all((folder / str(f["name"])).stat().st_size == int(f["size"]) for f in files)
     except (OSError, ValueError, KeyError, TypeError):
         return False
-
-
-@dataclass(frozen=True)
-class RemoteFile:
-    name: str
-    size: int
-    sha256: str | None  # Git LFS files (the weights) publish one
 
 
 def wanted(name: str) -> bool:
@@ -721,6 +758,18 @@ def _install(partial: Path, target: Path, model: Entry, files: list[RemoteFile])
         remove_owned(old, model.repo)
 
 
+def _add(partial: Path, target: Path, model: Entry, file: RemoteFile) -> None:
+    """One more verified file for the download in `target`: into place, then on its
+    manifest, so that it is moved and deleted with the others."""
+    if not is_complete(target, model):
+        raise LLMError(f"{target} is not a complete download any more")
+    (partial / file.name).replace(target / file.name)
+    manifest: dict[str, Any] = json.loads((target / MANIFEST).read_text())
+    entry = {"name": file.name, "size": file.size, "sha256": file.sha256}
+    manifest["files"] = [f for f in manifest["files"] if f["name"] != file.name] + [entry]
+    replace_with(target / MANIFEST, json.dumps(manifest, indent=1).encode())
+
+
 class ModelsLocation:
     """Where the in-app models live: `data_dir/models`, or the folder picked in Settings.
     The pick is a small file in data_dir, not an app_setting: no row to undo or to bring
@@ -811,6 +860,7 @@ class MlxDownloads[E: Entry]:
         self.check = check
         self.transport = transport
         self.jobs: dict[str, Job] = {}
+        self.adding: set[str] = set()  # whose job gets only the extra file of a ready model
         # Held while a model is put to use, its download starts or it is deleted: the
         # three never interleave (a model in use is never removed underneath).
         self.lock = asyncio.Lock()
@@ -846,16 +896,27 @@ class MlxDownloads[E: Entry]:
         return job if job is not None and not job.task.done() else None
 
     def state(self, key: str) -> State:
-        if self.job(key) is not None:
+        if self.job(key) is not None and key not in self.adding:
             return "downloading"
         return "ready" if self.downloaded(key) else "absent"
 
-    def download(self, key: str) -> Job | None:
-        """Starts the download job (or returns the running one); None when downloaded."""
+    def lacks(self, key: str) -> Extra | None:
+        """The file a downloaded model could still get."""
+        extra = self.entry(key).extra
+        if extra is None or not self.downloaded(key):
+            return None
+        return None if extra.file.name in owned_files(self.model_dir(key)) else extra
+
+    def download(self, key: str, only_extra: bool = False) -> Job | None:
+        """Starts the download job (or returns the running one); None when downloaded.
+        `only_extra`: for a downloaded model, the file it `lacks`."""
         model = self.entry(key)
         if (running := self.job(key)) is not None:
             return running
-        if self.downloaded(key):
+        extra = self.lacks(key) if only_extra else None
+        if only_extra and extra is None and not self.downloaded(key):
+            raise services.ConflictError("download the model first", "mlx_not_downloaded")
+        if extra is None and self.downloaded(key):
             return None
         if (why := self.check()) is not None:
             raise services.ConflictError("MLX cannot run on this computer", why)
@@ -867,13 +928,15 @@ class MlxDownloads[E: Entry]:
             )
         root = self.root()
         root.mkdir(parents=True, exist_ok=True)
-        if shutil.disk_usage(root).free < model.size * 1.1:
+        size = extra.file.size if extra else model.size
+        if shutil.disk_usage(root).free < size * 1.1:
             raise services.ConflictError("not enough disk space", "disk_full")
         holder: list[Job] = []
         job = self.supervisor.start(
             f"모델 받기: {model.label}",
             self._download(
                 model,
+                extra,
                 lambda line: self.supervisor.note(holder[0], line),
                 lambda done, total: self.supervisor.progress(holder[0], done, total),
             ),
@@ -882,6 +945,7 @@ class MlxDownloads[E: Entry]:
         )
         holder.append(job)
         self.jobs[key] = job
+        self.adding.add(key) if extra else self.adding.discard(key)
         return job
 
     async def delete(self, key: str) -> None:
@@ -912,7 +976,11 @@ class MlxDownloads[E: Entry]:
             self.runtime.memo.clear()
 
     async def _download(
-        self, model: E, note: Callable[[str], None], progress: Callable[[int, int], None]
+        self,
+        model: E,
+        only: Extra | None,
+        note: Callable[[str], None],
+        progress: Callable[[int, int], None],
     ) -> None:
         partial = self.root() / f".partial-{model.key}"
         endpoint = self.settings.hf_endpoint.rstrip("/")
@@ -925,14 +993,17 @@ class MlxDownloads[E: Entry]:
                 # Files as they are: a compressed one could not go on where it broke.
                 headers={"User-Agent": "Argos", "Accept-Encoding": "identity"},
             ) as http:
-                files = await self._list(http, endpoint, model)
+                files = [] if only else await self._list(http, endpoint, model)
+                if extra := model.extra:  # pinned here, not in the list
+                    files = [*(f for f in files if f.name != extra.file.name), extra.file]
                 total = sum(f.size for f in files) or model.size
                 note(f"파일 {len(files)}개 · {total / 1e6:.0f} MB")
                 limit = int(model.size * 1.25)
                 done = 0
                 progress(0, total)
                 for file in files:
-                    url = f"{endpoint}/{model.repo}/resolve/{model.revision}/{file.name}"
+                    where = extra if extra and file is extra.file else model
+                    url = f"{endpoint}/{where.repo}/resolve/{where.revision}/{file.name}"
                     path = partial / file.name
                     await _in_thread(_make_parent, path)
                     digest = hashlib.sha256()
@@ -961,7 +1032,10 @@ class MlxDownloads[E: Entry]:
             target = self.model_dir(model.key)
             async with self.runtime.lock:  # new weights at the same path: old K/V is stale
                 self._forget(target)
-                await _in_thread(_install, partial, target, model, files)
+                if only:
+                    await _in_thread(_add, partial, target, model, only.file)
+                else:
+                    await _in_thread(_install, partial, target, model, files)
             if not await _in_thread(self.downloaded, model.key):
                 raise LLMError("the downloaded files did not check out")
             note("완료: 검증한 파일만 설치")

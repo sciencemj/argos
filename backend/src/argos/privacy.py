@@ -50,11 +50,12 @@ async def hidden(session: AsyncSession, sources: Iterable[str]) -> set[str]:
     return asked - set(await session.scalars(OPEN)) if asked else asked
 
 
-def visible(model: type[Base]) -> ColumnElement[bool]:
+def visible(model: type[Base], *also: str) -> ColumnElement[bool]:
     """`hidden` for the rows of a query: those a cloud model may see. In the reading query
-    itself, so that a space made private meanwhile never leaks."""
+    itself, so that a space made private meanwhile never leaks. `also`: sources that count as
+    public here; never for a cloud model."""
     source = func.json_each(model.__table__.c.sources).table_valued("value")
-    kept = select(source.c.value).where(source.c.value.not_in(OPEN))
+    kept = select(source.c.value).where(source.c.value.not_in(OPEN), source.c.value.not_in(also))
     return ~kept.correlate(model.__table__).exists()
 
 

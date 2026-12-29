@@ -243,6 +243,7 @@ def test_a_fired_rule_drafts_and_its_writes_wait_for_approval(settings: Settings
         assert result["status"] == "started" and result["trigger"] == "test"
         run = wait_run(client, result["run_id"], "waiting_approval")
         assert run["permission_mode"] == "ask"
+        assert run["id"] not in application.state.runner.attended  # it asks about no loop
         pending = client.get(f"{API}/approvals", params={"status": "pending"}).json()
         assert [p["payload_json"]["tool"] for p in pending] == ["create_task"]
         assert client.get(f"{API}/tasks").json() == []  # nothing written yet

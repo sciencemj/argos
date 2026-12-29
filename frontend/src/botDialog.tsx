@@ -1,12 +1,15 @@
 import { type FormEvent, useState } from "react";
+import { useNavigate } from "react-router";
 import {
   type Bot,
   type PermissionMode,
   useCreateBot,
   useDeleteBot,
+  useFullAuto,
   useProviders,
   useUpdateBot,
 } from "./api";
+import { FULL_AUTO_SETTING, lockFullAuto } from "./fullAuto";
 import { ProviderModelField } from "./modelPicker";
 import {
   btn,
@@ -27,7 +30,7 @@ const MODES = [
   {
     value: "full_auto",
     label: "전부 자동",
-    hint: "스페이스가 더 엄격하면 그쪽을 따라요",
+    hint: "지우는 일까지 묻지 않아요. 스페이스도 '전부 자동'일 때만 그래요",
   },
 ];
 
@@ -61,7 +64,21 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
   const [providerId, setProviderId] = useState(bot?.provider_id ?? AUTO);
   const [model, setModel] = useState(bot?.model ?? "");
   const [mode, setMode] = useState<string>(bot?.permission_mode ?? INHERIT);
+  const { data: fullAuto } = useFullAuto();
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
   const write = bot ? update : create;
+  const changed =
+    displayName !== (bot?.display_name ?? "") ||
+    name !== (bot?.name ?? "") ||
+    prompt !== (bot?.system_prompt ?? "") ||
+    providerId !== (bot?.provider_id ?? AUTO) ||
+    model !== (bot?.model ?? "") ||
+    mode !== (bot?.permission_mode ?? INHERIT);
+  const unlock = () => {
+    onClose();
+    navigate(FULL_AUTO_SETTING);
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -149,9 +166,12 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
         <span className={label}>권한</span>
         <SelectMenu
           label="권한"
+          up
           value={mode}
           onChange={setMode}
-          options={MODES}
+          options={lockFullAuto(MODES, fullAuto?.allowed, () =>
+            changed ? setLeaving(true) : unlock(),
+          )}
         />
       </div>
       <ErrorText error={write.error ?? remove.error} />
@@ -176,6 +196,14 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
           {bot ? "저장" : "추가하기"}
         </button>
       </div>
+      <ConfirmDialog
+        open={leaving}
+        title="설정으로 갈까요?"
+        message="여기에 쓴 내용은 저장되지 않아요."
+        confirm="설정으로 가기"
+        onClose={() => setLeaving(false)}
+        onConfirm={unlock}
+      />
       {bot && (
         <ConfirmDialog
           open={confirming}

@@ -7,9 +7,14 @@ import {
 } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useSetup, useSpaces } from "../api";
-import { BrowserPanel } from "../browserPanel";
+import {
+  BrowserPanel,
+  BrowserSwitch,
+  useBrowserShortcut,
+} from "../browserPanel";
+import { useBrowser } from "../browserStore";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
-import { dragRegion, inDesktopApp, onMainNavigate } from "../desktop";
+import { dragRegion, onMainNavigate } from "../desktop";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
 import { Toaster } from "../toast";
@@ -41,6 +46,7 @@ function useCollapsed(): [boolean, () => void] {
   // biome-ignore lint/correctness/useExhaustiveDependencies: toggle only uses the setter
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.altKey) return; // the browser panel's
       if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
         event.preventDefault();
         toggle();
@@ -132,6 +138,10 @@ function Page() {
   );
 }
 
+/** One of the buttons that stand in for the folded sidebar. */
+const folded =
+  "inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-text-3 hover:bg-inset hover:text-ink";
+
 export function Shell() {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
@@ -139,11 +149,13 @@ export function Shell() {
   const title = usePageTitle(pathname);
   const { data: setup } = useSetup();
   useCommandShortcut();
+  useBrowserShortcut();
   const navigate = useNavigate();
   // biome-ignore lint/correctness/useExhaustiveDependencies: subscribe once
   useEffect(() => onMainNavigate((path) => navigate(path)), []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation
-  useEffect(() => setDrawer(false), [pathname]);
+  const { shown } = useBrowser();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation, and for the browser it opened
+  useEffect(() => setDrawer(false), [pathname, shown]);
 
   // A first run (or the first start of 0.4) begins with the setup.
   if (setup?.done === false) return <Navigate to="/setup" replace />;
@@ -193,21 +205,29 @@ export function Shell() {
         >
           검색·명령
         </button>
+        <BrowserSwitch className={() => `${btn.icon} -mr-2`} />
       </header>
       <main
-        data-folded={(collapsed && inDesktopApp()) || undefined}
+        data-folded={collapsed || undefined}
         className="relative min-h-0 overflow-hidden"
       >
         {collapsed && (
-          <button
-            type="button"
-            aria-label="사이드바 펼치기"
-            title="사이드바 펼치기 (⌘\)"
-            onClick={toggleCollapsed}
-            className="fixed top-3 left-3 z-30 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-3 shadow-raised hover:text-ink max-md:hidden"
-          >
-            <PanelLeftIcon />
-          </button>
+          <div className="fixed top-3 left-3 z-30 flex rounded-full border border-line-soft bg-card p-px shadow-raised max-md:hidden">
+            <button
+              type="button"
+              aria-label="사이드바 펼치기"
+              title="사이드바 펼치기 (⌘\)"
+              onClick={toggleCollapsed}
+              className={folded}
+            >
+              <PanelLeftIcon />
+            </button>
+            <BrowserSwitch
+              className={(shown) =>
+                `${folded} ${shown ? "bg-inset text-ink" : ""}`
+              }
+            />
+          </div>
         )}
         {/* A new scroller for each page, so none opens where the last one was scrolled to. */}
         <Page key={pathname} />

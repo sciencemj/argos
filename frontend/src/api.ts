@@ -138,6 +138,9 @@ const ERROR_TEXT: Record<string, string> = {
   command_date: "날짜를 알아보지 못했어요. 예: 내일, 12/24, 2026-12-24",
   command_time: "시간을 알아보지 못했어요. 예: 14:00, 9:30-10:00",
   approval_tool: "승인된 도구를 실행할 수 없어요.",
+  full_auto_locked:
+    "'전부 자동'은 잠겨 있어요. 설정 → 자동화 · 알림에서 허용한 뒤 골라 주세요.",
+  undo_full_auto: "'전부 자동' 허용은 설정 → 자동화 · 알림에서 켜고 꺼 주세요.",
   undo_unsupported:
     "이 기록은 되돌릴 수 없어요. 자료 색인은 파일에서 다시 만들어져요.",
   file_name: "파일 이름에 폴더나 숨김 표시(/, \\, 맨 앞 .)를 쓸 수 없어요.",
@@ -159,7 +162,8 @@ const ERROR_TEXT: Record<string, string> = {
   mlx_not_downloaded: "먼저 모델을 받아 주세요.",
   mlx_in_use:
     "지금 쓰는 모델이에요. 연결을 끄거나 다른 모델로 바꾼 뒤 지워 주세요.",
-  mlx_downloading: "받는 중인 모델이에요. 활동/프로세스에서 취소할 수 있어요.",
+  mlx_downloading:
+    "받는 중인 모델이에요. 다 받거나 받기를 취소한 뒤에 다시 해 주세요.",
   mlx_platform: "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요.",
   mlx_missing: "이 설치에는 MLX 라이브러리가 없어요 (uv sync).",
   voice_off:
@@ -258,8 +262,9 @@ export const keys = {
     ["events-log", objectType ?? "all", actor ?? "all"] as const,
   jobs: ["jobs"] as const,
   bots: ["bots"] as const,
-  memories: (spaceId?: string, status = "active") =>
-    ["memories", spaceId ?? "all", status] as const,
+  memories: (spaceId?: string) => ["memories", spaceId ?? "main"] as const,
+  memoryConfig: ["memory-config"] as const,
+  fullAuto: ["full-auto"] as const,
   today: ["today"] as const,
   dreamConfig: ["today", "dream-config"] as const,
   command: (text: string, spaceId?: string) =>
@@ -316,6 +321,10 @@ const objectQueries: Record<string, readonly (readonly string[])[]> = {
     keys.notifications,
     keys.backups,
     keys.perception,
+    // The permission mode spaces and bots show depends on it.
+    keys.fullAuto,
+    keys.spaces,
+    keys.bots,
   ],
   automation_rule: [keys.automations],
   budget_policy: [keys.budgets],
@@ -485,12 +494,14 @@ export function useUndo() {
 export function useCancelJob() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (jobId: string) =>
-      data(
-        api.POST("/api/v1/jobs/{job_id}/cancel", {
-          params: { path: { job_id: jobId } },
-        }),
-      ),
+    mutationFn: async (jobId: string) => {
+      const sent = api.POST("/api/v1/jobs/{job_id}/cancel", {
+        params: { path: { job_id: jobId } },
+      });
+      // It ended in the meantime: nothing is left to cancel.
+      if ([404, 409].includes((await sent).response.status)) return;
+      await data(sent);
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.jobs }),
   });
 }
@@ -729,7 +740,12 @@ export const threadRunsQuery = (spaceId: string, thread: string) => ({
 });
 
 /** The states of a run that is not over. */
-export const ACTIVE = new Set(["queued", "running", "waiting_approval"]);
+export const ACTIVE = new Set([
+  "queued",
+  "running",
+  "waiting_approval",
+  "repeating",
+]);
 
 /** The runs of the conversation on screen, tool steps included. */
 export function useThreadRuns(spaceId: string) {
@@ -868,6 +884,19 @@ export const useCancelRun = () =>
       data(
         api.POST("/api/v1/runs/{run_id}/cancel", {
           params: { path: { run_id: id } },
+        }),
+      ),
+    ["runs"],
+  );
+
+/** What to do with an answer that keeps saying the same (status `repeating`). */
+export const useChooseForRepeating = () =>
+  useWrite(
+    ({ id, choice }: { id: string } & Schemas["RepeatingIn"]) =>
+      data(
+        api.POST("/api/v1/runs/{run_id}/repeating", {
+          params: { path: { run_id: id } },
+          body: { choice },
         }),
       ),
     ["runs"],
@@ -1139,19 +1168,52 @@ export const useDeleteBot = () =>
     keys.bots,
   );
 
-export const useMemories = (
-  spaceId?: string,
-  status: "active" | "pending" | "retracted" | "all" = "active",
-) =>
+/** In any status: a space's own and those said in it, or (no space) those used everywhere. */
+export const useMemories = (spaceId?: string) =>
   useQuery({
-    queryKey: keys.memories(spaceId, status),
+    queryKey: keys.memories(spaceId),
     queryFn: () =>
       data(
         api.GET("/api/v1/memories", {
-          params: { query: { space_id: spaceId, status } },
+          params: {
+            query: {
+              ...(spaceId ? { space_id: spaceId } : { scope: "main" as const }),
+              status: "all",
+              limit: 500,
+            },
+          },
         }),
       ),
   });
+
+export const useMemoryConfig = () =>
+  useQuery({
+    queryKey: keys.memoryConfig,
+    queryFn: () => data(api.GET("/api/v1/memories/settings")),
+  });
+
+export const useSaveMemoryConfig = () =>
+  useWrite(
+    (body: Schemas["MemoryConfig"]) =>
+      data(api.PUT("/api/v1/memories/settings", { body })),
+    keys.memoryConfig,
+  );
+
+/** Whether the permission mode "전부 자동" (it deletes without asking) can be chosen. */
+export const useFullAuto = () =>
+  useQuery({
+    queryKey: keys.fullAuto,
+    queryFn: () => data(api.GET("/api/v1/settings/full-auto")),
+  });
+
+export const useAllowFullAuto = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (allowed: boolean) =>
+      data(api.PUT("/api/v1/settings/full-auto", { body: { allowed } })),
+    onSuccess: () => invalidateFor(queryClient, "app_setting"),
+  });
+};
 
 /** content corrects (a new memory replaces this one); status confirms or retracts. */
 export const useUpdateMemory = () => {
@@ -1615,8 +1677,9 @@ export const useDeleteMlxModel = () =>
 
 // In-app MLX chat and router models ----------------------------------------------------
 
-export const useMlxModels = () =>
+export const useMlxModels = (enabled = true) =>
   useQuery({
+    enabled,
     queryKey: keys.mlxModels,
     queryFn: () => data(api.GET("/api/v1/mlx/models")),
   });
@@ -1626,6 +1689,18 @@ export const useDownloadMlxChatModel = () =>
     (key: string) =>
       data(
         api.POST("/api/v1/mlx/models/{key}/download", {
+          params: { path: { key } },
+        }),
+      ),
+    keys.mlxModels,
+  );
+
+/** The one file a downloaded model lacks (`extra_size`). */
+export const useDownloadMlxExtra = () =>
+  useWrite(
+    (key: string) =>
+      data(
+        api.POST("/api/v1/mlx/models/{key}/extra", {
           params: { path: { key } },
         }),
       ),
@@ -1741,20 +1816,19 @@ export const useMlxMemory = () =>
 export const useUnloadMlx = () =>
   useWrite(() => data(api.POST("/api/v1/mlx/unload")), keys.mlxMemory);
 
-export const usePutMlxSettings = () =>
+/** Only what changed is sent: two switches changed quickly do not undo each other. */
+export const usePatchMlxSettings = () =>
   useWrite(
-    (body: MlxSettings) => data(api.PUT("/api/v1/mlx/settings", { body })),
-    keys.mlxSettings,
+    (body: MlxSettings) => data(api.PATCH("/api/v1/mlx/settings", { body })),
+    ["mlx"], // the list too: the memory Qwen4 takes, and whether it fits
   );
 
 /** The server found macOS critically short of memory while Qwen4 worked with the bigger
  * pool: advice only, the user switches. */
 export function advisePool(qc: QueryClient) {
-  const save = async (change: Partial<MlxSettings>, done?: string) => {
+  const save = async (body: MlxSettings, done?: string) => {
     try {
-      const now = await data(api.GET("/api/v1/mlx/settings"));
-      const body = { ...now, ...change };
-      await data(api.PUT("/api/v1/mlx/settings", { body }));
+      await data(api.PATCH("/api/v1/mlx/settings", { body }));
       invalidateFor(qc, "app_setting");
       if (done) showToast({ text: done });
     } catch (error) {

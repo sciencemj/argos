@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { dragRegion } from "./desktop";
-import { CheckIcon, ChevronDownIcon } from "./icons";
+import { CheckIcon, ChevronDownIcon, LockIcon } from "./icons";
 import { formatWhen } from "./when";
 
 // Shared class strings (docs/design-system.md 5): pill buttons, 24px cards, orange only
@@ -95,7 +95,8 @@ export const VisionChip = () => (
 /** Every page sits in this one column, so titles never jump between screens. */
 export const column =
   "mx-auto flex w-full max-w-[840px] flex-col px-10 max-md:px-4";
-export const page = `${column} pt-10 max-md:pt-6`;
+/** With the sidebar folded it starts below the buttons at the top left. */
+export const page = `${column} pt-10 max-md:pt-6 md:in-data-folded:pt-14`;
 
 /** The layer over a page's scroller. What must stand still lives there: inside the
  * scroller, even a sticky element moves with the bounce at either end. */
@@ -389,6 +390,10 @@ export type Option<T extends string> = {
   value: T;
   label: string;
   hint?: string;
+  icon?: ReactNode;
+  disabled?: boolean; // shown, but not to be had now: `hint` says why
+  /** Behind a padlock: picking it does this (goes to where it is unlocked) instead. */
+  locked?: () => void;
 };
 
 /** The themed select (docs/design-system.md 5.3): an underlined field that opens a
@@ -403,6 +408,8 @@ export function SelectMenu<T extends string>({
   pill = false,
   up = false,
   end = false,
+  icon,
+  title,
 }: {
   value: T | undefined;
   options: Option<T>[];
@@ -416,6 +423,9 @@ export function SelectMenu<T extends string>({
   up?: boolean;
   /** Lines its list up with the button's right edge (controls on the right of a row). */
   end?: boolean;
+  /** An icon button, in place of one with the chosen option's name. */
+  icon?: ReactNode;
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -458,9 +468,11 @@ export function SelectMenu<T extends string>({
     setOpen(true);
   };
   const choose = (option: Option<T>) => {
+    if (option.disabled) return;
     setOpen(false);
     button.current?.focus();
-    if (option.value !== value) onChange(option.value);
+    if (option.locked) option.locked();
+    else if (option.value !== value) onChange(option.value);
   };
   const onKey = (event: KeyboardEvent) => {
     const last = options.length - 1;
@@ -489,22 +501,31 @@ export function SelectMenu<T extends string>({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-label={name}
+        title={title}
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : show())}
-        className={`${
-          pill
-            ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
-            : field
-        } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`}
+        className={
+          icon
+            ? `${btn.icon} disabled:opacity-50`
+            : `${
+                pill
+                  ? "h-8 rounded-lg px-2 text-[12px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+                  : field
+              } flex max-w-full cursor-pointer items-center justify-between gap-2 text-left disabled:opacity-50`
+        }
       >
-        <span className={`truncate ${current ? "" : "text-meta"}`}>
-          {current?.label ?? placeholder}
-        </span>
-        <span
-          className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-        >
-          <ChevronDownIcon />
-        </span>
+        {icon ?? (
+          <>
+            <span className={`truncate ${current ? "" : "text-meta"}`}>
+              {current?.label ?? placeholder}
+            </span>
+            <span
+              className={`text-text-3 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+            >
+              <ChevronDownIcon />
+            </span>
+          </>
+        )}
       </button>
       {mounted && (
         <div
@@ -530,26 +551,39 @@ export function SelectMenu<T extends string>({
                 role="option"
                 tabIndex={-1}
                 aria-selected={selected}
+                aria-disabled={option.disabled}
                 onMouseEnter={() => setActive(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
-                className={`flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-2 ${
+                className={`flex items-start gap-2 rounded-xl px-2.5 py-2 ${
                   index === active ? "bg-inset" : ""
-                }`}
+                } ${option.disabled ? "cursor-default" : "cursor-pointer"}`}
               >
+                {option.icon && (
+                  <span className="mt-0.5 shrink-0 text-text-2">
+                    {option.icon}
+                  </span>
+                )}
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span
-                    className={`text-[13.5px] ${selected ? "font-medium text-ink" : "text-text"}`}
+                    className={`text-[13.5px] ${option.disabled || option.locked ? "text-meta" : selected ? "font-medium text-ink" : "text-text"}`}
                   >
                     {option.label}
                   </span>
                   {option.hint && (
-                    <span className="text-[12px] text-meta">{option.hint}</span>
+                    <span className="text-[12px] break-keep text-meta">
+                      {option.hint}
+                    </span>
                   )}
                 </span>
                 {selected && (
                   <span className="text-ink">
                     <CheckIcon size={15} />
+                  </span>
+                )}
+                {option.locked && (
+                  <span className="mt-0.5 shrink-0 text-text-2">
+                    <LockIcon size={15} />
                   </span>
                 )}
               </div>
@@ -567,6 +601,7 @@ export function ConfirmDialog({
   title,
   message,
   confirm,
+  dismiss = "취소",
   danger,
   onConfirm,
   onClose,
@@ -575,18 +610,19 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirm: string;
+  dismiss?: string;
   danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
   return (
     <Dialog open={open} onClose={onClose} title={title}>
-      <p className="m-0 whitespace-pre-line text-[13.5px] text-text-2">
+      <p className="m-0 whitespace-pre-line break-keep text-[13.5px] text-text-2">
         {message}
       </p>
       <div className="mt-6 flex justify-end gap-2">
         <button type="button" className={btn.ghost} onClick={onClose}>
-          취소
+          {dismiss}
         </button>
         <button
           type="button"

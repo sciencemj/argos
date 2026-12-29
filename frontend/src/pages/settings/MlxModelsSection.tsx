@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import {
   type Job,
   type MlxModel,
@@ -6,15 +6,17 @@ import {
   useBudgets,
   useDeleteMlxChatModel,
   useDownloadMlxChatModel,
+  useDownloadMlxExtra,
   useJobs,
   useMlxMemory,
   useMlxModels,
   useMlxSettings,
   usePatchBudget,
-  usePutMlxSettings,
+  usePatchMlxSettings,
   useUnloadMlx,
   useUseMlxModel,
 } from "../../api";
+import { useTurbo } from "../../turbo";
 import {
   btn,
   Chip,
@@ -28,7 +30,7 @@ import {
   SelectMenu,
   VisionChip,
 } from "../../ui";
-import { JobProgress } from "./JobProgress";
+import { DownloadProgress } from "./JobProgress";
 import { ModelsLocationRow } from "./ModelsLocationRow";
 
 const UNAVAILABLE: Record<string, string> = {
@@ -89,6 +91,7 @@ function Row({
       .join(" · "),
   }));
   const download = useDownloadMlxChatModel();
+  const extra = useDownloadMlxExtra();
   const remove = useDeleteMlxChatModel();
   const use = useUseMlxModel();
   const [confirm, setConfirm] = useState(false);
@@ -134,9 +137,7 @@ function Row({
               받기
             </button>
           )}
-          {model.state === "downloading" && (
-            <JobProgress job={progress} label="받는 중" />
-          )}
+          {model.state === "downloading" && <DownloadProgress job={progress} />}
           {model.state === "ready" && model.in_use && <Chip>사용 중</Chip>}
           {model.state === "ready" && !model.in_use && (
             <>
@@ -170,7 +171,35 @@ function Row({
           </>
         )}
       </span>
-      <ErrorText error={download.error ?? remove.error ?? use.error} />
+      {model.peak_memory > 0 && (model.state !== "absent" || !blocked) && (
+        <Qwen4Settings model={model} />
+      )}
+      {model.extra_size > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 basis-60 text-[12px] break-keep text-text-2">
+            답의 정확도를 조금 높이는 파일이 새로 나왔어요. 받으면 터보 모드에서
+            최고 속도도 고를 수 있어요. 받지 않아도 지금처럼 쓸 수 있어요.
+          </span>
+          {model.job_id ? (
+            <DownloadProgress
+              job={progress}
+              stays="이미 받은 모델은 그대로 쓸 수 있어요."
+            />
+          ) : (
+            <button
+              type="button"
+              className={btn.outline}
+              disabled={extra.isPending || blocked}
+              onClick={() => extra.mutate(model.key)}
+            >
+              새 파일 받기 · {size(model.extra_size)}
+            </button>
+          )}
+        </div>
+      )}
+      <ErrorText
+        error={download.error ?? extra.error ?? remove.error ?? use.error}
+      />
       <ConfirmDialog
         open={confirm}
         title={`${model.label}을(를) 지울까요?`}
@@ -191,11 +220,11 @@ const LIMIT = { min: 1024, max: 32768 }; // the server checks the same range
 
 /** How long an in-app model's answer may get; the next turn uses it. */
 function AnswerLimit({ settings }: { settings: MlxSettings }) {
-  const put = usePutMlxSettings();
+  const put = usePatchMlxSettings();
   const [value, setValue] = useState(String(settings.answer_tokens ?? 8192));
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    put.mutate({ ...settings, answer_tokens: Number(value) });
+    put.mutate({ answer_tokens: Number(value) });
   };
   return (
     <form
@@ -238,52 +267,151 @@ const POOLS: Option<NonNullable<MlxSettings["qwen4_pool"]>>[] = [
   { value: "3.0", label: "3.0 GB" },
 ];
 
-/** How much of Qwen4, whose weights stay on the SSD, is kept in memory. */
-function Qwen4Pool({ settings }: { settings: MlxSettings }) {
-  const put = usePutMlxSettings();
+type Context = `${NonNullable<MlxSettings["qwen4_context"]>}`;
+const CONTEXTS: Option<Context>[] = [
+  { value: "12000", label: "짧게 · 12,000토큰" },
+  { value: "16000", label: "보통 · 16,000토큰" },
+  { value: "32000", label: "길게 · 32,000토큰 (기본)" },
+  { value: "64000", label: "아주 길게 · 64,000토큰" },
+];
+
+const TURBO: Option<NonNullable<MlxSettings["qwen4_turbo"]>>[] = [
+  { value: "off", label: "끄기" },
+  { value: "on", label: "켜기 (기본)" },
+  { value: "extreme", label: "최고 속도" },
+];
+
+/** All that is set for Qwen4 only: its weights stay on the SSD, so the user chooses what it
+ * may take. */
+function Qwen4Settings({ model }: { model: MlxModel }) {
+  const { data: settings } = useMlxSettings();
+  const put = usePatchMlxSettings();
+  const turbo = useTurbo(model);
+  const [open, setOpen] = useState(false);
+  const more = useId();
+  if (!settings) return null;
+  const why =
+    turbo?.missing === "model"
+      ? "Qwen4를 받으면 고를 수 있어요."
+      : turbo?.missing === "file"
+        ? "아래의 새 파일을 받으면 고를 수 있어요."
+        : undefined;
   return (
-    <div className="flex flex-col gap-2 border-t border-line-soft pt-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className={label}>Qwen4를 담아 둘 메모리</span>
-        <SelectMenu
-          label="Qwen4를 담아 둘 메모리"
-          value={settings.qwen4_pool ?? "4.5"}
-          options={POOLS}
-          onChange={(qwen4_pool) => put.mutate({ ...settings, qwen4_pool })}
-          pill
-        />
+    <div className="flex flex-col gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="flex items-center gap-2">
+          <span className={label}>대화 길이</span>
+          <SelectMenu
+            label="Qwen4 대화 길이"
+            value={`${settings.qwen4_context ?? 32000}`}
+            options={CONTEXTS}
+            onChange={(value) =>
+              put.mutate({
+                qwen4_context: Number(value) as MlxSettings["qwen4_context"],
+              })
+            }
+            pill
+          />
+        </span>
+        <span className="flex items-center gap-2">
+          <span className={label}>담아 둘 메모리</span>
+          <SelectMenu
+            label="Qwen4를 담아 둘 메모리"
+            value={settings.qwen4_pool ?? "4.5"}
+            options={POOLS}
+            onChange={(qwen4_pool) => put.mutate({ qwen4_pool })}
+            pill
+          />
+        </span>
+        <span className="flex items-center gap-2">
+          <span className={label}>터보 모드</span>
+          <SelectMenu
+            label="Qwen4 터보 모드"
+            value={turbo?.value}
+            options={TURBO.map((o) =>
+              why && o.value === "extreme"
+                ? { ...o, hint: why, disabled: true }
+                : o,
+            )}
+            onChange={(mode) => turbo?.set(mode)}
+            pill
+          />
+        </span>
+        <button
+          type="button"
+          className={btn.ghost}
+          aria-expanded={open}
+          aria-controls={more}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "설정 접기" : "설정"}
+        </button>
       </div>
-      <p className="m-0 text-[12px] text-meta">
-        SSD에 있는 Qwen4에서 자주 쓰는 부분을 담아 두는 크기예요. 3.0 GB로
-        줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은
-        그대로예요. 바꾸면 답하는 중이 아닐 때 모델을 내리고, 다음 답부터 새
-        크기로 써요.
+      <p role="status" className="m-0 text-[12px] text-text-2">
+        메모리를 최대 약 {size(model.peak_memory)} 써요.
       </p>
-      <ErrorText error={put.error} />
+      <div id={more} hidden={!open} className="flex flex-col gap-3 pt-1">
+        <p className="m-0 text-[12px] break-keep text-meta">
+          대화 길이는 한 번에 읽는 글의 양이에요. 넘치면 앞부분은 요약해서
+          읽어요. 길수록 메모리를 더 쓰고, 긴 대화를 처음 읽을 때 오래 걸려요.
+          다음 답부터 써요.
+        </p>
+        <p className="m-0 text-[12px] break-keep text-meta">
+          담아 둘 메모리는 SSD에 있는 Qwen4에서 자주 쓰는 부분을 두는 크기예요.
+          3.0 GB로 줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의
+          내용은 그대로예요. 답하는 중이 아닐 때 바뀌어요.
+        </p>
+        <p className="m-0 text-[12px] break-keep text-meta">
+          터보 모드를 켜면 답이 약 1.7배 빨리 나와요
+          {model.extra_size > 0 && "(아래의 새 파일이 있을 때 잰 값)"}. 최고
+          속도는 약 2배예요. 생각하지 않는 짧은 답에 알맞고, 생각하고 답할 때는
+          결론이 늦어져 켜기보다 오래 걸릴 수 있어요. 끄기와는 답이 조금 다를 수
+          있어요. 다음 답부터 써요.
+          {why && ` 최고 속도는 ${why}`}
+        </p>
+        <Switch
+          name="qwen4_thoughts"
+          on={settings.qwen4_thoughts ?? true}
+          title="앞에서 한 생각도 기억하기"
+        >
+          긴 대화가 더 빨리 차고, 답이 몇 초 늦게 시작될 수 있어요. 끄면 저장해
+          둔 생각도 지워요.
+        </Switch>
+      </div>
+      <ErrorText error={put.error ?? turbo?.error} />
     </div>
   );
 }
 
-/** Whether an in-app answer that repeats itself endlessly is stopped. */
-function StopRepeats({ settings }: { settings: MlxSettings }) {
-  const put = usePutMlxSettings();
+/** An on/off setting of the in-app models, saved at once. */
+function Switch({
+  name,
+  on,
+  title,
+  children,
+}: {
+  name: "stop_repeats" | "qwen4_thoughts";
+  on: boolean;
+  title: string;
+  children: ReactNode;
+}) {
+  const put = usePatchMlxSettings();
+  const about = useId();
   return (
-    <div className="flex flex-col gap-1 border-t border-line-soft pt-3">
+    <div className="flex flex-col gap-1">
       <label className="flex items-center gap-2 text-[13.5px] text-text-2">
         <input
           type="checkbox"
           className="size-4 shrink-0 accent-[var(--cta)]"
-          checked={settings.stop_repeats ?? true}
+          checked={on}
+          aria-describedby={about}
           disabled={put.isPending}
-          onChange={(e) =>
-            put.mutate({ ...settings, stop_repeats: e.target.checked })
-          }
+          onChange={(e) => put.mutate({ [name]: e.target.checked })}
         />
-        같은 말을 반복하면 멈추기
+        {title}
       </label>
-      <p className="m-0 pl-6 text-[12px] text-meta">
-        앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된 부분은
-        한 번만 남겨요.
+      <p id={about} className="m-0 pl-6 text-[12px] break-keep text-meta">
+        {children}
       </p>
       <ErrorText error={put.error} />
     </div>
@@ -407,11 +535,19 @@ export function MlxModelsSection() {
         ))}
       </ul>
       {settings && <AnswerLimit settings={settings} />}
-      {settings && <StopRepeats settings={settings} />}
-      {settings &&
-        data?.models.some(
-          (m) => m.key === "qwen4-35b" && m.state === "ready",
-        ) && <Qwen4Pool settings={settings} />}
+      {settings && (
+        <div className="border-t border-line-soft pt-3">
+          <Switch
+            name="stop_repeats"
+            on={settings.stop_repeats ?? true}
+            title="같은 말을 반복하면 멈추기"
+          >
+            앱 안 모델이 똑같은 글을 끝없이 되풀이하면 답을 멈추고, 되풀이된
+            부분은 한 번만 남겨요. Qwen4는 잠시 멈추고, 다시 쓸지 계속할지
+            끝낼지 물어봐요.
+          </Switch>
+        </div>
+      )}
       <Unload />
     </section>
   );

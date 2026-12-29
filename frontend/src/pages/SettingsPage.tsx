@@ -18,9 +18,11 @@ import { BudgetSection } from "./settings/BudgetSection";
 import { ConnectorsSection } from "./settings/ConnectorsSection";
 import { DreamSection } from "./settings/DreamSection";
 import { KnowledgeSection } from "./settings/KnowledgeSection";
+import { MemorySection } from "./settings/MemorySection";
 import { MlxModelsSection } from "./settings/MlxModelsSection";
 import { NotificationsSection } from "./settings/NotificationsSection";
 import { PerceptionSection } from "./settings/PerceptionSection";
+import { PermissionSection } from "./settings/PermissionSection";
 import { ProvidersSection } from "./settings/ProvidersSection";
 import { RouterSection } from "./settings/RouterSection";
 import { VoiceSection } from "./settings/VoiceSection";
@@ -67,11 +69,13 @@ export function SettingsPage() {
       {tab === "knowledge" && (
         <>
           <KnowledgeSection />
+          <MemorySection />
           <ConnectorsSection />
         </>
       )}
       {tab === "automation" && (
         <>
+          <PermissionSection />
           <DreamSection />
           <AutomationsSection />
           <NotificationsSection />

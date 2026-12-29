@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import (
@@ -27,6 +27,7 @@ from argos import (
 )
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
+from argos.efforts import Efforts
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
 from argos.mlx_models import (
@@ -37,7 +38,7 @@ from argos.mlx_models import (
     fit,
     ram_bytes,
     recommended,
-    with_pool,
+    with_settings,
 )
 from argos.model_list import PARTIAL_KINDS, list_models
 from argos.models import (
@@ -48,6 +49,7 @@ from argos.models import (
     Bot,
     BudgetPolicy,
     Message,
+    MessageThoughts,
     ModelProvider,
     Space,
     Task,
@@ -62,12 +64,11 @@ from argos.router import (
     route,
     save_config,
 )
-from argos.runner import Runner
+from argos.runner import ACTIVE, Runner
 from argos.runtime import (
     MLX_CHAT_SETTING,
     VISION,
     MlxLocalRuntime,
-    efforts_for,
     images_for,
 )
 from argos.schemas import (
@@ -98,6 +99,7 @@ from argos.schemas import (
     ProviderOut,
     ProviderPatch,
     ProviderProbe,
+    RepeatingIn,
     RunOut,
     StepOut,
     ThreadOut,
@@ -126,7 +128,14 @@ def _mlx(request: Request) -> MlxChatModels:
 
 
 Secrets = Annotated[SecretStore, Depends(_secrets)]
+
+
+def _efforts(request: Request) -> Efforts:
+    return request.app.state.efforts
+
+
 RuntimeDep = Annotated[MlxLocalRuntime, Depends(_runtime)]
+EffortsDep = Annotated[Efforts, Depends(_efforts)]
 MlxDep = Annotated[MlxChatModels, Depends(_mlx)]
 RunnerDep = Annotated[Runner, Depends(_runner)]
 
@@ -150,12 +159,13 @@ def _picture_model(
 
 
 async def _provider_out(
-    provider: ModelProvider, secrets: SecretStore, mlx: MlxLocalRuntime, store: MlxChatModels
+    provider: ModelProvider, secrets: SecretStore, efforts: Efforts, store: MlxChatModels
 ) -> ProviderOut:
     out = ProviderOut.model_validate(provider)
     out.has_key = bool(await secrets.get(provider_key(provider.id)))
-    out.efforts = efforts_for(provider.kind, provider.model_id, mlx)
-    out.images = _picture_model(provider, store, mlx) is not None
+    steps = efforts.of(provider, provider.model_id)
+    out.efforts, out.effort_default = steps.steps, steps.default
+    out.images = _picture_model(provider, store, efforts.mlx) is not None
     return out
 
 
@@ -164,10 +174,10 @@ async def _provider_out(
 
 @router.get("/providers")
 async def list_providers(
-    session: Session, secrets: Secrets, mlx: RuntimeDep, store: MlxDep
+    session: Session, secrets: Secrets, efforts: EffortsDep, store: MlxDep
 ) -> list[ProviderOut]:
     rows = await session.scalars(select(ModelProvider).order_by(ModelProvider.created_at))
-    return [await _provider_out(p, secrets, mlx, store) for p in rows]
+    return [await _provider_out(p, secrets, efforts, store) for p in rows]
 
 
 @router.post("/providers", status_code=201)
@@ -176,7 +186,7 @@ async def create_provider(
     session: Session,
     hub: HubDep,
     secrets: Secrets,
-    mlx: RuntimeDep,
+    efforts: EffortsDep,
     store: MlxDep,
 ) -> ProviderOut:
     _check_url(body.base_url)
@@ -185,7 +195,7 @@ async def create_provider(
     provider = await services.create(session, hub, ModelProvider, data, USER)
     if body.api_key:
         await secrets.set(provider_key(provider.id), body.api_key)
-    return await _provider_out(provider, secrets, mlx, store)
+    return await _provider_out(provider, secrets, efforts, store)
 
 
 @router.patch("/providers/{provider_id}")
@@ -195,7 +205,7 @@ async def update_provider(
     session: Session,
     hub: HubDep,
     secrets: Secrets,
-    mlx: RuntimeDep,
+    efforts: EffortsDep,
     store: MlxDep,
 ) -> ProviderOut:
     changes = body.model_dump(exclude_unset=True, exclude={"api_key"})
@@ -211,7 +221,7 @@ async def update_provider(
             await secrets.set(provider_key(provider_id), body.api_key)
         else:
             await secrets.delete(provider_key(provider_id))
-    return await _provider_out(provider, secrets, mlx, store)
+    return await _provider_out(provider, secrets, efforts, store)
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
@@ -245,20 +255,25 @@ async def _models_out(
             raise
         listed, error = [], exc.code
     if default is not None and not state.mlx_models.is_router(default):
-        first = next((row for row in listed if row[0] == default), (default, default, False))
+        first = next((row for row in listed if row[0] == default), (default, default, False, None))
         listed = [first] + [row for row in listed if row[0] != default]
     await state.locality.refresh([provider])
+    for name, _, _, told in listed:
+        if told is not None:
+            state.efforts.tell(provider, name, told)
+    steps = {name: state.efforts.of(provider, name) for name, _, _, _ in listed}
     return ProviderModels(
         models=[
             ProviderModel(
                 id=name,
                 label=label,
                 locality=state.locality(provider, name),
-                efforts=efforts_for(provider.kind, name, state.mlx),
+                efforts=steps[name].steps,
+                effort_default=steps[name].default,
                 images=images_for(provider.kind, name, state.mlx),
                 vision=vision,
             )
-            for name, label, vision in listed
+            for name, label, vision, _ in listed
         ],
         complete=error is None and provider.kind not in PARTIAL_KINDS,
         error=error,
@@ -383,8 +398,8 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
     models: list[MlxModelOut] = []
     ram = ram_bytes()
     saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
-    pool = MlxChatConfig.model_validate(saved or {}).qwen4_pool
-    catalog = {key: with_pool(m, pool) for key, m in store.catalog.items()}
+    chosen = MlxChatConfig.model_validate(saved or {})
+    catalog = {key: with_settings(m, chosen) for key, m in store.catalog.items()}
     picks = recommended(catalog, ram)
     for m in catalog.values():
         mine = [p for p in providers if p.model_id == m.repo]
@@ -409,6 +424,8 @@ async def _mlx_out(session: AsyncSession, store: MlxChatModels) -> MlxModelsOut:
                 in_use=_in_use(m.repo, mine, config, bot_models),
                 provider_id=mine[0].id if mine else None,
                 job_id=job.id if job else None,
+                extra_size=extra.file.size if (extra := store.lacks(m.key)) else 0,
+                peak_memory=m.memory,
             )
         )
     return MlxModelsOut(unavailable=store.check(), models=models)
@@ -535,16 +552,25 @@ async def get_mlx_settings(session: Session) -> MlxChatConfig:
     return MlxChatConfig.model_validate(await services.get_setting(session, MLX_CHAT_SETTING) or {})
 
 
-@router.put("/mlx/settings")
-async def put_mlx_settings(
+@router.patch("/mlx/settings")
+async def patch_mlx_settings(
     body: MlxChatConfig, session: Session, hub: HubDep, runtime: RuntimeDep
 ) -> MlxChatConfig:
-    """Applies from the next turn on (read when each run starts); another pool once the
-    model is not being used."""
-    await services.set_setting(session, hub, MLX_CHAT_SETTING, body.model_dump(), USER)
-    runtime.pool = body.qwen4_pool
+    """What is not sent stays as it is. Applies from the next turn on (read when each run
+    starts); another pool once the model is not being used. Without `qwen4_thoughts` the
+    stored ones are deleted."""
+    async with services.write_lock(session):
+        saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+        old = MlxChatConfig.model_validate(saved or {})
+        new = old.model_copy(update=body.model_dump(exclude_unset=True))
+        await services.set_setting(session, hub, MLX_CHAT_SETTING, new.model_dump(), USER)
+        if not new.qwen4_thoughts:
+            await session.execute(delete(MessageThoughts))
+    if new.qwen4_context < old.qwen4_context:
+        runtime.memo.clear()  # what was read longer would keep its memory
+    runtime.pool, runtime.turbo = new.qwen4_pool, new.qwen4_turbo
     runtime.apply_pool()
-    return body
+    return new
 
 
 def _mlx_memory(request: Request, runtime: MlxLocalRuntime) -> MlxMemoryOut:
@@ -583,6 +609,15 @@ async def download_mlx_chat_model(key: str, session: Session, store: MlxDep) -> 
     """Starts the "모델 받기" job (progress in /activity); already downloaded: nothing."""
     async with store.lock:
         store.download(key)
+    return await _mlx_out(session, store)
+
+
+@router.post("/mlx/models/{key}/extra")
+async def download_mlx_extra_file(key: str, session: Session, store: MlxDep) -> MlxModelsOut:
+    """Gets the one file a downloaded model lacks (`extra_size`), only when asked to. The
+    model can be used meanwhile."""
+    async with store.lock:
+        store.download(key, only_extra=True)
     return await _mlx_out(session, store)
 
 
@@ -894,7 +929,7 @@ async def begin_turn(
     sources: Set[str] = frozenset(),
 ) -> PostedOut:
     """start_turn without a request (`state` is app.state): automations post as
-    `actor`, `force_mode` ("ask") makes every write of the run wait for approval,
+    `actor`, `force_mode` makes the run stricter ("ask": every write waits for approval),
     `message_id` names the message so a restart can tell whether it was posted, and
     `sources` is where the text came from (privacy.py) when it is not the user's own."""
     space = await session.get(Space, space_id)
@@ -937,7 +972,7 @@ async def begin_turn(
         await _picture_reader(session, state, decision, pin is not None)
     if body.effort is not None:
         chosen = await session.get(ModelProvider, decision.provider_id)
-        if chosen and body.effort in efforts_for(chosen.kind, decision.model_id, state.mlx):
+        if chosen and state.efforts.of(chosen, decision.model_id).take(body.effort):
             decision.effort = body.effort
     data: dict[str, Any] = {"space_id": space.id, "role": "user", "body": body.body}
     data["sources"] = came
@@ -951,7 +986,13 @@ async def begin_turn(
     message = await services.create(session, hub, Message, data, actor)
     try:
         run = await runner.start(
-            session, space=space, message=message, decision=decision, bot=bot, force_mode=force_mode
+            session,
+            space=space,
+            message=message,
+            decision=decision,
+            bot=bot,
+            force_mode=force_mode,
+            attended=not actor.startswith("automation:"),
         )
     except BaseException:
         # No run to answer it (an error or a cancelled request): take the message back so
@@ -1012,6 +1053,13 @@ async def cancel_run(run_id: str, session: Session, runner: RunnerDep) -> RunOut
     if not runner.cancel(run_id):
         raise services.ConflictError("run is not active", "run_inactive")
     return RunOut.model_validate(run)
+
+
+@router.post("/runs/{run_id}/repeating", status_code=204)
+async def choose_for_repeating_run(run_id: str, body: RepeatingIn, runner: RunnerDep) -> None:
+    """What to do with an answer that keeps saying the same (status `repeating`)."""
+    if not runner.choose(run_id, body.choice):
+        raise services.ConflictError("the run is not waiting for a choice", "run_inactive")
 
 
 # Approvals --------------------------------------------------------------------------------
@@ -1194,7 +1242,7 @@ async def wait_on_run(session: AsyncSession, hub: Hub, task_id: str, run_id: str
         if task is None:
             return
         run = await session.get(AgentRun, run_id, populate_existing=True) if run_id else None
-        working = run is not None and run.status in ("queued", "running", "waiting_approval")
+        working = run is not None and run.status in ACTIVE
         changes: dict[str, Any] = {"waiting_on": "bot" if working else "none"}
         if run_id:
             changes["run_id"] = run_id

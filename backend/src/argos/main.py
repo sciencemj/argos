@@ -34,6 +34,7 @@ from argos.config import Settings, settings
 from argos.connectors import Connectors
 from argos.db import make_engine, make_sessionmaker
 from argos.dreaming import Dreamer
+from argos.efforts import Efforts
 from argos.follow_ups import FollowUps
 from argos.github_sync import GitHubConnector
 from argos.keychain import KeyringStore, MemoryStore, SecretStore
@@ -97,6 +98,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
         # Live model locality (and Ollama's native API); tests give it a fake transport.
         locality = LocalityProbe()
         app.state.locality = locality
+        app.state.efforts = Efforts(mlx, locality)
         # Tests swap app.state.embedder_factory (fake embeddings) and knowledge.parser.
         app.state.embedder_factory = make_embedder_factory(secrets)
         # Where every in-app model lives (Settings can move it); v0.3 chat models first
@@ -135,6 +137,7 @@ def create_app(config: Settings | None = None) -> FastAPI:
             where=locality,
             embed_query=knowledge.embed_query,
             browser=browser,
+            efforts=app.state.efforts,
         )
         app.state.runner = runner
         dreamer = Dreamer(
@@ -230,7 +233,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
             async with sessionmaker() as session:
                 await services.seed_defaults(session, hub)
                 policy = await budgets.global_policy(session, hub)
-            mlx.pool = (await mlx_chat_config()).qwen4_pool
+            chosen = await mlx_chat_config()
+            mlx.pool, mlx.turbo = chosen.qwen4_pool, chosen.qwen4_turbo
             await runner.gate.set_limit(policy.max_concurrent_jobs)
             await runner.recover()
             supervisor.start(

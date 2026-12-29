@@ -204,6 +204,11 @@ body {
     -webkit-user-select: text;
     user-select: text;
   }
+  /* WebKit keeps a placeholder at its old width when the page zoom changes (the app sets the
+     saved zoom after the first paint): the box then scrolled sideways and stood too high. */
+  textarea::placeholder {
+    max-width: 100%;
+  }
 
   /* One disclosure chevron everywhere: the browser marker differs by engine. Summaries
      that draw their own chevron (list-none) are left alone. */
@@ -771,12 +776,5 @@ body {
     background: var(--color-sidebar);
     border-color: var(--color-line-soft);
     pointer-events: none;
-  }
-}
-
-/* Leave room for the floating sidebar toggle in the desktop window. */
-@media (min-width: 48rem) {
-  main[data-folded] [data-tauri-drag-region="deep"] {
-    padding-left: 16px;
   }
 }

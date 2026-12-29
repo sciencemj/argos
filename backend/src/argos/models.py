@@ -142,7 +142,7 @@ class Memory(Record):
     # space may be deleted later and the memory outlives it (a gone space counts as private).
     source_message_id: Mapped[str | None] = mapped_column(String(36))
     source_space_id: Mapped[str | None] = mapped_column(String(36), index=True)
-    # explicit: the user said it (active at once); inferred: a model guessed it (pending).
+    # explicit: the user asked for it; inferred: an agent saved it on its own.
     origin: Mapped[str] = mapped_column(String(20), default="explicit", server_default="explicit")
     # active | pending (waits for the user's 확인) | retracted (사용 중지)
     status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
@@ -183,6 +183,19 @@ class ContextSummary(Base):
     body: Mapped[str] = mapped_column(Text)
     sources: Mapped[list[str]] = _sources()
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class MessageThoughts(Base):
+    """What Qwen4 thought before it wrote a reply (thoughts.py). Never shown: only for the next
+    prompts of that engine. Derived data: not in event_log."""
+
+    __tablename__ = "message_thoughts"
+
+    id: Mapped[str] = mapped_column(  # the message's
+        ForeignKey("message.id", ondelete="CASCADE"), primary_key=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    sources: Mapped[list[str]] = _sources()
 
 
 class FollowUp(Record):
@@ -289,8 +302,8 @@ class ModelProvider(Record):
 class AgentRun(Base):
     """One agent turn, or one cloud router call metered on its own (kind="router", so a
     turn refused after routing still counts). Runtime telemetry: written directly, not
-    through event_log. status: queued | running | waiting_approval | done | error |
-    cancelled."""
+    through event_log. status: queued | running | waiting_approval | repeating | done |
+    error | cancelled."""
 
     __tablename__ = "agent_run"
 
@@ -314,6 +327,10 @@ class AgentRun(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     # Tokens this run sent to or got from cloud models: what budgets count.
     cloud_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Of its last model call alone (the counts above are sums over all of them): how much that
+    # request and its answer took, of what the model was planned to read at once.
+    context_used: Mapped[int | None] = mapped_column(Integer)
+    context_room: Mapped[int | None] = mapped_column(Integer)
     error_text: Mapped[str | None] = mapped_column(Text)
     # Of everything that was ever in its prompts; what it writes gets them (runner.py).
     sources: Mapped[list[str]] = _sources()

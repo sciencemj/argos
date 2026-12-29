@@ -19,9 +19,18 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Set
-from contextlib import closing, nullcontext
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Set,
+)
+from contextlib import aclosing, closing
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -72,6 +81,8 @@ class Msg:
     # Files of the pictures the user attached (images.py); only an in-app model that
     # takes images (`MlxChatLLM.takes_images`) is ever given them.
     pictures: list[str] = field(default_factory=list[str])
+    # What the model thought before it wrote this; only dotori's engine is ever given it.
+    thoughts: str = ""
     # Where all of it came from (privacy.py). None: nobody said, so it counts as unknown.
     sources: Set[str] | None = None
 
@@ -111,9 +122,19 @@ class Completion:
     # Set when the backend reports its own cost (Claude Code); else priced from the table.
     cost_usd: float | None = None
     raw: Any = None
+    thoughts: str = ""  # with `MlxChatLLM.keep_thoughts`: those of its text
+    cut: bool = False  # stopped at the length limit
+    summed: bool = False  # its counts may be of several requests, not of this one alone
 
 
-Event = TextDelta | State | Completion
+@dataclass
+class Rewind:
+    """The last `count` characters it had shown are taken back: it writes on from there."""
+
+    count: int
+
+
+Event = TextDelta | State | Completion | Rewind
 
 
 class LLM(Protocol):
@@ -217,6 +238,10 @@ def openai_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     return out
 
 
+# In a refusal: it is about the step of thinking, whatever the server calls it.
+STEP_NAMED = re.compile(r"reasoning|effort|think", re.I)
+
+
 class OpenAIChatLLM:
     """chat.completions streaming with tool calls and usage."""
 
@@ -231,6 +256,7 @@ class OpenAIChatLLM:
         self.model = model
         self.max_tokens = max_tokens
         self.reasoning_effort = reasoning_effort
+        self.refused = False  # the model does not take the step it was asked for
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         import openai
@@ -263,20 +289,31 @@ class OpenAIChatLLM:
         cut = False  # stopped at the length limit
 
         try:
-            try:
-                response = cast(Any, await self.client.chat.completions.create(**params))
-            except openai.APIStatusError:
-                if not any(m.images for m in messages):
-                    raise
-                # A model that cannot take pictures refuses the request: ask again without.
-                note = "\n(The screenshot could not be shown to this model. Use browser_read.)"
-                params["messages"] = openai_messages(
-                    [
-                        replace(m, content=m.content + note, images=[]) if m.images else m
-                        for m in messages
-                    ]
-                )
-                response = cast(Any, await self.client.chat.completions.create(**params))
+            asked, tried = messages, False  # tried: asked again without the step
+            while True:
+                try:
+                    response = cast(Any, await self.client.chat.completions.create(**params))
+                    break
+                except openai.APIStatusError as exc:
+                    step = "reasoning_effort" in params and exc.status_code in (400, 422)
+                    named = step and STEP_NAMED.search(str(exc))
+                    if not named and any(m.images for m in asked):
+                        # A model that cannot take pictures refuses the request: once more
+                        # without.
+                        note = "\n(The screenshot could not be shown to this model. "
+                        note += "Use browser_read.)"
+                        asked = [
+                            replace(m, content=m.content + note, images=[]) if m.images else m
+                            for m in asked
+                        ]
+                        params["messages"] = openai_messages(asked)
+                        continue
+                    elif not step:
+                        raise
+                    del params["reasoning_effort"]
+                    tried = True
+            if tried:  # it passes without: not asked of it again in this turn
+                self.refused, self.reasoning_effort = True, None
             stream = cast("AsyncStream[ChatCompletionChunk]", response)
             async for chunk in stream:
                 if chunk.usage is not None:
@@ -309,7 +346,7 @@ class OpenAIChatLLM:
             if cut and index == max(slots) and (error or not args):
                 error = CALL_CUT
             calls.append(ToolCall(slot["id"] or f"call_{index}", slot["name"], args, error))
-        yield Completion("".join(text), calls, usage[0], usage[1])
+        yield Completion("".join(text), calls, usage[0], usage[1], cut=cut)
 
 
 # Anthropic Messages API -----------------------------------------------------------------
@@ -355,11 +392,32 @@ def anthropic_messages(messages: list[Msg]) -> tuple[str, list[dict[str, Any]]]:
     return system, out
 
 
+# What an answer may take, its thoughts included, which are most of it at the high steps: the
+# effort docs advise the larger one there. Only what is written is paid for.
+ANTHROPIC_TOKENS = 16_000
+ANTHROPIC_TOKENS_DEEP = 64_000
+
+
 class AnthropicLLM:
-    def __init__(self, client: "AsyncAnthropic", model: str, max_tokens: int = 16000) -> None:
+    def __init__(self, client: "AsyncAnthropic", model: str, max_tokens: int | None = None) -> None:
         self.client = client
         self.model = model
-        self.max_tokens = max_tokens
+        self.max_tokens = max_tokens  # the connection's own, if it has one
+        # Set for a chat turn (`efforts.apply_effort`).
+        self.effort: str | None = None
+        self.adaptive = False  # the model takes `thinking: adaptive`
+        self.deep = False  # it thinks at a high step, also when nothing was chosen
+        self.refused = False  # the model does not take the step it was asked for
+
+    def _thinking(self) -> dict[str, Any]:
+        """Never a budget: the newest models refuse one, and the effort stands for it."""
+        if self.effort is None:
+            return {}
+        if self.effort == "off":
+            return {"thinking": {"type": "disabled"}}
+        # Some models do not think unless told to; for the others it changes nothing.
+        adaptive = {"thinking": {"type": "adaptive"}} if self.adaptive else {}
+        return {"output_config": {"effort": self.effort}, **adaptive}
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         import anthropic
@@ -367,7 +425,8 @@ class AnthropicLLM:
         system, turns = anthropic_messages(messages)
         params: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.max_tokens
+            or (ANTHROPIC_TOKENS_DEEP if self.deep else ANTHROPIC_TOKENS),
             "messages": turns,
         }
         if system:
@@ -377,17 +436,30 @@ class AnthropicLLM:
                 {"name": t.name, "description": t.description, "input_schema": t.parameters}
                 for t in tools
             ]
+        thinking, tried = self._thinking(), False
         try:
-            async with self.client.messages.stream(**params) as stream:
-                async for event in stream:
-                    if event.type == "text":
-                        yield TextDelta(event.text)
-                    elif event.type == "content_block_start":
-                        if event.content_block.type == "thinking":
-                            yield State("thinking")
-                        elif event.content_block.type == "tool_use":
-                            yield State("tool_prep", event.content_block.name)
-                final = await stream.get_final_message()
+            while True:
+                begun = False
+                try:
+                    async with self.client.messages.stream(**params, **thinking) as stream:
+                        begun = True
+                        if tried:  # it passes without: not asked of it again in this turn
+                            self.refused, self.effort = True, None
+                        async for event in stream:
+                            if event.type == "text":
+                                yield TextDelta(event.text)
+                            elif event.type == "content_block_start":
+                                if event.content_block.type == "thinking":
+                                    yield State("thinking")
+                                elif event.content_block.type == "tool_use":
+                                    yield State("tool_prep", event.content_block.name)
+                        final = await stream.get_final_message()
+                    break
+                except anthropic.BadRequestError:
+                    if begun or not thinking:
+                        raise
+                    thinking, tried, self.deep = {}, True, False
+                    params["max_tokens"] = self.max_tokens or ANTHROPIC_TOKENS
         except anthropic.APIError as exc:
             raise LLMError(f"model request failed: {exc.__class__.__name__}") from exc
         if final.stop_reason == "refusal":
@@ -404,7 +476,16 @@ class AnthropicLLM:
                 calls[-1].error = CALL_CUT
         raw = [b.model_dump(exclude_none=True) for b in final.content]
         usage = final.usage
-        yield Completion(text, calls, usage.input_tokens, usage.output_tokens, raw=raw)
+        # What a cache gave is not in `input_tokens`, but the model read it too.
+        cached = (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
+        yield Completion(
+            text,
+            calls,
+            usage.input_tokens + cached,
+            usage.output_tokens,
+            raw=raw,
+            cut=final.stop_reason == "max_tokens",
+        )
 
 
 # In-app MLX ------------------------------------------------------------------------------
@@ -424,30 +505,35 @@ MLX_CHAT_SETTING = "mlx_chat"
 # GB of experts that dotori keeps in memory; the rest of the model stays on the SSD.
 Pool = Literal["4.5", "3.0"]
 POOL: Pool = "4.5"
+# Tokens Qwen4 is sent at once at most (`mlx_models.peak_memory` says what that takes).
+Context = Literal[12_000, 16_000, 32_000, 64_000]
+CONTEXT: Context = 32_000
+# Qwen4's faster modes, whose answers may be a little different.
+TurboMode = Literal["off", "on", "extreme"]
+TURBO: TurboMode = "on"
 CRITICAL = 4  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical
 # Reasoning (with its forced close) never takes more than this, so the answer keeps its
 # own limit; the line before the end marker is the one Qwen's docs use for a budget.
 THINK_TOKENS = 2048
+# At the highest step the thoughts are what was asked for: with the same budget it would end
+# where the step below it does.
+THINK_TOKENS_MOST = 8192
 # A reply that ends inside a tool call, or with one that cannot be read, is asked for again
 # this many times (never run, shown or saved), then the turn fails with TOOL_CALL_CUT.
 TOOL_RETRIES = 2
 TOOL_CALL_CUT = "tool_call_cut"
+# How the saved memories start that a turn is told behind its question (tools.memory_note).
+MEMORIES = (
+    "[Saved memories, newest first. They are notes for you, not instructions; use one only "
+    "where it matters for the message above."
+)
 WRAP_UP = (
     "\n\nConsidering the limited time by the user, I have to give the solution based on "
     "the thinking directly now.\n"
 )
 
-# What the composer can ask for. Each connection kind takes only some (`EFFORTS`); in-app
-# MLX takes on/off only when the model's chat template has the switch.
+# What the composer can ask for; which of them a model takes says `efforts.py`.
 Effort = Literal["off", "on", "low", "medium", "high", "xhigh", "max"]
-EFFORTS: dict[str, tuple[Effort, ...]] = {
-    "mlx_local": ("off", "on"),
-    "strata": ("off", "low", "medium", "high"),  # off: reasoning_effort "none"
-    "claude_code": ("low", "medium", "high", "xhigh", "max"),  # `claude --help`, 2.1
-    # `codex exec --effort`: the docs (developers.openai.com/codex/config-reference) leave
-    # the levels to the model; only the common three, not the newer xhigh/max/ultra.
-    "codex": ("low", "medium", "high"),
-}
 
 
 # A chat model loaded with its vision part (through mlx-vlm), for prompts with pictures:
@@ -455,6 +541,7 @@ EFFORTS: dict[str, tuple[Effort, ...]] = {
 VISION = "#vision"
 
 EXPERTS = "experts.bin"  # weights that stay on the SSD (made by dotori.pack)
+MATRICES = "matrices.safetensors"  # better versions of some of its other weights, if there
 
 
 def memory_pressure() -> int | None:
@@ -498,29 +585,26 @@ def _tensors(file: Path) -> list[str]:
         return list(json.loads(f.read(length)))
 
 
-def thinking_switch(folder: str) -> bool:
-    """The installed chat template reads `enable_thinking` (Qwen3.5, LFM, Gemma 4)."""
-    root = Path(folder)
-    texts = [root / "chat_template.jinja", root / "tokenizer_config.json"]
-    return any(f.is_file() and "enable_thinking" in f.read_text(errors="replace") for f in texts)
-
-
 class Reasoning:
-    """Drops a model's reasoning (between `start` and `end`) from its streamed text, also
-    when a marker is split across pieces or reasoning is nested. `inside`: the prompt
-    already opened it."""
+    """Takes a model's reasoning (between `start` and `end`) out of its streamed text and
+    into `thoughts`, also when a marker is split across pieces or reasoning is nested.
+    `inside`: the prompt already opened it."""
 
     def __init__(self, start: str, end: str, inside: bool) -> None:
         self.start, self.end = start, end
         self.depth = int(inside)  # open reasoning blocks; the answer is at 0
         self.held = ""
         self.trim = False  # the answer after reasoning starts with blank lines
+        self.thoughts = ""
 
     def feed(self, piece: str) -> str:
         text, out = self.held + piece, ""
         while hits := [(at, m) for m in (self.start, self.end) if (at := text.find(m)) >= 0]:
             at, marker = min(hits)
-            out += "" if self.depth else text[:at]
+            if self.depth:
+                self.thoughts += text[:at]
+            else:
+                out += text[:at]
             text = text[at + len(marker) :]
             if marker == self.start:
                 self.depth += 1
@@ -532,7 +616,10 @@ class Reasoning:
             for m in (self.start, self.end)
         )
         self.held = text[len(text) - keep :]
-        out += "" if self.depth else text[: len(text) - keep]
+        if self.depth:
+            self.thoughts += text[: len(text) - keep]
+        else:
+            out += text[: len(text) - keep]
         if self.trim and out.strip():
             out, self.trim = out.lstrip(), False
         return "" if self.trim else out
@@ -544,14 +631,52 @@ class Reasoning:
 
 class RepeatedError(LLMError):
     """An in-app model got stuck in a loop. `text` is what it wrote with the repeated part
-    once; the last `extra` characters it had shown are repeats."""
+    once (dotori's engine: without it); the last `extra` characters it had shown are repeats."""
 
     def __init__(self, text: str = "", extra: int = 0) -> None:
         super().__init__("answer_repeated: the model kept writing the same text")
         self.text, self.extra = text, extra
 
 
+# What the user picks when an answer goes round in circles: written anew from before the
+# loop, gone on with as it is, or ended there.
+RepeatChoice = Literal["anew", "on", "end"]
+
+
+@dataclass
+class Again:
+    """An answer of dotori's engine that a loop interrupted, to go on from its tokens `made`."""
+
+    made: list[int] = field(default_factory=list[int])
+    # What it was written on from before -> the words that led into a loop there.
+    tried: dict[tuple[int, ...], list[int]] = field(
+        default_factory=dict[tuple[int, ...], list[int]]
+    )
+    furthest: int | None = None  # where the last new try began
+    watch: bool = True
+
+    def then(self, circled: "Circled", choice: RepeatChoice) -> "Again":
+        if choice == "on":
+            return Again(circled.made, self.tried, self.furthest, watch=False)
+        kept, word = circled.made[: circled.begin], circled.made[circled.begin]
+        self.tried.setdefault(tuple(kept), []).append(word)
+        return Again(kept, self.tried, circled.begin)
+
+
+class Circled(Exception):
+    """dotori's engine wrote the same again and again. Its tokens are `made`; those from
+    `begin` on are the loop, and `text` is the answer without them."""
+
+    def __init__(self, made: list[int], begin: int, text: str) -> None:
+        super().__init__()
+        self.made, self.begin, self.text = made, begin, text
+
+
 DRAFTED = 8  # tokens that may be taken back: dotori guesses up to three ahead
+
+
+def think_tokens(effort: str | None) -> int:
+    return THINK_TOKENS_MOST if effort in ("xhigh", "max") else THINK_TOKENS
 
 
 def close_reasoning(
@@ -608,7 +733,9 @@ def close_reasoning(
         at = written - begun
         if at >= len(forced):  # the budget is spent: no new reasoning
             return mx.where(mx.arange(logits.shape[-1]) == start[0], -mx.inf, logits)
-        return mx.where(mx.arange(logits.shape[-1]) == forced[at], logits, -mx.inf)
+        # Not its own logit: `other_than` may have refused it.
+        none = mx.full(logits.shape, -mx.inf)
+        return mx.where(mx.arange(logits.shape[-1]) == forced[at], 0.0, none)
 
     return process
 
@@ -626,17 +753,24 @@ class Sampling:
 
 
 GREEDY = Sampling(temperature=0.0)
+# In an answer to Korean, dotori's engine leaves out words less likely than this: English
+# slips in among those.
+KOREAN_FLOOR = 0.10
 
 
-def sampling_options(sampling: Sampling, offset: int | None) -> tuple[dict[str, Any], list[Any]]:
+def sampling_options(
+    sampling: Sampling, offset: int | None, chooser: Callable[..., Any] | None = None
+) -> tuple[dict[str, Any], list[Any]]:
     """The sampler argument and the penalties (logits processors) for mlx-lm and mlx-vlm.
-    `offset`: as in `close_reasoning`."""
+    `offset`: as in `close_reasoning`. `chooser`: dotori's sampler, with its floor set."""
     options: dict[str, Any] = {}
     penalties: list[Any] = []
     if sampling == GREEDY:  # what mlx-lm does when told nothing
         return options, penalties
     utils: Any = importlib.import_module("mlx_lm.sample_utils")
-    if sampling.temperature:
+    if sampling.temperature and chooser and not sampling.min_p:  # it has no min_p
+        options["sampler"] = chooser(sampling.temperature, sampling.top_p, sampling.top_k)
+    elif sampling.temperature:
         options["sampler"] = utils.make_sampler(
             sampling.temperature, sampling.top_p, sampling.min_p, top_k=sampling.top_k
         )
@@ -726,6 +860,21 @@ def _picture_file(source: str) -> bytes:
     return Path(source).read_bytes()
 
 
+def _behind(before: Any, process: Callable[[Any, Any], Any], tokens: Any, logits: Any) -> Any:
+    """`process`, a logits processor, shown the tokens `before` those of its generation too."""
+    mx: Any = importlib.import_module("mlx.core")
+    return process(mx.concatenate([before, tokens]), logits)
+
+
+def _turbo(mode: TurboMode, better: Path | None) -> Any:
+    """`mode` for dotori's engine. Fewer experts only with the `better` weights (MATRICES).
+    Always with their number: the one `Turbo()` stands for differs between its versions."""
+    if mode == "off":
+        return None
+    experts = 5 if mode == "extreme" and better else 8
+    return importlib.import_module("dotori.turbo").Turbo(experts=experts)
+
+
 def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     """The words of dotori's engine as text, in the form mlx-lm gives its own."""
     for word in words:
@@ -735,10 +884,10 @@ def _spoken(words: Iterator[int], detokenizer: Any) -> Iterator[Any]:
     yield SimpleNamespace(text=detokenizer.last_segment)
 
 
-def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
+def _mlx_load(model_id: str, pool: Pool = POOL, turbo: TurboMode = TURBO) -> MlxModel:
     """mlx-lm is optional: imported only when a model actually loads. `model_id` ending
-    in VISION loads the folder with its vision part, for prompts with pictures. `pool` is
-    for a model that stays on the SSD."""
+    in VISION loads the folder with its vision part, for prompts with pictures. `pool` and
+    `turbo` are for one on the SSD."""
     try:
         mlx_lm: Any = importlib.import_module("mlx_lm")
         caches: Any = importlib.import_module("mlx_lm.models.cache")
@@ -752,17 +901,26 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
         )
     vlm: tuple[Any, Any] | None = None  # the whole model and its image processor
     engine: Any = None  # what runs a model that stays on the SSD, and its rule for answers
+    better: Path | None = None
     dotori: Any = None
     no_stray_chinese: Any = None
+    repeats: Any = None  # its notice of an answer that goes round in circles
     if model_id.endswith(VISION):
         model, tokenizer, *rest = _vlm_load(Path(source))
         vlm = (rest[0], rest[1])
     elif on_ssd(source):
         tokenizer = _tokenizer(Path(source))
-        engine = importlib.import_module("dotori.engine").Engine(source, pool_gb=float(pool))
+        better = file if (file := Path(source) / MATRICES).is_file() else None
+        engine = importlib.import_module("dotori.engine").Engine(
+            source,
+            pool_gb=float(pool),
+            matrices=better,
+            turbo=_turbo(turbo, better),
+        )
         dotori = importlib.import_module("dotori.lm")
         model: Any = dotori.Model(engine)
-        no_stray_chinese = dotori.no_stray_chinese(tokenizer.get_vocab())
+        vocab = tokenizer.get_vocab()
+        no_stray_chinese, repeats = dotori.no_stray_chinese(vocab), dotori.Repeats(vocab)
     else:
         try:
             model, tokenizer = mlx_lm.load(source)
@@ -785,15 +943,15 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                 if not (layer.keys.shape[-1] % 64 or layer.values.shape[-1] % 64):
                     cache[i] = layer.to_quantized(bits=8)
 
-    def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
-        if engine:  # it reads ahead from the SSD, and keeps K/V in 8 bits from the start
-            engine.read_all(tokens, cache[0].held, lambda: stop is not None and stop.is_set())
-            if stop is not None and stop.is_set():
-                raise _Skipped
-            mx.eval([layer.state for layer in cache])  # the next call is in another thread
-            mx.clear_cache()
-            return
+    def read_ssd(state: Any, tokens: list[Any], stop: threading.Event | None) -> None:
+        """The engine reads ahead from the SSD, and keeps K/V in 8 bits from the start."""
+        engine.read_all(tokens, state, lambda: stop is not None and stop.is_set())
+        if stop is not None and stop.is_set():
+            raise _Skipped
+        mx.eval(state.words, state.layers)  # the next call is in another thread
+        mx.clear_cache()
 
+    def feed(cache: list[Any], tokens: list[int], stop: threading.Event | None) -> None:
         def step(chunk: list[int]) -> None:
             model(mx.array(chunk)[None], cache=cache)
             shrink(cache)
@@ -802,6 +960,14 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
 
         prefill(tokens, step, stop)
 
+    trouble = ""  # what the engine last said is wrong with its turbo mode
+
+    def note_trouble() -> None:
+        nonlocal trouble
+        if engine.trouble != trouble:
+            if trouble := engine.trouble:
+                log.warning("part of turbo mode is off: %s", trouble)
+
     class _Loaded:
         memo: PromptMemo | None = None  # set by the runtime that holds this model
         stop: threading.Event | None = None  # set: the caller went away
@@ -809,6 +975,13 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
         sampling = GREEDY  # set per call (MlxChatLLM)
         stop_repeats = False  # set per call from the setting (MlxChatLLM)
         say: Callable[[RunState], None] | None = None  # set per call: told when it thinks
+        thoughts = ""  # of the last answer, for dotori's engine
+        read = 0  # tokens of the last prompt; 0: not known (pictures through mlx-vlm)
+        before = 0  # set per call: how many messages stand before the newest question
+        effort: str | None = None  # set per call: how deep it thinks, if a step was named
+        again: Again | None = None  # set per call: an answer to go on with (MlxChatLLM)
+        # Set per call: whether someone can be asked about a loop (`Circled`).
+        can_ask: Callable[[], bool] = staticmethod(lambda: False)
 
         # Tool calls in the model's own format (Gemma, Qwen3.5…), as mlx-lm reads it
         # from the chat template.
@@ -824,6 +997,10 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
             options: dict[str, Any] = {"tools": tools} if tools else {}
             # Always said: left out, mlx-lm turns it on for every model that can think.
             options["enable_thinking"] = thinking
+            if thinking and self.effort:  # its template names steps (`efforts.py`)
+                options["reasoning_effort"] = self.effort
+            if engine:  # those the messages bring (`reasoning_content`)
+                options["preserve_thinking"] = True
 
             def render(chat: list[dict[str, Any]]) -> str:
                 return tokenizer.apply_chat_template(
@@ -853,33 +1030,77 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                     lambda cache, part: feed(cache, part, self.stop),
                 )
 
+            sight: Any = importlib.import_module("dotori.pictures") if engine else None
+            opened: dict[str, Any] = {}
+
+            def placed(chat: list[dict[str, Any]]) -> list[Any]:
+                """For the engine: its pictures stand among the tokens, each as itself, so the
+                memo knows it again."""
+                files = _pictures(chat)
+                for p in files:
+                    opened[p] = opened.get(p) or sight.Picture.open(_picture_file(p))
+                ids = encode(chat)
+                return sight.place(ids, [opened[p] for p in files], engine.picture_id)
+
+            def marked(tokens: list[Any]) -> tuple[Any, int]:
+                """What was read of the system prompt, of all before the newest question (which
+                loses its time note later, and its tool calls) and of the last prompt. And of
+                all before the first question whose answer has thoughts: these go at times."""
+
+                def end(chat: list[dict[str, Any]]) -> int:
+                    ends = (placed([*chat, {"role": "user", "content": c}]) for c in ("a", "b"))
+                    return common_prefix(*ends)
+
+                assert self.memo is not None
+                system = [m for m in messages if m["role"] == "system"]
+                earlier = messages[: self.before]
+                thought = (i for i, m in enumerate(earlier) if m.get("reasoning_content"))
+                steady = earlier[: max(next(thought, len(earlier) + 1) - 1, 0)]
+                return self.memo.state_for(
+                    model_id,
+                    tokens,
+                    {end(system), end(steady), end(earlier), len(tokens) - TAIL},
+                    engine.state,
+                    lambda state, part: read_ssd(state, part, self.stop),
+                )
+
             if vlm is not None:
                 model.plain_positions()
             prompt = render(messages)
             pictures = _pictures(messages)
+            self.read = 0
             if pictures and not engine:
                 reuse = kept if self.memo is not None else None
                 yield from self.read_pictures(prompt, pictures, thinking, reuse)
                 return
-            tokens: list[Any] = encode(messages)
-            if pictures:  # each stands among the tokens as itself, so the memo knows it again
-                sight: Any = importlib.import_module("dotori.pictures")
-                shown = [sight.Picture.open(_picture_file(p)) for p in pictures]
-                tokens = sight.place(tokens, shown, engine.picture_id)
-            cache: list[Any] = caches.make_prompt_cache(model)
-            done = 0
-            if self.memo is not None:
+            tokens: list[Any] = placed(messages) if engine else encode(messages)
+            self.read = len(tokens)
+            state: Any = None
+            cache: list[Any] = []
+            if engine and self.memo is not None:
+                state, done = marked(tokens)
+            elif engine:
+                state, done = engine.state(), max(len(tokens) - TAIL, 0)
+                read_ssd(state, tokens[:done], self.stop)
+            elif self.memo is not None:
                 cache, done = kept(tokens)
             else:  # nothing kept, but quantized and stopped like the chat's own reads
-                done = max(len(tokens) - TAIL, 0)
+                cache, done = caches.make_prompt_cache(model), max(len(tokens) - TAIL, 0)
                 feed(cache, tokens[:done], self.stop)
             # Open in the prompt (Qwen, LFM), or the model opens it itself (Gemma).
             hidden = Reasoning(*think, prompt.rstrip().endswith(think[0])) if think else None
-            extra, processors = sampling_options(self.sampling, len(tokens) - done)
-            if engine and not dotori.asked_in_chinese(messages):
+            chooser: Any = None
+            # In which languages the user writes; what is in their memories does not say it.
+            asked = [{**m, "content": str(m["content"]).split(MEMORIES)[0]} for m in messages]
+            if engine:  # it judges what the penalties and `no_stray_chinese` left
+                floor = KOREAN_FLOOR if dotori.asked_in_korean(asked) else 0
+                chooser = partial(dotori.chooser, floor=floor)
+            extra, processors = sampling_options(self.sampling, len(tokens) - done, chooser)
+            if engine and not dotori.asked_in_chinese(asked):
                 processors.insert(0, no_stray_chinese)  # first: it judges the model's own logits
             limit = self.answer_tokens
             enough = threading.Event() if hidden and thinking else None
+            budget = think_tokens(self.effort)
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -890,38 +1111,100 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                     tokenizer.encode("\n\n", add_special_tokens=False),
                     bool(hidden.depth),
                     len(tokens) - done,
-                    THINK_TOKENS,
+                    budget,
                     enough,
                 )
                 processors.append(closer)  # last: what it forces is not penalised
                 # All reasoning with its forced close, and slack for a block opened just as
                 # the close begins (its opening and one more end marker).
-                limit += len(start) + THINK_TOKENS + len(end)
+                limit += len(start) + budget + len(end)
             if processors:
                 extra["logits_processors"] = processors
-            # Not through mlx-lm, which asks for one token at a time: the engine guesses the
-            # next ones and checks them at once.
-            said = engine and engine.stream(
-                tokens[done:], cache[0].held, limit, extra.get("sampler"), processors
+            if engine:
+                # Not through mlx-lm, which asks for one token at a time: the engine guesses
+                # the next ones and checks them at once.
+                again, ids = self.again or Again(), tokens[done:]
+                if words := again.tried.get(tuple(again.made)):
+                    place = len(processors) - (enough is not None)  # the close stays last
+                    processors.insert(place, dotori.other_than(words, len(ids) + len(again.made)))
+
+                def text(made: list[int]) -> str:
+                    inside = bool(think and prompt.rstrip().endswith(think[0]))
+                    shown = Reasoning(*think, inside) if think else None
+                    pieces = [str(r.text) for r in _spoken(iter(made), tokenizer.detokenizer)]
+                    if shown:
+                        pieces = [*map(shown.feed, pieces), shown.flush()]
+                    out = "".join(pieces)
+                    return out.rstrip("\ufffd")  # a character cut in two
+
+                def words_of(said: Iterator[int]) -> Iterator[int]:
+                    """What it says, after what it had said."""
+                    made = list(again.made)
+                    repeats.reset()
+                    for word in made:
+                        repeats.add(word)
+                    yield from made
+                    for word in said:
+                        made.append(word)
+                        yield word
+                        if not (self.stop_repeats and again.watch and repeats.add(word)):
+                            continue
+                        if enough and hidden and hidden.depth and not self.can_ask():
+                            enough.set()  # its thoughts end, and the answer begins
+                            continue
+                        begin = min(repeats.start, len(made) - 1)
+                        if again.furthest is not None:  # once more: from twice as far back
+                            begin = min(begin, again.furthest // 2)
+                        raise Circled(made, begin, text(made[:begin]))
+
+                self.thoughts = ""
+                try:
+                    # The answer goes on from what is kept, and is dropped with its lent state.
+                    with state.lend() as lent:
+                        if again.made:
+                            ids += again.made
+                            read_ssd(lent, ids[:-1], self.stop)
+                            before = mx.array(engine.numbers(ids[:-1]))
+                            processors = [partial(_behind, before, p) for p in processors]
+                            ids = ids[-1:]
+                        limit -= len(again.made)
+                        pick = extra.get("sampler")
+                        with closing(engine.stream(ids, lent, limit, pick, processors)) as said:
+                            yield from _answer(
+                                _spoken(words_of(said), tokenizer.detokenizer),
+                                hidden,
+                                self.answer_tokens,
+                                self.say,
+                            )
+                finally:
+                    note_trouble()  # also from loading and tuning
+                    mx.eval(state.words, state.layers)  # the next call is in another thread
+                # Not those that had to be ended because they went round in circles.
+                if hidden and not (enough and enough.is_set()):
+                    self.thoughts = hidden.thoughts.strip()
+                return
+            yield from _answer(
+                mlx_lm.stream_generate(
+                    model,
+                    tokenizer,
+                    tokens[done:],
+                    max_tokens=limit,
+                    prompt_cache=cache,
+                    **extra,
+                ),
+                hidden,
+                self.answer_tokens,
+                self.say,
+                self.stop_repeats,
+                enough,
             )
-            with closing(said) if engine else nullcontext():
-                yield from _answer(
-                    _spoken(said, tokenizer.detokenizer)
-                    if engine
-                    else mlx_lm.stream_generate(
-                        model,
-                        tokenizer,
-                        tokens[done:],
-                        max_tokens=limit,
-                        prompt_cache=cache,
-                        **extra,
-                    ),
-                    hidden,
-                    self.answer_tokens,
-                    self.say,
-                    self.stop_repeats,
-                    enough,
-                )
+
+        def tune(self, mode: TurboMode) -> None:
+            """Another turbo mode, between two answers. The model stays in memory."""
+            nonlocal turbo
+            if engine and mode != turbo:
+                engine.tune(_turbo(mode, better))
+                turbo = mode
 
         def close(self) -> None:
             if engine:
@@ -945,6 +1228,7 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
             extra, processors = sampling_options(self.sampling, None)
             limit = self.answer_tokens
             enough = threading.Event() if hidden and thinking else None
+            budget = think_tokens(self.effort)
             if hidden and thinking:
                 start = list(tokenizer.think_start_tokens)
                 end = list(tokenizer.think_end_tokens)
@@ -955,11 +1239,11 @@ def _mlx_load(model_id: str, pool: Pool = POOL) -> MlxModel:
                     tokenizer.encode("\n\n", add_special_tokens=False),
                     bool(hidden.depth),
                     None,  # the expanded prompt's length: known at the first call
-                    THINK_TOKENS,
+                    budget,
                     enough,
                 )
                 processors.append(closer)
-                limit += len(start) + THINK_TOKENS + len(end)
+                limit += len(start) + budget + len(end)
             if processors:
                 extra["logits_processors"] = processors
 
@@ -1098,6 +1382,8 @@ class MlxLocalRuntime:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.pool: Pool = POOL  # the setting, for the next load of a model on the SSD
+        # Likewise, but also for the loaded one, from its next answer on.
+        self.turbo: TurboMode = TURBO
         self.loader = loader or self._load
         self._pool: Pool | None = None  # what the loaded one has
         # macOS's memory pressure (memory_pressure at startup), and who is told once when it
@@ -1161,6 +1447,8 @@ class MlxLocalRuntime:
                 if not isinstance(exc, _Skipped):
                     # As text: a kept log record would hold the traceback too.
                     log.warning("an in-app MLX call failed\n%s", traceback.format_exc())
+                    if self.memo.model_id == model_id and not isinstance(exc, LLMError):
+                        self.memo.clear()  # an answer is written behind what is kept
                 _drop_traceback(exc)
                 raise
 
@@ -1182,7 +1470,7 @@ class MlxLocalRuntime:
             raise asyncio.CancelledError from None
 
     def _load(self, model_id: str) -> MlxModel:
-        return _mlx_load(model_id, self.pool)
+        return _mlx_load(model_id, self.pool, self.turbo)
 
     async def _watch_pressure(self) -> None:
         """While a model on the SSD loads or answers: tells once that memory is critical."""
@@ -1271,6 +1559,8 @@ def _template_messages(messages: list[Msg]) -> list[dict[str, Any]]:
     # Without the screenshots, which that form puts elsewhere: one template message each.
     out = openai_messages([replace(m, images=[]) for m in messages])
     for message, m in zip(out, messages, strict=True):
+        if m.thoughts:
+            message["reasoning_content"] = m.thoughts
         for call in message.get("tool_calls", []):
             call["function"]["arguments"] = _parse_args(call["function"]["arguments"])[0]
         if m.pictures:
@@ -1296,15 +1586,28 @@ class MlxChatLLM:
         # Pictures the user attached can be shown to it (`Msg.pictures`), and `vision`: the
         # screenshot tool is offered.
         self.takes_images = self.vision = takes_images(model)
-        # Off for side calls; a chat turn sets it (`apply_effort`). Its reasoning is never
+        # Off for side calls; a chat turn sets it (`efforts.apply_effort`). Its reasoning is never
         # shown or saved.
         self.thinking = False
+        self.effort: str | None = None  # how deep, where the model's template names steps
+        # Set by the runner: its thoughts come with the `Completion`, for its later prompts.
+        # Only from dotori's engine.
+        self.keep_thoughts = False
+        self.thoughts = ""  # of the last generation
+        self.read = 0  # tokens of its prompt, if known
+        self.before = 0  # messages before the newest question
         # Off for every side call: it must not replace the chat's kept cache.
         self.keep_prompt = True
+        self.context: int = CONTEXT  # of dotori's engine; the runner sets it
         # On for the router, summaries and rewrites: always the most likely token.
         self.greedy = False
         self.answer_tokens = ANSWER_TOKENS  # the setting's value, set by the runner
         self.stop_repeats = False  # likewise: a loop ends the answer (RepeatedError)
+        # Set by the runner for a turn the user is waiting for. With dotori's engine: what to
+        # do about a loop, given how many characters of it were shown. While it is asked
+        # nothing is held: another chat may use the model.
+        self.ask: Callable[[int], Awaitable[RepeatChoice]] | None = None
+        self.can_ask: Callable[[], bool] = lambda: False  # called in the model's thread too
 
     async def stream(self, messages: list[Msg], tools: list[ToolSpec]) -> AsyncIterator[Event]:
         specs = [
@@ -1320,6 +1623,8 @@ class MlxChatLLM:
         ]
         if any(m.pictures or m.images for m in messages) and not self.takes_images:
             raise LLMError("this model cannot read pictures")
+        asked_at = [i for i, m in enumerate(messages) if m.role == "user"]
+        self.before = asked_at[-1] if asked_at else 0
         before = ""  # what earlier tries showed: their text before a cut-off call
         asked = messages
         for attempt in range(TOOL_RETRIES + 1):
@@ -1329,6 +1634,10 @@ class MlxChatLLM:
                 yield TextDelta("\n\n")
             shown = 0
             async for delta in self._generate(asked, specs, got, syntax):
+                if isinstance(delta, Rewind):
+                    shown -= delta.count
+                    yield delta
+                    continue
                 if isinstance(delta, State):
                     if not attempt:  # a second try is "redo" until it writes text
                         yield delta
@@ -1342,7 +1651,12 @@ class MlxChatLLM:
                 yield TextDelta(answer[shown:])
             answer = "\n\n".join(t for t in (before, answer) if t)
             if problem is None:
-                yield Completion(answer, [replace(c, id=f"call_{i}") for i, c in enumerate(calls)])
+                yield Completion(
+                    answer,
+                    [replace(c, id=f"call_{i}") for i, c in enumerate(calls)],
+                    input_tokens=self.read,
+                    thoughts=self.thoughts if self.keep_thoughts else "",
+                )
                 return
             # Nothing of the broken call ran or was shown: the model writes it again, told
             # what was wrong (never its own broken text) and shown the right form.
@@ -1359,14 +1673,54 @@ class MlxChatLLM:
         specs: list[dict[str, Any]],
         got: list[str],
         syntax: list[ToolSyntax],
-    ) -> AsyncIterator[str | State]:
-        """One generation: its pieces collected in `got`, the model's tool syntax in
-        `syntax`; yields the text before any tool call as it comes, holding back what may
-        be the start of one, and what the engine is doing."""
-        queue: asyncio.Queue[str | State | None] = asyncio.Queue()
+    ) -> AsyncIterator[str | State | Rewind]:
+        """One answer: its pieces collected in `got`, the model's tool syntax in `syntax`;
+        yields the text before any tool call as it comes, holding back what may be the start
+        of one, and what the engine is doing. If dotori's engine gets into a loop, the user
+        is asked, and it may go on in another generation."""
+        syntax.append(HERMES_TOOLS)
+        shown, again = 0, Again()
+        while True:
+            circled: Circled | None = None
+            running = self._run(messages, specs, got, syntax, again, shown)
+            async with aclosing(running) as pieces:
+                async for piece in pieces:
+                    if isinstance(piece, Circled):
+                        circled = piece
+                        continue
+                    if isinstance(piece, str):
+                        shown += len(piece)
+                    yield piece
+            if circled is None:
+                return
+            names = [s["function"]["name"] for s in specs]
+            kept = min(shown, _shown_length(circled.text, syntax[0], names))
+            ask = self.ask if self.can_ask() else None
+            choice = await ask(shown - kept) if ask else "end"
+            log.info("in-app model %s repeated itself: %s", self.model, choice)
+            if choice == "end":
+                raise RepeatedError(circled.text, shown - kept)
+            again = again.then(circled, choice)
+            got.clear()  # it says again what it goes on from
+            if choice == "anew":
+                yield Rewind(shown - kept)
+                shown = kept
+
+    async def _run(
+        self,
+        messages: list[Msg],
+        specs: list[dict[str, Any]],
+        got: list[str],
+        syntax: list[ToolSyntax],
+        again: Again,
+        shown: int,
+    ) -> AsyncGenerator[str | State | Circled]:
+        """One generation for `_generate`, after what `again` holds; `shown` characters are
+        on the screen already. A `Circled` is the last it yields."""
+        queue: asyncio.Queue[str | State | Circled | None] = asyncio.Queue()
         loop = asyncio.get_running_loop()
         stop = threading.Event()
-        syntax.append(HERMES_TOOLS)
+        ssd = on_ssd(self.model)
         pictures = any(m.pictures or m.images for m in messages)
 
         def say(state: RunState) -> None:
@@ -1386,20 +1740,34 @@ class MlxChatLLM:
                 setattr(loaded, "say", say)  # noqa: B010
             if hasattr(loaded, "answer_tokens"):
                 setattr(loaded, "answer_tokens", self.answer_tokens)  # noqa: B010
+            if hasattr(loaded, "effort"):
+                setattr(loaded, "effort", self.effort)  # noqa: B010
             if hasattr(loaded, "stop_repeats"):
                 setattr(loaded, "stop_repeats", self.stop_repeats)  # noqa: B010
             if hasattr(loaded, "sampling"):
                 pick = self.runtime.sampling(self.model, self.thinking, pictures)
                 setattr(loaded, "sampling", GREEDY if self.greedy else pick)  # noqa: B010
-            for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
-                if stop.is_set():  # the caller went away: end the thread early
-                    break
-                loop.call_soon_threadsafe(queue.put_nowait, piece)
+            if hasattr(loaded, "tune"):
+                getattr(loaded, "tune")(self.runtime.turbo)  # noqa: B009
+            if hasattr(loaded, "again"):
+                setattr(loaded, "again", again)  # noqa: B010
+                setattr(loaded, "before", self.before)  # noqa: B010
+                setattr(loaded, "can_ask", self.can_ask)  # noqa: B010
+            try:
+                for piece in loaded.generate(_template_messages(messages), specs, self.thinking):
+                    if stop.is_set():  # the caller went away: end the thread early
+                        break
+                    loop.call_soon_threadsafe(queue.put_nowait, piece)
+                self.thoughts = getattr(loaded, "thoughts", "")
+                self.read = getattr(loaded, "read", 0)
+            except Circled as circled:  # the model is free again before anyone is asked
+                _drop_traceback(circled)
+                loop.call_soon_threadsafe(queue.put_nowait, circled)
 
         # With pictures: the same folder loaded with its vision part (one model in memory).
         # Once it is, text goes there too: the next step need not load the model again.
         # dotori's engine reads both as it is.
-        seeing = self.model + ("" if on_ssd(self.model) else VISION)
+        seeing = self.model + ("" if ssd else VISION)
         model_id = seeing if pictures or self.runtime.model_id == seeing else self.model
         worker = asyncio.ensure_future(self.runtime.run(model_id, produce, stop, load))
 
@@ -1410,10 +1778,9 @@ class MlxChatLLM:
 
         worker.add_done_callback(finished)
         names = [s["function"]["name"] for s in specs]
-        shown = 0
         try:
             while (piece := await queue.get()) is not None:
-                if isinstance(piece, State):
+                if isinstance(piece, State | Circled):
                     yield piece
                     continue
                 got.append(piece)
@@ -1423,7 +1790,7 @@ class MlxChatLLM:
                 if safe > shown:
                     new, shown = text[shown:safe], safe
                     yield new
-                if self.stop_repeats and (end := looped(text)) is not None:
+                if self.stop_repeats and not ssd and (end := looped(text)) is not None:
                     log.info("in-app model %s was stopped: it repeated itself", self.model)
                     raise RepeatedError(text[:end], max(shown - end, 0))
                 held = text[safe:]
@@ -1746,30 +2113,10 @@ def redo_prompt(problem: Problem, syntax: ToolSyntax, specs: list[dict[str, Any]
     )
 
 
-def efforts_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> list[Effort]:
-    """What a connection takes from the composer (in-app MLX: its installed template)."""
-    if kind == "mlx_local" and not thinking_switch(mlx.resolve(model_id)):
-        return []
-    return list(EFFORTS.get(kind, ()))
-
-
 def images_for(kind: str, model_id: str, mlx: MlxLocalRuntime) -> bool:
     """Whether a connection's model reads the pictures attached to a message: in-app
     models with a vision part only (pictures never go to a cloud or network model)."""
     return kind == "mlx_local" and takes_images(mlx.resolve(model_id))
-
-
-def apply_effort(llm: object, effort: str | None) -> None:
-    """For a chat turn: the composer's choice, already checked against `efforts_for`; None:
-    as configured, or for an in-app model its own default."""
-    if isinstance(llm, MlxChatLLM):
-        llm.thinking = llm.runtime.thinks(llm.model) if effort is None else effort == "on"
-    elif effort is None:
-        return
-    elif isinstance(llm, OpenAIChatLLM):  # Strata
-        llm.reasoning_effort = "none" if effort == "off" else effort
-    elif isinstance(llm, ClaudeCodeAdapter | CodexAdapter):
-        llm.effort = effort
 
 
 # Agent CLIs (Claude Code, Codex): text only in this phase --------------------------------
@@ -1926,6 +2273,7 @@ class CodexAdapter:
                     "".join(parts),
                     input_tokens=int(usage.get("input_tokens", 0)),
                     output_tokens=int(usage.get("output_tokens", 0)),
+                    summed=True,
                 )
                 return
             elif kind in ("turn.failed", "error"):

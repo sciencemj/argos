@@ -59,6 +59,7 @@ def test_bots_crud_and_the_stricter_permission_mode(app_client: tuple[Any, TestC
     app, client = app_client
     local = provider(client, "ollama", "qwen3")
     body = {"name": "tutor", "display_name": "튜터", "provider_id": local["id"]}
+    client.put(f"{API}/settings/full-auto", json={"allowed": True})
     created = client.post(f"{API}/bots", json={**body, "permission_mode": "full_auto"})
     assert created.status_code == 201, created.text
     bot = created.json()
@@ -229,7 +230,11 @@ def test_dreaming_caps_dedupes_expires_and_resolves(app_client: tuple[Any, TestC
     assert len(jobs) == 2 and jobs[0]["status"] == "done" and "제안 1개" in jobs[0]["log"]
 
     pending = client.get(f"{API}/today").json()["suggestions"]
+    client.put(f"{API}/settings/full-auto", json={"allowed": True})
+    here = {"permission_mode": "full_auto"}
+    client.patch(f"{API}/spaces/{spaces_by_slug(client)['today']['id']}", json=here)
     accepted = client.post(f"{API}/today/dream/{pending[0]['id']}/accept").json()
+    assert accepted["posted"]["run"]["permission_mode"] == "auto_edit"  # a model wrote it
     assert accepted["suggestion"]["status"] == "accepted"
     assert accepted["suggestion"]["prompt"] == pending[0]["prompt"]
     assert accepted["space_id"] == spaces_by_slug(client)["today"]["id"]
@@ -533,6 +538,7 @@ def test_a_bot_never_loosens_the_app_wide_permission_mode(settings: Settings) ->
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         local = provider(client, "ollama", "qwen3")
         body = {"name": "loose", "display_name": "느슨", "provider_id": local["id"]}
+        client.put(f"{API}/settings/full-auto", json={"allowed": True})
         bot = client.post(f"{API}/bots", json={**body, "permission_mode": "full_auto"}).json()
         target = space(client, "inherits")  # no mode of its own: the app's "ask"
         app.state.llm_factory = Factory(FakeLLM(answer("네")))
@@ -990,10 +996,43 @@ def test_an_approved_delete_and_its_stamp_commit_together(
 # Sourced memories: provenance, confirmation, correction, expiry --------------------------
 
 
+def test_an_inferred_memory_is_used_at_once_unless_the_setting_asks_first(
+    app_client: tuple[Any, TestClient],
+) -> None:
+    _, client = app_client
+
+    def save(content: str, **given: Any) -> tuple[str, str]:
+        failed, saved = tool(client, "remember", {"content": content, **given})
+        assert not failed
+        return saved["origin"], saved["status"]
+
+    url = f"{API}/memories/settings"
+    assert client.get(url).json() == {"ask_first": False}
+    assert save("차를 좋아한다", inferred=True) == ("inferred", "active")
+    assert client.put(url, json={"ask_first": True}).json() == {"ask_first": True}
+    assert save("아침형 인간", inferred=True) == ("inferred", "pending")
+    assert save("이름은 민") == ("explicit", "active")  # asked for: saved at once
+    # Turned off again, what waits still waits and can still be confirmed.
+    client.put(url, json={"ask_first": False})
+    [waiting] = client.get(f"{API}/today").json()["pending_memories"]
+    assert waiting["content"] == "아침형 인간"
+    # Without a space they are used everywhere: listed as such, to correct, stop or delete.
+    everywhere = {"scope": "main", "status": "all"}
+    listed = {m["content"]: m for m in client.get(f"{API}/memories", params=everywhere).json()}
+    assert set(listed) == {"차를 좋아한다", "아침형 인간", "이름은 민"}
+    tea = f"{API}/memories/{listed['차를 좋아한다']['id']}"
+    fixed = client.patch(tea, json={"content": "커피를 좋아한다"}).json()
+    assert (fixed["scope"], fixed["status"]) == ("main", "active")
+    stopped = client.patch(f"{API}/memories/{fixed['id']}", json={"status": "retracted"})
+    assert stopped.json()["status"] == "retracted"
+    assert client.delete(f"{API}/memories/{fixed['id']}").status_code == 204
+
+
 def test_an_inferred_memory_keeps_its_source_and_waits_for_confirmation(
     app_client: tuple[Any, TestClient],
 ) -> None:
     app, client = app_client
+    client.put(f"{API}/memories/settings", json={"ask_first": True})
     secret = space(client, "secret", private=True)
     provider(client, "ollama", "qwen3")
     set_router(client, adapter="rule")

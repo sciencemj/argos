@@ -5,8 +5,10 @@ import re
 import sys
 import threading
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -17,6 +19,7 @@ from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
 from argos import runtime as runtime_module
+from argos.efforts import apply_effort
 from argos.keychain import MemoryStore, provider_key
 from argos.models import ModelProvider
 from argos.prompt_memo import PromptMemo
@@ -33,16 +36,18 @@ from argos.runtime import (
     Msg,
     OpenAIChatLLM,
     Reasoning,
+    RepeatChoice,
+    RepeatedError,
+    Rewind,
     Sampling,
     State,
     TextDelta,
     ToolCall,
     ToolSpec,
+    TurboMode,
     anthropic_messages,
-    apply_effort,
     close_reasoning,
     complete,
-    efforts_for,
     prefill,
     read_tool_calls,
     sampling_options,
@@ -201,7 +206,11 @@ async def test_anthropic_streams_text_tool_use_and_usage() -> None:
                     "model": "m",
                     "stop_reason": None,
                     "stop_sequence": None,
-                    "usage": {"input_tokens": 12, "output_tokens": 1},
+                    "usage": {
+                        "input_tokens": 2,
+                        "cache_read_input_tokens": 10,
+                        "output_tokens": 1,
+                    },
                 },
             },
             {
@@ -837,6 +846,56 @@ async def test_mlx_thinking_on_hides_the_reasoning_and_keeps_tool_calls(
     assert "".join(map(chr, prompts[0])).endswith("<think>\n")
 
 
+async def test_a_named_step_reaches_the_template_and_the_highest_may_think_longer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    told: list[dict[str, Any]] = []
+    limits: list[int] = []
+
+    def render(_chat: Any, **options: Any) -> str:
+        told.append({k: options.get(k) for k in ("enable_thinking", "reasoning_effort")})
+        return "u<think>"
+
+    def stream_generate(*_: Any, **kw: Any) -> Iterator[Any]:
+        limits.append(kw["max_tokens"] - runtime_module.ANSWER_TOKENS)
+        yield SimpleNamespace(text="</think>네")
+
+    def nothing(*_: Any) -> None:
+        return None
+
+    loaded = fake_mlx_lm(
+        monkeypatch,
+        stream_generate,
+        has_thinking=True,
+        think_start="<think>",
+        think_end="</think>",
+        think_start_tokens=(1,),
+        think_end_tokens=(2,),
+        apply_chat_template=render,
+    )
+    monkeypatch.setattr(runtime_module, "close_reasoning", nothing)
+    runtime = MlxLocalRuntime(lambda _m: loaded)
+    seen: list[tuple[Any, Any, int]] = []
+    # In turn on the same loaded model: no step stays behind for the next call.
+    for effort in ("low", "xhigh", "on", "high", "off", None):
+        llm = MlxChatLLM(runtime, "m")  # None: a side call, which nothing is applied to
+        if effort:
+            apply_effort(llm, effort)
+        told.clear()
+        await complete(llm, [Msg("user", "a")])
+        assert all(t == told[0] for t in told)  # the marks of the kept prompt too
+        seen.append((*told[0].values(), limits[-1]))
+    short, long = runtime_module.THINK_TOKENS + 2, runtime_module.THINK_TOKENS_MOST + 2
+    assert seen == [
+        (True, "low", short),
+        (True, "xhigh", long),
+        (True, None, short),
+        (True, "high", short),
+        (False, None, 0),
+        (False, None, 0),
+    ]
+
+
 class Logits(list[float]):
     shape = (1, 5)
 
@@ -889,7 +948,10 @@ def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
 
         return [at(yes, i) if i == token else at(no, i) for i in range(5)]
 
-    mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where)
+    def full(shape: tuple[int, int], value: float) -> list[float]:
+        return [value] * shape[-1]
+
+    mx = SimpleNamespace(inf=float("inf"), arange=Arange, where=where, full=full)
     monkeypatch.setattr(runtime_module.importlib, "import_module", {"mlx.core": mx}.__getitem__)
     stuck = threading.Event()
     if budget == STUCK:
@@ -905,27 +967,6 @@ def test_reasoning_past_its_budget_or_stuck_is_closed_by_force(
         got.append(next(i for i, v in enumerate(logits) if v == max(logits)))
         tokens = Ids([*tokens, got[-1]])
     assert got == picked
-
-
-def test_effort_is_offered_only_where_the_connection_takes_it(tmp_path: Path) -> None:
-    switch, plain = tmp_path / "qwen", tmp_path / "phi"
-    switch.mkdir()
-    plain.mkdir()
-    (switch / "chat_template.jinja").write_text("{% if enable_thinking %}<think>{% endif %}")
-    (plain / "tokenizer_config.json").write_text('{"chat_template": "{{ messages }}"}')
-    runtime = MlxLocalRuntime(lambda _m: FakeMlx([]))
-    assert efforts_for("mlx_local", str(switch), runtime) == ["off", "on"]
-    assert efforts_for("mlx_local", str(plain), runtime) == []
-    assert efforts_for("ollama", "qwen3", runtime) == []
-    assert efforts_for("strata", "m", runtime) == ["off", "low", "medium", "high"]
-    strata = OpenAIChatLLM(Any, "m", reasoning_effort="high")  # pyright: ignore[reportArgumentType]
-    apply_effort(strata, "off")
-    codex, claude = CodexAdapter("gpt-5"), ClaudeCodeAdapter("sonnet")
-    apply_effort(codex, "low")
-    apply_effort(claude, "max")
-    assert strata.reasoning_effort == "none"
-    assert codex.argv()[-3:] == ["--effort", "low", "-"]
-    assert claude.argv("")[-2:] == ["--effort", "max"]
 
 
 def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
@@ -999,23 +1040,63 @@ def test_a_model_mlx_lm_cannot_read_runs_through_mlx_vlm(
         runtime_module._mlx_load("org/unknown-model")  # pyright: ignore[reportPrivateUsage]
 
 
+class SsdState:
+    """Stands in for dotori.model.State: goes back only to a mark, and cannot be used while it
+    is lent."""
+
+    def __init__(self, tokens: list[Any]) -> None:
+        self.words, self.layers = None, dict[int, Any]()
+        self.tokens, self.lent = tokens, False
+
+    def mark(self) -> int:
+        assert not self.lent
+        return len(self.tokens)
+
+    def back(self, mark: int) -> None:
+        assert not self.lent and mark <= len(self.tokens)
+        del self.tokens[mark:]
+
+    @contextmanager
+    def lend(self) -> Generator["SsdState"]:
+        assert not self.lent
+        self.lent = True
+        try:
+            yield SsdState(list(self.tokens))
+        finally:
+            self.lent = False
+
+
 class SsdEngine:
     """Stands in for dotori.engine.Engine: remembers what it was given to read, and answers
     "a" for as long as it is asked to."""
 
     picture_id = ord("#")
 
-    def __init__(self, folder: str, pool_gb: float) -> None:
+    def __init__(self, folder: str, pool_gb: float, matrices: Path | None, turbo: Any) -> None:
+        self.turbos, self.trouble = [turbo], ""
+        self.matrices = matrices
         self.folder, self.closed, self.answering = folder, False, False
         self.pool_gb = pool_gb
         self.read: list[Any] = []  # since the test last cleared it
         self.heard: list[list[Any]] = []  # the whole prompt of each answer
         self.rules: list[list[Any]] = []
+        self.picks: list[Any] = []
+        self.counts: list[int] = []
+        self.says: list[str] = []  # its next answers
+
+    def tune(self, turbo: Any) -> None:
+        assert not self.answering
+        self.turbos.append(turbo)
+        self.trouble = "it cannot be loaded" if turbo else ""
+
+    def numbers(self, ids: list[Any]) -> list[int]:
+        return [ord("#") if isinstance(i, tuple) else i for i in ids]
 
     def state(self) -> Any:
-        return SimpleNamespace(words=None, layers={}, tokens=[])
+        return SsdState([])
 
     def read_all(self, ids: list[Any], state: Any, stop: Callable[[], bool]) -> None:
+        assert not state.lent
         for i in range(0, len(ids), 2048):
             if stop():
                 return
@@ -1028,16 +1109,38 @@ class SsdEngine:
         self.read_all(ids, state, lambda: False)
         self.heard.append(list(state.tokens))
         self.rules.append(list(processors))
+        self.picks.append(pick)
+        self.counts.append(count)
         self.answering = True
+        says = self.says.pop(0) if self.says else None
         try:
-            for _ in range(count):
-                state.tokens.append(ord("a"))
-                yield ord("a")
+            for i in range(count if says is None else min(count, len(says))):
+                token = ord(says[i] if says else "a")
+                state.tokens.append(token)
+                yield token
         finally:
             self.answering = False
 
     def close(self) -> None:
         self.closed = True
+
+
+class Circles:
+    """Stands in for dotori.lm.Repeats: the same letter eight times is a loop."""
+
+    def __init__(self, _vocab: dict[str, int]) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.said: list[int] = []
+
+    def add(self, token: int) -> bool:
+        self.said.append(token)
+        return len(self.said) >= 8 and len(set(self.said[-8:])) == 1
+
+    @property
+    def start(self) -> int:
+        return len(self.said) - 8
 
 
 class SsdModel:
@@ -1073,30 +1176,44 @@ class Shown:
         return cls(data)
 
 
-def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine]:
+def turbo_of(*, experts: int) -> int:
+    return experts
+
+
+def fake_dotori(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, thinks: bool = False
+) -> list[SsdEngine]:
     """A model folder that stays on the SSD, and the engines opened for it."""
     (folder / "experts.bin").touch()
     (folder / "config.json").write_text(json.dumps({"eos_token_id": 7, "vision_config": {}}))
     engines: list[SsdEngine] = []
 
-    def engine(source: str, pool_gb: float) -> SsdEngine:
-        engines.append(SsdEngine(source, pool_gb))
+    def engine(source: str, **options: Any) -> SsdEngine:
+        engines.append(SsdEngine(source, **options))
         return engines[-1]
 
     def load_tokenizer(_folder: Path, eos_token_ids: Any = None) -> Any:
         def text(content: Any) -> str:
-            if isinstance(content, str):
-                return content
+            if content is None or isinstance(content, str):  # none with a tool call
+                return content or ""
             return "".join("#" if p["type"] == "image" else p["text"] for p in content)
 
-        def render(chat: list[dict[str, Any]], **_: Any) -> str:
-            return "".join(text(m["content"]) for m in chat)
+        def render(chat: list[dict[str, Any]], **options: Any) -> str:
+            if not thinks:
+                return "".join(text(m["content"]) for m in chat)
+            assert options["preserve_thinking"] is True
+            before = "".join(m.get("reasoning_content", "") + text(m["content"]) for m in chat)
+            return before + "<t>"
 
         def encode(text: str, **_: Any) -> list[int]:
             return [ord(c) for c in text]
 
         return SimpleNamespace(
-            has_thinking=False,
+            has_thinking=thinks,
+            think_start="<t>",
+            think_end="</t>",
+            think_start_tokens=encode("<t>"),
+            think_end_tokens=encode("</t>"),
             has_tool_calling=False,
             bos_token=None,
             apply_chat_template=render,
@@ -1111,6 +1228,15 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     def asked_in_chinese(messages: list[dict[str, Any]]) -> bool:
         return "漢字" in messages[-1]["content"]
 
+    def asked_in_korean(messages: list[dict[str, Any]]) -> bool:
+        return "한국어" in messages[-1]["content"]
+
+    def chooser(temperature: float, top_p: float, top_k: int, floor: float = 0) -> Any:
+        return temperature, top_p, top_k, floor
+
+    def other_than(words: list[int], said: int) -> Any:
+        return "not", "".join(map(chr, words)), said
+
     def place(ids: list[int], pictures: list[Shown], mark: int) -> list[Any]:
         left, out = iter(pictures), list[Any]()
         for i in ids:
@@ -1121,6 +1247,9 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
     def nothing(*_: Any) -> None:
         return None
 
+    def join(parts: list[Any]) -> list[Any]:
+        return [i for part in parts for i in part]
+
     def new_cache(model: Any) -> list[Any]:
         return model.make_cache()
 
@@ -1128,14 +1257,29 @@ def fake_dotori(monkeypatch: pytest.MonkeyPatch, folder: Path) -> list[SsdEngine
         "mlx_lm": SimpleNamespace(),
         "mlx_lm.models.cache": SimpleNamespace(KVCache=KVCache, make_prompt_cache=new_cache),
         "mlx_lm.utils": SimpleNamespace(load_tokenizer=load_tokenizer),
-        "mlx.core": SimpleNamespace(array=Chunk, eval=nothing, clear_cache=nothing),
-        "dotori.engine": SimpleNamespace(Engine=engine),
-        "dotori.lm": SimpleNamespace(
-            Model=SsdModel, no_stray_chinese=no_stray_chinese, asked_in_chinese=asked_in_chinese
+        "mlx.core": SimpleNamespace(
+            array=Chunk, concatenate=join, eval=nothing, clear_cache=nothing
         ),
+        "dotori.engine": SimpleNamespace(Engine=engine),
+        "mlx_lm.sample_utils": SimpleNamespace(),
+        "dotori.lm": SimpleNamespace(
+            Model=SsdModel,
+            no_stray_chinese=no_stray_chinese,
+            asked_in_chinese=asked_in_chinese,
+            asked_in_korean=asked_in_korean,
+            chooser=chooser,
+            Repeats=Circles,
+            other_than=other_than,
+        ),
+        "dotori.turbo": SimpleNamespace(Turbo=turbo_of),
         "dotori.pictures": SimpleNamespace(Picture=Shown, place=place),
     }
-    monkeypatch.setattr(runtime_module.importlib, "import_module", fakes.__getitem__)
+    real = runtime_module.importlib.import_module
+
+    def module(name: str) -> Any:
+        return fakes.get(name) or real(name)
+
+    monkeypatch.setattr(runtime_module.importlib, "import_module", module)
     return engines
 
 
@@ -1174,12 +1318,100 @@ async def test_a_model_that_stays_on_the_ssd_runs_in_its_own_engine(
     await ask("한국어")
     await ask("漢字의 뜻은?")
     assert used.rules == [["no stray Chinese"], []]
+    # Unlikely words are left out where the user writes Korean, with the maker's values kept.
+    runtime.sampling = lambda _model, _thinking, _pictures: Sampling(0.7, 0.8, 20)
+    used.picks.clear()
+    await ask("한국어")
+    await ask("English")
+    llm.greedy = True
+    await ask("한국어")
+    assert used.picks == [(0.7, 0.8, 20, 0.10), (0.7, 0.8, 20, 0), None]
     held = weakref.ref(used)
     runtime.unload()
     assert used.closed and len(engines) == 1
     engines.clear()
     del used
     assert held() is None  # its memory is back, without another collection
+
+
+@pytest.mark.parametrize("prompt", ["question", "x" * 3000])
+async def test_an_answer_that_goes_round_in_circles_asks_what_to_do(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, prompt: str
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.can_ask, llm.answer_tokens = lambda: True, 50
+    choices: list[RepeatChoice] = []
+    asked: list[int] = []
+    says: list[str] = []
+
+    async def ask(extra: int) -> RepeatChoice:
+        async with asyncio.timeout(1), runtime.lock:  # another chat may use the model now
+            asked.append(extra)
+        return choices.pop(0)
+
+    async def answer() -> tuple[str, str]:
+        """What the screen ends up with, and what is saved."""
+        for list_ in (asked, *(getattr(engines[0], n) for n in ("heard", "rules", "counts"))):
+            list_.clear()
+        engines[0].says = list(says)
+        screen, saved = "", ""
+        async for event in llm.stream([Msg("user", prompt)], []):
+            if isinstance(event, Rewind):
+                screen = screen[: len(screen) - event.count]
+            elif isinstance(event, TextDelta):
+                screen += event.text
+            elif isinstance(event, Completion):
+                saved = event.text
+        return screen, saved
+
+    llm.ask = ask
+    async for _ in llm.stream([Msg("user", "hello")], []):
+        pass
+    (engine,) = engines
+    llm.stop_repeats = True
+    seen = min(len(prompt), runtime_module.TAIL)  # of the prompt, by the processors
+
+    # Anew: from before the loop, with another word there; once more: from twice as far back.
+    choices[:], says[:] = ["anew", "anew"], ["12345678bbbbbbbbbb", "9cccccccc", "done"]
+    assert await answer() == ("1234done", "1234done")
+    assert asked == [8, 13]  # what was on the screen of the loop and, then, behind the cut
+    assert ["".join(map(chr, h)) for h in engine.heard] == [
+        prompt,
+        prompt + "12345678",
+        prompt + "1234",
+    ]
+    assert engine.counts == [50, 42, 46]
+    assert [[r for r in rules if r[0] == "not"] for rules in named(engine.rules)] == [
+        [],
+        [("not", "b", seen + 8)],
+        [("not", "5", seen + 4)],
+    ]
+
+    # On: as it was, with all its tokens, and no more questions in this answer.
+    choices[:], says[:] = ["on"], ["ok bbbbbbbb", "bbbbbbbbbb."]
+    assert await answer() == ("ok " + "b" * 18 + ".",) * 2 and asked == [8]
+    assert "".join(map(chr, engine.heard[1])) == prompt + "ok bbbbbbbb"
+
+    # The end: what came before the loop.
+    choices[:], says[:] = ["end"], ["ok bbbbbbbbbb"]
+    with pytest.raises(RepeatedError) as stopped:
+        await answer()
+    assert (stopped.value.text, stopped.value.extra, asked) == ("ok ", 8, [8])
+
+    # Nobody to ask: the same. The switch off: no loop is looked for.
+    llm.can_ask = lambda: False
+    with pytest.raises(RepeatedError) as stopped:
+        await answer()
+    assert (stopped.value.text, asked) == ("ok ", [])
+    llm.stop_repeats = False
+    assert await answer() == ("ok bbbbbbbbbb",) * 2
+
+
+def named(rules: list[list[Any]]) -> list[list[Any]]:
+    """Each answer's rules by what they are, also when they are shown the kept words first."""
+    return [[r.args[1] if isinstance(r, partial) else r for r in given] for given in rules]
 
 
 async def test_an_answer_from_the_ssd_engine_ends_at_once_when_stopped(
@@ -1229,9 +1461,61 @@ async def test_another_pool_waits_for_the_answer_and_keeps_what_was_read(
     runtime.busy = lambda: False
     runtime.apply_pool()
     assert engines[0].closed and runtime.model_id is None
+    (tmp_path / "matrices.safetensors").touch()  # it came meanwhile
     await ask(first + "y" * 100)
+    assert [e.matrices for e in engines] == [None, tmp_path / "matrices.safetensors"]
     assert engines[1].pool_gb == 3.0
     assert len(engines[1].read) == 100 + runtime_module.TAIL  # the rest it knew
+
+
+async def test_its_thoughts_come_with_the_answer_and_go_back_with_the_next_question(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    engines = fake_dotori(monkeypatch, tmp_path, thinks=True)
+    llm = MlxChatLLM(MlxLocalRuntime(), str(tmp_path))
+    llm.thinking = llm.keep_thoughts = True
+    await llm.runtime.run(str(tmp_path), lambda _m: None)  # opens the engine
+    engines[0].says = ["hm, two</t>\n\n2", "three</t>3", "four</t>4"]
+
+    async def ask(*messages: Msg) -> Completion:
+        return (await collect(llm.stream(list(messages), [])))[-1]
+
+    one = await ask(Msg("user", "1+1?"))
+    assert (one.text, one.thoughts) == ("2", "hm, two")
+    assert one.input_tokens == len(engines[0].heard[-1])  # all of it, also what it knew
+    said = Msg("assistant", one.text, thoughts=one.thoughts)
+    await ask(Msg("user", "1+1?"), said, Msg("user", "1+2?"))
+    heard = "".join(map(chr, engines[0].heard[-1]))
+    assert heard.startswith("1+1?hm, two21+2?<t>")
+    llm.keep_thoughts = False
+    assert (await ask(Msg("user", "2+2?"))).thoughts == ""
+
+
+@pytest.mark.parametrize("fewest", [8, 5])  # 5: only with the file of better weights
+async def test_turbo_mode_is_switched_between_answers_without_another_load(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    fewest: int,
+) -> None:
+    if fewest == 5:
+        (tmp_path / "matrices.safetensors").touch()
+    engines = fake_dotori(monkeypatch, tmp_path)
+    runtime = MlxLocalRuntime()
+    llm = MlxChatLLM(runtime, str(tmp_path))
+    llm.answer_tokens = 2
+    assert runtime.turbo == "on"
+    modes: list[TurboMode] = ["off", "off", "on", "on", "extreme", "off", "extreme"]
+    for turbo in modes:
+        runtime.turbo = turbo
+        await collect(llm.stream([Msg("user", "hello")], []))
+    (engine,) = engines
+    assert engine.turbos == [None, 8, fewest, None, fewest]
+    told = [r.getMessage() for r in caplog.records if "turbo" in r.getMessage()]
+    assert set(told) == {"part of turbo mode is off: it cannot be loaded"}
+    runtime.unload()
+    await collect(llm.stream([Msg("user", "hello")], []))
+    assert engines[1].turbos == [fewest]
 
 
 def test_memory_pressure_is_read_on_macos_only(monkeypatch: pytest.MonkeyPatch) -> None:

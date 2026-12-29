@@ -15,7 +15,17 @@ from argos import services
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
-from argos.runtime import LLM, MlxChatLLM, Msg, OpenAIChatLLM, ToolCall, ToolSpec, on_ssd
+from argos.runtime import (
+    CONTEXT,
+    LLM,
+    Completion,
+    MlxChatLLM,
+    Msg,
+    OpenAIChatLLM,
+    ToolCall,
+    ToolSpec,
+    on_ssd,
+)
 
 log = logging.getLogger(__name__)
 
@@ -70,9 +80,23 @@ def clip(text: str, limit: int) -> str:
     return text.encode()[: max(limit, 0) * 3].decode(errors="ignore")
 
 
+def _written(text: str, calls: Sequence[ToolCall]) -> int:
+    return tokens(text + "".join(json.dumps(c.arguments, ensure_ascii=False) for c in calls))
+
+
 def size(m: Msg) -> int:
-    calls = "".join(json.dumps(c.arguments, ensure_ascii=False) for c in m.tool_calls)
-    return tokens(m.content + calls) + PICTURE * (len(m.images) + len(m.pictures))
+    pictures = PICTURE * (len(m.images) + len(m.pictures))
+    return _written(m.content + m.thoughts, m.tool_calls) + pictures
+
+
+def used(completion: Completion, asked: int) -> int:
+    """What one request took with its answer: the provider's count of the prompt, else
+    `asked`, our estimate. Of the answer only what the next request holds again: providers
+    count hidden reasoning as output too."""
+    answer = _written(completion.text + completion.thoughts, completion.tool_calls)
+    if completion.summed or not completion.input_tokens:
+        return asked + answer
+    return completion.input_tokens + min(answer, completion.output_tokens or answer)
 
 
 def spec_tokens(specs: Sequence[ToolSpec]) -> int:
@@ -87,7 +111,7 @@ async def room(
     answer leave is for history, the other half for the tool results of this turn."""
     known = None
     if isinstance(llm, MlxChatLLM):
-        prompt = mlx_prompt(llm.model, llm.answer_tokens, ram_bytes())
+        prompt = mlx_prompt(llm.model, llm.answer_tokens, ram_bytes(), llm.context)
     else:
         known = await _window(provider, model_id, llm, probe)
         window = min(known or UNKNOWN[probe(provider, model_id)], MAX_WINDOW)
@@ -111,12 +135,10 @@ def fitting(room: Room, system: int, specs: Sequence[ToolSpec]) -> tuple[Room, S
     return replace(room, history=max(left // 2, MIN_HISTORY)), kept
 
 
-def mlx_prompt(folder: str, answer: int, ram: int) -> int:
+def mlx_prompt(folder: str, answer: int, ram: int, chosen: int = CONTEXT) -> int:
     low, high = MLX_PROMPT
-    # The whole server, with the prompts kept: 8.1 GB at 6,000 tokens; at 12,300 it was 7.0 GB
-    # with a pool of 3.0 GB, so about 8.5 with dotori's 4.5 (experiments/qwen4/README.md).
     if on_ssd(folder):
-        return low
+        return chosen  # by the user, who is shown what it takes
     try:
         raw: Any = json.loads((Path(folder) / "config.json").read_text())
         config: dict[str, Any] = raw.get("text_config") or raw
@@ -148,7 +170,7 @@ async def _window(
         if provider.kind == "ollama":
             root = ollama_root(provider.base_url)
             key = (root, model_id)
-            if found := await _ollama(root, model_id, probe.transport):
+            if found := await _ollama(root, model_id, probe):
                 _seen[key] = found
             return _seen.get(key)
         if isinstance(llm, OpenAIChatLLM):
@@ -158,13 +180,11 @@ async def _window(
     return None
 
 
-async def _ollama(
-    root: str, model_id: str, transport: httpx2.AsyncBaseTransport | None
-) -> int | None:
+async def _ollama(root: str, model_id: str, probe: LocalityProbe) -> int | None:
     """The window a loaded model runs with (it depends on the server's settings and memory,
     and Ollama silently drops what does not fit), else the one its Modelfile sets."""
     names = {model_id, model_id if ":" in model_id else f"{model_id}:latest"}
-    async with httpx2.AsyncClient(transport=transport, timeout=2.0) as http:
+    async with httpx2.AsyncClient(transport=probe.transport, timeout=2.0) as http:
         response = await http.get(f"{root}/api/ps")
         if response.is_success:
             for row in cast(list[dict[str, Any]], response.json().get("models") or []):
@@ -172,6 +192,8 @@ async def _ollama(
                     return int(row["context_length"])
         response = await http.post(f"{root}/api/show", json={"model": model_id})
         if response.is_success:
+            if thinking := response.json().get("thinking"):
+                probe.thinking[root, model_id] = thinking
             for line in str(response.json().get("parameters") or "").splitlines():
                 name, _, value = line.strip().partition(" ")
                 if name == "num_ctx":
@@ -193,12 +215,19 @@ async def _listed(llm: OpenAIChatLLM, model_id: str) -> int | None:
 
 
 def bound(messages: list[Msg], limit: int, reads: set[str]) -> list[ToolCall]:
-    """Keeps a growing tool loop within `limit` tokens: older tool results are left out
-    (down to three quarters, so that it does not happen at every step and an in-app model
-    can reuse what it read), then the newest ones are cut to share what is left. Returns the
-    calls to `reads` whose result was left out: only those may be made again."""
+    """Keeps a growing tool loop within `limit` tokens: the oldest thoughts of the model are
+    left out, then older tool results (both down to three quarters, so that it does not happen
+    at every step and an in-app model can reuse what it read), then the newest ones are cut to
+    share what is left. Returns the calls to `reads` whose result was left out: only those may
+    be made again."""
     total = sum(map(size, messages))
     gone: list[ToolCall] = []
+    if total <= limit:
+        return gone
+    for i, m in enumerate(messages):
+        if m.thoughts and total > limit * 3 // 4:
+            messages[i] = replace(m, thoughts="")
+            total -= size(m) - size(messages[i])
     if total <= limit:
         return gone
     newest = max((i for i, m in enumerate(messages) if m.role == "assistant"), default=0)

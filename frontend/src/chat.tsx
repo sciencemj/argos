@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useStreamText } from "./agentStream";
 import {
   ACTIVE,
@@ -27,6 +27,8 @@ import {
   useApprovals,
   useBots,
   useCancelRun,
+  useChooseForRepeating,
+  useFullAuto,
   useMessageLink,
   useMessages,
   usePickOption,
@@ -41,7 +43,13 @@ import {
   useUploadImage,
 } from "./api";
 import { type ArtifactKind, ArtifactView } from "./artifact";
-import { BrowserMini, useBrowserMini } from "./browserPanel";
+import {
+  BrowserMini,
+  pastLaptop,
+  useBrowserMini,
+  useLaptopRoom,
+} from "./browserPanel";
+import { ContextRing } from "./contextRing";
 import {
   conversation,
   openedAt,
@@ -50,17 +58,22 @@ import {
 } from "./conversation";
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
+import { FULL_AUTO_SETTING, lockFullAuto } from "./fullAuto";
 import {
   ArrowUpIcon,
   CloseIcon,
+  ForwardIcon,
   ImageIcon,
+  LockIcon,
   MicIcon,
   PaperclipIcon,
+  PencilIcon,
   PlusIcon,
+  ShieldAskIcon,
   StopIcon,
 } from "./icons";
 import { Markdown } from "./markdown";
-import { ChatModelMenu, useChatModel } from "./modelPicker";
+import { EFFORT_LABEL, ModelPicker, useChatModel } from "./modelPicker";
 import { useFollowEnd, usePassed, useSmoothText } from "./motion";
 import { RunStatus } from "./runStatus";
 import {
@@ -81,6 +94,7 @@ import {
   field,
   formatTime,
   localityLabel,
+  type Option,
   SelectMenu,
   Skeleton,
 } from "./ui";
@@ -116,13 +130,30 @@ export const TOOL_LABEL: Record<string, string> = {
 const toolLabel = (name?: string | null) =>
   name ? (TOOL_LABEL[name] ?? name) : "도구";
 
-const MODE_ORDER: readonly PermissionMode[] = ["auto_edit", "ask", "full_auto"];
-
-const MODE_LABEL: Record<PermissionMode, string> = {
-  ask: "매번 묻기",
-  auto_edit: "자동 편집",
-  full_auto: "전부 자동",
-};
+const MODES: Option<PermissionMode>[] = [
+  {
+    value: "ask",
+    label: "매번 묻기",
+    hint: "추가하고 고치고 지우기 전에 늘 물어요",
+    icon: <ShieldAskIcon />,
+  },
+  {
+    value: "auto_edit",
+    label: "자동 편집",
+    hint: "추가하고 고치는 일은 바로 하고, 지우기 전에는 물어요",
+    icon: <PencilIcon size={16} />,
+  },
+  {
+    value: "full_auto",
+    label: "전부 자동",
+    hint: "지우는 일까지 묻지 않고 해요. 자동화가 지우거나 웹사이트에서 보내고 지울 때는 물어요",
+    icon: (
+      <span className="text-warn">
+        <ForwardIcon />
+      </span>
+    ),
+  },
+];
 
 const ADAPTER_LABEL: Record<string, string> = {
   tev: "Tev1",
@@ -142,17 +173,8 @@ type Decision = {
   reason?: string;
   downgraded?: boolean;
   effort?: Effort | null;
-};
-
-// Order and words of the composer's thinking choice ("" keeps the connection's or the model's own).
-const EFFORT_LABEL: Record<Effort, string> = {
-  off: "생각 안 함",
-  on: "생각함",
-  low: "생각 낮게",
-  medium: "생각 보통",
-  high: "생각 높게",
-  xhigh: "생각 아주 높게",
-  max: "생각 최대",
+  /** A step the model turned out not to take: it answered without. */
+  effort_refused?: Effort | null;
 };
 
 /** Where the turn ran, in quiet words ("이 기기에서 답함", "클라우드 · 대체"); who routed
@@ -165,6 +187,8 @@ export function RouterBadge({ run }: { run: Run }) {
     d.provider_name,
     d.model_id,
     d.reason,
+    d.effort_refused &&
+      `이 모델은 "${EFFORT_LABEL[d.effort_refused]}"를 받지 않아 단계 없이 답했어요`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -173,6 +197,7 @@ export function RouterBadge({ run }: { run: Run }) {
     d.source === "fallback" && "대체",
     d.downgraded && "예산 한도로 로컬",
     d.effort && EFFORT_LABEL[d.effort],
+    d.effort_refused && "생각 단계를 받지 않는 모델",
   ].filter(Boolean);
   return (
     <span
@@ -328,12 +353,19 @@ function Steps({
         <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
           {calls.map((step, index) => {
             const result = results[index]?.result_json as
-              | { error?: string }
+              | { error?: string; deleted?: string; title?: string }
               | undefined;
             return (
               <li key={step.id} className="flex flex-wrap items-baseline gap-2">
                 <Chip>{toolLabel(step.tool_name)}</Chip>
-                <Args args={step.args_json} />
+                <Args
+                  // What was deleted is not there any more: its name, not its id.
+                  args={
+                    result?.deleted && result.title
+                      ? { title: result.title }
+                      : step.args_json
+                  }
+                />
                 <span className={result?.error ? "text-danger" : "text-meta"}>
                   {result === undefined
                     ? "실행 중…"
@@ -567,6 +599,45 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
   );
 }
 
+/** An answer that went round in circles waits here for what the user wants. */
+function RepeatingCard({ run }: { run: Run }) {
+  const choose = useChooseForRepeating();
+  const button = (
+    choice: "anew" | "on" | "end",
+    name: string,
+    className: string,
+  ) => (
+    <button
+      type="button"
+      className={className}
+      disabled={choose.isPending}
+      onClick={() => choose.mutate({ id: run.id, choice })}
+    >
+      {name}
+    </button>
+  );
+  return (
+    <section
+      aria-label="답이 같은 말을 반복할 때"
+      className="rise-in flex flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-4"
+    >
+      <p className="m-0 text-[15px] font-medium break-keep text-ink">
+        답이 같은 말을 반복하는 것 같아요. 어떻게 할까요?
+      </p>
+      <p className="m-0 text-[13.5px] break-keep text-text-2">
+        다시 쓰면 반복하기 전부터 다르게 써요. 몇 분 안에 고르지 않으면 반복하기
+        전까지만 남기고 끝내요.
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-2">
+        {button("anew", "다시 쓰기", btn.cta)}
+        {button("on", "계속하기", btn.outline)}
+        {button("end", "끝내기", btn.outline)}
+      </div>
+      <ErrorText error={choose.error} />
+    </section>
+  );
+}
+
 function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
   const text = useSmoothText(useStreamText(run.id));
   const waiting = approvals.filter((a) => a.run_id === run.id);
@@ -576,6 +647,7 @@ function PendingReply({ run, approvals }: { run: Run; approvals: Approval[] }) {
       {text && <Markdown text={text} />}
       <Steps steps={run.steps ?? []} spaceId={run.space_id} />
       <RunStatus run={run} toolLabel={toolLabel} />
+      {run.status === "repeating" && <RepeatingCard run={run} />}
       {waiting.map((a) => (
         <div
           key={a.id}
@@ -647,6 +719,8 @@ const FAILURES: Record<string, string> = {
   tool_call_cut:
     "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요.",
   answer_repeated: "같은 말이 반복되어 멈췄어요.",
+  no_room_to_answer:
+    "생각하는 데 길이를 다 써서 답을 쓰지 못했어요. 생각 단계를 낮추거나 질문을 나눠서 보내 주세요.",
   context_too_small:
     "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. 메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
   became_private:
@@ -685,16 +759,15 @@ function Failed({ run, escalate }: { run: Run; escalate?: Escalate }) {
 
 const AUTO = "auto";
 const MAX_PICTURES = 4;
-const quiet =
-  "inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[12px] whitespace-nowrap text-text-2";
 
-/** The chat composer: a growing textarea and a bottom bar (attach,
- * who answers and how on the left; send, or stop while a reply is being written, on the
- * right). Files attached or dropped go to the space's 자료 (knowledge), where the agent
+/** The chat composer: a growing textarea and one row (what to add and what the agent may do
+ * by itself on the left; the model, how full its reading is, voice and send, or stop while a
+ * reply is being written, on the right). Files attached or dropped go to the space's 자료 (knowledge), where the agent
  * can search them. */
 function Composer({
   space,
   active,
+  runs,
   placeholder,
   send,
   answering,
@@ -704,6 +777,8 @@ function Composer({
 }: {
   space: Space;
   active?: Run;
+  /** The conversation's, newest first. */
+  runs: Run[];
   placeholder: string;
   send: (message: {
     body: string;
@@ -736,15 +811,17 @@ function Composer({
   // taken.
   const picked = bots.find((b) => b.id === botId);
   const model = useChatModel(space, providers);
-  const pinned = model.pin
-    ? (model.model?.efforts ?? model.provider?.efforts ?? [])
+  const answers = model.pin
+    ? (model.model ?? model.provider)
     : picked?.provider_id
-      ? (picked.efforts ?? [])
+      ? picked
       : undefined;
-  const routed = !pinned;
+  const pinned = answers && (answers.efforts ?? []);
   const taken = new Set(
     pinned ??
-      providers.filter((p) => p.enabled).flatMap((p) => p.efforts ?? []),
+      providers
+        .filter((p) => p.enabled && !(space.private && p.locality === "cloud"))
+        .flatMap((p) => p.efforts ?? []),
   );
   const efforts = (Object.keys(EFFORT_LABEL) as Effort[]).filter((e) =>
     taken.has(e),
@@ -848,6 +925,8 @@ function Composer({
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, [voice]);
+  const { data: fullAuto } = useFullAuto();
+  const navigate = useNavigate();
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const attach = (files: File[]) => {
@@ -858,13 +937,7 @@ function Composer({
     if (seesPictures) void addPictures(files);
     if (rest.length && !upload.isPending) upload.mutate(rest);
   };
-  const currentMode: PermissionMode =
-    (space.permission_mode as PermissionMode | null) ?? "auto_edit";
-  const cycleMode = () => {
-    const next =
-      MODE_ORDER[(MODE_ORDER.indexOf(currentMode) + 1) % MODE_ORDER.length];
-    updateSpace.mutate({ spaceId: space.id, body: { permission_mode: next } });
-  };
+  const mode = MODES.find((m) => m.value === space.permission_mode) ?? MODES[1];
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const attached = answering ? [] : pictures;
@@ -940,6 +1013,23 @@ function Composer({
             title="답하기 그만두기 (Esc)"
             className={btn.icon}
             onClick={() => onAnswering(null)}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </p>
+      )}
+      {picked && !answering && (
+        <p className="rise-in m-0 flex items-center gap-2 px-1 text-[12px] text-text-2">
+          <BotDot color={botColor(bots, picked.id)} />
+          <span className="min-w-0 flex-1 truncate">
+            답할 봇: {picked.display_name}
+          </span>
+          <button
+            type="button"
+            aria-label="봇 빼고 Argos에게 묻기"
+            title="봇 빼고 Argos에게 묻기"
+            className={btn.icon}
+            onClick={() => setBotId(AUTO)}
           >
             <CloseIcon size={14} />
           </button>
@@ -1054,128 +1144,113 @@ function Composer({
             : `파일 ${upload.data?.length}개를 자료에 올렸어요. 색인이 끝나면 대화에서 찾아 쓸 수 있어요.`}
         </p>
       )}
-      <div className="flex items-center gap-1.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-label="파일 첨부"
-            title="파일을 자료로 올리기 (끌어다 놓아도 돼요)"
-            disabled={upload.isPending}
-            onClick={() => fileInput.current?.click()}
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-inset hover:text-ink disabled:opacity-50"
-          >
-            <PaperclipIcon />
-          </button>
-          {seesPictures && !answering && (
-            <button
-              type="button"
-              aria-label="사진 붙이기"
-              title="사진 붙이기 (붙여 넣거나 끌어다 놓아도 돼요)"
-              disabled={
-                uploadImage.isPending || pictures.length >= MAX_PICTURES
-              }
-              onClick={() => pictureInput.current?.click()}
-              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-3 transition-colors hover:bg-inset hover:text-ink disabled:opacity-50"
-            >
-              <ImageIcon />
-            </button>
-          )}
-          <input
-            ref={pictureInput}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            multiple
-            hidden
-            data-testid="composer-pictures"
-            onChange={(event) => {
-              void addPictures([...(event.target.files ?? [])]);
-              event.target.value = "";
-            }}
-          />
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            data-testid="composer-files"
-            onChange={(event) => {
-              attach([...(event.target.files ?? [])]);
-              event.target.value = "";
-            }}
-          />
-          <div className="max-w-[160px] min-w-0 shrink">
-            <SelectMenu
-              label="답할 봇"
-              pill
-              up
-              value={bots.some((b) => b.id === botId) ? botId : AUTO}
-              onChange={setBotId}
-              options={[
-                { value: AUTO, label: "Argos", hint: "기본 지침" },
-                ...bots.map((b) => ({
-                  value: b.id,
-                  label: b.display_name,
-                  hint: `@${b.name}`,
-                })),
-              ]}
-            />
-          </div>
-          {providers.some((p) => p.enabled) && (
-            <div className="max-w-[200px] min-w-0 shrink">
-              <ChatModelMenu
-                space={space}
-                providers={providers}
-                bot={picked}
-                chosen={model}
-              />
-            </div>
-          )}
-          {efforts.length > 0 && (
-            <div className="max-w-[140px] min-w-0 shrink">
-              <SelectMenu<Effort | "">
-                label="생각"
-                pill
-                up
-                value={chosen ?? ""}
-                onChange={setEffort}
-                options={[
+      <input
+        ref={pictureInput}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        hidden
+        data-testid="composer-pictures"
+        onChange={(event) => {
+          void addPictures([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        data-testid="composer-files"
+        onChange={(event) => {
+          attach([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
+      {/* One row at every width: only the model's name gives way. */}
+      <div className="@container flex items-center gap-0.5">
+        <SelectMenu<"file" | "picture">
+          label="붙이기"
+          title="파일이나 사진 붙이기"
+          icon={<PlusIcon size={18} />}
+          up
+          value={undefined}
+          onChange={(what) =>
+            (what === "file" ? fileInput : pictureInput).current?.click()
+          }
+          options={[
+            {
+              value: "file",
+              label: "파일을 자료로 올리기",
+              hint: "끌어다 놓아도 돼요",
+              icon: <PaperclipIcon />,
+              disabled: upload.isPending,
+            },
+            ...(seesPictures && !answering
+              ? [
                   {
-                    value: "",
-                    label: "생각 기본",
-                    hint: "연결이나 모델에 정해 둔 대로",
+                    value: "picture" as const,
+                    label: "사진 붙이기",
+                    hint: "붙여 넣거나 끌어다 놓아도 돼요",
+                    icon: <ImageIcon />,
+                    disabled:
+                      uploadImage.isPending || pictures.length >= MAX_PICTURES,
                   },
-                  ...efforts.map((e) => ({
-                    value: e,
-                    label: EFFORT_LABEL[e],
-                    // The router may pick a model that cannot take it: then it is skipped.
-                    hint: routed ? "받는 모델에만 적용" : undefined,
-                  })),
-                ]}
-              />
-            </div>
+                ]
+              : []),
+          ]}
+        />
+        <SelectMenu
+          label={`도구 실행 권한: ${mode.label}`}
+          title={`도구 실행 권한: ${mode.label}`}
+          icon={
+            mode.value === "full_auto" ? (
+              <span className="flex size-7 items-center justify-center rounded-lg bg-warn/20 text-warn">
+                <ForwardIcon />
+              </span>
+            ) : (
+              mode.icon
+            )
+          }
+          up
+          disabled={updateSpace.isPending}
+          value={mode.value}
+          onChange={(permission_mode) =>
+            updateSpace.mutate({ spaceId: space.id, body: { permission_mode } })
+          }
+          options={lockFullAuto(MODES, fullAuto?.allowed, () =>
+            navigate(FULL_AUTO_SETTING),
           )}
-          <button
-            type="button"
-            onClick={cycleMode}
-            disabled={updateSpace.isPending}
-            className={`${quiet} cursor-pointer transition-colors hover:bg-inset hover:text-ink disabled:opacity-50`}
-            aria-label={`도구 실행 권한: ${MODE_LABEL[currentMode]} (눌러서 전환)`}
-            title="눌러서 도구 실행 권한 전환 (자동 편집 → 매번 묻기 → 전부 자동)"
+        />
+        {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
+        {space.private && (
+          <span
+            role="img"
+            aria-label="비공개 · 클라우드 안 씀"
+            title="비공개 · 클라우드 안 씀: 이 Mac이나 내 네트워크의 모델만 써요"
+            className="flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap text-text-2"
           >
-            <span key={currentMode} className="swap-in inline-block">
-              {MODE_LABEL[currentMode]}
-            </span>
-          </button>
-          {/* Private turns stay on this Mac or my network (LAN), never the cloud. */}
-          {space.private && (
-            <span
-              className={quiet}
-              title="이 Mac이나 내 네트워크의 모델만 써요"
-            >
-              비공개 · 클라우드 안 씀
-            </span>
+            <LockIcon size={14} />
+            <span className="hidden @lg:inline">비공개 · 클라우드 안 씀</span>
+          </span>
+        )}
+        <div className="flex min-w-0 flex-1 justify-end">
+          {providers.some((p) => p.enabled) && (
+            <ModelPicker
+              space={space}
+              providers={providers}
+              bots={bots}
+              bot={picked}
+              onBot={(id) => setBotId(id ?? AUTO)}
+              chosen={model}
+              efforts={efforts}
+              effort={chosen}
+              effortDefault={answers?.effort_default}
+              onEffort={setEffort}
+            />
           )}
         </div>
+        <ContextRing runs={runs} pin={model.pin} />
         <button
           type="button"
           aria-label="음성으로 말하기"
@@ -1353,6 +1428,7 @@ export function SpaceChat({
     }
   }, [thread, linked]);
   const laptop = useBrowserMini(space.id);
+  const aside = useLaptopRoom(laptop, follow.content);
   const byId = new Map(runs.map((r) => [r.id, r]));
   const byMessage = new Map(runs.map((r) => [r.message_id, r]));
   const replied = new Set(messages.map((m) => m.run_id).filter(Boolean));
@@ -1423,9 +1499,9 @@ export function SpaceChat({
   const half = beside ? "-mx-2 md:mr-0 md:w-1/2" : "-mx-2";
   // On Today the slim bar is behind the row, so only its right end is painted there, or
   // all of it when there is no room for both.
-  const rowBox = `pointer-events-none @container z-20 flex h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
+  const rowBox = `pointer-events-none @container z-5 flex has-[[aria-expanded=true]]:z-20 h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
   const row = (
-    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 @max-xl:w-full @max-xl:bg-page">
+    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 md:in-data-folded:pl-16 @max-xl:w-full @max-xl:bg-page">
       <div className="min-w-0">
         <SelectMenu
           pill
@@ -1504,112 +1580,118 @@ export function SpaceChat({
             )}
           </>
         )}
-        {/* All at once: the row above and the replies' details would move the messages. */}
-        {isLoading || listing || loadingRuns || linked ? (
-          <Skeleton />
-        ) : messages.length === 0 ? (
-          <div className="content-in flex flex-col items-center gap-4 py-6">
-            <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
-            {thread === "new" && threads.length > 0 && (
-              <section
-                aria-label="지난 대화"
-                className="flex w-full max-w-[420px] flex-col"
-              >
-                <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
-                  지난 대화
-                </h2>
-                {threads.slice(0, RECENT).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
-                    onClick={() => setThread(t.id)}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                    <span className="shrink-0 text-[12px] text-meta">
-                      {formatTime(t.last_at)}
-                    </span>
-                  </button>
-                ))}
-              </section>
-            )}
-          </div>
-        ) : (
-          <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
-            {messages.map((message) => {
-              if (message.role === "assistant")
+        <div className={`flex flex-col gap-4 ${pastLaptop}`}>
+          {/* All at once: the row above and the replies' details would move the messages. */}
+          {isLoading || listing || loadingRuns || linked ? (
+            <Skeleton />
+          ) : messages.length === 0 ? (
+            <div className="content-in flex flex-col items-center gap-4 py-6">
+              <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
+              {thread === "new" && threads.length > 0 && (
+                <section
+                  aria-label="지난 대화"
+                  className="flex w-full max-w-[420px] flex-col"
+                >
+                  <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
+                    지난 대화
+                  </h2>
+                  {threads.slice(0, RECENT).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-2 text-left text-[13.5px] text-text-2 transition-colors hover:bg-inset hover:text-ink"
+                      onClick={() => setThread(t.id)}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      <span className="shrink-0 text-[12px] text-meta">
+                        {formatTime(t.last_at)}
+                      </span>
+                    </button>
+                  ))}
+                </section>
+              )}
+            </div>
+          ) : (
+            <ol className="content-in m-0 flex list-none flex-col gap-6 p-0">
+              {messages.map((message) => {
+                if (message.role === "assistant")
+                  return (
+                    <li key={message.id}>
+                      <Reply
+                        message={message}
+                        run={byId.get(message.run_id ?? "")}
+                        escalate={escalateFor(byId.get(message.run_id ?? ""))}
+                      />
+                    </li>
+                  );
+                const run = byMessage.get(message.id);
                 return (
-                  <li key={message.id}>
-                    <Reply
-                      message={message}
-                      run={byId.get(message.run_id ?? "")}
-                      escalate={escalateFor(byId.get(message.run_id ?? ""))}
-                    />
+                  <li key={message.id} className="flex flex-col gap-6">
+                    {(message.images ?? []).length > 0 && (
+                      <ul className="m-0 -mb-4 flex max-w-[80%] list-none flex-wrap justify-end gap-2 self-end p-0">
+                        {(message.images ?? []).map((id, i) => (
+                          <li key={id}>
+                            <a
+                              href={imageUrl(id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => {
+                                if (!inDesktopApp()) return; // the app's webview opens no new windows
+                                e.preventDefault();
+                                void openExternal(
+                                  new URL(imageUrl(id), window.location.href)
+                                    .href,
+                                );
+                              }}
+                            >
+                              <img
+                                src={imageUrl(id)}
+                                alt={`보낸 사진 ${i + 1}`}
+                                className="max-h-48 max-w-60 rounded-2xl border border-line-soft object-cover"
+                              />
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p
+                      className={`${isUnsent(message) ? "sent-in" : ""} m-0 max-w-[80%] self-end rounded-2xl rounded-br-md bg-inset px-4 py-2.5 text-[15px] break-keep wrap-anywhere whitespace-pre-wrap text-text select-text`}
+                    >
+                      {message.body}
+                    </p>
+                    {!run && send.isPending && message === messages.at(-1) && (
+                      <p
+                        className="rise-in m-0 text-[13.5px] text-meta"
+                        aria-live="polite"
+                      >
+                        <span className="working-text">생각하는 중…</span>
+                      </p>
+                    )}
+                    {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
+                      <PendingReply run={run} approvals={approvals} />
+                    )}
+                    {run &&
+                      !replied.has(run.id) &&
+                      (run.status === "error" ||
+                        run.status === "cancelled") && (
+                        <Failed
+                          run={run}
+                          escalate={
+                            run.status === "error"
+                              ? escalateFor(run)
+                              : undefined
+                          }
+                        />
+                      )}
                   </li>
                 );
-              const run = byMessage.get(message.id);
-              return (
-                <li key={message.id} className="flex flex-col gap-6">
-                  {(message.images ?? []).length > 0 && (
-                    <ul className="m-0 -mb-4 flex max-w-[80%] list-none flex-wrap justify-end gap-2 self-end p-0">
-                      {(message.images ?? []).map((id, i) => (
-                        <li key={id}>
-                          <a
-                            href={imageUrl(id)}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => {
-                              if (!inDesktopApp()) return; // the app's webview opens no new windows
-                              e.preventDefault();
-                              void openExternal(
-                                new URL(imageUrl(id), window.location.href)
-                                  .href,
-                              );
-                            }}
-                          >
-                            <img
-                              src={imageUrl(id)}
-                              alt={`보낸 사진 ${i + 1}`}
-                              className="max-h-48 max-w-60 rounded-2xl border border-line-soft object-cover"
-                            />
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p
-                    className={`${isUnsent(message) ? "sent-in" : ""} m-0 max-w-[80%] self-end rounded-2xl rounded-br-md bg-inset px-4 py-2.5 text-[15px] break-keep wrap-anywhere whitespace-pre-wrap text-text select-text`}
-                  >
-                    {message.body}
-                  </p>
-                  {!run && send.isPending && message === messages.at(-1) && (
-                    <p
-                      className="rise-in m-0 text-[13.5px] text-meta"
-                      aria-live="polite"
-                    >
-                      <span className="working-text">생각하는 중…</span>
-                    </p>
-                  )}
-                  {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
-                    <PendingReply run={run} approvals={approvals} />
-                  )}
-                  {run &&
-                    !replied.has(run.id) &&
-                    (run.status === "error" || run.status === "cancelled") && (
-                      <Failed
-                        run={run}
-                        escalate={
-                          run.status === "error" ? escalateFor(run) : undefined
-                        }
-                      />
-                    )}
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        {/* Room under the last message for the laptop floating above the composer. */}
-        {laptop && <div aria-hidden="true" className="h-40" />}
+              })}
+            </ol>
+          )}
+          {/* No room beside the messages: under the last one, for the laptop above the
+            composer. */}
+          {laptop && !aside && <div aria-hidden="true" className="h-36" />}
+        </div>
       </section>
       {/* The room the composer takes at the end of the page. */}
       <div
@@ -1622,13 +1704,12 @@ export function SpaceChat({
             ref={follow.dock}
             className={`${half} pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
           >
-            <BrowserMini spaceId={space.id} />
             <button
               type="button"
               aria-label="맨 아래로"
               title="맨 아래로"
               hidden={!follow.away}
-              className="clear-motion absolute -top-4 left-1/2 inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink"
+              className={`clear-motion absolute -top-4 ${laptop && !aside ? "left-3/4" : "left-1/2"} inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink`}
               onClick={(event) => {
                 // Chrome drops the smooth scroll when the focused button hides on the way.
                 event.currentTarget.blur();
@@ -1639,14 +1720,15 @@ export function SpaceChat({
                 <ArrowUpIcon size={16} />
               </span>
             </button>
-            <ErrorText error={send.error} />
-            <div className="desk rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+            <div className="desk relative rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+              <BrowserMini spaceId={space.id} aside={aside} />
               <AnswerContext value={setAnswering}>
                 <DecisionTray asks={waiting} />
               </AnswerContext>
               <Composer
                 space={space}
                 active={active}
+                runs={runs}
                 placeholder={placeholder}
                 send={post}
                 answering={answering}
@@ -1657,6 +1739,7 @@ export function SpaceChat({
                 textareaRef={textarea}
               />
             </div>
+            <ErrorText error={send.error} />
             {elsewhere > 0 && (
               <p className="m-0 px-2 text-[12px] text-meta">
                 승인을 기다리는 요청 {elsewhere}개 ·{" "}

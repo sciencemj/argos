@@ -6,6 +6,7 @@ import asyncio
 import os
 import shutil
 import sqlite3
+import unicodedata
 import zipfile
 from collections.abc import Iterator
 from contextlib import closing
@@ -799,6 +800,79 @@ def test_two_letter_korean_words_are_searched(knowledge_app: tuple[Any, TestClie
     assert found("과제 시험") == ["b.md"]
     assert found("과제 언제까지야") == ["b.md"]
     assert found("운영체제 과제") == ["b.md", "a.md"]  # both words rank above one
+
+
+def test_documents_are_found_by_title_and_heading(
+    knowledge_app: tuple[Any, TestClient], outside: Path
+) -> None:
+    _, client = knowledge_app
+    target = space(client, "trip")["id"]
+    decomposed = unicodedata.normalize("NFD", "여행 준비.md")  # as macOS may keep a name
+    (outside / decomposed).write_text("여권과 충전기를 챙긴다")
+    (outside / "Quarterly_Report.md").write_text("# 100% 예산\n숫자만 있다\n# 인원\n두 명")
+    folder = client.post(f"{API}/spaces/{target}/folders", json={"path": str(outside)})
+    assert folder.status_code == 201, folder.text
+    index(client)
+
+    def found(query: str) -> list[tuple[str, str | None]]:
+        hits = client.get(f"{API}/knowledge/search", params={"q": query, "space_id": target})
+        return [(unicodedata.normalize("NFC", h["title"]), h["section"]) for h in hits.json()]
+
+    trip, report = "여행 준비.md", "Quarterly_Report.md"
+    assert found("여행 준비") == [(trip, None)]  # two-letter words: LIKE
+    assert found("quarterly report") == [(report, "100% 예산")]  # trigram
+    assert found("예산") == [(report, "100% 예산")]
+    assert found("인원") == [(report, "인원")]  # the chunk under that heading
+    assert found("0%") == [(report, "100% 예산")]  # the short path; % is plain text
+    assert found("행") == [(trip, None)]
+    assert found("md") == [] and found("문서.md 없음") == []  # the file ending is no name
+    assert found(" ") == []
+
+    # Renamed: found by the new title only.
+    (outside / decomposed).rename(outside / "제주 계획.md")
+    index(client)
+    assert found("여행 준비") == [] and found("제주 계획") == [("제주 계획.md", None)]
+
+
+def test_a_title_does_not_push_out_better_text(knowledge_app: tuple[Any, TestClient]) -> None:
+    _, client = knowledge_app
+    target = space(client, "work")["id"]
+    long = "\n".join(f"# {n}장\n관계없는 글 {n}" for n in range(60))
+    for n in range(6):
+        upload(client, target, f"회의 예산 {n}.md", long.encode())
+    for n in range(5):
+        upload(client, target, f"본문{n}.md", f"회의 예산은 {n}백만 원".encode())
+    index(client)
+
+    def titles(query: str, limit: int = 8) -> list[str]:
+        params = {"q": query, "space_id": target, "limit": limit}
+        return [h["title"] for h in client.get(f"{API}/knowledge/search", params=params).json()]
+
+    hits = titles("회의 예산")
+    bodies = {f"본문{n}.md" for n in range(5)}
+    assert bodies < set(hits) and len(hits) == 8  # every text match, and one of three titles
+    assert len(set(hits)) == 8  # one chunk of each document found by its title
+    assert titles("회의 예산", 1)[0] in bodies
+    # One word of four is not a title match.
+    assert titles("회의 참석 명단 정리") and not [
+        t for t in titles("회의 참석 명단 정리") if t not in bodies
+    ]
+
+
+def test_a_private_title_or_heading_never_reaches_a_cloud_caller(
+    knowledge_app: tuple[Any, TestClient],
+) -> None:
+    _, client = knowledge_app
+    secret = space(client, "secret", private=True)
+    public = space(client, "open")
+    upload(client, secret["id"], "오로라 계획.md", "# 암호 목록\n본문".encode())
+    upload(client, public["id"], "오로라 공개.md", "# 암호 안내\n본문".encode())
+    index(client)
+    for query in ("오로라", "암호", "호"):  # trigram, LIKE and the short path
+        mine = client.get(f"{API}/knowledge/search", params={"q": query}).json()
+        assert {h["title"] for h in mine} == ({"오로라 계획.md", "오로라 공개.md"}), query
+        failed, hits = tool(client, "search_knowledge", {"query": query})
+        assert not failed and [h["title"] for h in hits] == ["오로라 공개.md"], query
 
 
 def test_unlinking_a_folder_lets_other_writes_through(

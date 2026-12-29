@@ -11,6 +11,7 @@ import {
   useSpaces,
   useToday,
 } from "../api";
+import { pastLaptop } from "../browserPanel";
 import { ApprovalCard, SpaceChat } from "../chat";
 import { FollowUpCard } from "../followUps";
 import { MemoryRow } from "../memories";
@@ -266,7 +267,7 @@ export function TodayPage() {
       {isPending ? (
         <Skeleton />
       ) : (
-        <>
+        <div className={`flex flex-col gap-6 ${pastLaptop}`}>
           {allDay.length > 0 && (
             <p className="m-0 -mt-3 text-[13.5px] text-text-2">
               종일 {allDay.map((e) => e.title).join(", ")}
@@ -360,7 +361,7 @@ export function TodayPage() {
               </div>
             </div>
           </details>
-        </>
+        </div>
       )}
 
       {todaySpace && today && (

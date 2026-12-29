@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -134,7 +135,9 @@ class FakeDriver:
 
 
 def make(tmp_path: Path, driver: FakeDriver) -> AgentBrowser:
-    (tmp_path / "browsers" / "chromium_headless_shell-1").mkdir(parents=True)
+    (tmp_path / "browsers" / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+        parents=True
+    )
     return AgentBrowser(tmp_path, JobSupervisor(), driver=lambda _path: driver)
 
 
@@ -193,8 +196,9 @@ class Hooks:
         self.results: list[Any] = []
 
     async def before_call(self) -> None: ...
-    async def usage(self, completion: Completion) -> None: ...
+    async def usage(self, completion: Completion, asked: int | None = None) -> None: ...
     async def token(self, text: str) -> None: ...
+    async def rewind(self, count: int) -> None: ...
     async def state(self, name: str, tool: str | None = None) -> None: ...
 
     async def step(self, kind: str, tool_name: str | None, args: Any = None, result: Any = None,
@@ -633,17 +637,20 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
     with TestClient(app, base_url="http://127.0.0.1:8000") as client:
         driver = FakeDriver()
         browser = app.state.browser
-        (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True)
+        (browser.browsers / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+            parents=True
+        )
         browser.make_driver = lambda _path: driver  # pyright: ignore[reportUnknownLambdaType]
         assert client.get("/api/v1/browser").json()["installed"] is True
         with client.websocket_connect("/ws/browser") as socket:
             assert socket.receive_json()["open"] is False
             socket.send_json({"type": "control", "on": True})
             assert socket.receive_json()["controlled"] is True
-            socket.send_json({"type": "goto", "url": "example.com"})
+            socket.send_json({"type": "goto", "url": "example.com", "space_id": "s"})
             assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 1}
             shown = socket.receive_json()
             assert shown["url"] == "https://example.com"
+            assert shown["space_id"] == "s"  # opened by hand: shown where they were
             assert (shown["can_back"], shown["can_forward"]) == (True, False)
             for kind in ("back", "forward", "reload"):
                 socket.send_json({"type": kind})
@@ -1155,3 +1162,38 @@ def test_pictures_that_cannot_be_counted_do_not_fail_a_click_that_worked(tmp_pat
     driver = PlaywrightDriver(tmp_path)
     driver._page = Leaving()  # pyright: ignore[reportPrivateUsage]
     assert asyncio.run(driver.pictures()) == 0
+
+
+def test_a_cancelled_browser_download_leaves_no_browser(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Playwright's driver, played by a shell script that never ends, was unpacking."""
+    script = tmp_path / "install.sh"
+    script.write_text(
+        'touch "$TMPDIR/archive.zip"\n'
+        'mkdir -p "$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-9"\n'
+        'echo "$TMPDIR"\nexec sleep 60\n'
+    )
+    monkeypatch.setattr(
+        "playwright._impl._driver.compute_driver_executable", lambda: ("/bin/sh", str(script))
+    )
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8000") as client:
+
+        def job() -> dict[str, Any]:
+            return next(j for j in client.get("/api/v1/jobs").json() if j["ref"] == "browser")
+
+        def until(done: Callable[[], Any]) -> None:
+            for _ in range(500):
+                if done():
+                    return
+                time.sleep(0.01)
+            raise AssertionError
+
+        client.post("/api/v1/browser/install")
+        until(lambda: job()["log"])
+        scratch = Path(job()["log"][0])
+        assert (scratch / "archive.zip").exists()
+        assert client.post(f"/api/v1/jobs/{job()['id']}/cancel").status_code == 202
+        until(lambda: job()["status"] == "cancelled")
+        state = client.get("/api/v1/browser").json()
+        assert not state["installing"] and not state["installed"] and not scratch.exists()

@@ -335,12 +335,15 @@ def test_the_in_app_answer_limit_is_a_checked_setting_read_at_each_turn(
         "answer_tokens": 8192,
         "stop_repeats": True,
         "qwen4_pool": "4.5",
+        "qwen4_context": 32_000,
         "pool_notice_closed": False,
+        "qwen4_turbo": "on",
+        "qwen4_thoughts": True,
     }
     for wrong in (1023, 32769, "lots"):
-        assert client.put(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422
+        assert client.patch(f"{API}/mlx/settings", json={"answer_tokens": wrong}).status_code == 422
     wait_run(client, post(client, target, "a", provider_id=mlx["id"]).json()["run"]["id"])
-    assert client.put(f"{API}/mlx/settings", json={"answer_tokens": 2048}).status_code == 200
+    assert client.patch(f"{API}/mlx/settings", json={"answer_tokens": 2048}).status_code == 200
     assert client.get(f"{API}/mlx/settings").json()["answer_tokens"] == 2048
     wait_run(client, post(client, target, "b", provider_id=mlx["id"]).json()["run"]["id"])
     assert limits == [8192, 2048]  # the next turn, no restart

@@ -350,8 +350,6 @@ def test_destructive_tool_waits_for_approval(
     task = client.post(f"{API}/tasks", json={"space_id": target["id"], "title": "old"}).json()
     llm = FakeLLM(call("delete_task", {"id": task["id"]}), answer("처리했어요"))
     app.state.llm_factory = Factory(llm)
-    # full_auto still asks before deleting.
-    client.patch(f"{API}/spaces/{target['id']}", json={"permission_mode": "full_auto"})
 
     run = post(client, target["id"], "old 지워줘").json()["run"]
     wait_run(client, run["id"], "waiting_approval")
@@ -718,7 +716,9 @@ class PageDriver(FakeDriver):
 
 def use_browser(app: Any) -> None:
     browser = app.state.browser
-    (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True, exist_ok=True)
+    (browser.browsers / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+        parents=True, exist_ok=True
+    )
     browser.make_driver = lambda _path: PageDriver()  # pyright: ignore[reportUnknownLambdaType]
 
 
@@ -1253,13 +1253,16 @@ def test_the_composer_effort_reaches_only_a_model_that_takes_it(
     cli = CodexAdapter("gpt-5-codex", fixture_runner("codex_exec.jsonl", record))
     app.state.llm_factory = Factory(FakeLLM(answer("ok")), gpt_5_codex=cli)
     efforts = {p["id"]: p["efforts"] for p in client.get(f"{API}/providers").json()}
-    assert efforts[codex["id"]] == ["low", "medium", "high"] and efforts[local["id"]] == []
+    assert (
+        efforts[codex["id"]] == ["low", "medium", "high"]
+        and efforts[local["id"]] == efforts[codex["id"]]
+    )
     run = post(client, target["id"], "hi", provider_id=codex["id"], effort="high").json()["run"]
     assert run["router_decision_json"]["effort"] == "high"
     wait_run(client, run["id"])
     assert record[0][0][-3:] == ["--effort", "high", "-"]
-    # Ollama takes no effort: the choice is dropped, the turn runs as configured.
-    run = post(client, target["id"], "hi", provider_id=local["id"], effort="high").json()["run"]
+    # A step this connection does not have: the choice is dropped, the turn runs as configured.
+    run = post(client, target["id"], "hi", provider_id=local["id"], effort="max").json()["run"]
     assert run["router_decision_json"]["effort"] is None
 
 

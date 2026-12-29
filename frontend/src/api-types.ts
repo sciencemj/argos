@@ -57,6 +57,30 @@ export interface paths {
         patch: operations["update_space_api_v1_spaces__space_id__patch"];
         trace?: never;
     };
+    "/api/v1/settings/full-auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Full Auto
+         * @description Whether the permission mode full_auto can be chosen (it deletes without asking).
+         */
+        get: operations["get_full_auto_api_v1_settings_full_auto_get"];
+        /**
+         * Put Full Auto
+         * @description Off -> on: spaces and bots still saved as full_auto become auto_edit.
+         */
+        put: operations["put_full_auto_api_v1_settings_full_auto_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks": {
         parameters: {
             query?: never;
@@ -399,17 +423,18 @@ export interface paths {
          *     answer that repeats itself is stopped.
          */
         get: operations["get_mlx_settings_api_v1_mlx_settings_get"];
-        /**
-         * Put Mlx Settings
-         * @description Applies from the next turn on (read when each run starts); another pool once the
-         *     model is not being used.
-         */
-        put: operations["put_mlx_settings_api_v1_mlx_settings_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Mlx Settings
+         * @description What is not sent stays as it is. Applies from the next turn on (read when each run
+         *     starts); another pool once the model is not being used. Without `qwen4_thoughts` the
+         *     stored ones are deleted.
+         */
+        patch: operations["patch_mlx_settings_api_v1_mlx_settings_patch"];
         trace?: never;
     };
     "/api/v1/mlx/memory": {
@@ -480,6 +505,27 @@ export interface paths {
          * @description Starts the "모델 받기" job (progress in /activity); already downloaded: nothing.
          */
         post: operations["download_mlx_chat_model_api_v1_mlx_models__key__download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mlx/models/{key}/extra": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Mlx Extra File
+         * @description Gets the one file a downloaded model lacks (`extra_size`), only when asked to. The
+         *     model can be used meanwhile.
+         */
+        post: operations["download_mlx_extra_file_api_v1_mlx_models__key__extra_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -703,6 +749,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/repeating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose For Repeating Run
+         * @description What to do with an answer that keeps saying the same (status `repeating`).
+         */
+        post: operations["choose_for_repeating_run_api_v1_runs__run_id__repeating_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals": {
         parameters: {
             query?: never;
@@ -804,13 +870,37 @@ export interface paths {
         /**
          * List Memories
          * @description Newest first, each with the message it came from. With space_id: that space's
-         *     memories and those said in it. status active: in use (not expired, not replaced);
-         *     all includes expired and replaced ones.
+         *     memories and those said in it. scope main: those used everywhere. status active: in
+         *     use (not expired, not replaced); all includes expired and replaced ones.
          */
         get: operations["list_memories_api_v1_memories_get"];
         put?: never;
         /** Create Memory */
         post: operations["create_memory_api_v1_memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/memories/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Settings
+         * @description Whether a memory an agent saves on its own waits for the user's confirmation.
+         */
+        get: operations["get_memory_settings_api_v1_memories_settings_get"];
+        /**
+         * Put Memory Settings
+         * @description Applies to the next memory; those already waiting still wait.
+         */
+        put: operations["put_memory_settings_api_v1_memories_settings_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2177,6 +2267,8 @@ export interface components {
             updated_at: string;
             /** Efforts */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[] | null;
+            /** Effort Default */
+            effort_default?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /** Images */
             images?: boolean | null;
         };
@@ -2934,6 +3026,18 @@ export interface components {
             /** Due At */
             due_at?: string | null;
         };
+        /**
+         * FullAutoConfig
+         * @description app_setting "full_auto". allowed: the permission mode of that name can be chosen, in
+         *     which Argos deletes without asking (full_auto.py).
+         */
+        FullAutoConfig: {
+            /**
+             * Allowed
+             * @default false
+             */
+            allowed?: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3204,6 +3308,18 @@ export interface components {
             /** Model Id */
             model_id: string | null;
         };
+        /**
+         * MemoryConfig
+         * @description app_setting "memory". ask_first: a memory the user did not ask for waits for their
+         *     confirmation instead of being used at once.
+         */
+        MemoryConfig: {
+            /**
+             * Ask First
+             * @default false
+             */
+            ask_first?: boolean;
+        };
         /** MemoryIn */
         MemoryIn: {
             /** Content */
@@ -3324,7 +3440,11 @@ export interface components {
          * @description app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
          *     thinking budget comes on top), and whether one that repeats itself endlessly is
          *     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
-         *     memory. `pool_notice_closed`: the user closed the advice to take the smaller one.
+         *     memory. `qwen4_context`: tokens it reads at once at most. `pool_notice_closed`: the user
+         *     closed the advice to take the smaller pool. `qwen4_turbo`: its faster modes, whose
+         *     answers may be a little different (`extreme` is `on` without `matrices.safetensors`).
+         *     `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
+         *     that is stored.
          */
         MlxChatConfig: {
             /**
@@ -3344,10 +3464,27 @@ export interface components {
              */
             qwen4_pool?: "4.5" | "3.0";
             /**
+             * Qwen4 Context
+             * @default 32000
+             * @enum {integer}
+             */
+            qwen4_context?: 12000 | 16000 | 32000 | 64000;
+            /**
              * Pool Notice Closed
              * @default false
              */
             pool_notice_closed?: boolean;
+            /**
+             * Qwen4 Turbo
+             * @default on
+             * @enum {string}
+             */
+            qwen4_turbo?: "off" | "on" | "extreme";
+            /**
+             * Qwen4 Thoughts
+             * @default true
+             */
+            qwen4_thoughts?: boolean;
         };
         /** MlxEmbeddingModelOut */
         MlxEmbeddingModelOut: {
@@ -3442,6 +3579,10 @@ export interface components {
             provider_id: string | null;
             /** Job Id */
             job_id: string | null;
+            /** Extra Size */
+            extra_size: number;
+            /** Peak Memory */
+            peak_memory: number;
         };
         /** MlxModelsOut */
         MlxModelsOut: {
@@ -3659,6 +3800,8 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /** Effort Default */
+            effort_default?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /**
              * Images
              * @default false
@@ -3718,6 +3861,8 @@ export interface components {
              * @default []
              */
             efforts?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max")[];
+            /** Effort Default */
+            effort_default?: ("off" | "on" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /**
              * Images
              * @default false
@@ -3798,6 +3943,18 @@ export interface components {
              */
             label?: string;
         };
+        /**
+         * RepeatingIn
+         * @description anew: write on from before the loop, in another way. on: go on as it is, without
+         *     looking for loops in this answer any more. end: end it before the loop.
+         */
+        RepeatingIn: {
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "anew" | "on" | "end";
+        };
         /** RouterConfig */
         RouterConfig: {
             /**
@@ -3840,7 +3997,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "waiting_approval" | "done" | "error" | "cancelled";
+            status: "queued" | "running" | "waiting_approval" | "repeating" | "done" | "error" | "cancelled";
             /**
              * Permission Mode
              * @enum {string}
@@ -3852,6 +4009,10 @@ export interface components {
             output_tokens: number;
             /** Cost Usd */
             cost_usd: number;
+            /** Context Used */
+            context_used?: number | null;
+            /** Context Room */
+            context_room?: number | null;
             /** Error Text */
             error_text: string | null;
             /**
@@ -4416,6 +4577,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_full_auto_api_v1_settings_full_auto_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullAutoConfig"];
+                };
+            };
+        };
+    };
+    put_full_auto_api_v1_settings_full_auto_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FullAutoConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FullAutoConfig"];
                 };
             };
             /** @description Validation Error */
@@ -5216,7 +5430,7 @@ export interface operations {
             };
         };
     };
-    put_mlx_settings_api_v1_mlx_settings_put: {
+    patch_mlx_settings_api_v1_mlx_settings_patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -5310,6 +5524,37 @@ export interface operations {
         };
     };
     download_mlx_chat_model_api_v1_mlx_models__key__download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MlxModelsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_mlx_extra_file_api_v1_mlx_models__key__extra_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5738,6 +5983,39 @@ export interface operations {
             };
         };
     };
+    choose_for_repeating_run_api_v1_runs__run_id__repeating_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepeatingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_approvals_api_v1_approvals_get: {
         parameters: {
             query?: {
@@ -5993,6 +6271,7 @@ export interface operations {
                 space_id?: string | null;
                 q?: string | null;
                 status?: "active" | "pending" | "retracted" | "all";
+                scope?: "main" | null;
                 limit?: number;
             };
             header?: never;
@@ -6041,6 +6320,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_settings_api_v1_memories_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConfig"];
+                };
+            };
+        };
+    };
+    put_memory_settings_api_v1_memories_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryConfig"];
                 };
             };
             /** @description Validation Error */

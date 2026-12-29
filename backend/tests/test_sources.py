@@ -103,7 +103,9 @@ class Home:
         self.work = space(client, "work")["id"]
         self.diary = space(client, "diary", private=True)["id"]
         browser = app.state.browser
-        (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True, exist_ok=True)
+        (browser.browsers / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+            parents=True, exist_ok=True
+        )
         browser.make_driver = lambda _path: FakeDriver()  # pyright: ignore[reportUnknownLambdaType]
         ctx = self.context({self.diary})
         self.ids = {
@@ -299,6 +301,29 @@ def test_every_message_to_a_model_says_where_it_came_from() -> None:
             for name, node in _calls(function):
                 if name == "Msg" and file != "runtime.py":
                     assert "sources" in {k.arg for k in node.keywords}, f"{file}:{node.lineno}"
+
+
+def test_thoughts_have_few_readers_and_never_leave(home: Home) -> None:
+    """What Qwen4 thought (thoughts.py). A new module here could show or export it."""
+    readers = {
+        file
+        for file, tree in SOURCE.items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name | ast.ClassDef)
+        and "MessageThoughts" in (getattr(node, "id", ""), getattr(node, "name", ""))
+    }
+    # The table, its reader and writer, and the two that delete from it.
+    assert readers == {"models.py", "thoughts.py", "perception.py", "api_agents.py"}
+    assert _users("recall") == {"runner.py"}
+    said = Msg("assistant", "답", thoughts="생각", sources={home.work})  # about nothing private
+    for leaves in (True, False):
+        llm = FakeLLM(answer("ok"))
+        gate = outgoing.Outgoing(
+            llm, lambda cloud=leaves: cloud, home.app.state.sessionmaker, (), None
+        )
+        assert home.client.portal is not None
+        home.client.portal.call(complete, gate, [said])
+        assert [m.thoughts for m in llm.calls[0]] == ["" if leaves else "생각"]
 
 
 @pytest.mark.parametrize("came", [None, {privacy.LOCAL}, {"a space that is gone"}, "diary"])

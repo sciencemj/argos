@@ -23,6 +23,7 @@ from argos.runtime import (
     LLM,
     Completion,
     Msg,
+    Rewind,
     RunState,
     State,
     TextDelta,
@@ -46,12 +47,13 @@ MAX_RESULT_CHARS = 20_000
 
 
 def decide(kind: ToolKind, mode: PermissionMode) -> Literal["run", "ask"]:
-    """Reads always run; writes run unless the mode is ask; deletes always ask."""
+    """Reads always run; writes run unless the mode is ask; deletes only run in full_auto
+    (and there the run's hooks look again whether that still counts)."""
     if kind == "read":
         return "run"
     if kind == "write":
         return "ask" if mode == "ask" else "run"
-    return "ask"
+    return "run" if mode == "full_auto" else "ask"
 
 
 class ApprovalWaits:
@@ -96,9 +98,12 @@ class ApprovalWaits:
 class Hooks(Protocol):
     async def before_call(self) -> None: ...  # may raise to stop the loop (budget)
 
-    async def usage(self, completion: Completion) -> None: ...  # after every model call
+    # After every model call; `asked`: our estimate of the request's tokens.
+    async def usage(self, completion: Completion, asked: int | None = None) -> None: ...
 
     async def token(self, text: str) -> None: ...
+
+    async def rewind(self, count: int) -> None: ...  # the last `count` characters are gone
 
     async def state(self, name: RunState, tool: str | None = None) -> None: ...
 
@@ -121,6 +126,7 @@ class Hooks(Protocol):
 @dataclass
 class Result:
     text: str
+    thoughts: str = ""  # behind the text (`Completion.thoughts`)
     input_tokens: int = 0
     output_tokens: int = 0
     # Reported by the backend itself (CLI adapters); None: price from the table.
@@ -438,6 +444,18 @@ def put_away(messages: list[Msg]) -> None:
             messages[i] = replace(m, images=[], content=m.content + PUT_AWAY)
 
 
+def _said(kept: list[Completion], new: Completion) -> list[Completion]:
+    """What the answer is made of, once `new` is in it. A model may write its answer again in
+    the next step: said twice, it is in there once."""
+
+    def words(step: Completion) -> str:
+        return " ".join(step.text.split())
+
+    if any(words(new) in words(k) for k in kept):  # also when it says nothing
+        return kept
+    return [*(k for k in kept if words(k) not in words(new)), new]
+
+
 async def run_loop(
     llm: LLM,
     messages: list[Msg],
@@ -454,6 +472,7 @@ async def run_loop(
     ctx.sees = any(s.name == "browser_screenshot" for s in specs)
     looks_once = bool(getattr(llm, "looks_once", False))
     repeats, finished, guesses = Repeats(), Finished(), Guesses()
+    kept: list[Completion] = []
     for _ in range(max_steps):
         completion: Completion | None = None
         if prompt_tokens is not None:
@@ -471,18 +490,31 @@ async def run_loop(
                     await hooks.state("writing")
                 if event.text:
                     await hooks.token(event.text)
+            elif isinstance(event, Rewind):
+                await hooks.rewind(event.count)
             else:
                 completion = event
         if completion is None:
             raise services.KernelError("the model returned nothing", "model_empty")
-        await hooks.usage(completion)
+        await hooks.usage(completion, spec_tokens(specs) + sum(map(size, messages)))
         result.input_tokens += completion.input_tokens
         result.output_tokens += completion.output_tokens
         if completion.cost_usd is not None:
             result.cost_usd = (result.cost_usd or 0.0) + completion.cost_usd
-        result.text = completion.text
+        said = _said(kept, completion)
+        result.text = "\n\n".join(s.text.strip() for s in said) if said[1:] else said[0].text
         if not completion.tool_calls:
+            if completion.cut and not result.text.strip():
+                raise services.KernelError(
+                    "no_room_to_answer: the length was used up before the answer",
+                    "no_room_to_answer",
+                )
+            result.thoughts = "\n\n".join(s.thoughts for s in said if s.thoughts)
             return result
+        # What is written beside a lookup is a note on the way to the answer. But nothing is
+        # looked up by saving a memory: what stands beside that is the answer.
+        if all(call.name == "remember" for call in completion.tool_calls):
+            kept = said
         if looks_once:
             put_away(messages)
         told = frozenset(ctx.sources)  # it may quote anything it was sent
@@ -492,6 +524,7 @@ async def run_loop(
                 completion.text,
                 completion.tool_calls,
                 raw=completion.raw,
+                thoughts=completion.thoughts,
                 sources=told,
             )
         )

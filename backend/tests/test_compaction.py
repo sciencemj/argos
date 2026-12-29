@@ -18,7 +18,7 @@ from argos.context_window import CUT, NOTE, STUB, STUB_DONE, Room, bound, mlx_pr
 from argos.main import create_app
 from argos.models import ModelProvider
 from argos.providers import LocalityProbe
-from argos.runtime import Event, Msg, OpenAIChatLLM, RepeatedError, ToolCall, ToolSpec
+from argos.runtime import Completion, Event, Msg, OpenAIChatLLM, RepeatedError, ToolCall, ToolSpec
 
 LONG = "가나다 " * 120  # about 430 tokens
 
@@ -269,8 +269,9 @@ def test_mlx_room_follows_the_memory_and_the_model(tmp_path: Path) -> None:
         num_key_value_heads=4, layer_types=(["linear_attention"] * 3 + ["full_attention"]) * 8
     )
     assert mlx_prompt(hybrid, 8192, 16 * gb) == 32_768
-    (tmp_path / "experts.bin").touch()  # its engine needs the memory itself
-    assert mlx_prompt(hybrid, 8192, 16 * gb) == 12_288
+    (tmp_path / "experts.bin").touch()  # its engine keeps one copy, in 8 bits
+    assert mlx_prompt(hybrid, 8192, 16 * gb) == 32_000
+    assert mlx_prompt(hybrid, 8192, 16 * gb, 64_000) == 64_000
     (tmp_path / "experts.bin").unlink()
     assert mlx_prompt(config(), 8192, 16 * gb) == 12_288  # every layer grows
     assert mlx_prompt(config(max_position_embeddings=16_384), 8192, 64 * gb) == 8_192
@@ -430,3 +431,29 @@ def test_a_request_that_cannot_fit_is_not_sent(
         run = say(client, target, "가" * window)
         assert run["error_text"].startswith("context_too_small")
         assert all(sum(map(size, sent)) <= window for sent in llm.calls)
+
+
+def test_a_run_says_how_much_its_last_request_took(small: tuple[Any, TestClient]) -> None:
+    app, client = small
+    provider(client, "ollama", "qwen3")
+    set_router(client, adapter="rule")
+    target = space(client, "work")["id"]
+    done = Completion("네", input_tokens=7_000, output_tokens=900)  # 898 of them reasoning
+    llm = FakeLLM(call("list_spaces", {}), done)
+    app.state.llm_factory = Factory(llm)
+    run = say(client, target, "안녕")
+    assert run["input_tokens"] == 7_010  # all steps
+    assert (run["context_used"], run["context_room"]) == (7_000 + tokens("네"), 20_000)
+    # What a summary read is not the conversation's request.
+    writer = Writer()
+    app.state.llm_factory = Factory(writer)
+    while not writer.asked:
+        run = say(client, target, f"질문 {LONG}")
+    assert run["context_used"] == 10 + 5
+
+
+def test_without_a_count_of_the_request_it_is_estimated() -> None:
+    used = context_window.used
+    assert used(Completion("네네"), 500) == 500 + tokens("네네")
+    # Codex counts all requests of its turn together.
+    assert used(Completion("네네", input_tokens=9_000, summed=True), 500) == 500 + tokens("네네")

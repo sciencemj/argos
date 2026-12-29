@@ -353,6 +353,19 @@ async def delete(
         await _delete(session, hub, await _get(session, model, object_id), actor)
 
 
+FULL_AUTO_SETTING = "full_auto"
+
+
+def _undone(model: type[Base], before: dict[str, Any], current: Base | None) -> dict[str, Any]:
+    """What an undo writes back. Deleting without being asked (full_auto.py) is chosen in its
+    menu, never by going back to an old state."""
+    values = _from_snapshot(model, before)
+    mode = values.get("permission_mode")
+    if mode == "full_auto" and getattr(current, "permission_mode", None) != mode:
+        values["permission_mode"] = "auto_edit"
+    return values
+
+
 async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> EventLog:
     """Reverts one event_log entry with a new entry of its own (so an undo can be undone).
     Refused when the object changed after the entry: undo the later entries first. The
@@ -367,6 +380,8 @@ async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> Ev
         model = MODELS.get(entry.object_type)
         if model is None:
             raise InvalidError(f"cannot undo {entry.object_type}", "undo_unsupported")
+        if entry.object_type == "app_setting" and entry.object_id == FULL_AUTO_SETTING:
+            raise InvalidError("full_auto is allowed in the settings only", "undo_full_auto")
         current = await session.get(model, entry.object_id, populate_existing=True)
         # updated_at is left out: an update that was itself undone leaves only that behind.
         now, then = _content(current), _content(entry.after_json)
@@ -381,9 +396,9 @@ async def undo(session: AsyncSession, hub: Hub, entry_id: str, actor: str) -> Ev
         if entry.kind == "object.created" and current is not None:
             await _delete(session, hub, current, actor)
         elif entry.kind == "object.updated" and current is not None and entry.before_json:
-            await _update(session, hub, current, _from_snapshot(model, entry.before_json), actor)
+            await _update(session, hub, current, _undone(model, entry.before_json, current), actor)
         elif entry.kind == "object.deleted" and entry.before_json:
-            await _create(session, hub, model(**_from_snapshot(model, entry.before_json)), actor)
+            await _create(session, hub, model(**_undone(model, entry.before_json, None)), actor)
         else:
             raise InvalidError(f"cannot undo {entry.kind}")
     return entry

@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import command, drafts, dreaming, follow_ups, privacy, review, services, today
+from argos import command, drafts, dreaming, follow_ups, full_auto, privacy, review, services, today
 from argos.api import USER, HubDep, Session
 from argos.api_agents import (
+    EffortsDep,
     RunnerDep,
-    RuntimeDep,
     begin_turn,
     fresh_write,
     post_answer,
@@ -22,6 +22,7 @@ from argos.api_agents import (
     wait_on_run,
 )
 from argos.dreaming import Dreamer
+from argos.efforts import Efforts
 from argos.models import (
     Bot,
     Draft,
@@ -35,7 +36,7 @@ from argos.models import (
     new_id,
     utcnow,
 )
-from argos.runtime import MlxLocalRuntime, efforts_for, images_for
+from argos.runtime import images_for
 from argos.schemas import (
     AcceptedDream,
     BotIn,
@@ -58,6 +59,7 @@ from argos.schemas import (
     FollowUpIn,
     FollowUpOut,
     FollowUpPatch,
+    MemoryConfig,
     MemoryIn,
     MemoryOut,
     MemoryPatch,
@@ -67,7 +69,13 @@ from argos.schemas import (
     WeeklyReviewOut,
     WeeklySummaryOut,
 )
-from argos.tools import memories_out, memory_scope, usable_memory
+from argos.tools import (
+    MEMORY_SETTING,
+    memories_out,
+    memory_config,
+    memory_scope,
+    usable_memory,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -87,36 +95,41 @@ async def _check_provider(session: Session, provider_id: str | None) -> None:
         raise services.NotFoundError("model connection not found", "no_provider")
 
 
-async def _bot_out(session: Session, mlx: MlxLocalRuntime, bot: Bot) -> BotOut:
-    out = BotOut.model_validate(bot)
+async def _bot_out(session: Session, efforts: Efforts, bot: Bot) -> BotOut:
+    [out] = await full_auto.shown(session, BotOut.model_validate(bot))
     provider = await session.get(ModelProvider, bot.provider_id or "")
     if provider is not None:  # its model override decides (an MLX template may differ)
-        out.efforts = efforts_for(provider.kind, bot.model or provider.model_id, mlx)
-        out.images = images_for(provider.kind, bot.model or provider.model_id, mlx)
+        steps = efforts.of(provider, bot.model or provider.model_id)
+        out.efforts, out.effort_default = steps.steps, steps.default
+        out.images = images_for(provider.kind, bot.model or provider.model_id, efforts.mlx)
     return out
 
 
 @router.get("/bots")
-async def list_bots(session: Session, mlx: RuntimeDep) -> list[BotOut]:
+async def list_bots(session: Session, efforts: EffortsDep) -> list[BotOut]:
     rows = await session.scalars(select(Bot).order_by(Bot.created_at))
-    return [await _bot_out(session, mlx, b) for b in rows]
+    return [await _bot_out(session, efforts, b) for b in rows]
 
 
 @router.post("/bots", status_code=201)
-async def create_bot(body: BotIn, session: Session, hub: HubDep, mlx: RuntimeDep) -> BotOut:
+async def create_bot(body: BotIn, session: Session, hub: HubDep, efforts: EffortsDep) -> BotOut:
     await _check_provider(session, body.provider_id)
-    bot = await services.create(session, hub, Bot, body.model_dump(), USER)
-    return await _bot_out(session, mlx, bot)
+    async with services.write_lock(session):
+        await full_auto.check(session, body.permission_mode)
+        bot = await services.create(session, hub, Bot, body.model_dump(), USER)
+    return await _bot_out(session, efforts, bot)
 
 
 @router.patch("/bots/{bot_id}")
 async def update_bot(
-    bot_id: str, body: BotPatch, session: Session, hub: HubDep, mlx: RuntimeDep
+    bot_id: str, body: BotPatch, session: Session, hub: HubDep, efforts: EffortsDep
 ) -> BotOut:
     changes = body.model_dump(exclude_unset=True)
     await _check_provider(session, changes.get("provider_id"))
-    bot = await services.update(session, hub, Bot, bot_id, changes, USER)
-    return await _bot_out(session, mlx, bot)
+    async with services.write_lock(session):
+        await full_auto.check(session, body.permission_mode)
+        bot = await services.update(session, hub, Bot, bot_id, changes, USER)
+    return await _bot_out(session, efforts, bot)
 
 
 @router.delete("/bots/{bot_id}", status_code=204)
@@ -134,11 +147,12 @@ async def list_memories(
     space_id: str | None = None,
     q: str | None = None,
     status: Literal["active", "pending", "retracted", "all"] = "active",
+    scope: Literal["main"] | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[MemoryOut]:
     """Newest first, each with the message it came from. With space_id: that space's
-    memories and those said in it. status active: in use (not expired, not replaced);
-    all includes expired and replaced ones."""
+    memories and those said in it. scope main: those used everywhere. status active: in
+    use (not expired, not replaced); all includes expired and replaced ones."""
     query = select(Memory).order_by(Memory.created_at.desc()).limit(limit)
     if status == "active":
         query = query.where(usable_memory())
@@ -148,6 +162,8 @@ async def list_memories(
         query = query.where(
             or_(Memory.scope == memory_scope(space_id), Memory.source_space_id == space_id)
         )
+    if scope is not None:
+        query = query.where(Memory.scope == scope)
     if q:
         query = query.where(Memory.content.icontains(q, autoescape=True))
     return await memories_out(session, await session.scalars(query))
@@ -159,6 +175,19 @@ async def create_memory(body: MemoryIn, session: Session, hub: HubDep) -> Memory
         raise services.NotFoundError(f"space {body.space_id} not found")
     data = {"scope": memory_scope(body.space_id), "content": body.content}
     return MemoryOut.model_validate(await services.create(session, hub, Memory, data, USER))
+
+
+@router.get("/memories/settings")
+async def get_memory_settings(session: Session) -> MemoryConfig:
+    """Whether a memory an agent saves on its own waits for the user's confirmation."""
+    return await memory_config(session)
+
+
+@router.put("/memories/settings")
+async def put_memory_settings(body: MemoryConfig, session: Session, hub: HubDep) -> MemoryConfig:
+    """Applies to the next memory; those already waiting still wait."""
+    await services.set_setting(session, hub, MEMORY_SETTING, body.model_dump(), USER)
+    return body
 
 
 @router.patch("/memories/{memory_id}")
@@ -477,14 +506,15 @@ async def accept_dream(
     suggestion = await _resolve_dream(session, hub, dream_id, "accepted")
     made = await session.get_one(DreamSuggestion, dream_id)
     try:
-        posted = await start_turn(
-            request,
+        posted = await begin_turn(
+            request.app.state,
             session,
             hub,
             runner,
             space_id,
             MessageIn(body=suggestion.prompt, new_thread=True),
             sources=privacy.of(made),
+            force_mode=full_auto.NEXT,  # a model wrote it: it asks before it deletes
         )
     except BaseException:  # refused or cancelled: the suggestion can be accepted again
 

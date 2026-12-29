@@ -57,6 +57,7 @@ RRF_K = 60  # the usual Reciprocal Rank Fusion constant
 BATCH_DOCS = 20  # documents per write transaction
 BATCH_PAUSE = 0.05  # lets a writer waiting on the busy timeout in between
 CANDIDATES = 50  # per search list, before fusion
+NAMED = 3  # documents a search may add by title or heading: the rest is for the text itself
 MAX_PARSE_BYTES = 200 * 1024 * 1024
 SKIP_DIRS = frozenset({"node_modules", "__pycache__"})
 
@@ -783,6 +784,41 @@ def _like(value: str) -> str:
     return f"%{escaped}%"
 
 
+async def _by_name(
+    session: AsyncSession, words: Sequence[str], joins: str, where: str, params: dict[str, Any]
+) -> list[str]:
+    """Documents whose title (without the file ending) or a heading has at least half of the
+    words, most words first: one chunk of each, the one whose heading fits best. Read from the
+    documents themselves, so a renamed one is found by its new title only."""
+    # shortcut: scans every chunk (about 0.1 s for 20,000); index the names if a library
+    # outgrows this.
+    stem = "rtrim(d.title, replace(d.title, '.', ''))"  # up to the last dot
+    binds: dict[str, Any] = {**params, "need": len(words), "named": NAMED}
+    anywhere: list[str] = []
+    heading: list[str] = []
+    for i, word in enumerate(words):
+        # macOS may keep a file name decomposed (NFD), so both forms are looked for.
+        forms = {unicodedata.normalize(form, word) for form in ("NFC", "NFD")}
+        keys = [f"n{i}_{j}" for j in range(len(forms))]
+        binds |= {key: _like(form) for key, form in zip(keys, forms, strict=True)}
+        title = " OR ".join(f"{stem} LIKE :{key} ESCAPE '\\'" for key in keys)
+        section = " OR ".join(f"ifnull(c.section, '') LIKE :{key} ESCAPE '\\'" for key in keys)
+        anywhere.append(f"({title} OR {section})")
+        heading.append(f"({section})")
+    rows = await session.execute(
+        text(
+            f"SELECT id FROM (SELECT id, hits, size, ROW_NUMBER() OVER ("
+            f"PARTITION BY doc_id ORDER BY hits DESC, headed DESC, chunk_index) AS place FROM ("
+            f"SELECT c.id, c.doc_id, c.chunk_index, length(d.title) AS size, "
+            f"{' + '.join(anywhere)} AS hits, {' + '.join(heading)} AS headed "
+            f"{joins} WHERE {where}) WHERE hits > 0 AND hits * 2 >= :need) "
+            f"WHERE place = 1 ORDER BY hits DESC, size, id LIMIT :named"
+        ),
+        binds,
+    )
+    return [r[0] for r in rows]
+
+
 def rrf(*rankings: Sequence[str], k: int = RRF_K) -> dict[str, float]:
     """Reciprocal Rank Fusion: each list adds 1 / (k + rank) for the ids it ranks."""
     scores: dict[str, float] = {}
@@ -824,7 +860,8 @@ async def search(
     limit: int = 8,
 ) -> list[Citation]:
     """Hybrid search: FTS5 trigram (bm25) and, with `vector`, embeddings of the same
-    model (cosine), fused with RRF. Two-character words are matched with LIKE."""
+    model (cosine), fused with RRF, and titles and headings as a short list of their own.
+    Two-character words are matched with LIKE."""
     where, params = _filters(space_id, cloud)
     joins = (
         "FROM knowledge_chunk c JOIN knowledge_doc d ON d.id = c.doc_id "
@@ -865,6 +902,10 @@ async def search(
             {**params, "like": _like(query.strip())},
         )
         lexical = [r[0] for r in rows]
+    names = words or re.findall(r"\w{3,}", query) or [query.strip()]
+    named: list[str] = []
+    if query.strip():
+        named = await _by_name(session, list(dict.fromkeys(names)), joins, where, params)
     semantic: list[str] = []
     if vector is not None:
         model, values = vector
@@ -886,7 +927,7 @@ async def search(
             rows = await session.execute(text(f"SELECT c.id, c.embedding {base}"), vparams)
             scored = sorted((cosine_distance(values, unpack(r[1])), r[0]) for r in rows)
             semantic = [cid for _, cid in scored[:CANDIDATES]]
-    scores = rrf(lexical, semantic)
+    scores = rrf(lexical, semantic, named)
     top = sorted(scores, key=lambda cid: -scores[cid])[:limit]
     if not top:
         return []
@@ -903,7 +944,7 @@ async def search(
     if cloud:
         rows = rows.where(Space.private.is_(False))
     found = {c.id: (c, d) for c, d in await session.execute(rows)}
-    lex, sem = set(lexical), set(semantic)
+    lex, sem = {*lexical, *named}, set(semantic)
     out: list[Citation] = []
     for cid in top:
         if cid not in found:

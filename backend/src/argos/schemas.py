@@ -12,7 +12,18 @@ from pydantic import (
     model_validator,
 )
 
-from argos.runtime import ANSWER_TOKENS, ANSWER_TOKENS_RANGE, POOL, Effort, Pool
+from argos.runtime import (
+    ANSWER_TOKENS,
+    ANSWER_TOKENS_RANGE,
+    CONTEXT,
+    POOL,
+    TURBO,
+    Context,
+    Effort,
+    Pool,
+    RepeatChoice,
+    TurboMode,
+)
 
 SpaceKind = Literal["system", "personal", "workspace"]
 PermissionMode = Literal["ask", "auto_edit", "full_auto"]
@@ -242,7 +253,8 @@ class ProviderOut(Out):
     enabled: bool
     config_json: dict[str, Any]
     has_key: bool = False
-    efforts: list[Effort] = []  # what the composer may ask of it (`efforts_for`)
+    efforts: list[Effort] = []  # what the composer may ask of it (`efforts.py`)
+    effort_default: Effort | None = None  # what no choice stands for, when that is known
     # It runs an in-app model that reads attached pictures (its default, or for the in-app
     # connection another downloaded one): a routed turn with pictures goes there.
     images: bool = False
@@ -266,6 +278,7 @@ class ProviderModel(BaseModel):
     label: str
     locality: Locality
     efforts: list[Effort] = []
+    effort_default: Effort | None = None
     images: bool = False  # an in-app model that reads the pictures attached to a message
     vision: bool = False  # it can see: an in-app model with eyes, or the provider says so
 
@@ -368,7 +381,16 @@ class StepOut(Out):
     created_at: datetime
 
 
-RunStatus = Literal["queued", "running", "waiting_approval", "done", "error", "cancelled"]
+RunStatus = Literal[
+    "queued", "running", "waiting_approval", "repeating", "done", "error", "cancelled"
+]
+
+
+class RepeatingIn(BaseModel):
+    """anew: write on from before the loop, in another way. on: go on as it is, without
+    looking for loops in this answer any more. end: end it before the loop."""
+
+    choice: RepeatChoice
 
 
 class RunOut(Out):
@@ -384,6 +406,10 @@ class RunOut(Out):
     input_tokens: int
     output_tokens: int
     cost_usd: float
+    # Tokens of the last model call with its answer, and how many the model may read at once;
+    # None before the first call.
+    context_used: int | None = None
+    context_room: int | None = None
     error_text: str | None
     created_at: datetime
     finished_at: datetime | None
@@ -455,6 +481,7 @@ class BotOut(Out):
     updated_at: datetime
     # What the composer may ask of its own connection and model; None: routed.
     efforts: list[Effort] | None = None
+    effort_default: Effort | None = None
     images: bool | None = None  # its model reads attached pictures; None: routed
 
 
@@ -498,6 +525,20 @@ class MemoryOut(Out):
     source_space_id: str | None
     superseded_by_id: str | None
     source: MemorySourceOut | None = None
+
+
+class MemoryConfig(BaseModel):
+    """app_setting "memory". ask_first: a memory the user did not ask for waits for their
+    confirmation instead of being used at once."""
+
+    ask_first: bool = False
+
+
+class FullAutoConfig(BaseModel):
+    """app_setting "full_auto". allowed: the permission mode of that name can be chosen, in
+    which Argos deletes without asking (full_auto.py)."""
+
+    allowed: bool = False
 
 
 DreamStatus = Literal["pending", "accepted", "dismissed", "expired"]
@@ -833,6 +874,11 @@ class MlxModelOut(BaseModel):
     in_use: bool
     provider_id: str | None  # the in-app connection naming this repo, if any
     job_id: str | None  # the running download (progress in its log)
+    # Bytes of a file that came out later and this downloaded model can still get; else 0.
+    extra_size: int
+    # Bytes the server takes at most with the settings as they are, calculated; only for a
+    # model that stays on the SSD, else 0.
+    peak_memory: int
 
 
 class MlxModelsOut(BaseModel):
@@ -893,18 +939,33 @@ class DeleteModelsIn(BaseModel):
 # Voice: in-app speech recognition and dictation cleanup ----------------------------------
 
 
+def _turbo_mode(value: Any) -> Any:
+    """It was a yes or no in trial builds. What it cannot be is the default: a wrong word here
+    must not keep the settings from loading."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return value if value in ("off", "extreme") else TURBO
+
+
 class MlxChatConfig(BaseModel):
     """app_setting "mlx_chat": how long an in-app model's answer may get, in tokens (the
     thinking budget comes on top), and whether one that repeats itself endlessly is
     stopped. Other connection kinds keep their own limits. `qwen4_pool`: GB of Qwen4 kept in
-    memory. `pool_notice_closed`: the user closed the advice to take the smaller one."""
+    memory. `qwen4_context`: tokens it reads at once at most. `pool_notice_closed`: the user
+    closed the advice to take the smaller pool. `qwen4_turbo`: its faster modes, whose
+    answers may be a little different (`extreme` is `on` without `matrices.safetensors`).
+    `qwen4_thoughts`: it gets back what it thought before its earlier answers; off, none of
+    that is stored."""
 
     answer_tokens: int = Field(
         default=ANSWER_TOKENS, ge=ANSWER_TOKENS_RANGE[0], le=ANSWER_TOKENS_RANGE[1]
     )
     stop_repeats: bool = True
     qwen4_pool: Pool = POOL
+    qwen4_context: Context = CONTEXT
     pool_notice_closed: bool = False
+    qwen4_turbo: Annotated[TurboMode, BeforeValidator(_turbo_mode)] = TURBO
+    qwen4_thoughts: bool = True
 
 
 class VoiceConfig(BaseModel):

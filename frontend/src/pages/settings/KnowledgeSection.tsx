@@ -24,7 +24,7 @@ import {
   SectionTitle,
   SelectMenu,
 } from "../../ui";
-import { JobProgress } from "./JobProgress";
+import { DownloadProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
   mlx_platform:
@@ -131,9 +131,7 @@ function MlxRow({
               받기
             </button>
           )}
-          {model.state === "downloading" && (
-            <JobProgress job={progress} label="받는 중" />
-          )}
+          {model.state === "downloading" && <DownloadProgress job={progress} />}
         </span>
       </div>
       <span className="text-[12px] text-meta">

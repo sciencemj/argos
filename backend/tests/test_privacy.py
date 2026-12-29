@@ -119,7 +119,9 @@ class Pages(FakeDriver):
 def drivers(world: World) -> list[Pages]:
     made: list[Pages] = []
     browser = world.app.state.browser
-    (browser.browsers / "chromium_headless_shell-1").mkdir(parents=True, exist_ok=True)
+    (browser.browsers / "chromium_headless_shell-1" / "INSTALLATION_COMPLETE").mkdir(
+        parents=True, exist_ok=True
+    )
 
     def make(_path: Path) -> Pages:
         made.append(Pages())

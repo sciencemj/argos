@@ -27,6 +27,7 @@ from argos.models import (
     ContextSummary,
     EventLog,
     Message,
+    MessageThoughts,
     utcnow,
 )
 from argos.ws import Hub
@@ -261,6 +262,7 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
         ids = [m.id for m in replies]
         for message in replies:
             message.body = CLEARED_REPLY
+        await session.execute(delete(MessageThoughts).where(MessageThoughts.id.in_(ids)))
         await session.execute(  # they may have been summarised for later turns
             delete(ContextSummary).where(ContextSummary.space_id.in_({m.space_id for m in replies}))
         )
@@ -306,7 +308,7 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
             await session.scalars(
                 select(AgentRun.id).where(
                     AgentRun.id.in_(readers),
-                    AgentRun.status.in_(("queued", "running", "waiting_approval")),
+                    AgentRun.status.in_(("queued", "running", "waiting_approval", "repeating")),
                 )
             )
         )

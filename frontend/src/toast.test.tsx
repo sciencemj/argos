@@ -11,8 +11,7 @@ let requests: Request[];
 
 beforeEach(() => {
   requests = stubApi({
-    "GET /api/v1/mlx/settings": settings,
-    "PUT /api/v1/mlx/settings": settings,
+    "PATCH /api/v1/mlx/settings": settings,
   });
   render(
     <>
@@ -33,7 +32,7 @@ afterEach(() => {
 });
 
 const saved = async () => {
-  const puts = requests.filter((r) => r.method === "PUT");
+  const puts = requests.filter((r) => r.method === "PATCH");
   expect(puts).toHaveLength(1);
   return puts[0].clone().json();
 };
@@ -52,14 +51,14 @@ test("advice for a smaller Qwen4 leaves the focus and waits for the user", async
   fireEvent.click(shrink);
   expect(screen.getByRole("textbox")).toHaveFocus();
   expect(await screen.findByText(/^줄였어요/)).toBeVisible();
-  expect(await saved()).toEqual({ ...settings, qwen4_pool: "3.0" });
+  expect(await saved()).toEqual({ qwen4_pool: "3.0" });
 });
 
 test("closing the advice is remembered and changes nothing else", async () => {
   fireEvent.click(screen.getByRole("button", { name: "닫기" }));
   expect(screen.getByText(ADVICE)).not.toBeVisible();
   await vi.waitFor(async () =>
-    expect(await saved()).toEqual({ ...settings, pool_notice_closed: true }),
+    expect(await saved()).toEqual({ pool_notice_closed: true }),
   );
 });
 

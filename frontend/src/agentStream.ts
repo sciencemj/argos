@@ -16,6 +16,12 @@ export function appendToken(runId: string, text: string) {
   changed();
 }
 
+/** All of a run's text so far, after some of it was taken back. */
+export function setStreamText(runId: string, text: string) {
+  texts.set(runId, text);
+  changed();
+}
+
 export function setRunState(runId: string, name: string, tool?: string | null) {
   states.set(runId, { name, tool, since: Date.now() });
   changed();

@@ -94,18 +94,23 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
   가지 않고, 모델을 직접 골라도 보호 규칙은 그대로.
 - **`providers.py`·`runtime.py`**: 모델 연결(`openai`·`ollama`·`anthropic`·`mlx_local`·`claude_code`·`codex`, 키는 키체인만,
   환경 변수 키는 안 읽음)과 하나의 스트리밍 인터페이스. 위치(이 기기/내 네트워크/클라우드)는 쓸 때 계산(`LocalityProbe`).
+- **`efforts.py`**: 연결과 모델마다 고를 수 있는 생각 단계와 기본 단계. 앱 안 모델은 채팅 템플릿에서, Anthropic은 Models API(없으면 표), OpenAI·Gemini는 표,
+  Ollama는 서버가 말한 것에서 읽는다. 모델이 거절한 단계는 `runtime.py`가 단계 없이 한 번 더 묻고, 앱이 켜져 있는 동안 기억한다.
 - **`model_list.py`**: 연결이 쓸 수 있는 모델 목록을 프로바이더에 물어본다(저장하지 않음). `model_provider.model_id`는 기본 모델.
 - **`harness.py`·`tools.py`**: 네이티브 도구 루프와 도메인 도구(한 번 작성해 MCP와 공유). `decide()`가 권한 모드로
-  자동 실행/승인을 정한다. 삭제는 항상 `approval`. 클라우드 run은 비공개 스페이스를 못 본다.
+  자동 실행/승인을 정한다. 삭제는 `approval`을 기다린다. 예외는 설정에서 허용하고 스페이스에서 고른
+  `full_auto`(전부 자동)뿐이고, 지우기 직전에 `full_auto.py`가 다시 확인한다. 클라우드 run은 비공개 스페이스를 못 본다.
 - **`budgets.py`**: 클라우드 토큰·비용·동시 실행 한도.
 - **`mcp_server.py`**: 같은 프로세스의 `/mcp`(Streamable HTTP). `?agent=` 또는 `X-Argos-Agent`로 호출자 식별.
   바깥 에이전트는 클라우드로 본다. 새 삭제 도구는 `TARGETS`에 대상을 적어야 서버가 뜬다.
 - **지식**: `knowledge.py`(업로드·연결 폴더·옵시디언 볼트 → 변경 감지 → 조각 → FTS5 trigram + 로컬 임베딩 RRF,
   두 글자 낱말은 `LIKE`), `parsers.py`(Docling 있으면 사용, 없으면 내장). 원본은 읽기만.
+- **`thoughts.py`**: Qwen4가 답하기 전에 한 생각(`message_thoughts`, 메시지와 함께 지워짐). 그 엔진의 다음 프롬프트에만
+  쓰고 화면·API·`event_log`·클라우드에는 내보내지 않는다.
 - **앱 안 MLX**: `mlx_models.py`(받기 엔진·대화/라우터 목록), `mlx_embed.py`, `mlx_voice.py`. 모두 `MlxLocalRuntime` 하나를
   써서 모델 하나만 메모리에 둔다. Apple Silicon에서만, 테스트는 가짜 로더.
 - **Qwen4 엔진**: 따로 공개한 PyPI 패키지 `dotori`(github.com/sciencemj/dotori). 35B 모델의 전문가를 SSD에 두고 약 7.7GB(긴 대화는
-  8.5GB)로 돌린다. 폴더에 `experts.bin`이 있으면 `runtime.py`가 mlx-lm 대신 이 엔진으로 연다(글과 사진). 엔진 코드는
+  최대 약 8.9GB)로 돌린다. 프롬프트는 설정한 길이(`qwen4_context`, 기본 32,000토큰)까지이고 턴마다 새로 붙은 글만 읽는다(`prompt_memo.py`의 `state_for`). 폴더에 `experts.bin`이 있으면 `runtime.py`가 mlx-lm 대신 이 엔진으로 연다(글과 사진). 엔진 코드는
   그 저장소에서만 고치고(테스트와 `tools/run.sh check.py`도 거기서) 새 버전을 낸 뒤 `uv lock --upgrade-package dotori`로 올린다.
 - **오늘·명령**: `today.py`(모델 없이 브리핑), `command.py`(슬래시 명령·즉시 검색), `dreaming.py`(로컬 전용 제안),
   `follow_ups.py`, `review.py`(주간 회고), `drafts.py`(초안 나란히 검토), `voice_polish.py`.
@@ -126,7 +131,7 @@ CI(`.github/workflows/ci.yml`, `main` 푸시와 PR에서만): backend(ruff, pyri
 - `realtime.ts`: `/ws` 하나로 `object.*` → `invalidateFor`, `agent.*` → `agentStream.ts`. 재연결 시 전체 refetch.
 - 라우트(`routes.tsx`): `/today`, `/s/:spaceId?tab=`(채팅·할 일·일정·기억·자료), `/activity`, `/approvals`, `/review`,
   `/settings?tab=`, `/quick`. 셸은 `layout/Shell.tsx` + `Sidebar.tsx`.
-- `chat.tsx`(대화·입력창·결정 카드), `modelPicker.tsx`(모델 메뉴, 채팅에서 고른 모델은 스페이스별로 기억), `commandBar.tsx`, `DraftPanel.tsx`, `artifact.tsx`(sandbox iframe + 네트워크 없는 CSP),
+- `chat.tsx`(대화·입력창·결정 카드), `modelPicker.tsx`(봇·모델·생각·터보 패널, 채팅에서 고른 모델은 스페이스별로 기억), `commandBar.tsx`, `DraftPanel.tsx`, `artifact.tsx`(sandbox iframe + 네트워크 없는 CSP),
   `quickAdd.tsx`, `motion.tsx`.
 - `ui.tsx` 공용 컴포넌트: 네이티브 `<select>`·`window.confirm` 대신 `SelectMenu`·`ConfirmDialog`
   (테스트는 `test-select.ts`).

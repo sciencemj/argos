@@ -19,15 +19,18 @@ from argos import (
     call_markup,
     compaction,
     context_window,
+    full_auto,
     images,
     outgoing,
     perception,
     privacy,
     services,
+    thoughts,
     turn_record,
 )
 from argos.agent_browser import AgentBrowser
 from argos.config import Settings
+from argos.efforts import Efforts, apply_effort
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
 from argos.knowledge import QueryEmbed
 from argos.models import (
@@ -49,21 +52,23 @@ from argos.runtime import (
     MLX_CHAT_SETTING,
     Completion,
     MlxChatLLM,
+    MlxLocalRuntime,
     Msg,
+    RepeatChoice,
     RepeatedError,
     RunState,
     ToolCall,
-    apply_effort,
     complete,
+    on_ssd,
 )
 from argos.schemas import MlxChatConfig
 from argos.supervisor import JobSupervisor
-from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
+from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools, memory_note, unasked
 from argos.ws import Hub
 
 log = logging.getLogger(__name__)
 
-ACTIVE = ("queued", "running", "waiting_approval")
+ACTIVE = ("queued", "running", "waiting_approval", "repeating")
 
 
 class Slot:
@@ -124,6 +129,7 @@ STATUS_NOTE = {
     "queued": "대기 중",
     "running": "실행 중",
     "waiting_approval": "승인 기다리는 중",
+    "repeating": "같은 말을 반복해 멈춰 있음",
     "done": "완료",
     "error": "오류",
     "cancelled": "취소됨",
@@ -156,6 +162,7 @@ class Runner:
         where: LocalityProbe | None = None,
         embed_query: QueryEmbed | None = None,
         browser: AgentBrowser | None = None,
+        efforts: Efforts | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.embed_query = embed_query
@@ -168,9 +175,16 @@ class Runner:
         self.states: dict[str, tuple[RunState, str | None]] = {}  # last told, by run
         self.writing: dict[str, _Hooks] = {}  # what the active runs wrote so far, by run
         self.where = where or LocalityProbe()
+        self.efforts = efforts or Efforts(MlxLocalRuntime(), self.where)
         self.waits = ApprovalWaits()
         self.gate = Gate()
         self.jobs: dict[str, str] = {}  # run id -> job id
+        self.attended: set[str] = set()  # active runs the user asked for and may be watching
+        # Runs whose answer went round in circles, waiting for what the user wants. Without an
+        # answer for `repeat_wait` seconds, or for `alone_wait` without an open screen (a
+        # reload is back sooner), the answer ends before the loop.
+        self.choices: dict[str, asyncio.Future[RepeatChoice]] = {}
+        self.repeat_wait, self.alone_wait, self.repeat_poll = 180.0, 10.0, 1.0
 
     def guarded_sessions(self, run_id: str) -> async_sessionmaker[AsyncSession]:
         """Sessions for a run's tool writes and approvals: each write lock re-checks, inside
@@ -261,10 +275,17 @@ class Runner:
         decision: RouteDecision,
         bot: Bot | None,
         force_mode: str | None = None,
+        attended: bool = False,
     ) -> AgentRun:
-        """`force_mode` can only make the run stricter (an automation's approval gate)."""
+        """`force_mode` can only make the run stricter (an automation's approval gate).
+        `attended`: the user asked for it, so it may ask them something in between, and
+        only then may it delete without asking (full_auto.py)."""
         inherited = space.permission_mode or self.settings.permission_mode
         mode = stricter(force_mode, bot.permission_mode if bot else None, inherited) or inherited
+        # Chosen for this space itself: ARGOS_PERMISSION_MODE alone opens nothing.
+        chosen = attended and space.permission_mode == full_auto.FULL
+        if mode == full_auto.FULL and not (chosen and await full_auto.allowed(session)):
+            mode = full_auto.NEXT
         run = AgentRun(
             id=new_id(),  # known before the commit, to clean up after a cancelled one
             space_id=space.id,
@@ -290,6 +311,8 @@ class Runner:
             await asyncio.shield(self._abandon(session, run.id, error))
             raise
         self.jobs[run.id] = job.id
+        if attended:
+            self.attended.add(run.id)
         self.supervisor.note(job, f"{decision.provider_name} · {decision.model_id}")
         return run
 
@@ -315,6 +338,29 @@ class Runner:
             return False
         self.supervisor.cancel(job_id)
         return True
+
+    def choose(self, run_id: str, choice: RepeatChoice) -> bool:
+        """What the user wants of an answer that went round in circles; False when nothing
+        (or no longer) waits for it."""
+        waiting = self.choices.get(run_id)
+        if waiting is None or waiting.done():
+            return False
+        waiting.set_result(choice)
+        return True
+
+    async def wait_for_choice(self, run_id: str) -> RepeatChoice:
+        loop = asyncio.get_running_loop()
+        waiting = self.choices[run_id] = loop.create_future()
+        begun = seen = loop.time()
+        try:
+            while not (await asyncio.wait([waiting], timeout=self.repeat_poll))[0]:
+                now = loop.time()
+                seen = now if self.hub.clients else seen
+                if now - begun >= self.repeat_wait or now - seen >= self.alone_wait:
+                    return "end"
+            return waiting.result()
+        finally:
+            self.choices.pop(run_id, None)
 
     # Execution -------------------------------------------------------------------------
 
@@ -374,6 +420,15 @@ class Runner:
                 self._status(run)
             return run
 
+    async def _without_effort(self, run: AgentRun, provider: ModelProvider, wanted: str) -> None:
+        """The model does not take the step that was asked for: the answer says so, and the
+        composer offers it no longer."""
+        decision = {**(run.router_decision_json or {}), "effort": None, "effort_refused": wanted}
+        await self.set_run(run.id, router_decision_json=decision)
+        self.hub.publish(
+            {"type": "object.updated", "object_type": "model_provider", "object_id": provider.id}
+        )
+
     async def execute(self, run_id: str) -> None:
         answer, status, failed, stopped = "", "done", None, False
         try:
@@ -397,6 +452,7 @@ class Runner:
             ending.result()
         finally:
             self.jobs.pop(run_id, None)
+            self.attended.discard(run_id)
             self.states.pop(run_id, None)
             self.writing.pop(run_id, None)
         if stopped:
@@ -435,6 +491,10 @@ class Runner:
                 },
                 hooks.actor,
             )
+            if hooks.thoughts and status == "done" and not cleared:
+                saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
+                if MlxChatConfig.model_validate(saved or {}).qwen4_thoughts:  # still on
+                    thoughts.keep(session, reply, hooks.thoughts)
         if ran is not None:
             self._status(ran)
         return reply.id
@@ -466,8 +526,9 @@ class Runner:
             except Exception:
                 log.exception("the approvals of run %s were not voided", run_id)
             written = "".join(hooks.written) if hooks else ""
-            if isinstance(exc, RepeatedError):
-                written = written[: len(written) - exc.extra]
+            # Not the loop it was stopped in, or was waiting in for the user.
+            extra = exc.extra if isinstance(exc, RepeatedError) else hooks.extra if hooks else 0
+            written = written[: len(written) - extra]
             answer = call_markup.without_unfinished(written, self.registry.tools)
         reply_id = None
         if hooks and answer:
@@ -542,13 +603,16 @@ class Runner:
 
         gated = await connect()
         llm = gated.inner
-        apply_effort(llm, (run.router_decision_json or {}).get("effort"))
         if isinstance(llm, MlxChatLLM):  # the setting as it is now: no restart needed
             async with self.sessionmaker() as session:
                 saved: Any = await services.get_setting(session, MLX_CHAT_SETTING)
             chosen = MlxChatConfig.model_validate(saved or {})
             llm.answer_tokens, llm.stop_repeats = chosen.answer_tokens, chosen.stop_repeats
-            llm.runtime.pool = chosen.qwen4_pool
+            llm.runtime.pool, llm.runtime.turbo = chosen.qwen4_pool, chosen.qwen4_turbo
+            llm.context = chosen.qwen4_context
+            llm.keep_thoughts = chosen.qwen4_thoughts and on_ssd(llm.model)
+            if run_id in self.attended:
+                llm.ask, llm.can_ask = hooks.repeating, lambda: self.hub.clients > 0
         see = bool(getattr(llm, "takes_images", False)) and not cloud
 
         def told(m: Message) -> Msg:
@@ -574,6 +638,8 @@ class Runner:
             try:
                 written = await complete(writer, asked)
             except RepeatedError as exc:
+                if not exc.text:  # a loop from the start: nothing to keep
+                    raise
                 return exc.text
             await hooks.usage(written)
             return written.text
@@ -582,15 +648,24 @@ class Runner:
             part = past.messages[:covered]
             await compaction.save(self.sessionmaker, space.id, thread, cloud, part, body, came)
 
-        specs = self.registry.specs(cloud=cloud, vision=getattr(llm, "vision", True))
+        tools = list(self.registry.tools.values())
+        if run.permission_mode == full_auto.FULL:
+            tools = [unasked(t) for t in tools]
+        specs = ToolRegistry(tools).specs(cloud=cloud, vision=getattr(llm, "vision", True))
         system = system_prompt(space, bot, {s.name for s in specs})
         words = context_window.tokens(system)
         fixed = words + context_window.spec_tokens(specs)
         room = await context_window.room(provider, model_id, llm, self.where, fixed)
+        # Now: Ollama may just have said how this model can think.
+        steps = self.efforts.of(provider, model_id)
+        wanted = (run.router_decision_json or {}).get("effort")
+        taken = bool(wanted) and steps.take(wanted)
+        apply_effort(llm, wanted if taken else None, steps)
         room, specs = context_window.fitting(room, words, specs)
+        hooks.room = room.prompt
         offered = {s.name for s in specs}
         system = system_prompt(space, bot, offered)  # no rules for tools it does not get
-        registry = ToolRegistry([t for t in self.registry.tools.values() if t.name in offered])
+        registry = ToolRegistry([t for t in tools if t.name in offered])
         view = await compaction.choose(
             past,
             lambda m: told(m).content,
@@ -601,15 +676,29 @@ class Runner:
             keep,
         )
         here = frozenset((space.id,))
-        messages = [Msg("system", system, sources=here), *map(told, view.messages)]
+        history = list(map(told, view.messages))
+        if getattr(llm, "keep_thoughts", False) and not cloud:
+            # In what the words leave of their room, so no summary comes sooner for them.
+            used = sum(map(context_window.size, history)) + context_window.tokens(view.note)
+            behind = await thoughts.recall(self.sessionmaker, view.messages, room.history - used)
+            for m, message in zip(view.messages, history, strict=True):
+                if row := behind.get(m.id):
+                    message.thoughts = row.body
+                    message.sources = (message.sources or set()) | set(row.sources)
+        messages = [Msg("system", system, sources=here), *history]
         if view.note:  # with the first question kept, not in the system prompt (its cache)
             if len(messages) < 2 or messages[1].role != "user":
                 messages.insert(1, Msg("user", sources=here))
             messages[1].sources = view.sources | (messages[1].sources or set())
             messages[1].content = f"{view.note}\n\n{messages[1].content}".strip()
+        more = "Others are not shown: `recall` finds them." if "recall" in offered else ""
+        async with self.sessionmaker() as session:
+            known, came = await memory_note(session, space.id, cloud, room.history // 4, more)
         for message in reversed(messages):
-            if message.role == "user":
+            if message.role == "user":  # like the time, not in the system prompt: they change
+                message.content += f"\n\n{known}" if known else ""
                 message.content += f"\n\n{now_note(self.settings.timezone)}"
+                message.sources = (message.sources or set()) | came
                 break
         ctx = ToolContext(
             guarded,
@@ -626,18 +715,29 @@ class Runner:
             timezone=self.settings.timezone,
         )
         mode: PermissionMode = run.permission_mode  # type: ignore[assignment]
-        result = await run_loop(
-            gated,
-            messages,
-            registry,
-            ctx,
-            mode,
-            hooks,
-            self.settings.max_tool_steps,
-            prompt_tokens=room.prompt - context_window.spec_tokens(specs),
-            window=room.window,
-        )
-        return result.text or "(빈 답변)"
+        try:
+            result = await run_loop(
+                gated,
+                messages,
+                registry,
+                ctx,
+                mode,
+                hooks,
+                self.settings.max_tool_steps,
+                prompt_tokens=room.prompt - context_window.spec_tokens(specs),
+                window=room.window,
+            )
+        finally:
+            refused = bool(getattr(llm, "refused", False))
+            if refused:
+                self.efforts.refuse(provider, model_id)
+            if wanted and (refused or not taken):
+                await self._without_effort(run, provider, wanted)
+        hooks.thoughts = result.thoughts
+        body = result.text or "(빈 답변)"
+        if body != "".join(hooks.written):  # the screen ends with what is saved
+            hooks.show(body)
+        return body
 
 
 class _Hooks:
@@ -657,6 +757,8 @@ class _Hooks:
         self.thread = thread
         self.actor = actor
         self.written: list[str] = []  # the text shown so far, over all steps
+        self.thoughts = ""  # behind the answer, once it is there (thoughts.py)
+        self.extra = 0  # characters at its end that are a loop, while the user is asked
         # Where all that was in its prompts came from; ToolContext.sources is this set.
         self.sources = set(run.sources)
         self._stored = set(run.sources)
@@ -670,6 +772,7 @@ class _Hooks:
         self.cloud = cloud
         self.slot = slot
         self.seq = 0
+        self.room: int | None = None  # tokens one request of this turn may have
 
     async def before_call(self) -> None:
         """Before every cloud request, a summary's too: a long tool loop stops at the
@@ -703,8 +806,9 @@ class _Hooks:
             asked.sources = sorted({*asked.sources, *now})
         self._stored = set(now)
 
-    async def usage(self, completion: Completion) -> None:
-        """Metered per call, so budgets see a run's spending while it runs."""
+    async def usage(self, completion: Completion, asked: int | None = None) -> None:
+        """Metered per call, so budgets see a run's spending while it runs. `asked`: our
+        estimate of the request, for a call of the turn itself (not a summary's)."""
         spent = completion.input_tokens + completion.output_tokens
         cost = completion.cost_usd
         if cost is None:
@@ -716,11 +820,18 @@ class _Hooks:
                 completion.output_tokens,
                 where,
             )
+        last: dict[str, Any] = {}
+        if asked is not None:
+            last = {
+                "context_used": context_window.used(completion, asked),
+                "context_room": self.room,
+            }
         async with self.runner.sessionmaker() as session:
             await session.execute(
                 update(AgentRun)
                 .where(AgentRun.id == self.run_id)
                 .values(
+                    **last,
                     input_tokens=AgentRun.input_tokens + completion.input_tokens,
                     output_tokens=AgentRun.output_tokens + completion.output_tokens,
                     cloud_tokens=AgentRun.cloud_tokens + (spent if self.cloud else 0),
@@ -738,6 +849,34 @@ class _Hooks:
             {"type": "agent.token", "run_id": self.run_id, "space_id": self.space_id, "text": text}
         )
 
+    async def rewind(self, count: int) -> None:
+        text = "".join(self.written)
+        self.extra = 0
+        self.show(text[: len(text) - count])
+
+    def show(self, text: str) -> None:
+        self.written = [text]
+        # All of it: a screen counts characters in another way.
+        self.runner.hub.publish(
+            {
+                "type": "agent.text",
+                "run_id": self.run_id,
+                "space_id": self.space_id,
+                "text": self.written[0],
+            }
+        )
+
+    async def repeating(self, extra: int) -> RepeatChoice:
+        """The answer goes round in circles: the last `extra` characters shown are that."""
+        runner, self.extra = self.runner, extra
+        await runner.set_run(self.run_id, status="repeating")
+        async with runner.gate.released(self.slot):
+            choice = await runner.wait_for_choice(self.run_id)
+        await runner.set_run(self.run_id, status="running")
+        if choice == "on":
+            self.extra = 0
+        return choice
+
     async def step(
         self,
         kind: Literal["tool_call", "tool_result", "status"],
@@ -748,7 +887,7 @@ class _Hooks:
     ) -> None:
         self.seq += 1
         if self.written and self.written[-1] != "\n\n":
-            self.written.append("\n\n")
+            await self.token("\n\n")
         if tool_name == "os_context" and kind == "tool_result":
             # The captured OS context goes to the model only: never into agent_run_step or
             # /ws, so "최근 감지 맥락 지우기" leaves no copy behind.
@@ -816,6 +955,10 @@ class _Hooks:
             if read and await perception.read_then_cleared(session, decision_json):
                 return "refuse"
             if tool.name == "browser_type" and await privacy.hidden(session, self.sources):
+                return "ask"
+            if tool.kind == "destructive" and not (
+                run and await full_auto.may_delete(session, run)
+            ):
                 return "ask"
         return "ask" if read and tool.kind != "read" else decision
 

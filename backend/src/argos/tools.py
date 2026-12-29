@@ -5,29 +5,35 @@ one is refused."""
 
 import contextlib
 import json
+import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import reduce
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field
 from pydantic.fields import FieldInfo
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, Integer, and_, func, or_, select
+from sqlalchemy import cast as cast_sql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from argos import drafts, follow_ups, knowledge, page_text, perception, privacy, services
+from argos import drafts, follow_ups, full_auto, knowledge, page_text, perception, privacy, services
 from argos.agent_browser import AgentBrowser, BrowserError, Driver, Element
 from argos.config import Settings
+from argos.context_window import tokens
 from argos.models import UNKNOWN, Approval, Draft, Event, Memory, Message, Space, Task, utcnow
-from argos.runtime import ToolSpec
+from argos.runtime import MEMORIES, ToolSpec
 from argos.schemas import (
     MAX_DRAFT,
     EventIn,
     EventOut,
     EventPatch,
     FollowUpOut,
+    MemoryConfig,
     MemoryOut,
     MemorySourceOut,
     SpaceOut,
@@ -254,8 +260,8 @@ class RememberArgs(BaseModel):
     )
     inferred: bool = Field(
         default=False,
-        description="True when you guessed it (a preference the user did not state): it "
-        "waits for the user's confirmation before it is used",
+        description="True when the user did not ask you to save it. The status in the result "
+        "says whether it is in use (active) or waits for the user to confirm it (pending)",
     )
     expires_at: AwareDatetime | None = Field(
         default=None, description="When it stops applying (e.g. the end of this semester)"
@@ -263,7 +269,7 @@ class RememberArgs(BaseModel):
 
 
 class RecallArgs(BaseModel):
-    query: str | None = Field(default=None, description="Words the memory contains")
+    query: str | None = Field(default=None, description="Words to look for; any may match")
     space_id: str | None = Field(
         default=None, description="Only main memories and this space's; omit for all"
     )
@@ -315,17 +321,35 @@ class RenderArtifactArgs(BaseModel):
         description="html: a static page (scripts don't run); svg; mermaid: a diagram; "
         "tsx: an interactive Preact component (export default), the only kind that runs code"
     )
-    code: str = Field(min_length=1, max_length=MAX_ARTIFACT_CODE)
+    code: str = Field(
+        min_length=1,
+        max_length=MAX_ARTIFACT_CODE,
+        description="The complete code. In tsx, useState draws the screen again; argos.save only "
+        "stores the state for the next time, so call both:\n"
+        'import { useState } from "react";\n'
+        "export default function App() {\n"
+        "  const [n, setN] = useState(argos.state ?? 0);\n"
+        "  const change = (v) => { setN(v); argos.save(v); };\n"
+        "  return <button onClick={() => change(n + 1)}>{n}</button>;\n"
+        "}\n"
+        'Things to tick off are real checkboxes (<input type="checkbox" checked onChange>).',
+    )
     state: Any = Field(
         default=None,
-        description="Optional starting state for a tsx mini app (JSON). The app reads "
-        "argos.state, saves with argos.save(state) and hears state saved elsewhere "
-        "through argos.onState(fn).",
+        description="Optional first argos.state of a tsx app (JSON). argos.onState(fn) hears "
+        "state saved on another screen.",
     )
 
 
 class OsContextArgs(BaseModel):
     limit: int = Field(default=5, ge=1, le=20)
+
+
+MEMORY_SETTING = "memory"
+
+
+async def memory_config(session: AsyncSession) -> MemoryConfig:
+    return MemoryConfig.model_validate(await services.get_setting(session, MEMORY_SETTING) or {})
 
 
 def memory_scope(space_id: str | None) -> str:
@@ -340,6 +364,39 @@ def usable_memory(now: datetime | None = None) -> ColumnElement[bool]:
         Memory.superseded_by_id.is_(None),
         or_(Memory.expires_at.is_(None), Memory.expires_at > (now or utcnow())),
     )
+
+
+MEMORY_NOTE = 400  # tokens of a turn that saved memories may take
+
+
+async def memory_note(
+    session: AsyncSession, space_id: str, cloud: bool, room: int, more: str
+) -> tuple[str, set[str]]:
+    """The memories a turn is told, newest first and each one whole, with their sources; empty
+    without any. Not those from another private space, on this Mac neither: question and answer
+    would carry that source, and no cloud model could see them later. `room`: at most so many
+    tokens; `more`: said when some are left out."""
+    query = select(Memory).where(
+        usable_memory(),
+        Memory.scope.in_(("main", memory_scope(space_id))),
+        privacy.visible(Memory, *(() if cloud else (space_id, privacy.LOCAL))),
+    )
+    # shortcut: no older one is looked at; more than this many never fit.
+    newest = query.order_by(Memory.created_at.desc(), Memory.id.desc()).limit(MEMORY_NOTE // 2)
+    left = min(MEMORY_NOTE, room) - tokens(MEMORIES + more)
+    lines: list[str] = []
+    came: set[str] = set()
+    rows = list(await session.scalars(newest))
+    for memory in rows:
+        line = f"- {' '.join(memory.content.split())}"
+        if (size := tokens(line)) <= left:
+            left -= size
+            lines.append(line)
+            came |= privacy.of(memory)
+    if not lines:
+        return "", came
+    rest = f"\n{more}" if len(lines) < len(rows) else ""
+    return "\n".join([MEMORIES, *lines]) + rest + "]", came
 
 
 async def memories_out(session: AsyncSession, rows: Iterable[Memory]) -> list[MemoryOut]:
@@ -412,8 +469,9 @@ async def list_spaces(ctx: ToolContext, _: NoArgs) -> list[dict[str, Any]]:
         query = query.where(Space.private.is_(False))
     async with ctx.sessionmaker() as session:
         rows = list(await session.scalars(query))
+        spaces = await full_auto.shown(session, *map(SpaceOut.model_validate, rows))
     ctx.came(*(r.id for r in rows))
-    return [SpaceOut.model_validate(r).model_dump(mode="json") for r in rows]
+    return [s.model_dump(mode="json") for s in spaces]
 
 
 async def list_tasks(ctx: ToolContext, args: ListTasksArgs) -> list[dict[str, Any]]:
@@ -841,10 +899,10 @@ async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
 
 async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     async with ctx.sessionmaker() as session, services.write_lock(session):
-        await _guard_item(session, ctx, Task, args.id)
+        title = (await _guard_item(session, ctx, Task, args.id)).title
         await services.delete(session, ctx.hub, Task, args.id, ctx.actor)
         await _stamp_approval(session, ctx)
-    return {"deleted": args.id}
+    return {"deleted": args.id, "title": title}
 
 
 def day_bounds(day: date, timezone: str) -> tuple[datetime, datetime]:
@@ -906,10 +964,10 @@ async def update_event(ctx: ToolContext, args: UpdateEventArgs) -> dict[str, Any
 
 async def delete_event(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:
     async with ctx.sessionmaker() as session, services.write_lock(session):
-        await _guard_item(session, ctx, Event, args.id)
+        title = (await _guard_item(session, ctx, Event, args.id)).title
         await services.delete(session, ctx.hub, Event, args.id, ctx.actor)
         await _stamp_approval(session, ctx)
-    return {"deleted": args.id}
+    return {"deleted": args.id, "title": title}
 
 
 async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
@@ -919,11 +977,12 @@ async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
             raise services.NotFoundError(f"space {args.space_id} not found")
         if args.expires_at is not None and args.expires_at <= utcnow():
             raise services.InvalidError("expires_at is in the past", "memory_expired")
+        waits = args.inferred and (await memory_config(session)).ask_first
         data = {
             "scope": memory_scope(args.space_id),
             "content": args.content,
             "origin": "inferred" if args.inferred else "explicit",
-            "status": "pending" if args.inferred else "active",
+            "status": "pending" if waits else "active",
             "expires_at": args.expires_at,
             # Over MCP there is no message, and the default space is not where it was said.
             "source_message_id": ctx.message_id,
@@ -933,14 +992,35 @@ async def remember(ctx: ToolContext, args: RememberArgs) -> dict[str, Any]:
         return MemoryOut.model_validate(memory).model_dump(mode="json")
 
 
+# What Korean puts behind a noun: "이름은" is to find "이름".
+PARTICLE = re.compile(
+    "(?:이?라고|이?랑|이?나|에서|에게|에|한테|께|으?로|까지|부터|처럼|보다|마다|"
+    "이에요|예요|은|는|이|가|을|를|의|와|과|도|만)$"
+)
+
+
+def search_words(query: str) -> list[str]:
+    """The words to look for, without their particles. Single letters and "of" or "is" only
+    when there is nothing else."""
+    words = re.findall(r"\w+", unicodedata.normalize("NFC", query))
+    out: list[str] = []
+    for word in words:
+        while len(short := PARTICLE.sub("", word)) >= 2 and short != word:  # "집에서는"
+            word = short
+        if len(word) > 2 or (len(word) == 2 and (not word.isascii() or word.isupper())):
+            out.append(word)
+    return list(dict.fromkeys(out or words))[:20]
+
+
 async def recall(ctx: ToolContext, args: RecallArgs) -> list[dict[str, Any]]:
-    query = (
-        select(Memory).where(usable_memory()).order_by(Memory.created_at.desc()).limit(args.limit)
-    )
+    query = select(Memory).where(usable_memory()).limit(args.limit)
     if args.space_id:
         query = query.where(Memory.scope.in_(("main", memory_scope(args.space_id))))
-    if args.query:
-        query = query.where(Memory.content.icontains(args.query, autoescape=True))
+    if words := search_words(args.query or ""):
+        hits = [Memory.content.icontains(word, autoescape=True) for word in words]
+        found = reduce(lambda a, b: a + b, (cast_sql(hit, Integer) for hit in hits))
+        query = query.where(or_(*hits)).order_by(found.desc())
+    query = query.order_by(Memory.created_at.desc())
     async with ctx.sessionmaker() as session:
         await _guard(session, ctx, args.space_id)
         if ctx.cloud:  # filtered in the same query that reads: a space made private never leaks
@@ -967,6 +1047,15 @@ async def os_context(ctx: ToolContext, args: OsContextArgs) -> list[dict[str, An
         return (await perception.recent(session))[: args.limit]
 
 
+# What a delete tool says of the approval, and in a run that needs none (full_auto.py).
+APPROVED = "call this at once: Argos itself asks the user to approve, so do not ask in text."
+UNASKED = "call this at once, without asking in text: the user can undo it."
+
+
+def unasked(tool: ToolDef) -> ToolDef:
+    return replace(tool, description=tool.description.replace(APPROVED, UNASKED))
+
+
 def core_tools() -> ToolRegistry:
     return ToolRegistry(
         [
@@ -979,7 +1068,8 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "list_tasks",
-                "List tasks, optionally by space and status.",
+                "List tasks, optionally by space and status: todo, in_progress, review or done. "
+                "All but done are unfinished: to find those, leave status out.",
                 "read",
                 ListTasksArgs,
                 list_tasks,
@@ -1001,7 +1091,7 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "delete_task",
-                "Delete a task (asks the user first).",
+                f"Delete a task. When asked to, {APPROVED}",
                 "destructive",
                 IdArgs,
                 delete_task,
@@ -1027,7 +1117,7 @@ def core_tools() -> ToolRegistry:
             ),
             ToolDef(
                 "delete_event",
-                "Delete an event (asks the user first).",
+                f"Delete an event. When asked to, {APPROVED}",
                 "destructive",
                 IdArgs,
                 delete_event,
@@ -1076,14 +1166,18 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "remember",
                 "Save a lasting fact about the user or their work (a preference, a decision, "
-                "a name) so later conversations can use it.",
+                "a name, a habit, where they live) so later conversations can use it, also when "
+                "they only mention it. Unless the user asks you to remember it, never save: a "
+                "price or another amount that soon changes; the date of a single event (an exam, "
+                "an appointment); options being compared; what only a page, file or mail says.",
                 "write",
                 RememberArgs,
                 remember,
             ),
             ToolDef(
                 "recall",
-                "Look up saved memories, newest first, optionally by words or space.",
+                "Look up saved memories, optionally by words (those with the most of them first) "
+                "or space; newest first.",
                 "read",
                 RecallArgs,
                 recall,
@@ -1091,7 +1185,8 @@ def core_tools() -> ToolRegistry:
             ToolDef(
                 "search_knowledge",
                 "Search the user's documents (uploaded files, linked folders, Obsidian notes) "
-                "by words and meaning. Returns passages with their file and page/section: "
+                "by words and meaning. They may also hold dates and plans that are not in "
+                "events or tasks. Returns passages with their file and page/section: "
                 "cite them as (file · page) when you use them.",
                 "read",
                 SearchKnowledgeArgs,
@@ -1102,9 +1197,9 @@ def core_tools() -> ToolRegistry:
                 "Show the user a visual or interactive artifact in the chat: a static HTML "
                 "page, an SVG, a Mermaid diagram, or an interactive TSX (Preact) component. "
                 "A TSX app runs in a worker with no network, no links and no innerHTML "
-                "(render with JSX only); it keeps state with argos.save(state) and may ask "
-                "the user to create a task or send a message through "
-                "argos.action(name, payload).",
+                "(render with JSX only). It may ask the user to approve "
+                'argos.action("create_task", {title, due_at}) or '
+                'argos.action("send_message", {text}).',
                 "read",
                 RenderArtifactArgs,
                 render_artifact,
