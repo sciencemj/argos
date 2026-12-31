@@ -43,12 +43,12 @@ async def close_browser(browser: BrowserDep) -> BrowserOut:
 
 @router.websocket("/ws/browser")
 async def browser_socket(websocket: WebSocket) -> None:
-    """Out: {type: state|frame|pointer}. In: look (whether this screen shows the picture),
-    control, size (the panel's), and while the user has the browser, click, key, text,
-    compose (text not finished yet), scroll, goto, back, forward and reload. A frame has the
-    number of its page's size (`size`), a click and a scroll the number of the frame they
-    were made on. What comes in while the browser is busy waits in order: scrolls one behind
-    the other become one, and of `compose` the last counts."""
+    """Out: {type: state|frame|pointer}. In: look (whether this screen shows the `picture`
+    and has the `panel` open), control, size (the panel's), and while the user has the
+    browser, click, key, text, compose (text not finished yet), scroll, goto, back, forward
+    and reload. A frame has the number of its page's size (`size`), a click and a scroll the
+    number of the frame they were made on. What comes in while the browser is busy waits in
+    order: scrolls one behind the other become one, and of `compose` the last counts."""
     extra: list[str] = websocket.app.state.settings.ws_allowed_origins
     if not origin_allowed(websocket.headers.get("origin"), extra):
         await websocket.close(code=1008)
@@ -114,7 +114,7 @@ async def browser_socket(websocket: WebSocket) -> None:
                 continue
             message = cast(dict[str, Any], received)
             if message.get("type") == "look":  # waits for nothing: they look now
-                browser.look(queue, bool(message.get("picture")))
+                browser.look(queue, bool(message.get("picture")), bool(message.get("panel")))
                 continue
             if message.get("type") == "scroll":
                 try:

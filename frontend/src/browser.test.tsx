@@ -577,31 +577,33 @@ test("the server hears whether the picture can be seen here", async () => {
   let window: DocumentVisibilityState = "visible";
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => window);
   const looks = () =>
-    sent.splice(0).flatMap((m) => (m.type === "look" ? [m.picture] : []));
+    sent
+      .splice(0)
+      .flatMap((m) => (m.type === "look" ? [[m.picture, m.panel]] : []));
   const stop = connectBrowser();
   const { router } = renderApp("/s/s-algo");
   await screen.findByRole("button", { name: "검색·명령" });
   await act(async () => handleBrowser({ ...state, open: false }));
   expect(looks()).toEqual([]);
   await act(async () => handleBrowser(state)); // the small laptop
-  expect(looks()).toEqual([true]);
-  await act(async () => showBrowser(true)); // the panel in its place: still one
-  expect(looks()).toEqual([]);
+  expect(looks()).toEqual([[true, false]]);
+  await act(async () => showBrowser(true)); // the panel in its place, told once
+  expect(looks()).toEqual([[true, true]]);
   window = "hidden";
   fireEvent(document, new Event("visibilitychange"));
-  expect(looks()).toEqual([false]);
+  expect(looks()).toEqual([[false, true]]);
   act(() => connected?.()); // a new connection knows nothing yet
-  expect(looks()).toEqual([false]);
+  expect(looks()).toEqual([[false, true]]);
   window = "visible";
   fireEvent(document, new Event("visibilitychange"));
-  expect(looks()).toEqual([true]);
+  expect(looks()).toEqual([[true, true]]);
   await act(async () => router.navigate("/activity")); // the panel stays
   expect(looks()).toEqual([]);
   await act(async () => showBrowser(false));
-  await vi.waitFor(() => expect(looks()).toEqual([false])); // once it has slid away
+  await vi.waitFor(() => expect(looks()).toEqual([[false, false]])); // once it has slid away
   await act(async () => router.navigate("/s/s-algo"));
-  expect(looks()).toEqual([true]);
+  expect(looks()).toEqual([[true, false]]);
   await act(async () => handleBrowser({ ...state, open: false }));
-  expect(looks()).toEqual([false]);
+  expect(looks()).toEqual([[false, false]]);
   stop();
 });

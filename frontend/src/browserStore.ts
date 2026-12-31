@@ -89,27 +89,34 @@ export const sendBrowser = (message: Record<string, unknown>) => {
     socket.send(JSON.stringify({ ...message, space_id: currentSpace() }));
 };
 
-let pictures = 0; // on this screen now: the panel's, the small laptop's
-let told = false;
-/** Tells the server whether the picture can be seen here: it makes none for nobody. */
-function look(again = false) {
-  const picture = pictures > 0 && document.visibilityState === "visible";
-  if (picture === told && !again) return;
-  told = picture;
-  sendBrowser({ type: "look", picture });
+/** What shows the picture on this screen now. */
+const pictures = { panel: 0, laptop: 0 };
+let told = "";
+/** Tells the server whether the picture can be seen here (it makes none for nobody), and
+ * whether the panel is open: then it keeps a page longer. */
+function look() {
+  const { panel, laptop } = pictures;
+  const now = {
+    picture: panel + laptop > 0 && document.visibilityState === "visible",
+    panel: panel > 0,
+  };
+  const news = JSON.stringify(now);
+  if (news === told) return;
+  told = news;
+  sendBrowser({ type: "look", ...now });
 }
 
 /** For what shows the picture, while it does (`on`). */
-export function useLook(on = true) {
+export function useLook(where: keyof typeof pictures, on = true) {
   useEffect(() => {
     if (!on) return;
-    pictures += 1;
+    pictures[where] += 1;
     queueMicrotask(look); // after both, when the panel takes the laptop's place
     return () => {
-      pictures -= 1;
+      pictures[where] -= 1;
       queueMicrotask(look);
     };
-  }, [on]);
+  }, [where, on]);
 }
 
 export function connectBrowser(): () => void {
@@ -120,7 +127,8 @@ export function connectBrowser(): () => void {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(url);
     socket.onopen = () => {
-      look(true);
+      told = ""; // it knows nothing yet
+      look();
       set({ connections: view.connections + 1 });
     };
     socket.onmessage = (event) => handleBrowser(JSON.parse(event.data));
@@ -129,11 +137,10 @@ export function connectBrowser(): () => void {
     };
   };
   open();
-  const seen = () => look();
-  document.addEventListener("visibilitychange", seen);
+  document.addEventListener("visibilitychange", look);
   return () => {
     stopped = true;
-    document.removeEventListener("visibilitychange", seen);
+    document.removeEventListener("visibilitychange", look);
     clearTimeout(retry);
     socket?.close();
   };

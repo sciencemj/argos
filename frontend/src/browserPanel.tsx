@@ -626,7 +626,7 @@ export function BrowserPanel() {
 function Panel({ state }: { state: BrowserState }) {
   const area = useRef<HTMLDivElement>(null);
   usePageHeight(area);
-  useLook();
+  useLook("panel");
   const { controlled } = state;
   return (
     <div className="flex h-full flex-col max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]">
@@ -778,7 +778,7 @@ export function BrowserMini({
 }) {
   const { state, frame, pointer } = useBrowser();
   const on = useBrowserMini(spaceId);
-  useLook(on);
+  useLook("laptop", on);
   if (!on || !state) return null;
   // The lid keeps a laptop's shape: of a taller page, the part around the last press.
   const above = Math.min(

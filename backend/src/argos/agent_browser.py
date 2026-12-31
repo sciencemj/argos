@@ -28,7 +28,9 @@ HEIGHT = (700, 1800)  # follows the panel in the app
 # for one (PICTURE, 1,500 tokens at Anthropic's 750 pixels each).
 MAX_SHOT = 1120
 NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
-IDLE_CLOSE = 15 * 60  # seconds without use
+# Seconds without use after which it closes: Chromium holds hundreds of megabytes.
+IDLE_CLOSE = 3 * 60
+IDLE_CLOSE_USER = 15 * 60  # the user drove it (they may have logged in) or has its panel open
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
 # Pressing something like this can't be taken back: always ask first.
 RISKY = re.compile(
@@ -533,6 +535,7 @@ class AgentBrowser:
         self._free.set()
         self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._eyes: set[asyncio.Queue[dict[str, Any]]] = set()  # those that show the picture
+        self._panels: set[asyncio.Queue[dict[str, Any]]] = set()  # that have the panel open
         self._showing: asyncio.Task[None] | None = None
         self._frame: dict[str, Any] | None = None  # the last one, as it was sent
         # Counts how often a page was laid out at a size, or the user took it over during a
@@ -545,6 +548,9 @@ class AgentBrowser:
         self.turn = 0  # how often the browser was handed back: nothing sent before counts then
         self._install: Job | None = None
         self._used = 0.0
+        self._in_use = False  # it was, since `idle_loop` last looked
+        self._by_hand = False  # the user drove it since it was opened
+        self._runs: set[str] = set()  # that used it since it was opened
         self.height = HEIGHT[0]
         self._wanted = HEIGHT[0]
         self._fitting: asyncio.Task[None] | None = None
@@ -603,12 +609,16 @@ class AgentBrowser:
         return queue
 
     def unwatch(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
-        self.look(queue, False)
+        self.look(queue, False, False)
         self._watchers.discard(queue)
 
-    def look(self, queue: asyncio.Queue[dict[str, Any]], picture: bool) -> None:
-        """Whether this screen shows the picture, in a window that can be seen. Chromium
-        makes pictures only while one does: they cost more than most pages themselves."""
+    def look(self, queue: asyncio.Queue[dict[str, Any]], picture: bool, panel: bool) -> None:
+        """Whether this screen shows the picture, in a window that can be seen, and whether
+        the panel is open there, seen or not. Chromium makes pictures only while one is seen:
+        they cost more than most pages themselves."""
+        if panel != (queue in self._panels):
+            (self._panels.add if panel else self._panels.discard)(queue)
+            self._in_use = True
         before = bool(self._eyes)
         (self._eyes.add if picture else self._eyes.discard)(queue)
         if before == bool(self._eyes):
@@ -720,7 +730,10 @@ class AgentBrowser:
                     if private if cloud else private - told - MARKS:
                         await self.close()
                 elif self._driver is None or (cloud and private):
-                    raise BrowserError("no page you may see is open: open one with browser_open")
+                    raise BrowserError(
+                        "no page you may see is open (one that nobody uses is closed after a "
+                        "few minutes): open it with browser_open"
+                    )
                 await self._finish()
                 driver = await self._open()
                 if self.controlled:
@@ -729,7 +742,9 @@ class AgentBrowser:
                 told |= self.sources
                 self.run_id, self.space_id, self.action = run_id, space_id, action
                 self.problem = ""
-                self._used = clock()
+                self._in_use = True
+                if run_id:
+                    self._runs.add(run_id)
                 self._changed()
                 self._cut = False
                 self._step = asyncio.ensure_future(work(driver))
@@ -772,6 +787,7 @@ class AgentBrowser:
     # The user ----------------------------------------------------------------------------
 
     def control(self, on: bool) -> None:
+        self._in_use = True
         if on:
             self._free.clear()
             self._missed = False
@@ -849,10 +865,12 @@ class AgentBrowser:
             types = kind in ("text", "compose") and self._composing[1] == turn
             if kind != "scroll" and not types:
                 await self._finish()
+            self._by_hand = self._driver is not None
             if kind == "goto":
                 if self._driver is None:  # opened by hand: shown where they were
                     self.space_id = message.get("space_id") or None
                 driver = await self._open()
+                self._by_hand = True
                 url = str(message.get("url", ""))
                 try:
                     await driver.goto(url if "://" in url else f"https://{url}")
@@ -884,7 +902,6 @@ class AgentBrowser:
                 await driver.scroll(float(message["dy"]))
             else:
                 return
-            self._used = asyncio.get_running_loop().time()
             before = self.state()
             await self._refresh(driver)
             # Some pages change their address as they are scrolled; most scrolls tell nothing.
@@ -898,7 +915,7 @@ class AgentBrowser:
         self._missed, self._composing = False, ("", 0)
         self.ways, self.loading, self.problem = (False, False), False, ""
         self.run_id = self.space_id = None
-        self.sources = set()
+        self.sources, self._runs, self._by_hand = set(), set(), False
         self._free.set()
         if driver is not None:
             await driver.close()
@@ -920,9 +937,17 @@ class AgentBrowser:
         self._install = job
         self._changed()
 
-    async def idle_loop(self, every: float = 60) -> None:
+    async def idle_loop(self, every: float = 30) -> None:
+        clock = asyncio.get_running_loop().time
         while True:
             await asyncio.sleep(every)
-            idle = asyncio.get_running_loop().time() - self._used
-            if self._driver is not None and self._free.is_set() and idle > IDLE_CLOSE:
+            # A run that used it may still come back to it: it thinks, or waits for the user
+            # (an approval, the browser). Then the time counts from its end.
+            running = {job.ref for job in self.supervisor.list(status="running")}
+            busy = self.controlled or not self._runs.isdisjoint(running)
+            if busy or self._in_use:
+                self._used = clock()
+            self._in_use = busy
+            limit = IDLE_CLOSE_USER if self._by_hand or self._panels else IDLE_CLOSE
+            if self._driver is not None and clock() - self._used > limit:
                 await self.close()
