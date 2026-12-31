@@ -285,6 +285,7 @@ test("a click says which picture it was made on", async () => {
   const page = await screen.findByRole("button", { name: "브라우저 화면" });
   page.getBoundingClientRect = () =>
     ({ left: 10, top: 20, width: 500, height: 350 }) as DOMRect;
+  sent.length = 0;
   fireEvent.click(page, { clientX: 110, clientY: 120 });
   expect(sent).toEqual([]); // no picture yet
   act(() => handleBrowser({ type: "frame", data: "Zm9v", size: 4 }));
@@ -384,7 +385,9 @@ test("the toolbar takes the browser first; an empty one starts with an address",
     handleBrowser(state);
     showBrowser(true);
   });
-  fireEvent.click(await screen.findByRole("button", { name: "뒤로" }));
+  const back = await screen.findByRole("button", { name: "뒤로" });
+  sent.length = 0;
+  fireEvent.click(back);
   expect(kinds()).toEqual([true, "back"]);
   expect(screen.getByRole("button", { name: "앞으로" })).toBeDisabled();
 
@@ -552,5 +555,53 @@ test.each<[string, Typed[], unknown[]]>([
   ).toEqual(told);
   expect(field).toHaveValue("");
   act(() => showBrowser(false));
+  stop();
+});
+
+test("the server hears whether the picture can be seen here", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  let connected: (() => void) | undefined;
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      set onopen(tell: () => void) {
+        connected = tell;
+      }
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  let window: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => window);
+  const looks = () =>
+    sent.splice(0).flatMap((m) => (m.type === "look" ? [m.picture] : []));
+  const stop = connectBrowser();
+  const { router } = renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  await act(async () => handleBrowser({ ...state, open: false }));
+  expect(looks()).toEqual([]);
+  await act(async () => handleBrowser(state)); // the small laptop
+  expect(looks()).toEqual([true]);
+  await act(async () => showBrowser(true)); // the panel in its place: still one
+  expect(looks()).toEqual([]);
+  window = "hidden";
+  fireEvent(document, new Event("visibilitychange"));
+  expect(looks()).toEqual([false]);
+  act(() => connected?.()); // a new connection knows nothing yet
+  expect(looks()).toEqual([false]);
+  window = "visible";
+  fireEvent(document, new Event("visibilitychange"));
+  expect(looks()).toEqual([true]);
+  await act(async () => router.navigate("/activity")); // the panel stays
+  expect(looks()).toEqual([]);
+  await act(async () => showBrowser(false));
+  await vi.waitFor(() => expect(looks()).toEqual([false])); // once it has slid away
+  await act(async () => router.navigate("/s/s-algo"));
+  expect(looks()).toEqual([true]);
+  await act(async () => handleBrowser({ ...state, open: false }));
+  expect(looks()).toEqual([false]);
   stop();
 });

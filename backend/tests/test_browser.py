@@ -59,6 +59,7 @@ class FakeDriver:
         self.sizes: list[int] = []  # opened with, then resized to
         self.url = "about:blank"
         self.page = "- button [ref=e1]"
+        self.shown: list[bool] = []  # asked for pictures, or for none
         self.shows = 0  # pictures in view
         self.gone: set[str] = set()  # addresses that answer with 404
         self.loads = 0
@@ -68,7 +69,11 @@ class FakeDriver:
     ) -> None:
         self.sizes.append(height)
         self.on_frame = on_frame
-        on_frame("Zm9v", height)
+
+    async def show(self, on: bool) -> None:
+        self.shown.append(on)
+        if on:
+            self.on_frame("Zm9v", self.sizes[-1])
 
     async def resize(self, height: int) -> str | None:
         self.sizes.append(height)
@@ -473,6 +478,8 @@ def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> Non
             frame = browser._frame  # pyright: ignore[reportPrivateUsage]
             return frame["size"] if frame else 0
 
+        browser.look(browser.watch(), True)
+        await asyncio.sleep(0)
         before = size()
         late = asyncio.create_task(browser.use("r", "step", step))
         await waits.wait()
@@ -554,6 +561,8 @@ def test_a_click_counts_only_on_a_picture_of_the_page_as_it_is(tmp_path: Path) -
         await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
         browser.control(True)
         screen = browser.watch()
+        browser.look(screen, True)
+        await asyncio.sleep(0)
 
         def shown() -> list[int]:
             found = [screen.get_nowait() for _ in range(screen.qsize())]
@@ -650,10 +659,11 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
         assert client.get("/api/v1/browser").json()["installed"] is True
         with client.websocket_connect("/ws/browser") as socket:
             assert socket.receive_json()["open"] is False
+            socket.send_json({"type": "look", "picture": True})
             socket.send_json({"type": "control", "on": True})
             assert socket.receive_json()["controlled"] is True
             socket.send_json({"type": "goto", "url": "example.com", "space_id": "s"})
-            assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 1}
+            assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 2}
             shown = socket.receive_json()
             assert shown["url"] == "https://example.com"
             assert shown["space_id"] == "s"  # opened by hand: shown where they were
@@ -1430,5 +1440,54 @@ def test_what_was_being_composed_is_finished_before_anything_else(tmp_path: Path
         browser._on_load(True)  # pyright: ignore[reportPrivateUsage]
         assert await send(("key", "Tab")) == [("key", "Tab")]
         await browser.close()
+
+    asyncio.run(go())
+
+
+def test_there_are_pictures_only_while_somebody_looks(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        panel, laptop = browser.watch(), browser.watch()
+
+        async def frames(screen: Any) -> list[int]:
+            await asyncio.sleep(0)
+            found = [screen.get_nowait() for _ in range(screen.qsize())]
+            return [m["size"] for m in found if m["type"] == "frame"]
+
+        # The agent works the same with nobody there.
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        await browser.use("r", "click", lambda d: d.click("e1"))
+        browser.resize(900)
+        assert await frames(panel) == [] and driver.shown == []
+
+        browser.look(panel, True)
+        [first] = await frames(panel)
+        browser.look(laptop, True)  # another one: it goes on as it was
+        browser.look(laptop, True)
+        browser.look(panel, False)
+        assert await frames(panel) == [] and driver.shown == [True]
+        browser.unwatch(laptop)  # gone without a word
+        await asyncio.sleep(0)
+        assert driver.shown == [True, False]
+        driver.on_frame("b2xk", 900)  # one that was on its way
+        assert await frames(panel) == []
+        assert [m["type"] for m in [browser.watch().get_nowait()]] == ["state"]
+
+        # Somebody again: a picture at once, and a press on the one from before does nothing.
+        browser.control(True)
+        browser.look(panel, True)
+        await browser.input({"type": "click", "x": 1, "y": 1, "size": first})
+        await browser.input({"type": "text", "text": "x"})
+        assert driver.done == [("click", "e1")]
+        [now] = await frames(panel)
+        await browser.input({"type": "click", "x": 1, "y": 1, "size": now})
+        assert driver.done[1:] == [("mouse", (1.0, 1.0))]
+
+        # A browser opened while somebody looks shows itself.
+        await browser.close()
+        driver.shown.clear()
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        assert driver.shown == [True] and len(await frames(panel)) == 1
 
     asyncio.run(go())

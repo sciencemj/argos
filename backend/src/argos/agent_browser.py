@@ -71,6 +71,7 @@ class Driver(Protocol):
         height: int,
         on_load: Callable[[bool], None],  # it began to load, got its address, or finished
     ) -> None: ...
+    async def show(self, on: bool) -> None: ...  # pictures, from now: one at once; or none
     async def resize(self, height: int) -> str | None: ...  # a picture of it laid out anew
     async def goto(self, url: str) -> int | None: ...  # the HTTP status it answered with
     async def back(self) -> None: ...
@@ -224,6 +225,7 @@ class PlaywrightDriver:
         self._page: Any = None
         self._height = HEIGHT[0]
         self._cdp: Any = None
+        self._shown = False  # somebody looks: Chromium makes pictures of the page
         self._opening = ""  # the tab Chromium opened that is not the page yet
         self._arrived = asyncio.Event()  # cleared while there is one
         self._arrived.set()
@@ -298,6 +300,8 @@ class PlaywrightDriver:
             self._spawn(cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]}))
 
         cdp.on("Page.screencastFrame", frame)
+        if self._cdp is not None:
+            self._spawn(self._cdp.send("Page.stopScreencast"))
         self._cdp = cdp
         self._on_load(False)
         await cdp.send("Page.enable")
@@ -314,11 +318,19 @@ class PlaywrightDriver:
         cdp.on("Page.frameStartedLoading", loading(True))
         cdp.on("Page.frameNavigated", loading(True))
         cdp.on("Page.frameStoppedLoading", loading(False))
-        await cdp.send(
-            "Page.startScreencast",
-            {"format": "jpeg", "quality": 60, "maxWidth": WIDTH, "maxHeight": HEIGHT[1]},
-        )
+        await self.show(self._shown)
         await self._fit(page)
+
+    async def show(self, on: bool) -> None:
+        self._shown = on
+        cdp = self._cdp
+        # Starting it is what sends a picture of a page that stands still, and an error while
+        # it runs.
+        with contextlib.suppress(Exception):  # the tab was gone: the next one looks again
+            await cdp.send("Page.stopScreencast")
+            if self._shown:
+                size = {"maxWidth": WIDTH, "maxHeight": HEIGHT[1]}
+                await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, **size})
 
     async def _fit(self, page: Any) -> None:
         if page.viewport_size != (size := {"width": WIDTH, "height": self._height}):
@@ -520,6 +532,8 @@ class AgentBrowser:
         self._free = asyncio.Event()  # cleared while the user has the browser
         self._free.set()
         self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._eyes: set[asyncio.Queue[dict[str, Any]]] = set()  # those that show the picture
+        self._showing: asyncio.Task[None] | None = None
         self._frame: dict[str, Any] | None = None  # the last one, as it was sent
         # Counts how often a page was laid out at a size, or the user took it over during a
         # step. A picture carries its number, and so does a click on it: made on a picture
@@ -589,7 +603,20 @@ class AgentBrowser:
         return queue
 
     def unwatch(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        self.look(queue, False)
         self._watchers.discard(queue)
+
+    def look(self, queue: asyncio.Queue[dict[str, Any]], picture: bool) -> None:
+        """Whether this screen shows the picture, in a window that can be seen. Chromium
+        makes pictures only while one does: they cost more than most pages themselves."""
+        before = bool(self._eyes)
+        (self._eyes.add if picture else self._eyes.discard)(queue)
+        if before == bool(self._eyes):
+            return
+        self._frame = None
+        self._size += 1  # what a screen still has is from before: nothing pressed on it counts
+        if self._driver is not None:
+            self._showing = asyncio.create_task(self._driver.show(not before))
 
     def _send(self, message: dict[str, Any]) -> None:
         for queue in self._watchers:
@@ -605,6 +632,8 @@ class AgentBrowser:
         self._send({"type": "state", **self.state()})
 
     def _on_frame(self, data: str, height: int) -> None:
+        if not self._eyes:
+            return
         # Shown, but nothing can be pressed on it: a late one of the size before, or one from
         # the middle of a resize (it can have the new height and still the old layout).
         size = self._size if height == self.height and not self._resizing else 0
@@ -644,6 +673,8 @@ class AgentBrowser:
                 await driver.close()
                 raise
             self._driver = driver
+            if self._eyes:
+                await driver.show(True)
         return self._driver
 
     async def _refresh(self, driver: Driver) -> None:

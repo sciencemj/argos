@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { basePath } from "./api";
 import type { components } from "./api-types";
 
@@ -89,6 +89,29 @@ export const sendBrowser = (message: Record<string, unknown>) => {
     socket.send(JSON.stringify({ ...message, space_id: currentSpace() }));
 };
 
+let pictures = 0; // on this screen now: the panel's, the small laptop's
+let told = false;
+/** Tells the server whether the picture can be seen here: it makes none for nobody. */
+function look(again = false) {
+  const picture = pictures > 0 && document.visibilityState === "visible";
+  if (picture === told && !again) return;
+  told = picture;
+  sendBrowser({ type: "look", picture });
+}
+
+/** For what shows the picture, while it does (`on`). */
+export function useLook(on = true) {
+  useEffect(() => {
+    if (!on) return;
+    pictures += 1;
+    queueMicrotask(look); // after both, when the panel takes the laptop's place
+    return () => {
+      pictures -= 1;
+      queueMicrotask(look);
+    };
+  }, [on]);
+}
+
 export function connectBrowser(): () => void {
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -96,15 +119,21 @@ export function connectBrowser(): () => void {
     const url = new URL(`${basePath}/ws/browser`, location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(url);
-    socket.onopen = () => set({ connections: view.connections + 1 });
+    socket.onopen = () => {
+      look(true);
+      set({ connections: view.connections + 1 });
+    };
     socket.onmessage = (event) => handleBrowser(JSON.parse(event.data));
     socket.onclose = () => {
       if (!stopped) retry = setTimeout(open, 3000);
     };
   };
   open();
+  const seen = () => look();
+  document.addEventListener("visibilitychange", seen);
   return () => {
     stopped = true;
+    document.removeEventListener("visibilitychange", seen);
     clearTimeout(retry);
     socket?.close();
   };
