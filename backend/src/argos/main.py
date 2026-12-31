@@ -37,6 +37,7 @@ from argos.dreaming import Dreamer
 from argos.efforts import Efforts
 from argos.follow_ups import FollowUps
 from argos.github_sync import GitHubConnector
+from argos.i18n import t
 from argos.keychain import KeyringStore, MemoryStore, SecretStore
 from argos.knowledge import Knowledge, make_embedder_factory
 from argos.lms_canvas import CanvasConnector
@@ -231,6 +232,8 @@ def create_app(config: Settings | None = None) -> FastAPI:
 
         try:
             async with sessionmaker() as session:
+                # First: the jobs and rows made below carry names in it.
+                await api.load_language(session, config.data_dir)
                 await services.seed_defaults(session, hub)
                 policy = await budgets.global_policy(session, hub)
             chosen = await mlx_chat_config()
@@ -242,18 +245,42 @@ def create_app(config: Settings | None = None) -> FastAPI:
                 restarting(lambda: mlx.idle_loop(config.idle_check_interval, idle_seconds)),
                 kind="timer",
             )
-            supervisor.start("제안 주기 확인", restarting(dreamer.loop), kind="timer")
-            supervisor.start("지식 감시", restarting(knowledge.loop), kind="timer")
+            supervisor.start(
+                lambda: t("제안 주기 확인", "Suggestion schedule"),
+                restarting(dreamer.loop),
+                kind="timer",
+            )
+            supervisor.start(
+                lambda: t("지식 감시", "Knowledge watch"), restarting(knowledge.loop), kind="timer"
+            )
             await connectors.recover()
             # Cursors first: a request answered after startup always writes past them.
             await automations.seed()
             await notifier.seed()
-            supervisor.start("커넥터 주기 확인", restarting(connectors.loop), kind="timer")
-            supervisor.start("자동화", restarting(automations.loop), kind="timer")
-            supervisor.start("알림", restarting(notifier.loop), kind="timer")
-            supervisor.start("후속 질문", restarting(follow_up_timer.loop), kind="timer")
-            supervisor.start("DB 백업 주기 확인", restarting(backups.loop), kind="timer")
-            supervisor.start("브라우저 유휴 확인", restarting(browser.idle_loop), kind="timer")
+            supervisor.start(
+                lambda: t("커넥터 주기 확인", "Connector schedule"),
+                restarting(connectors.loop),
+                kind="timer",
+            )
+            supervisor.start(
+                lambda: t("자동화", "Automations"), restarting(automations.loop), kind="timer"
+            )
+            supervisor.start(
+                lambda: t("알림", "Notifications"), restarting(notifier.loop), kind="timer"
+            )
+            supervisor.start(
+                lambda: t("후속 질문", "Follow-ups"), restarting(follow_up_timer.loop), kind="timer"
+            )
+            supervisor.start(
+                lambda: t("DB 백업 주기 확인", "Database backup schedule"),
+                restarting(backups.loop),
+                kind="timer",
+            )
+            supervisor.start(
+                lambda: t("브라우저 유휴 확인", "Idle browser check"),
+                restarting(browser.idle_loop),
+                kind="timer",
+            )
             async with mcp.session_manager.run():
                 yield
         finally:

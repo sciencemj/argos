@@ -285,6 +285,7 @@ test("a click says which picture it was made on", async () => {
   const page = await screen.findByRole("button", { name: "브라우저 화면" });
   page.getBoundingClientRect = () =>
     ({ left: 10, top: 20, width: 500, height: 350 }) as DOMRect;
+  sent.length = 0;
   fireEvent.click(page, { clientX: 110, clientY: 120 });
   expect(sent).toEqual([]); // no picture yet
   act(() => handleBrowser({ type: "frame", data: "Zm9v", size: 4 }));
@@ -384,7 +385,9 @@ test("the toolbar takes the browser first; an empty one starts with an address",
     handleBrowser(state);
     showBrowser(true);
   });
-  fireEvent.click(await screen.findByRole("button", { name: "뒤로" }));
+  const back = await screen.findByRole("button", { name: "뒤로" });
+  sent.length = 0;
+  fireEvent.click(back);
   expect(kinds()).toEqual([true, "back"]);
   expect(screen.getByRole("button", { name: "앞으로" })).toBeDisabled();
 
@@ -444,5 +447,163 @@ test("what the user does in the browser says which space they are in", async () 
   expect(await from("/activity")).toBe("s-algo"); // whose conversation opened it
   act(() => handleBrowser({ ...state, open: false, space_id: null }));
   expect(await from()).toBeNull(); // nobody's
+  stop();
+});
+
+/** A textarea's events as an engine sends them: [type, the field's text now, extra]. */
+type Typed = [string, string, Record<string, unknown>?];
+
+test.each<[string, Typed[], unknown[]]>([
+  [
+    "Chrome: a syllable, the next one, Enter",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["input", "하"],
+      ["keyDown", "하", { key: "Process", keyCode: 229, isComposing: true }],
+      ["input", "하"],
+      ["compositionEnd", "하"],
+      ["compositionStart", ""],
+      ["input", "ㄱ"],
+      ["keyDown", "ㄱ", { key: "Enter", keyCode: 229, isComposing: true }],
+      ["compositionEnd", "ㄱ"],
+      ["keyDown", "", { key: "Enter", keyCode: 13 }],
+    ],
+    ["~ㅎ", "~하", "하", "~ㄱ", "ㄱ", "Enter"],
+  ],
+  [
+    "Safari: each input before its key, the field emptied before the end",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["keyDown", "ㅎ", { key: "g", keyCode: 229, isComposing: true }],
+      ["input", "ㅎ"],
+      ["input", "하"],
+      ["input", "", { inputType: "deleteCompositionText" }],
+      ["input", "하", { inputType: "insertFromComposition" }],
+      ["compositionEnd", "하"],
+      ["keyDown", "", { key: "Enter", keyCode: 13 }],
+    ],
+    ["~ㅎ", "~하", "하", "Enter"],
+  ],
+  [
+    "Safari: Backspace empties a syllable, the next one is for the page",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["input", "", { inputType: "deleteCompositionText" }],
+      ["compositionEnd", ""],
+      ["keyDown", "", { key: "Backspace", keyCode: 229 }],
+      ["compositionEnd", ""],
+      ["keyDown", "", { key: "Backspace", keyCode: 8 }],
+    ],
+    ["~ㅎ", "~", "Backspace"],
+  ],
+  [
+    "Chrome: Backspace empties a syllable",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["input", ""],
+      ["compositionEnd", ""],
+    ],
+    ["~ㅎ", "~"],
+  ],
+  [
+    "Safari: Enter that only chooses a Japanese word",
+    [
+      ["compositionStart", ""],
+      ["input", "か"],
+      ["input", "蚊"],
+      ["compositionEnd", "蚊"],
+      ["keyDown", "", { key: "Enter", keyCode: 229 }],
+    ],
+    ["~か", "~蚊", "蚊"],
+  ],
+])("a syllable goes over as it grows. %s", async (_, typed, told) => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  const stop = connectBrowser();
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser({ ...state, controlled: true, action: "" });
+    showBrowser(true);
+  });
+  const field =
+    await screen.findByLabelText<HTMLTextAreaElement>(/브라우저에 입력/);
+  const put = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
+  sent.length = 0;
+  for (const [type, text, extra] of typed) {
+    put?.call(field, text);
+    fireEvent[type as "input"](field, extra);
+  }
+  expect(
+    sent.map((m) => (m.type === "compose" ? `~${m.text}` : (m.text ?? m.key))),
+  ).toEqual(told);
+  expect(field).toHaveValue("");
+  act(() => showBrowser(false));
+  stop();
+});
+
+test("the server hears whether the picture can be seen here", async () => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  let connected: (() => void) | undefined;
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      set onopen(tell: () => void) {
+        connected = tell;
+      }
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  let window: DocumentVisibilityState = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => window);
+  const looks = () =>
+    sent
+      .splice(0)
+      .flatMap((m) => (m.type === "look" ? [[m.picture, m.panel]] : []));
+  const stop = connectBrowser();
+  const { router } = renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  await act(async () => handleBrowser({ ...state, open: false }));
+  expect(looks()).toEqual([]);
+  await act(async () => handleBrowser(state)); // the small laptop
+  expect(looks()).toEqual([[true, false]]);
+  await act(async () => showBrowser(true)); // the panel in its place, told once
+  expect(looks()).toEqual([[true, true]]);
+  window = "hidden";
+  fireEvent(document, new Event("visibilitychange"));
+  expect(looks()).toEqual([[false, true]]);
+  act(() => connected?.()); // a new connection knows nothing yet
+  expect(looks()).toEqual([[false, true]]);
+  window = "visible";
+  fireEvent(document, new Event("visibilitychange"));
+  expect(looks()).toEqual([[true, true]]);
+  await act(async () => router.navigate("/activity")); // the panel stays
+  expect(looks()).toEqual([]);
+  await act(async () => showBrowser(false));
+  await vi.waitFor(() => expect(looks()).toEqual([[false, false]])); // once it has slid away
+  await act(async () => router.navigate("/s/s-algo"));
+  expect(looks()).toEqual([[true, false]]);
+  await act(async () => handleBrowser({ ...state, open: false }));
+  expect(looks()).toEqual([[false, false]]);
   stop();
 });

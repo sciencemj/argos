@@ -339,7 +339,7 @@ def test_os_context_reaches_local_runs_only_and_leaves_no_copy(
     assert event["type"] == "object.updated" and event["object_type"] == "message"
     assert "오늘 회의 메모" not in _all_db_text(settings)
     bodies = [m["body"] for m in client.get(f"{API}/spaces/{space_id}/messages").json()]
-    assert perception.CLEARED_REPLY in bodies and "클립보드 봐 줘" in bodies
+    assert perception.cleared_reply() in bodies and "클립보드 봐 줘" in bodies
     assert client.get(f"{API}/artifacts/{card['id']}/state").json()["state"] is None
     # A screen still open on that artifact cannot save it back (checked under the lock).
     again = client.put(f"{API}/artifacts/{card['id']}/state", json=saved)
@@ -402,7 +402,7 @@ def test_clearing_reaches_a_run_still_going(
     told = [m.content for m in llm.calls[-1] if m.role == "tool"]
     assert len(told) == 3 and all("context_cleared" in t for t in told[1:])  # refused
     bodies = [m["body"] for m in client.get(f"{API}/spaces/{space_id}/messages").json()]
-    assert perception.CLEARED_REPLY in bodies
+    assert perception.cleared_reply() in bodies
     assert "오늘 회의 메모" not in _all_db_text(settings)
 
     # A run that reads after the clear is untouched.

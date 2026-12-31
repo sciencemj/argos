@@ -59,6 +59,7 @@ import {
 import { OpenDraftButton, paragraphs } from "./DraftPanel";
 import { inDesktopApp, openExternal } from "./desktop";
 import { FULL_AUTO_SETTING, lockFullAuto } from "./fullAuto";
+import { t } from "./i18n";
 import {
   ArrowUpIcon,
   CloseIcon,
@@ -102,51 +103,60 @@ import { useVoice } from "./voice";
 import { subject } from "./when";
 
 export const TOOL_LABEL: Record<string, string> = {
-  list_spaces: "스페이스 보기",
-  list_tasks: "할 일 보기",
-  create_task: "할 일 추가",
-  update_task: "할 일 수정",
-  delete_task: "할 일 삭제",
-  list_events: "일정 보기",
-  create_event: "일정 추가",
-  update_event: "일정 수정",
-  delete_event: "일정 삭제",
-  remember: "기억하기",
-  recall: "기억 찾기",
-  search_knowledge: "문서 찾기",
-  render_artifact: "아티팩트 그리기",
-  os_context: "최근 맥락 보기",
-  create_draft: "초안 만들기",
-  propose_draft_edit: "초안 수정 제안",
-  browser_open: "웹 열기",
-  browser_read: "웹 읽기",
-  browser_find: "웹에서 찾기",
-  browser_back: "웹 뒤로 가기",
-  browser_screenshot: "웹 화면 보기",
-  browser_click: "웹에서 누르기",
-  browser_type: "웹에 입력",
+  list_spaces: t("스페이스 보기", "List spaces"),
+  list_tasks: t("할 일 보기", "List tasks"),
+  create_task: t("할 일 추가", "Add task"),
+  update_task: t("할 일 고치기", "Edit task"),
+  delete_task: t("할 일 지우기", "Delete task"),
+  list_events: t("일정 보기", "List events"),
+  create_event: t("일정 추가", "Add event"),
+  update_event: t("일정 고치기", "Edit event"),
+  delete_event: t("일정 지우기", "Delete event"),
+  remember: t("기억하기", "Save memory"),
+  recall: t("기억 찾기", "Search memories"),
+  search_knowledge: t("자료 찾기", "Search files"),
+  render_artifact: t("아티팩트 그리기", "Create artifact"),
+  os_context: t("최근 맥락 보기", "Read recent context"),
+  create_draft: t("초안 만들기", "Create draft"),
+  propose_draft_edit: t("초안 수정 제안", "Suggest draft edit"),
+  browser_open: t("웹 열기", "Open web page"),
+  browser_read: t("웹 읽기", "Read web page"),
+  browser_find: t("웹에서 찾기", "Find on web page"),
+  browser_back: t("웹 뒤로 가기", "Go back a page"),
+  browser_screenshot: t("웹 화면 보기", "Look at web page"),
+  browser_click: t("웹에서 누르기", "Click on web page"),
+  browser_type: t("웹에 입력", "Type on web page"),
 };
 
 const toolLabel = (name?: string | null) =>
-  name ? (TOOL_LABEL[name] ?? name) : "도구";
+  name ? (TOOL_LABEL[name] ?? name) : t("도구", "Tool");
 
 const MODES: Option<PermissionMode>[] = [
   {
     value: "ask",
-    label: "매번 묻기",
-    hint: "추가하고 고치고 지우기 전에 늘 물어요",
+    label: t("매번 묻기", "Ask every time"),
+    hint: t(
+      "추가하고 고치고 지우기 전에 늘 물어요",
+      "Always asks before adding, editing or deleting",
+    ),
     icon: <ShieldAskIcon />,
   },
   {
     value: "auto_edit",
-    label: "자동 편집",
-    hint: "추가하고 고치는 일은 바로 하고, 지우기 전에는 물어요",
+    label: t("자동 편집", "Auto edit"),
+    hint: t(
+      "추가하고 고치는 일은 바로 하고, 지우기 전에는 물어요",
+      "Adds and edits right away, asks before deleting",
+    ),
     icon: <PencilIcon size={16} />,
   },
   {
     value: "full_auto",
-    label: "전부 자동",
-    hint: "지우는 일까지 묻지 않고 해요. 자동화가 지우거나 웹사이트에서 보내고 지울 때는 물어요",
+    label: t("전부 자동", "Full auto"),
+    hint: t(
+      "지우는 일까지 묻지 않고 해요. 자동화가 지우거나 웹사이트에서 보내고 지울 때는 물어요",
+      "Never asks, even before deleting. Still asks when an automation deletes, or to send or delete on websites",
+    ),
     icon: (
       <span className="text-warn">
         <ForwardIcon />
@@ -157,9 +167,9 @@ const MODES: Option<PermissionMode>[] = [
 
 const ADAPTER_LABEL: Record<string, string> = {
   tev: "Tev1",
-  custom_model: "라우터",
-  rule: "규칙",
-  pinned: "직접 선택",
+  custom_model: t("라우터", "Router"),
+  rule: t("규칙", "Rules"),
+  pinned: t("직접 선택", "Picked by you"),
 };
 
 type Decision = {
@@ -181,23 +191,28 @@ type Decision = {
  * it, the provider, model and reason are in the tooltip. */
 export function RouterBadge({ run }: { run: Run }) {
   const d = (run.router_decision_json ?? {}) as Decision;
-  const who = ADAPTER_LABEL[d.adapter ?? ""] ?? d.adapter ?? "라우터";
+  const who =
+    ADAPTER_LABEL[d.adapter ?? ""] ?? d.adapter ?? t("라우터", "Router");
   const title = [
-    `${who}${d.source === "fallback" ? " (대체)" : ""}`,
+    `${who}${d.source === "fallback" ? t(" (대체)", " (fallback)") : ""}`,
     d.provider_name,
     d.model_id,
     d.reason,
     d.effort_refused &&
-      `이 모델은 "${EFFORT_LABEL[d.effort_refused]}"를 받지 않아 단계 없이 답했어요`,
+      t(
+        `이 모델은 "${EFFORT_LABEL[d.effort_refused]}"를 지원하지 않아 단계 없이 답했어요`,
+        `This model doesn't support "${EFFORT_LABEL[d.effort_refused]}", so it answered without a thinking level`,
+      ),
   ]
     .filter(Boolean)
     .join(" · ");
-  const place = localityLabel(d.locality ?? "") || "모델";
+  const place = localityLabel(d.locality ?? "") || t("모델", "Model");
   const notes = [
-    d.source === "fallback" && "대체",
-    d.downgraded && "예산 한도로 로컬",
+    d.source === "fallback" && t("대체", "Fallback"),
+    d.downgraded && t("예산 한도로 로컬", "Local (budget limit)"),
     d.effort && EFFORT_LABEL[d.effort],
-    d.effort_refused && "생각 단계를 받지 않는 모델",
+    d.effort_refused &&
+      t("생각 단계를 지원하지 않는 모델", "No thinking levels"),
   ].filter(Boolean);
   return (
     <span
@@ -206,9 +221,12 @@ export function RouterBadge({ run }: { run: Run }) {
         d.locality === "cloud" ? "text-warn" : "text-meta"
       }`}
     >
-      {[run.status === "done" ? `${place}에서 답함` : place, ...notes].join(
-        " · ",
-      )}
+      {[
+        run.status === "done"
+          ? t(`${place}에서 답함`, `Answered · ${place}`)
+          : place,
+        ...notes,
+      ].join(" · ")}
     </span>
   );
 }
@@ -258,7 +276,11 @@ function Args({ args }: { args: unknown }) {
 function stepSummary(calls: RunStep[]): string {
   const names = [...new Set(calls.map((s) => toolLabel(s.tool_name)))];
   const more = names.length - 2;
-  return `한 일: ${names.slice(0, 2).join(", ")}${more > 0 ? ` 외 ${more}개` : ""}`;
+  const first = names.slice(0, 2).join(", ");
+  return t(
+    `한 일: ${first}${more > 0 ? ` 외 ${more}개` : ""}`,
+    `Steps: ${first}${more > 0 ? ` and ${more} more` : ""}`,
+  );
 }
 
 type ArtifactArgs = {
@@ -298,7 +320,7 @@ function Steps({
       | { id?: string; title?: string }
       | undefined;
     return step.tool_name === "create_draft" && result?.id
-      ? [{ id: result.id, title: result.title ?? "초안" }]
+      ? [{ id: result.id, title: result.title ?? t("초안", "Draft") }]
       : [];
   });
   const failed = results.filter(
@@ -309,7 +331,7 @@ function Steps({
       {spaceId &&
         artifacts.map((step) => {
           const args = step.args_json as ArtifactArgs;
-          const title = String(args.title ?? "아티팩트");
+          const title = String(args.title ?? t("아티팩트", "Artifact"));
           return (
             <div key={step.id} className="flex flex-col gap-1">
               <ArtifactView
@@ -334,7 +356,7 @@ function Steps({
             key={draft.id}
             className="flex items-center gap-2 rounded-2xl border border-line-soft bg-card px-3 py-2 text-[13.5px]"
           >
-            <Chip>초안</Chip>
+            <Chip>{t("초안", "Draft")}</Chip>
             <span className="min-w-0 flex-1 truncate text-text">
               {draft.title}
             </span>
@@ -348,7 +370,11 @@ function Steps({
       <details className="text-[12px] text-text-2">
         <summary className="cursor-pointer text-meta transition-colors hover:text-ink">
           {stepSummary(calls)}
-          {failed > 0 && <span className="text-danger"> · 실패 {failed}</span>}
+          {failed > 0 && (
+            <span className="text-danger">
+              {t(` · 실패 ${failed}`, ` · ${failed} failed`)}
+            </span>
+          )}
         </summary>
         <ol className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0">
           {calls.map((step, index) => {
@@ -368,10 +394,10 @@ function Steps({
                 />
                 <span className={result?.error ? "text-danger" : "text-meta"}>
                   {result === undefined
-                    ? "실행 중…"
+                    ? t("실행 중…", "Running…")
                     : result.error
-                      ? "실패"
-                      : "완료"}
+                      ? t("실패", "Failed")
+                      : t("완료", "Done")}
                 </span>
               </li>
             );
@@ -442,19 +468,29 @@ function DecisionCard({ approval }: { approval: Approval }) {
   };
   return (
     <section
-      aria-label={`결정 요청: ${payload.question ?? ""}`}
+      aria-label={t(
+        `결정 요청: ${payload.question ?? ""}`,
+        `Decision needed: ${payload.question ?? ""}`,
+      )}
       className="flex flex-col gap-1.5"
     >
       <div className="flex min-h-5 flex-wrap items-center gap-x-2 pr-36 text-[12px] text-meta">
         <span>
-          <Asker actor={payload.actor} /> 물어봐요
+          {t(
+            <>
+              <Asker actor={payload.actor} /> 물어봐요
+            </>,
+            <>
+              <Asker actor={payload.actor} /> asks
+            </>,
+          )}
         </span>
         {approval.task_title && payload.space_id && (
           <Link
             to={`/s/${payload.space_id}?tab=tasks`}
             className="min-w-0 truncate text-text-3 hover:text-ink"
           >
-            할 일 · {approval.task_title}
+            {t("할 일", "Task")} · {approval.task_title}
           </Link>
         )}
       </div>
@@ -479,7 +515,9 @@ function DecisionCard({ approval }: { approval: Approval }) {
             >
               {option}
               {recommended && (
-                <span className="text-[12px] font-normal opacity-80">추천</span>
+                <span className="text-[12px] font-normal opacity-80">
+                  {t("추천", "Recommended")}
+                </span>
               )}
             </button>
           );
@@ -493,12 +531,12 @@ function DecisionCard({ approval }: { approval: Approval }) {
               onClick={() =>
                 answerInComposer({
                   id: approval.id,
-                  to: payload.question ?? "질문",
+                  to: payload.question ?? t("질문", "the question"),
                   send: (text) => answer({ approve: true, note: text }),
                 })
               }
             >
-              직접 답하기
+              {t("직접 답하기", "Write an answer")}
             </button>
             <button
               type="button"
@@ -506,7 +544,7 @@ function DecisionCard({ approval }: { approval: Approval }) {
               disabled={busy}
               onClick={() => tell({ approve: false })}
             >
-              정하지 않음
+              {t("정하지 않음", "Leave undecided")}
             </button>
           </>
         )}
@@ -514,8 +552,8 @@ function DecisionCard({ approval }: { approval: Approval }) {
       {!answerInComposer && (
         <form onSubmit={submit} className="mt-1.5 flex items-center gap-2">
           <input
-            aria-label="직접 답하기"
-            placeholder="직접 답하기"
+            aria-label={t("직접 답하기", "Write an answer")}
+            placeholder={t("직접 답하기", "Your answer")}
             className={field}
             value={note}
             onChange={(e) => setNote(e.target.value)}
@@ -525,7 +563,7 @@ function DecisionCard({ approval }: { approval: Approval }) {
             className={btn.outline}
             disabled={busy || !note.trim()}
           >
-            보내기
+            {t("보내기", "Send")}
           </button>
           <button
             type="button"
@@ -533,7 +571,7 @@ function DecisionCard({ approval }: { approval: Approval }) {
             disabled={busy}
             onClick={() => tell({ approve: false })}
           >
-            정하지 않음
+            {t("정하지 않음", "Leave undecided")}
           </button>
         </form>
       )}
@@ -561,10 +599,19 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex min-h-5 flex-wrap items-center gap-x-2 pr-36 text-[12px] text-meta">
-        <span className="font-medium text-danger">승인 대기</span>
+        <span className="font-medium text-danger">
+          {t("승인 대기", "Needs approval")}
+        </span>
         {payload.actor && (
           <span>
-            <Asker actor={payload.actor} /> 요청했어요
+            {t(
+              <>
+                <Asker actor={payload.actor} /> 요청했어요
+              </>,
+              <>
+                Requested by <Asker actor={payload.actor} />
+              </>,
+            )}
           </span>
         )}
       </div>
@@ -584,7 +631,7 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
           disabled={resolve.isPending}
           onClick={() => resolve.mutate({ id: approval.id, approve: true })}
         >
-          승인
+          {t("승인", "Approve")}
         </button>
         <button
           type="button"
@@ -592,7 +639,7 @@ function ToolApprovalCard({ approval }: { approval: Approval }) {
           disabled={resolve.isPending}
           onClick={() => resolve.mutate({ id: approval.id, approve: false })}
         >
-          거절
+          {t("거절", "Decline")}
         </button>
       </div>
     </div>
@@ -618,20 +665,28 @@ function RepeatingCard({ run }: { run: Run }) {
   );
   return (
     <section
-      aria-label="답이 같은 말을 반복할 때"
+      aria-label={t(
+        "답이 같은 말을 반복할 때",
+        "When an answer repeats itself",
+      )}
       className="rise-in flex flex-col gap-1.5 rounded-2xl border border-line-soft bg-card p-4"
     >
       <p className="m-0 text-[15px] font-medium break-keep text-ink">
-        답이 같은 말을 반복하는 것 같아요. 어떻게 할까요?
+        {t(
+          "답이 같은 말을 반복하는 것 같아요. 어떻게 할까요?",
+          "The answer seems to be repeating itself. What should Argos do?",
+        )}
       </p>
       <p className="m-0 text-[13.5px] break-keep text-text-2">
-        다시 쓰면 반복하기 전부터 다르게 써요. 몇 분 안에 고르지 않으면 반복하기
-        전까지만 남기고 끝내요.
+        {t(
+          "다시 쓰면 반복하기 전부터 다르게 써요. 몇 분 안에 고르지 않으면 반복하기 전까지만 남기고 끝내요.",
+          "Rewriting continues differently from before the repetition. If you don't choose within a few minutes, the answer ends there and keeps only what came before.",
+        )}
       </p>
       <div className="mt-1.5 flex flex-wrap gap-2">
-        {button("anew", "다시 쓰기", btn.cta)}
-        {button("on", "계속하기", btn.outline)}
-        {button("end", "끝내기", btn.outline)}
+        {button("anew", t("다시 쓰기", "Rewrite"), btn.cta)}
+        {button("on", t("계속하기", "Keep going"), btn.outline)}
+        {button("end", t("끝내기", "End here"), btn.outline)}
       </div>
       <ErrorText error={choose.error} />
     </section>
@@ -669,11 +724,14 @@ function EscalateButton({ escalate }: { escalate?: Escalate }) {
     <button
       type="button"
       className={`${btn.ghost} h-8 self-start px-2 text-[12px]`}
-      title={`${escalate.label}로 다시 답해요`}
+      title={t(
+        `${escalate.label}로 다시 답해요`,
+        `Answers again with ${escalate.label}`,
+      )}
       disabled={escalate.pending}
       onClick={escalate.onClick}
     >
-      더 강한 모델로 다시 답하기
+      {t("더 강한 모델로 다시 답하기", "Try a stronger model")}
     </button>
   );
 }
@@ -682,7 +740,7 @@ function EscalateButton({ escalate }: { escalate?: Escalate }) {
 const draftTitle = (body: string) =>
   (body.trim().split("\n")[0] ?? "")
     .replace(/^[#>*\-\s]+|[*_`]/g, "")
-    .slice(0, 80) || "초안";
+    .slice(0, 80) || t("초안", "Draft");
 
 function Reply({
   message,
@@ -716,15 +774,26 @@ function Reply({
 
 // By what the stored error starts with.
 const FAILURES: Record<string, string> = {
-  tool_call_cut:
+  tool_call_cut: t(
     "모델이 도구 호출을 끝까지 쓰지 못해 아무것도 실행하지 않았어요. 다시 보내거나 다른 모델을 골라 주세요.",
-  answer_repeated: "같은 말이 반복되어 멈췄어요.",
-  no_room_to_answer:
+    "The model didn't finish writing its tool call, so nothing was run. Send your message again or pick another model.",
+  ),
+  answer_repeated: t(
+    "같은 말이 반복되어 멈췄어요.",
+    "Stopped because the answer kept repeating itself.",
+  ),
+  no_room_to_answer: t(
     "생각하는 데 길이를 다 써서 답을 쓰지 못했어요. 생각 단계를 낮추거나 질문을 나눠서 보내 주세요.",
-  context_too_small:
+    "Thinking used up the whole length, so there was no room for an answer. Lower the thinking level or split your question.",
+  ),
+  context_too_small: t(
     "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. 메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
-  became_private:
+    "This conversation is longer than the model can read at once. Shorten your message or pick a model with a larger context.",
+  ),
+  became_private: t(
     "답하는 동안 이 대화에 비공개 내용이 생겨 클라우드 모델로 더 보내지 않고 멈췄어요. 다시 보내면 로컬 모델이 답해요.",
+    "Private content came into this conversation during the answer, so Argos stopped sending it to the cloud model. Send your message again and a local model will answer.",
+  ),
 };
 
 /** How a run ended, if not with its whole answer. `written`: part of it is shown above. */
@@ -732,7 +801,7 @@ function Ended({ run, written }: { run: Run; written?: boolean }) {
   if (run.status === "cancelled")
     return (
       <p className="m-0 text-[13.5px] text-meta">
-        {written ? "중지함" : "중지했어요."}
+        {written ? t("중지함", "Stopped") : t("중지했어요.", "Stopped.")}
       </p>
     );
   if (run.status !== "error") return null;
@@ -740,8 +809,14 @@ function Ended({ run, written }: { run: Run; written?: boolean }) {
     <p className="m-0 text-[13.5px] text-danger">
       {FAILURES[run.error_text?.split(":")[0] ?? ""] ??
         (written
-          ? "답이 여기서 끊겼어요. 모델 연결을 확인해 주세요."
-          : "답을 만들지 못했어요. 모델 연결을 확인해 주세요.")}
+          ? t(
+              "답이 여기서 끊겼어요. 모델 연결을 확인해 주세요.",
+              "The answer was cut off here. Check the model connection.",
+            )
+          : t(
+              "답을 만들지 못했어요. 모델 연결을 확인해 주세요.",
+              "Couldn't write an answer. Check the model connection.",
+            ))}
     </p>
   );
 }
@@ -845,14 +920,22 @@ function Composer({
     if (!images.length) return;
     if (!seesPictures) {
       setPictureNote(
-        "지금 고른 모델은 사진을 볼 수 없어요. 사진을 읽는 앱 안 모델(Qwen3.5, Gemma 4, LFM3-VL)을 연결하거나 그 모델을 쓰는 봇을 고르세요.",
+        t(
+          "지금 고른 모델은 사진을 볼 수 없어요. 사진을 읽는 앱 안 모델(Qwen3.5, Gemma 4, LFM3-VL)을 연결하거나 그 모델을 쓰는 봇을 고르세요.",
+          "The current model can't see pictures. Connect an in-app model that can (Qwen3.5, Gemma 4, LFM3-VL) or pick a bot that uses one.",
+        ),
       );
       return;
     }
     setPictureNote(undefined);
     const room = MAX_PICTURES - pictures.length;
     if (images.length > room)
-      setPictureNote(`사진은 한 번에 ${MAX_PICTURES}장까지 붙일 수 있어요.`);
+      setPictureNote(
+        t(
+          `사진은 한 번에 ${MAX_PICTURES}장까지 붙일 수 있어요.`,
+          `You can attach up to ${MAX_PICTURES} pictures at a time.`,
+        ),
+      );
     for (const file of images.slice(0, Math.max(room, 0))) {
       try {
         const { id } = await uploadImage.mutateAsync(file);
@@ -915,7 +998,10 @@ function Composer({
       event.preventDefault();
       if (!voice.supported) {
         setVoiceNote(
-          "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+          t(
+            "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+            "This browser doesn't support dictation. Try macOS Dictation (press Fn twice).",
+          ),
         );
         return;
       }
@@ -941,7 +1027,11 @@ function Composer({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const attached = answering ? [] : pictures;
-    const text = body.trim() || (attached.length ? "(사진)" : "");
+    const text =
+      body.trim() ||
+      (attached.length
+        ? t("(사진)", attached.length === 1 ? "(picture)" : "(pictures)")
+        : "");
     if (!text || uploadImage.isPending) return;
     setBody("");
     setSpoken(undefined);
@@ -998,19 +1088,25 @@ function Composer({
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[18px] bg-card/90 text-[13.5px] font-medium text-ink">
           {seesPictures
-            ? `사진은 메시지에 붙이고, 다른 파일은 #${space.name} 자료로 올려요`
-            : `여기에 놓으면 #${space.name} 자료로 올려요`}
+            ? t(
+                `사진은 메시지에 붙이고, 다른 파일은 #${space.name} 자료로 올려요`,
+                `Pictures go in your message, everything else to Files in #${space.name}`,
+              )
+            : t(
+                `여기에 놓으면 #${space.name} 자료로 올려요`,
+                `Drop to add to Files in #${space.name}`,
+              )}
         </div>
       )}
       {answering && (
         <p className="rise-in m-0 flex items-center gap-2 px-1 text-[12px] text-text-2">
           <span className="min-w-0 flex-1 truncate">
-            답하는 중: {answering.to}
+            {t("답하는 중", "Answering")}: {answering.to}
           </span>
           <button
             type="button"
-            aria-label="답하기 그만두기"
-            title="답하기 그만두기 (Esc)"
+            aria-label={t("답하기 그만두기", "Cancel your answer")}
+            title={t("답하기 그만두기 (Esc)", "Cancel your answer (Esc)")}
             className={btn.icon}
             onClick={() => onAnswering(null)}
           >
@@ -1022,12 +1118,15 @@ function Composer({
         <p className="rise-in m-0 flex items-center gap-2 px-1 text-[12px] text-text-2">
           <BotDot color={botColor(bots, picked.id)} />
           <span className="min-w-0 flex-1 truncate">
-            답할 봇: {picked.display_name}
+            {t("답할 봇", "Answering bot")}: {picked.display_name}
           </span>
           <button
             type="button"
-            aria-label="봇 빼고 Argos에게 묻기"
-            title="봇 빼고 Argos에게 묻기"
+            aria-label={t(
+              "봇 빼고 Argos에게 묻기",
+              "Remove the bot and ask Argos",
+            )}
+            title={t("봇 빼고 Argos에게 묻기", "Remove the bot and ask Argos")}
             className={btn.icon}
             onClick={() => setBotId(AUTO)}
           >
@@ -1037,7 +1136,7 @@ function Composer({
       )}
       <textarea
         ref={textareaRef}
-        aria-label="메시지"
+        aria-label={t("메시지", "Message")}
         rows={Math.min(8, body.split("\n").length)}
         value={body}
         onChange={(e) => {
@@ -1053,7 +1152,9 @@ function Composer({
           event.preventDefault();
           void addPictures(files);
         }}
-        placeholder={answering ? "답을 적어 보내세요" : placeholder}
+        placeholder={
+          answering ? t("답을 적어 보내세요", "Write your answer") : placeholder
+        }
         className="field-sizing-content block max-h-[220px] min-h-8 w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
       {voice.listening && (
@@ -1063,7 +1164,10 @@ function Composer({
         >
           <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-step-5" />
           <span className="shrink-0 text-meta">
-            듣는 중… 다시 누르거나 ⌘E로 멈춰요
+            {t(
+              "듣는 중… 다시 누르거나 ⌘E로 멈춰요",
+              "Listening… Click again or press ⌘E to stop",
+            )}
           </span>
           <span className="min-w-0 truncate text-text">{voice.interim}</span>
         </p>
@@ -1075,13 +1179,17 @@ function Composer({
         >
           <span className="size-2 shrink-0 rounded-full bg-step-5" />
           <span className="working-text">
-            {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+            {voice.phase === "transcribing"
+              ? t("받아쓰는 중…", "Transcribing…")
+              : t("정리하는 중…", "Cleaning up…")}
           </span>
         </p>
       )}
       {spoken && (
         <p className="m-0 flex items-center gap-2 px-1 text-[12px] text-meta">
-          {spoken.showRaw ? "받아쓴 원문이에요" : "말버릇을 정리했어요"}
+          {spoken.showRaw
+            ? t("받아쓴 원문이에요", "This is the original transcript")
+            : t("말버릇을 정리했어요", "Filler words removed")}
           <button
             type="button"
             className="rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink"
@@ -1089,7 +1197,9 @@ function Composer({
             onClick={swapSpoken}
           >
             <span key={String(spoken.showRaw)} className="swap-in inline-block">
-              {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+              {spoken.showRaw
+                ? t("정리본 보기", "Show cleaned-up text")
+                : t("원문 보기", "Show original")}
             </span>
           </button>
         </p>
@@ -1105,12 +1215,12 @@ function Composer({
             <li key={p.id} className="relative">
               <img
                 src={p.preview}
-                alt={`붙인 사진 ${i + 1}`}
+                alt={t(`붙인 사진 ${i + 1}`, `Attached picture ${i + 1}`)}
                 className="size-16 rounded-xl border border-line-soft object-cover"
               />
               <button
                 type="button"
-                aria-label={`사진 ${i + 1} 빼기`}
+                aria-label={t(`사진 ${i + 1} 빼기`, `Remove picture ${i + 1}`)}
                 className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-ink text-on-dark"
                 onClick={() =>
                   setPictures((now) => now.filter((x) => x.id !== p.id))
@@ -1122,7 +1232,7 @@ function Composer({
           ))}
           {uploadImage.isPending && (
             <li className="flex size-16 items-center justify-center rounded-xl bg-inset text-[11px] text-meta">
-              올리는 중…
+              {t("올리는 중…", "Uploading…")}
             </li>
           )}
         </ul>
@@ -1140,8 +1250,18 @@ function Composer({
       {(upload.isPending || upload.data) && (
         <p className="m-0 px-1 text-[12px] text-meta" aria-live="polite">
           {upload.isPending
-            ? `파일 ${upload.variables?.length ?? ""}개를 자료로 올리는 중…`
-            : `파일 ${upload.data?.length}개를 자료에 올렸어요. 색인이 끝나면 대화에서 찾아 쓸 수 있어요.`}
+            ? t(
+                `파일 ${upload.variables?.length ?? ""}개를 자료로 올리는 중…`,
+                upload.variables?.length === 1
+                  ? "Uploading 1 file to Files…"
+                  : `Uploading ${upload.variables?.length ?? ""} files to Files…`,
+              )
+            : t(
+                `파일 ${upload.data?.length}개를 자료에 올렸어요. 색인이 끝나면 대화에서 찾아 쓸 수 있어요.`,
+                upload.data?.length === 1
+                  ? "Added 1 file to Files. You can ask about it once it's indexed."
+                  : `Added ${upload.data?.length} files to Files. You can ask about them once they're indexed.`,
+              )}
         </p>
       )}
       <input
@@ -1170,8 +1290,8 @@ function Composer({
       {/* One row at every width: only the model's name gives way. */}
       <div className="@container flex items-center gap-0.5">
         <SelectMenu<"file" | "picture">
-          label="붙이기"
-          title="파일이나 사진 붙이기"
+          label={t("붙이기", "Attach")}
+          title={t("파일이나 사진 붙이기", "Attach files or pictures")}
           icon={<PlusIcon size={18} />}
           up
           value={undefined}
@@ -1181,8 +1301,8 @@ function Composer({
           options={[
             {
               value: "file",
-              label: "파일을 자료로 올리기",
-              hint: "끌어다 놓아도 돼요",
+              label: t("파일을 자료로 올리기", "Upload to Files"),
+              hint: t("끌어다 놓아도 돼요", "You can also drag and drop"),
               icon: <PaperclipIcon />,
               disabled: upload.isPending,
             },
@@ -1190,8 +1310,11 @@ function Composer({
               ? [
                   {
                     value: "picture" as const,
-                    label: "사진 붙이기",
-                    hint: "붙여 넣거나 끌어다 놓아도 돼요",
+                    label: t("사진 붙이기", "Attach pictures"),
+                    hint: t(
+                      "붙여 넣거나 끌어다 놓아도 돼요",
+                      "You can also paste or drag and drop",
+                    ),
                     icon: <ImageIcon />,
                     disabled:
                       uploadImage.isPending || pictures.length >= MAX_PICTURES,
@@ -1201,8 +1324,14 @@ function Composer({
           ]}
         />
         <SelectMenu
-          label={`도구 실행 권한: ${mode.label}`}
-          title={`도구 실행 권한: ${mode.label}`}
+          label={t(
+            `도구 실행 권한: ${mode.label}`,
+            `Tool permissions: ${mode.label}`,
+          )}
+          title={t(
+            `도구 실행 권한: ${mode.label}`,
+            `Tool permissions: ${mode.label}`,
+          )}
           icon={
             mode.value === "full_auto" ? (
               <span className="flex size-7 items-center justify-center rounded-lg bg-warn/20 text-warn">
@@ -1226,12 +1355,17 @@ function Composer({
         {space.private && (
           <span
             role="img"
-            aria-label="비공개 · 클라우드 안 씀"
-            title="비공개 · 클라우드 안 씀: 이 Mac이나 내 네트워크의 모델만 써요"
+            aria-label={t("비공개 · 클라우드 안 씀", "Private · no cloud")}
+            title={t(
+              "비공개 · 클라우드 안 씀: 이 Mac이나 내 네트워크의 모델만 써요",
+              "Private · No cloud: only uses models on this Mac or your network",
+            )}
             className="flex h-8 shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap text-text-2"
           >
             <LockIcon size={14} />
-            <span className="hidden @lg:inline">비공개 · 클라우드 안 씀</span>
+            <span className="hidden @lg:inline">
+              {t("비공개 · 클라우드 안 씀", "Private · no cloud")}
+            </span>
           </span>
         )}
         <div className="flex min-w-0 flex-1 justify-end">
@@ -1253,15 +1387,24 @@ function Composer({
         <ContextRing runs={runs} pin={model.pin} />
         <button
           type="button"
-          aria-label="음성으로 말하기"
+          aria-label={t("받아쓰기", "Dictate")}
           aria-pressed={voice.listening}
           aria-disabled={!voice.supported}
           title={
             !voice.supported
-              ? "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요."
+              ? t(
+                  "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+                  "This browser doesn't support dictation. Try macOS Dictation (press Fn twice).",
+                )
               : voice.local
-                ? "눌러서 음성 받아쓰기 켜기/끄기 또는 ⌘E (이 Mac의 모델로 받아써요 · 소리 미저장)"
-                : "눌러서 음성 받아쓰기 켜기/끄기 또는 ⌘E (소리 미저장)"
+                ? t(
+                    "누르거나 ⌘E로 받아쓰기를 시작하고 멈춰요 (이 Mac의 모델로 받아써요 · 소리는 저장하지 않아요)",
+                    "Click or press ⌘E to start or stop dictation (uses a model on this Mac · audio isn't saved)",
+                  )
+                : t(
+                    "누르거나 ⌘E로 받아쓰기를 시작하고 멈춰요 (소리는 저장하지 않아요)",
+                    "Click or press ⌘E to start or stop dictation (audio isn't saved)",
+                  )
           }
           className={`inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full select-none transition-colors ${
             voice.listening
@@ -1272,7 +1415,10 @@ function Composer({
           onClick={() => {
             if (!voice.supported) {
               setVoiceNote(
-                "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+                t(
+                  "이 브라우저에서는 음성 받아쓰기를 지원하지 않아요. macOS 받아쓰기(Fn 두 번)를 써 보세요.",
+                  "This browser doesn't support dictation. Try macOS Dictation (press Fn twice).",
+                ),
               );
               return;
             }
@@ -1287,8 +1433,8 @@ function Composer({
         {stopping ? (
           <button
             type="button"
-            aria-label="중지"
-            title="답 쓰기 멈추기"
+            aria-label={t("중지", "Stop")}
+            title={t("답 쓰기 멈추기", "Stop this answer")}
             className={`${round} bg-step-5 text-on-dark`}
             disabled={cancel.isPending}
             onClick={() => cancel.mutate(active.id)}
@@ -1300,8 +1446,11 @@ function Composer({
         ) : (
           <button
             type="submit"
-            aria-label="보내기"
-            title="보내기 (Enter, 줄바꿈은 Shift+Enter)"
+            aria-label={t("보내기", "Send")}
+            title={t(
+              "보내기 (Enter, 줄바꿈은 Shift+Enter)",
+              "Send (Enter, or Shift+Enter for a new line)",
+            )}
             className={`${round} bg-cta text-on-cta`}
             disabled={
               (!body.trim() && !pictures.length) || uploadImage.isPending
@@ -1382,8 +1531,14 @@ const RECENT = 3;
 /** The space's conversation: messages, streaming replies, tool steps and approvals. */
 export function SpaceChat({
   space,
-  placeholder = `#${space.name}에서 Argos에게 물어보거나 부탁해 보세요`,
-  empty = "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
+  placeholder = t(
+    `#${space.name}에서 Argos에게 물어보거나 부탁해 보세요`,
+    `Ask Argos anything in #${space.name}`,
+  ),
+  empty = t(
+    "아직 대화가 없어요. 아래 입력창에 물어보거나 할 일을 적어 보세요.",
+    "No conversations yet. Ask a question or write down a task below.",
+  ),
   asks,
   fromTop = false,
   beside,
@@ -1506,11 +1661,13 @@ export function SpaceChat({
         <SelectMenu
           pill
           end
-          label="대화"
-          placeholder="새 대화"
+          label={t("대화", "Conversation")}
+          placeholder={t("새 대화", "New conversation")}
           value={thread}
           options={[
-            ...(thread === "new" ? [{ value: "new", label: "새 대화" }] : []),
+            ...(thread === "new"
+              ? [{ value: "new", label: t("새 대화", "New conversation") }]
+              : []),
             ...threads.map((t) => ({
               value: t.id,
               label: t.title,
@@ -1531,7 +1688,8 @@ export function SpaceChat({
             textarea.current?.focus({ preventScroll: true });
           }}
         >
-          <PlusIcon size={14} />새 대화
+          <PlusIcon size={14} />
+          {t("새 대화", "New conversation")}
         </button>
       )}
     </div>
@@ -1541,7 +1699,7 @@ export function SpaceChat({
     <>
       <section
         ref={follow.content}
-        aria-label="대화"
+        aria-label={t("대화", "Conversation")}
         className="flex grow flex-col gap-4"
       >
         {noModel && (
@@ -1550,11 +1708,13 @@ export function SpaceChat({
             className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-line-soft bg-inset px-4 py-3 text-[13.5px]"
           >
             <span className="min-w-0 flex-1 text-balance break-keep text-text">
-              아직 연결된 모델이 없어요. 모델을 하나 연결하면 바로 대화할 수
-              있어요.
+              {t(
+                "아직 연결된 모델이 없어요. 모델을 하나 연결하면 바로 대화할 수 있어요.",
+                "No model is connected yet. Connect one to start chatting.",
+              )}
             </span>
             <Link to="/settings" className={`${btn.outline} forward-link h-8`}>
-              모델 연결하기
+              {t("모델 연결하기", "Connect a model")}
               <span className="max-sm:hidden" aria-hidden="true">
                 →
               </span>
@@ -1589,11 +1749,11 @@ export function SpaceChat({
               <p className="m-0 text-center text-[13.5px] text-meta">{empty}</p>
               {thread === "new" && threads.length > 0 && (
                 <section
-                  aria-label="지난 대화"
+                  aria-label={t("지난 대화", "Past conversations")}
                   className="flex w-full max-w-[420px] flex-col"
                 >
                   <h2 className="m-0 px-2 pb-1 text-[12px] font-medium text-text-3">
-                    지난 대화
+                    {t("지난 대화", "Past conversations")}
                   </h2>
                   {threads.slice(0, RECENT).map((t) => (
                     <button
@@ -1646,7 +1806,10 @@ export function SpaceChat({
                             >
                               <img
                                 src={imageUrl(id)}
-                                alt={`보낸 사진 ${i + 1}`}
+                                alt={t(
+                                  `보낸 사진 ${i + 1}`,
+                                  `Sent picture ${i + 1}`,
+                                )}
                                 className="max-h-48 max-w-60 rounded-2xl border border-line-soft object-cover"
                               />
                             </a>
@@ -1664,7 +1827,9 @@ export function SpaceChat({
                         className="rise-in m-0 text-[13.5px] text-meta"
                         aria-live="polite"
                       >
-                        <span className="working-text">생각하는 중…</span>
+                        <span className="working-text">
+                          {t("생각하는 중…", "Thinking…")}
+                        </span>
                       </p>
                     )}
                     {run && !replied.has(run.id) && ACTIVE.has(run.status) && (
@@ -1706,8 +1871,8 @@ export function SpaceChat({
           >
             <button
               type="button"
-              aria-label="맨 아래로"
-              title="맨 아래로"
+              aria-label={t("맨 아래로", "Scroll to bottom")}
+              title={t("맨 아래로", "Scroll to bottom")}
               hidden={!follow.away}
               className={`clear-motion absolute -top-4 ${laptop && !aside ? "left-3/4" : "left-1/2"} inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink`}
               onClick={(event) => {
@@ -1742,8 +1907,18 @@ export function SpaceChat({
             <ErrorText error={send.error} />
             {elsewhere > 0 && (
               <p className="m-0 px-2 text-[12px] text-meta">
-                승인을 기다리는 요청 {elsewhere}개 ·{" "}
-                <Link to="/approvals">승인 대기에서 보기</Link>
+                {t(
+                  <>
+                    승인을 기다리는 요청 {elsewhere}개 ·{" "}
+                    <Link to="/approvals">승인 대기에서 보기</Link>
+                  </>,
+                  <>
+                    {elsewhere === 1
+                      ? "1 request needs"
+                      : `${elsewhere} requests need`}{" "}
+                    approval · <Link to="/approvals">See in Approvals</Link>
+                  </>,
+                )}
               </p>
             )}
           </div>

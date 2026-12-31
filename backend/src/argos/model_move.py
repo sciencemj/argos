@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from argos import services
+from argos.i18n import t
 from argos.mlx_models import (
     MANIFEST,
     SCRATCH_MARK,
@@ -334,7 +335,12 @@ async def _move(
         except (OSError, LLMError, ValueError, KeyError, TypeError):
             left.append(item.entry.label)
     progress(total, total)
-    note(f"완료: 예전 위치에 남은 모델 {', '.join(left)}" if left else "완료: 새 위치로 옮김")
+    names = ", ".join(left)
+    note(
+        t(f"완료: 예전 위치에 남은 모델 {names}", f"Done, but still in the old location: {names}")
+        if left
+        else t("완료: 새 위치로 옮김", "Done: moved to the new location")
+    )
 
 
 def change(
@@ -372,7 +378,7 @@ def change(
             raise services.ConflictError("not enough disk space there", "disk_full")
     holder: list[Job] = []
     job = supervisor.start(
-        "모델 옮기기",
+        t("모델 옮기기", "Moving models"),
         _move(
             location,
             runtime,

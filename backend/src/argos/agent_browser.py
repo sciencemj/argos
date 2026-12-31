@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from argos.browser_proxy import PublicProxy
+from argos.i18n import t
 from argos.models import UNKNOWN
 from argos.privacy import MARKS
 from argos.supervisor import Job, JobSupervisor
@@ -28,12 +29,20 @@ HEIGHT = (700, 1800)  # follows the panel in the app
 # for one (PICTURE, 1,500 tokens at Anthropic's 750 pixels each).
 MAX_SHOT = 1120
 NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
-IDLE_CLOSE = 15 * 60  # seconds without use
+# Seconds without use after which it closes: Chromium holds hundreds of megabytes.
+IDLE_CLOSE = 3 * 60
+IDLE_CLOSE_USER = 15 * 60  # the user drove it (they may have logged in) or has its panel open
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
-# Pressing something like this can't be taken back: always ask first.
+# Pressing something like this can't be taken back: always ask first. `_DESCRIBE` reads it as
+# JavaScript, so only what both understand. (No \b around words: 하기 may follow "cancel".)
 RISKY = re.compile(
     r"제출|결제|구매|주문|삭제|탈퇴|전송|보내|송금|이체|신청|확정|동의|해지|취소|"
-    r"submit|pay|buy|order|delete|remove|send|confirm|purchase|checkout|transfer|apply|agree",
+    r"submit|pay|buy|(?<!\bin )order|order(?! to\b)|delete|remove|send|confirm|purchase|"
+    r"checkout|check out$|transfer|apply|agree|"
+    r"(?<![a-z])(cancel|unsubscribe|terminate|withdraw|deactivate|close (my |your |this )?account|"
+    r"leave (the |this )?(group|team|community|server|organi[sz]ation)|erase|remit|"
+    r"wire (money|funds)|accept|consent|finali[sz]e|enroll?|register|sign up for)(?![a-z])|"
+    r"^request (?!for )",
     re.IGNORECASE,
 )
 
@@ -71,6 +80,7 @@ class Driver(Protocol):
         height: int,
         on_load: Callable[[bool], None],  # it began to load, got its address, or finished
     ) -> None: ...
+    async def show(self, on: bool) -> None: ...  # pictures, from now: one at once; or none
     async def resize(self, height: int) -> str | None: ...  # a picture of it laid out anew
     async def goto(self, url: str) -> int | None: ...  # the HTTP status it answered with
     async def back(self) -> None: ...
@@ -86,7 +96,8 @@ class Driver(Protocol):
     async def enter(self, ref: str) -> None: ...  # the Enter key, in that field
     async def mouse(self, x: float, y: float) -> None: ...
     async def key(self, key: str) -> None: ...
-    async def insert(self, text: str) -> None: ...
+    async def insert(self, text: str) -> None: ...  # in place of what is being composed
+    async def compose(self, text: str) -> None: ...  # a syllable not finished yet, or none
     async def scroll(self, dy: float) -> None: ...
     async def current(self) -> tuple[str, str]: ...  # (url, title)
     async def ways(self) -> tuple[bool, bool]: ...  # is there a page (before, after)
@@ -223,6 +234,7 @@ class PlaywrightDriver:
         self._page: Any = None
         self._height = HEIGHT[0]
         self._cdp: Any = None
+        self._shown = False  # somebody looks: Chromium makes pictures of the page
         self._opening = ""  # the tab Chromium opened that is not the page yet
         self._arrived = asyncio.Event()  # cleared while there is one
         self._arrived.set()
@@ -297,6 +309,8 @@ class PlaywrightDriver:
             self._spawn(cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]}))
 
         cdp.on("Page.screencastFrame", frame)
+        if self._cdp is not None:
+            self._spawn(self._cdp.send("Page.stopScreencast"))
         self._cdp = cdp
         self._on_load(False)
         await cdp.send("Page.enable")
@@ -313,11 +327,19 @@ class PlaywrightDriver:
         cdp.on("Page.frameStartedLoading", loading(True))
         cdp.on("Page.frameNavigated", loading(True))
         cdp.on("Page.frameStoppedLoading", loading(False))
-        await cdp.send(
-            "Page.startScreencast",
-            {"format": "jpeg", "quality": 60, "maxWidth": WIDTH, "maxHeight": HEIGHT[1]},
-        )
+        await self.show(self._shown)
         await self._fit(page)
+
+    async def show(self, on: bool) -> None:
+        self._shown = on
+        cdp = self._cdp
+        # Starting it is what sends a picture of a page that stands still, and an error while
+        # it runs.
+        with contextlib.suppress(Exception):  # the tab was gone: the next one looks again
+            await cdp.send("Page.stopScreencast")
+            if self._shown:
+                size = {"maxWidth": WIDTH, "maxHeight": HEIGHT[1]}
+                await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 60, **size})
 
     async def _fit(self, page: Any) -> None:
         if page.viewport_size != (size := {"width": WIDTH, "height": self._height}):
@@ -446,6 +468,12 @@ class PlaywrightDriver:
     async def insert(self, text: str) -> None:
         await self._page.keyboard.insert_text(text)
 
+    async def compose(self, text: str) -> None:
+        end = len(text.encode("utf-16-le")) // 2  # the caret, as the page counts
+        await self._cdp.send(
+            "Input.imeSetComposition", {"text": text, "selectionStart": end, "selectionEnd": end}
+        )
+
     async def scroll(self, dy: float) -> None:
         await self._page.mouse.wheel(0, dy)
 
@@ -489,7 +517,9 @@ async def install_chromium(browsers: Path, note: Callable[[str], None]) -> None:
                 if text := line.decode(errors="replace").strip():
                     note(text[:200])
             if await process.wait() != 0:
-                raise BrowserError("브라우저를 내려받지 못했어요")
+                raise BrowserError(
+                    t("브라우저를 내려받지 못했어요", "Couldn't download the browser")
+                )
         finally:
             if process.returncode is None:
                 process.kill()
@@ -513,6 +543,9 @@ class AgentBrowser:
         self._free = asyncio.Event()  # cleared while the user has the browser
         self._free.set()
         self._watchers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._eyes: set[asyncio.Queue[dict[str, Any]]] = set()  # those that show the picture
+        self._panels: set[asyncio.Queue[dict[str, Any]]] = set()  # that have the panel open
+        self._showing: asyncio.Task[None] | None = None
         self._frame: dict[str, Any] | None = None  # the last one, as it was sent
         # Counts how often a page was laid out at a size, or the user took it over during a
         # step. A picture carries its number, and so does a click on it: made on a picture
@@ -520,8 +553,13 @@ class AgentBrowser:
         self._size = 0
         self._resizing = False
         self._missed = False  # the user's last click was such a one: typing has no place
+        self._composing = ("", 0)  # what the page's field shows unfinished, and in which turn
+        self.turn = 0  # how often the browser was handed back: nothing sent before counts then
         self._install: Job | None = None
         self._used = 0.0
+        self._in_use = False  # it was, since `idle_loop` last looked
+        self._by_hand = False  # the user drove it since it was opened
+        self._runs: set[str] = set()  # that used it since it was opened
         self.height = HEIGHT[0]
         self._wanted = HEIGHT[0]
         self._fitting: asyncio.Task[None] | None = None
@@ -580,7 +618,24 @@ class AgentBrowser:
         return queue
 
     def unwatch(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        self.look(queue, False, False)
         self._watchers.discard(queue)
+
+    def look(self, queue: asyncio.Queue[dict[str, Any]], picture: bool, panel: bool) -> None:
+        """Whether this screen shows the picture, in a window that can be seen, and whether
+        the panel is open there, seen or not. Chromium makes pictures only while one is seen:
+        they cost more than most pages themselves."""
+        if panel != (queue in self._panels):
+            (self._panels.add if panel else self._panels.discard)(queue)
+            self._in_use = True
+        before = bool(self._eyes)
+        (self._eyes.add if picture else self._eyes.discard)(queue)
+        if before == bool(self._eyes):
+            return
+        self._frame = None
+        self._size += 1  # what a screen still has is from before: nothing pressed on it counts
+        if self._driver is not None:
+            self._showing = asyncio.create_task(self._driver.show(not before))
 
     def _send(self, message: dict[str, Any]) -> None:
         for queue in self._watchers:
@@ -596,6 +651,8 @@ class AgentBrowser:
         self._send({"type": "state", **self.state()})
 
     def _on_frame(self, data: str, height: int) -> None:
+        if not self._eyes:
+            return
         # Shown, but nothing can be pressed on it: a late one of the size before, or one from
         # the middle of a resize (it can have the new height and still the old layout).
         size = self._size if height == self.height and not self._resizing else 0
@@ -605,6 +662,7 @@ class AgentBrowser:
     def _on_load(self, on: bool) -> None:
         """The address and the title as the page gets them, not only after a step."""
         self.loading = on
+        self._composing = ("", 0)  # gone with its page
         self._changed()
 
         async def look(driver: Driver) -> None:
@@ -623,8 +681,8 @@ class AgentBrowser:
         if self._driver is None:
             if not self.installed:
                 raise BrowserError(
-                    "the browser is not downloaded yet: ask the user to download it in "
-                    "Settings → 시스템 → 에이전트 브라우저"
+                    "the browser is not downloaded yet: ask the user to download it in Settings → "
+                    + t("시스템 → 에이전트 브라우저", "System → Agent browser")
                 )
             driver = self.make_driver(self.browsers)
             self._size += 1
@@ -634,6 +692,8 @@ class AgentBrowser:
                 await driver.close()
                 raise
             self._driver = driver
+            if self._eyes:
+                await driver.show(True)
         return self._driver
 
     async def _refresh(self, driver: Driver) -> None:
@@ -679,7 +739,11 @@ class AgentBrowser:
                     if private if cloud else private - told - MARKS:
                         await self.close()
                 elif self._driver is None or (cloud and private):
-                    raise BrowserError("no page you may see is open: open one with browser_open")
+                    raise BrowserError(
+                        "no page you may see is open (one that nobody uses is closed after a "
+                        "few minutes): open it with browser_open"
+                    )
+                await self._finish()
                 driver = await self._open()
                 if self.controlled:
                     continue
@@ -687,7 +751,9 @@ class AgentBrowser:
                 told |= self.sources
                 self.run_id, self.space_id, self.action = run_id, space_id, action
                 self.problem = ""
-                self._used = clock()
+                self._in_use = True
+                if run_id:
+                    self._runs.add(run_id)
                 self._changed()
                 self._cut = False
                 self._step = asyncio.ensure_future(work(driver))
@@ -730,6 +796,7 @@ class AgentBrowser:
     # The user ----------------------------------------------------------------------------
 
     def control(self, on: bool) -> None:
+        self._in_use = True
         if on:
             self._free.clear()
             self._missed = False
@@ -737,6 +804,7 @@ class AgentBrowser:
                 self._cut = True
                 self._step.cancel()
         else:
+            self.turn += 1
             self._free.set()
         self._changed()
 
@@ -769,40 +837,57 @@ class AgentBrowser:
         if shot := shot or (self._frame or {}).get("data"):
             self._on_frame(shot, height)
 
+    async def _finish(self) -> None:
+        """What the user was composing when something else came stays as it is, like in any
+        browser when its field is left: Enter would not send the form before that."""
+        (text, _), self._composing = self._composing, ("", 0)
+        if text and self._driver is not None:
+            with contextlib.suppress(Exception):
+                await self._driver.insert(text)
+
     async def input(self, message: dict[str, Any]) -> None:
-        """A click, a key, text or a scroll from the panel. Only while the user has it.
-        Where it leads belongs to the space the user was in (`space_id`), like a message
-        written there; in no space, nobody knows whose it is. A click or a scroll on a
-        picture of another size is dropped, and so is what is typed after such a click: it
-        was meant for what they pressed. They see the new picture and press again. What had
-        to wait for a step of the agent is dropped too: that may have opened another page. An
-        address, back and forward mean the same on any page."""
+        """A click, a key, text (`compose`: not finished yet) or a scroll from the panel. Only while
+        the user has it. Where it leads belongs to the space the user was in (`space_id`), like a
+        message written there; in no space, nobody knows whose it is. A click or a scroll on a
+        picture of another size is dropped, and so is what is typed after such a click: it was meant
+        for what they pressed. They see the new picture and press again. What had to wait for a step
+        of the agent is dropped too: that may have opened another page. An address, back and forward
+        mean the same on any page."""
         if not self.controlled:
             return
-        kind = message.get("type")
+        kind, turn = message.get("type"), self.turn
         waited = self._step is not None and kind not in ("goto", "back", "forward")
         async with self._lock:
-            if waited or not self.controlled:  # or handed back while this waited
+            # Or handed back while this waited, even if they took it again since.
+            if waited or not self.controlled or turn != self.turn:
                 return
             if kind in ("click", "scroll") and message.get("size") != self._size:
                 self._missed = self._missed or kind == "click"
                 return
-            if kind in ("key", "text") and self._missed:
+            if kind in ("key", "text", "compose") and self._missed:
                 return
             if kind != "scroll" and (kind == "goto" or self._driver is not None):
                 self.sources.add(str(message.get("space_id") or UNKNOWN))
                 self.problem = ""
             if kind in ("goto", "back", "forward", "reload"):
                 self._missed = False
+            types = kind in ("text", "compose") and self._composing[1] == turn
+            if kind != "scroll" and not types:
+                await self._finish()
+            self._by_hand = self._driver is not None
             if kind == "goto":
                 if self._driver is None:  # opened by hand: shown where they were
                     self.space_id = message.get("space_id") or None
                 driver = await self._open()
+                self._by_hand = True
                 url = str(message.get("url", ""))
                 try:
                     await driver.goto(url if "://" in url else f"https://{url}")
                 except Exception:
-                    self.problem = "페이지를 열지 못했어요. 주소를 확인해 주세요."
+                    self.problem = t(
+                        "페이지를 열지 못했어요. 주소를 확인해 주세요.",
+                        "Couldn't open the page. Check the address.",
+                    )
                     await self._refresh(driver)
                     self._changed()
                     raise
@@ -820,22 +905,29 @@ class AgentBrowser:
             elif kind == "key":
                 await driver.key(str(message["key"])[:40])
             elif kind == "text":
+                self._composing = ("", 0)
                 await driver.insert(str(message["text"])[:2000])
+            elif kind == "compose":
+                self._composing = (str(message["text"])[:2000], turn)
+                await driver.compose(self._composing[0])
             elif kind == "scroll":
                 await driver.scroll(float(message["dy"]))
             else:
                 return
-            self._used = asyncio.get_running_loop().time()
+            before = self.state()
             await self._refresh(driver)
-            self._changed()
+            # Some pages change their address as they are scrolled; most scrolls tell nothing.
+            if kind != "scroll" or self.state() != before:
+                self._changed()
 
     async def close(self) -> None:
+        self.turn += 1
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
-        self._missed = False
+        self._missed, self._composing = False, ("", 0)
         self.ways, self.loading, self.problem = (False, False), False, ""
         self.run_id = self.space_id = None
-        self.sources = set()
+        self.sources, self._runs, self._by_hand = set(), set(), False
         self._free.set()
         if driver is not None:
             await driver.close()
@@ -851,15 +943,22 @@ class AgentBrowser:
             finally:
                 asyncio.get_running_loop().call_soon(self._changed)
 
-        job = self.supervisor.start(
-            "에이전트 브라우저 내려받기", work(), kind="download", ref="browser"
-        )
+        name = t("에이전트 브라우저 내려받기", "Download the agent browser")
+        job = self.supervisor.start(name, work(), kind="download", ref="browser")
         self._install = job
         self._changed()
 
-    async def idle_loop(self, every: float = 60) -> None:
+    async def idle_loop(self, every: float = 30) -> None:
+        clock = asyncio.get_running_loop().time
         while True:
             await asyncio.sleep(every)
-            idle = asyncio.get_running_loop().time() - self._used
-            if self._driver is not None and self._free.is_set() and idle > IDLE_CLOSE:
+            # A run that used it may still come back to it: it thinks, or waits for the user
+            # (an approval, the browser). Then the time counts from its end.
+            running = {job.ref for job in self.supervisor.list(status="running")}
+            busy = self.controlled or not self._runs.isdisjoint(running)
+            if busy or self._in_use:
+                self._used = clock()
+            self._in_use = busy
+            limit = IDLE_CLOSE_USER if self._by_hand or self._panels else IDLE_CLOSE
+            if self._driver is not None and clock() - self._used > limit:
                 await self.close()

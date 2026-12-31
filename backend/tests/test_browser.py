@@ -2,8 +2,9 @@
 
 import asyncio
 import io
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,6 +59,7 @@ class FakeDriver:
         self.sizes: list[int] = []  # opened with, then resized to
         self.url = "about:blank"
         self.page = "- button [ref=e1]"
+        self.shown: list[bool] = []  # asked for pictures, or for none
         self.shows = 0  # pictures in view
         self.gone: set[str] = set()  # addresses that answer with 404
         self.loads = 0
@@ -67,7 +69,11 @@ class FakeDriver:
     ) -> None:
         self.sizes.append(height)
         self.on_frame = on_frame
-        on_frame("Zm9v", height)
+
+    async def show(self, on: bool) -> None:
+        self.shown.append(on)
+        if on:
+            self.on_frame("Zm9v", self.sizes[-1])
 
     async def resize(self, height: int) -> str | None:
         self.sizes.append(height)
@@ -123,6 +129,9 @@ class FakeDriver:
 
     async def insert(self, text: str) -> None:
         self.done.append(("text", text))
+
+    async def compose(self, text: str) -> None:
+        self.done.append(("compose", text))
 
     async def scroll(self, dy: float) -> None:
         self.done.append(("scroll", dy))
@@ -469,6 +478,8 @@ def test_taking_over_cancels_the_step_under_way(tmp_path: Path, act: str) -> Non
             frame = browser._frame  # pyright: ignore[reportPrivateUsage]
             return frame["size"] if frame else 0
 
+        browser.look(browser.watch(), True, True)
+        await asyncio.sleep(0)
         before = size()
         late = asyncio.create_task(browser.use("r", "step", step))
         await waits.wait()
@@ -550,6 +561,8 @@ def test_a_click_counts_only_on_a_picture_of_the_page_as_it_is(tmp_path: Path) -
         await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
         browser.control(True)
         screen = browser.watch()
+        browser.look(screen, True, True)
+        await asyncio.sleep(0)
 
         def shown() -> list[int]:
             found = [screen.get_nowait() for _ in range(screen.qsize())]
@@ -558,13 +571,15 @@ def test_a_click_counts_only_on_a_picture_of_the_page_as_it_is(tmp_path: Path) -
         async def press(size: int) -> list[tuple[str, Any]]:
             driver.done.clear()
             await browser.input({"type": "click", "x": 5, "y": 6, "size": size})
+            await browser.input({"type": "compose", "text": "비밀"})
             await browser.input({"type": "text", "text": "비밀"})
             await browser.input({"type": "key", "key": "Enter"})
             await browser.input({"type": "scroll", "dy": 9, "size": size})
             return list(driver.done)
 
         [old] = shown()
-        everything = [("mouse", (5.0, 6.0)), ("text", "비밀"), ("key", "Enter"), ("scroll", 9.0)]
+        typed = [("compose", "비밀"), ("text", "비밀"), ("key", "Enter")]
+        everything = [("mouse", (5.0, 6.0)), *typed, ("scroll", 9.0)]
         assert await press(old) == everything
 
         # Pressed while the page is laid out anew, on the picture from before.
@@ -644,10 +659,11 @@ def test_the_screen_and_takeover_over_the_socket(settings: Settings, tmp_path: P
         assert client.get("/api/v1/browser").json()["installed"] is True
         with client.websocket_connect("/ws/browser") as socket:
             assert socket.receive_json()["open"] is False
+            socket.send_json({"type": "look", "picture": True})
             socket.send_json({"type": "control", "on": True})
             assert socket.receive_json()["controlled"] is True
             socket.send_json({"type": "goto", "url": "example.com", "space_id": "s"})
-            assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 1}
+            assert socket.receive_json() == {"type": "frame", "data": "Zm9v", "size": 2}
             shown = socket.receive_json()
             assert shown["url"] == "https://example.com"
             assert shown["space_id"] == "s"  # opened by hand: shown where they were
@@ -1197,3 +1213,398 @@ def test_a_cancelled_browser_download_leaves_no_browser(
         until(lambda: job()["status"] == "cancelled")
         state = client.get("/api/v1/browser").json()
         assert not state["installing"] and not state["installed"] and not scratch.exists()
+
+
+class SlowDriver(FakeDriver):
+    """Its first click takes until `go`: what is sent meanwhile waits."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.busy, self.go = threading.Event(), threading.Event()
+
+    async def mouse(self, x: float, y: float) -> None:
+        await super().mouse(x, y)
+        self.busy.set()
+        await asyncio.to_thread(self.go.wait, 5)
+
+
+@pytest.fixture
+def slow(settings: Settings) -> Iterator[tuple[TestClient, AgentBrowser, SlowDriver]]:
+    """A page the user has, in the middle of a click."""
+    (settings.data_dir / "browsers/chromium_headless_shell-1/INSTALLATION_COMPLETE").mkdir(
+        parents=True
+    )
+    app, driver = create_app(settings), SlowDriver()
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        app.state.browser.make_driver = lambda _path: driver  # pyright: ignore[reportUnknownLambdaType]
+        yield client, app.state.browser, driver
+        driver.go.set()
+
+
+START: list[dict[str, Any]] = [
+    {"type": "control", "on": True},
+    {"type": "goto", "url": "a.example"},
+    {"type": "click", "x": 1, "y": 1, "size": 1},
+]
+
+
+def settled(what: Callable[[], bool]) -> None:
+    until = time.monotonic() + 5
+    while not what():
+        assert time.monotonic() < until
+        time.sleep(0.005)
+
+
+def test_scrolls_that_wait_become_one_and_keep_their_place(slow: Any) -> None:
+    client, _browser, driver = slow
+
+    def scroll(dy: Any, size: int = 1) -> dict[str, Any]:
+        return {"type": "scroll", "dy": dy, "size": size}
+
+    with client.websocket_connect("/ws/browser") as socket:
+        for message in START:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        for message in [
+            *[scroll(10)] * 5,
+            {"type": "key", "key": "Tab"},
+            scroll(1),
+            scroll("no number"),
+            scroll(2),
+            {"type": "text", "text": "a"},
+            scroll(7),
+            scroll(100, size=9),  # on a picture of before: dropped, and never added to another
+            scroll(8),
+            scroll(-3),  # the other way: at the end of a page 8 is not 8
+            {"type": "back"},
+            scroll(4),
+        ]:
+            socket.send_json(message)
+        time.sleep(0.05)
+        driver.go.set()
+        settled(lambda: ("scroll", 4) in driver.done)
+    assert driver.done[1:] == [
+        ("scroll", 50),
+        ("key", "Tab"),
+        ("scroll", 3),
+        ("text", "a"),
+        ("scroll", 7),
+        ("scroll", 8),
+        ("scroll", -3),
+        ("back", None),
+        ("scroll", 4),
+    ]
+
+
+@pytest.mark.parametrize("by", ["another screen", "closing the page"])
+def test_nothing_that_waited_is_done_once_the_browser_was_handed_back(slow: Any, by: str) -> None:
+    client, browser, driver = slow
+    with (
+        client.websocket_connect("/ws/browser") as socket,
+        client.websocket_connect("/ws/browser") as other,
+    ):
+        for message in START:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        socket.send_json({"type": "text", "text": "old"})
+        socket.send_json({"type": "key", "key": "Enter"})
+        time.sleep(0.05)
+        if by == "another screen":
+            other.send_json({"type": "control", "on": False})
+        else:
+            client.delete("/api/v1/browser")
+        settled(lambda: not browser.controlled)
+        # Taken again before the click is over: that does not bring the old ones back.
+        other.send_json({"type": "control", "on": True})
+        settled(lambda: browser.controlled)
+        other.send_json({"type": "goto", "url": "b.example"})
+        driver.go.set()
+        other.send_json({"type": "text", "text": "new"})
+        settled(lambda: ("text", "new") in driver.done)
+        time.sleep(0.05)
+        assert [d for d in driver.done if d[0] in ("text", "key")] == [("text", "new")]
+
+
+def test_what_one_screen_sends_around_its_own_hand_back_keeps_its_order(slow: Any) -> None:
+    client, browser, driver = slow
+    with client.websocket_connect("/ws/browser") as socket:
+        for message in [
+            *START,
+            {"type": "text", "text": "a"},
+            {"type": "control", "on": False},
+            {"type": "text", "text": "nobody's"},
+            {"type": "control", "on": True},
+            {"type": "text", "text": "b"},
+        ]:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        driver.go.set()
+        settled(lambda: ("text", "b") in driver.done)
+        assert driver.done[1:] == [("text", "a"), ("text", "b")]
+        driver.busy.clear()
+        driver.go.clear()
+        socket.send_json(START[2])
+        assert driver.busy.wait(5)
+        socket.send_json({"type": "text", "text": "last"})
+        socket.close()
+        time.sleep(0.05)
+        assert browser.controlled
+        driver.go.set()
+        settled(lambda: not browser.controlled)
+        # What was typed before the panel closed counts; then the browser is the agent's.
+        assert driver.done[-1] == ("text", "last")
+
+
+def test_a_scroll_tells_the_screens_only_what_changed(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "a.example"})
+        screen = browser.watch()
+        while not screen.empty():
+            screen.get_nowait()
+        await browser.input({"type": "scroll", "dy": 5, "size": 1})
+        assert driver.done == [("scroll", 5.0)] and screen.empty()
+        driver.url = "https://a.example/2"  # the next article, as some pages do
+        await browser.input({"type": "scroll", "dy": 5, "size": 1})
+        assert screen.get_nowait()["url"] == "https://a.example/2"
+
+    asyncio.run(go())
+
+
+def test_of_a_syllable_that_grows_while_it_waits_the_last_counts(slow: Any) -> None:
+    client, browser, driver = slow
+    with client.websocket_connect("/ws/browser") as socket:
+        for message in START:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        for kind, text in [
+            *[("compose", t) for t in ("ㄱ", "가", "갑", "값")],
+            ("text", "값"),
+            *[("compose", t) for t in ("ㅇ", "이")],
+            ("text", "이"),
+            ("compose", "ㅋ"),
+            ("compose", ""),  # given up
+        ]:
+            socket.send_json({"type": kind, "text": text, "space_id": "s2"})
+        time.sleep(0.05)
+        driver.go.set()
+        settled(lambda: ("compose", "") in driver.done)
+    assert driver.done[1:] == [
+        ("compose", "값"),
+        ("text", "값"),
+        ("compose", "이"),
+        ("text", "이"),
+        ("compose", ""),
+    ]
+    assert "s2" in browser.sources  # like any typing
+
+
+def test_what_was_being_composed_is_finished_before_anything_else(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "a.example"})
+
+        async def send(*messages: tuple[str, str]) -> list[tuple[str, Any]]:
+            driver.done.clear()
+            for kind, what in messages:
+                await browser.input({"type": kind, "text": what, "key": what, "dy": 1, "size": 1})
+            return list(driver.done)
+
+        # A scroll leaves it alone, and finished text takes its place.
+        told = [("compose", "하"), ("scroll", ""), ("text", "한"), ("key", "Tab")]
+        assert [d[0] for d in await send(*told)] == [kind for kind, _ in told]
+        # A key that comes without it being finished (Enter would not send the form).
+        assert await send(("compose", "하"), ("key", "Enter")) == [
+            ("compose", "하"),
+            ("text", "하"),
+            ("key", "Enter"),
+        ]
+        # Handed back in the middle: finished before the agent's step, once.
+        await send(("compose", "하"))
+        browser.control(False)
+        assert await send(("text", "한")) == []
+        for _ in range(2):
+            await browser.use("r", "enter", lambda d: d.enter("e1"))
+        assert driver.done == [("text", "하"), ("enter", "e1"), ("enter", "e1")]
+        # Handed back and taken again: what comes now does not replace it.
+        browser.control(True)
+        await send(("compose", "하"))
+        browser.control(False)
+        browser.control(True)
+        assert await send(("compose", "ㄱ")) == [("text", "하"), ("compose", "ㄱ")]
+        # Another page by itself: there is nothing to finish on it.
+        browser._on_load(True)  # pyright: ignore[reportPrivateUsage]
+        assert await send(("key", "Tab")) == [("key", "Tab")]
+        await browser.close()
+
+    asyncio.run(go())
+
+
+def test_there_are_pictures_only_while_somebody_looks(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        panel, laptop = browser.watch(), browser.watch()
+
+        async def frames(screen: Any) -> list[int]:
+            await asyncio.sleep(0)
+            found = [screen.get_nowait() for _ in range(screen.qsize())]
+            return [m["size"] for m in found if m["type"] == "frame"]
+
+        # The agent works the same with nobody there.
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        await browser.use("r", "click", lambda d: d.click("e1"))
+        browser.resize(900)
+        assert await frames(panel) == [] and driver.shown == []
+
+        browser.look(panel, True, True)
+        [first] = await frames(panel)
+        browser.look(laptop, True, True)  # another one: it goes on as it was
+        browser.look(laptop, True, True)
+        browser.look(panel, False, False)
+        assert await frames(panel) == [] and driver.shown == [True]
+        browser.unwatch(laptop)  # gone without a word
+        await asyncio.sleep(0)
+        assert driver.shown == [True, False]
+        driver.on_frame("b2xk", 900)  # one that was on its way
+        assert await frames(panel) == []
+        assert [m["type"] for m in [browser.watch().get_nowait()]] == ["state"]
+
+        # Somebody again: a picture at once, and a press on the one from before does nothing.
+        browser.control(True)
+        browser.look(panel, True, True)
+        await browser.input({"type": "click", "x": 1, "y": 1, "size": first})
+        await browser.input({"type": "text", "text": "x"})
+        assert driver.done == [("click", "e1")]
+        [now] = await frames(panel)
+        await browser.input({"type": "click", "x": 1, "y": 1, "size": now})
+        assert driver.done[1:] == [("mouse", (1.0, 1.0))]
+
+        # A browser opened while somebody looks shows itself.
+        await browser.close()
+        driver.shown.clear()
+        await browser.use("r", "open", lambda d: d.goto("https://a.example"), opens=True)
+        assert driver.shown == [True] and len(await frames(panel)) == 1
+
+    asyncio.run(go())
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """`idle_loop` with its time in hand: `await later(minutes)`."""
+    asleep: list[asyncio.Future[None]] = []
+    now = 1000.0
+    real = asyncio.sleep
+
+    async def sleep(seconds: float) -> None:
+        if seconds != 30:
+            return await real(seconds)
+        asleep.append(asyncio.get_running_loop().create_future())
+        await asleep[-1]
+
+    async def later(minutes: float) -> None:
+        nonlocal now
+        for _ in range(int(minutes * 2)):
+            now += 30.001
+            asleep.pop().set_result(None)
+            while not asleep:
+                await real(0)
+
+    class Loop:
+        def time(self) -> float:
+            return now
+
+    monkeypatch.setattr("argos.agent_browser.asyncio", _With(asyncio, sleep, Loop))
+    yield later
+
+
+class _With:
+    """asyncio, but `idle_loop` sleeps and reads the time of the test."""
+
+    def __init__(self, real: Any, sleep: Any, loop: Any) -> None:
+        self._real, self.sleep, self.get_running_loop = real, sleep, loop
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def test_a_page_closes_when_nobody_uses_it_any_more(tmp_path: Path, clock: Any) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        timer = asyncio.create_task(browser.idle_loop())
+        await asyncio.sleep(0)
+        ended = asyncio.Event()
+
+        def size() -> int:
+            return browser._size  # pyright: ignore[reportPrivateUsage]
+
+        def is_open() -> bool:
+            return browser.state()["open"]
+
+        async def opened(run: str = "r") -> None:
+            await browser.use(run, "open", lambda d: d.goto("https://a.example"), opens=True)
+
+        async def closes_after(minutes: float) -> None:
+            await clock(minutes)
+            assert is_open()
+            await clock(1)
+            assert not is_open()
+
+        # Only the agent used it. While its run goes on (it waits for an approval, say) the
+        # page stays, also when another run used it since; then the time counts from its end.
+        browser.supervisor.start("run", ended.wait(), kind="agent", ref="r")
+        await opened()
+        await opened("r2")
+        await clock(40)
+        assert is_open()
+        ended.set()
+        await asyncio.sleep(0.01)
+        await closes_after(3)
+        # What the model is told when it goes on with that page in a later turn.
+        with pytest.raises(BrowserError, match="closed after a few minutes.*browser_open"):
+            await browser.use("r3", "read", lambda d: d.snapshot())
+
+        # The user has it: as long as they like, and then longer than the agent's.
+        await opened()
+        browser.control(True)
+        await browser.input({"type": "click", "x": 1, "y": 1, "size": 0})  # on no picture
+        await clock(40)
+        browser.control(False)
+        await closes_after(3)
+        await opened()
+        browser.control(True)
+        await browser.input({"type": "scroll", "dy": 1, "size": 0})
+        assert driver.done[-1][0] != "scroll"
+        browser.look(watched := browser.watch(), True, False)
+        await asyncio.sleep(0.01)
+        await browser.input({"type": "scroll", "dy": 1, "size": size()})
+        await clock(40)
+        browser.control(False)
+        await closes_after(15)
+        browser.unwatch(watched)
+
+        # Opened by hand and handed back at once.
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "b.example"})
+        browser.control(False)
+        await closes_after(15)
+
+        # Closed, it is a new one: the agent's again. An open panel keeps it, seen or not.
+        await opened()
+        await closes_after(3)
+        await opened()
+        screen = browser.watch()
+        browser.look(screen, False, True)
+        await closes_after(15)
+        await opened()
+        await clock(10)
+        browser.look(screen, True, False)  # the small laptop is no reason to keep it
+        await closes_after(3)
+        timer.cancel()
+
+    asyncio.run(go())

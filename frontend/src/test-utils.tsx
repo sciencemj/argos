@@ -24,6 +24,20 @@ export function stubApi(handlers: Record<string, Handler | unknown>) {
   return requests;
 }
 
+/** The app's modules loaded again in English. Use what it returns, and import whatever
+ * else the test calls after it; what the test file imported at its top stays Korean.
+ *
+ *     const { renderApp, stubApi } = await english();
+ *     const { formatSpan } = await import("./when");
+ */
+export async function english(): Promise<typeof import("./test-utils")> {
+  vi.resetModules();
+  localStorage.setItem("argos.language", "en");
+  const utils = await import("./test-utils");
+  localStorage.setItem("argos.language", "ko");
+  return utils;
+}
+
 /** Opens with the messages without a thread on screen in the fixtures' spaces, as if that
  * conversation were in use; `fresh` opens the app as a user does, `keep` with what the
  * test opened. */

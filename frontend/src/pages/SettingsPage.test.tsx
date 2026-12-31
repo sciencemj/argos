@@ -11,7 +11,7 @@ import {
 } from "../fixtures";
 import { handleMessage } from "../realtime";
 import { pickOption } from "../test-select";
-import { renderApp, stubApi } from "../test-utils";
+import { english, renderApp, stubApi } from "../test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -329,7 +329,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
   ).toBeInTheDocument();
   fireEvent.click(within(qwen).getByRole("button", { name: "지우기" }));
   const confirm = await screen.findByRole("dialog", {
-    name: "Qwen3.5-2B을(를) 지울까요?",
+    name: "Qwen3.5-2B 모델을 지울까요?",
   });
   expect(requests.some((r) => r.method === "DELETE")).toBe(false);
   const asked = (path: string) =>
@@ -597,7 +597,7 @@ test("the in-app answer limit is saved for in-app models only", async () => {
   fireEvent.change(input, { target: { value: "4096" } });
   fireEvent.click(within(section).getByRole("button", { name: "저장" }));
   expect(
-    await within(section).findByText("저장했어요. 다음 답부터 써요."),
+    await within(section).findByText("저장했어요. 다음 답부터 적용돼요."),
   ).toBeInTheDocument();
   expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
     { answer_tokens: 4096 },
@@ -879,7 +879,7 @@ test("전부 자동 is allowed after a question that says what it means, and tak
   const box = () => screen.findByRole("checkbox", { name: /전부 자동/ });
   fireEvent.click(await box());
   const dialog = await screen.findByRole("dialog", {
-    name: "'전부 자동'을 허용할까요?",
+    name: "‘전부 자동’을 허용할까요?",
   });
   expect(dialog).toHaveTextContent("할 일과 일정을 묻지 않고 지워요");
   expect(await bodies(requests, key)).toEqual([]);
@@ -891,4 +891,65 @@ test("전부 자동 is allowed after a question that says what it means, and tak
     { allowed: true },
     { allowed: false },
   ]);
+});
+
+test("the system tab reads in English", async () => {
+  const en = await english();
+  en.stubApi(base);
+  en.renderApp("/settings?tab=system");
+  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  expect(
+    within(screen.getByRole("tablist", { name: "Settings sections" }))
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent),
+  ).toEqual(["Models", "Knowledge", "Automation", "System"]);
+  const theme = within(screen.getByRole("region", { name: "Theme" }));
+  for (const name of ["System", "Light", "Dark"])
+    expect(theme.getByRole("button", { name })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Version" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Setup" })).toHaveTextContent(
+    "Open again",
+  );
+  // Always in their own names, so neither reader is lost.
+  const choice = within(
+    screen.getByRole("region", { name: "언어 · Language" }),
+  );
+  expect(choice.getByRole("button", { name: "English" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(choice.getByRole("button", { name: "한국어" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
+
+test("another language is saved and the page opens again in it", async () => {
+  const reload = vi.fn();
+  vi.stubGlobal("location", { origin: location.origin, reload });
+  let answer = 500;
+  const requests = stubApi({
+    ...base,
+    "PUT /api/v1/settings/language": () =>
+      Response.json({ language: "en" }, { status: answer }),
+  });
+  renderApp("/settings?tab=system");
+  const choice = within(
+    await screen.findByRole("region", { name: "언어 · Language" }),
+  );
+  fireEvent.click(choice.getByRole("button", { name: "한국어" })); // already
+  fireEvent.click(choice.getByRole("button", { name: "English" }));
+  expect(await choice.findByRole("alert")).toHaveTextContent(
+    "언어를 바꾸지 못했어요",
+  );
+  expect(reload).not.toHaveBeenCalled();
+  answer = 200;
+  fireEvent.click(choice.getByRole("button", { name: "English" }));
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(await bodies(requests, "PUT /api/v1/settings/language")).toEqual([
+    { language: "en" },
+    { language: "en" },
+  ]);
+  expect(localStorage.getItem("argos.language")).toBe("en");
+  localStorage.setItem("argos.language", "ko");
 });

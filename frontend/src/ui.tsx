@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { dragRegion } from "./desktop";
+import { locale, t } from "./i18n";
 import { CheckIcon, ChevronDownIcon, LockIcon } from "./icons";
 import { formatWhen } from "./when";
 
@@ -89,7 +90,11 @@ export function Chip({
 
 /** On a model that takes pictures. */
 export const VisionChip = () => (
-  <Chip title="사진과 화면을 볼 수 있어요">비전</Chip>
+  <Chip
+    title={t("사진과 화면을 볼 수 있어요", "Can see pictures and the screen")}
+  >
+    {t("비전", "Vision")}
+  </Chip>
 );
 
 /** Every page sits in this one column, so titles never jump between screens. */
@@ -219,7 +224,7 @@ export function BotDot({ color, busy }: { color: string; busy?: boolean }) {
 export function Skeleton({ compact = false }: { compact?: boolean }) {
   return (
     <span role="status" className="flex flex-col gap-4 py-1">
-      <span className="sr-only">불러오는 중…</span>
+      <span className="sr-only">{t("불러오는 중…", "Loading…")}</span>
       <span className="skeleton h-3 w-3/5 max-w-64 rounded-full" />
       {!compact && (
         <>
@@ -255,7 +260,7 @@ export function TaskCheck({
     <span className="relative inline-flex size-[18px] shrink-0">
       <input
         type="checkbox"
-        aria-label={`${title} 끝냄`}
+        aria-label={t(`${title} 끝냄`, `${title} done`)}
         // The ring is 18px; the ::before makes 34px of it clickable.
         className="task-check relative size-full cursor-pointer appearance-none rounded-full border-[1.5px] border-step-3 before:absolute before:-inset-2 before:content-[''] checked:border-step-5 checked:bg-step-5 hover:border-ink forced-colors:appearance-auto"
         checked={status === "done"}
@@ -326,7 +331,7 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="m-0 text-[13.5px] text-meta">{children}</p>;
 }
 
-const timeFormat = new Intl.DateTimeFormat("ko-KR", {
+const timeFormat = new Intl.DateTimeFormat(locale(), {
   month: "numeric",
   day: "numeric",
   hour: "2-digit",
@@ -334,7 +339,7 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", {
   hour12: false,
 });
 
-/** Viewer's local time, e.g. "12. 6. 17:30". */
+/** Viewer's local time, e.g. "12. 6. 17:30"; "12/6, 17:30". */
 export function formatTime(iso: string): string {
   return timeFormat.format(new Date(iso));
 }
@@ -355,16 +360,16 @@ export function DueLabel({
     <span
       className={`shrink-0 text-[12px] whitespace-nowrap tabular-nums ${late ? "text-danger" : "text-meta"}`}
     >
-      {late && <span className="sr-only">지남 </span>}
+      {late && <span className="sr-only">{t("지남 ", "Overdue ")}</span>}
       {formatWhen(at, now)}
     </span>
   );
 }
 
 const LOCALITY_LABEL = {
-  device: "이 기기",
-  lan: "내 네트워크",
-  cloud: "클라우드",
+  device: t("이 기기", "This device"),
+  lan: t("내 네트워크", "My network"),
+  cloud: t("클라우드", "Cloud"),
 } as const;
 
 export type Locality = keyof typeof LOCALITY_LABEL;
@@ -403,7 +408,7 @@ export function SelectMenu<T extends string>({
   options,
   onChange,
   label: name,
-  placeholder = "선택",
+  placeholder = t("선택", "Choose"),
   disabled,
   pill = false,
   up = false,
@@ -601,7 +606,7 @@ export function ConfirmDialog({
   title,
   message,
   confirm,
-  dismiss = "취소",
+  dismiss = t("취소", "Cancel"),
   danger,
   onConfirm,
   onClose,

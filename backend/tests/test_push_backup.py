@@ -11,6 +11,7 @@ import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import http_ece  # pyright: ignore[reportMissingTypeStubs]
@@ -21,11 +22,19 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from fastapi.testclient import TestClient
 
-from argos import backup, desktop
+from argos import backup, desktop, i18n
 from argos.config import Settings
 from argos.main import create_app
 from argos.models import Approval
-from argos.push import Notifier, b64url, encrypt, endpoint_allowed, unb64url, vapid_header
+from argos.push import (
+    Notifier,
+    b64url,
+    briefing_text,
+    encrypt,
+    endpoint_allowed,
+    unb64url,
+    vapid_header,
+)
 
 API = "/api/v1"
 FCM = "https://fcm.googleapis.com/fcm/send/abc"
@@ -187,6 +196,17 @@ def test_new_approvals_and_the_briefing_are_announced_once(
     client.portal.call(notifier.tick, eight)  # pyright: ignore[reportOptionalMemberAccess]
     client.portal.call(notifier.tick, eight + timedelta(minutes=1))  # pyright: ignore[reportOptionalMemberAccess]
     assert len(service.seen) == 2 and mac == []
+
+
+def test_the_briefing_counts_in_english() -> None:
+    i18n.set_language("en")
+
+    def text(events: int, due: int, approvals: int) -> str:
+        lists = {"events": [0] * events, "due_tasks": [0] * due, "approvals": [0] * approvals}
+        return briefing_text(SimpleNamespace(**lists))
+
+    assert text(1, 0, 0) == "Today: 1 event · 0 tasks due"
+    assert text(2, 1, 1) == "Today: 2 events · 1 task due · 1 approval waiting"
 
 
 # Backups ---------------------------------------------------------------------------------
@@ -369,6 +389,20 @@ def test_the_built_frontend_is_served_beside_the_api(settings: Settings, tmp_pat
         assert client.get("/api/v1/nope").status_code == 404
         assert client.get("/api/v1/health").json()["status"] == "ok"
         assert client.get("/../config.py").text == "<html>argos</html>"
+
+
+def test_a_failed_start_is_told_in_the_apps_language(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def told() -> str:
+        desktop.read_language(tmp_path)
+        with pytest.raises(SystemExit), desktop.startup_errors():
+            raise RuntimeError("bad")
+        return capsys.readouterr().err.splitlines()[-1]
+
+    assert told().startswith("ARGOS_STARTUP_ERROR: 서버를 시작하지 못했어요.")  # no file yet
+    (tmp_path / "language").write_text("en")
+    assert told().startswith("ARGOS_STARTUP_ERROR: Couldn't start the server.")
 
 
 def test_desktop_path_keeps_the_login_shells_tools_first() -> None:

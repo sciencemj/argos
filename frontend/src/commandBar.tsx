@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { showBrowser, useBrowser } from "./browserStore";
 import { hideQuickWindow, inDesktopApp, openMainWindow } from "./desktop";
+import { t } from "./i18n";
 import { CloseIcon, MicIcon, StopIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
 import { btn, Chip, ErrorText, popover } from "./ui";
@@ -65,11 +66,11 @@ type Item = {
 };
 
 const HIT_TAG: Record<SearchHit["kind"], string> = {
-  space: "스페이스",
-  bot: "봇",
-  task: "할 일",
-  event: "일정",
-  memory: "기억",
+  space: t("스페이스", "Space"),
+  bot: t("봇", "Bot"),
+  task: t("할 일", "Task"),
+  event: t("일정", "Event"),
+  memory: t("기억", "Memory"),
 };
 
 /** Debounced text for the server search (no request per keystroke). */
@@ -196,54 +197,57 @@ function Bar({ quick }: { quick?: Quick }) {
   const actions: Item[] = [
     {
       id: "a-task",
-      label: "할 일 만들기",
-      hint: "/task 제목 내일 14:00",
-      tag: "명령",
+      label: t("할 일 만들기", "New task"),
+      hint: t("/task 제목 내일 14:00", "/task title tomorrow 14:00"),
+      tag: t("명령", "Command"),
       run: () => fill("/task "),
     },
     {
       id: "a-event",
-      label: "일정 만들기",
-      hint: "/event 제목 12/24 10:00-11:00",
-      tag: "명령",
+      label: t("일정 만들기", "New event"),
+      hint: t(
+        "/event 제목 12/24 10:00-11:00",
+        "/event title 12/24 10:00-11:00",
+      ),
+      tag: t("명령", "Command"),
       run: () => fill("/event "),
     },
     {
       id: "a-note",
-      label: "기억 저장",
-      hint: "/note 내용",
-      tag: "명령",
+      label: t("기억 저장", "Save to memory"),
+      hint: t("/note 내용", "/note text"),
+      tag: t("명령", "Command"),
       run: () => fill("/note "),
     },
     {
       id: "a-space",
-      label: "새 스페이스",
-      hint: "/space 이름",
-      tag: "명령",
+      label: t("새 스페이스", "New space"),
+      hint: t("/space 이름", "/space name"),
+      tag: t("명령", "Command"),
       run: () => fill("/space "),
     },
     {
       id: "n-today",
-      label: "오늘로 가기",
-      tag: "이동",
+      label: t("오늘로 가기", "Go to Today"),
+      tag: t("이동", "Page"),
       run: () => go("/today"),
     },
     {
       id: "n-activity",
-      label: "활동/프로세스",
-      tag: "이동",
+      label: t("활동/프로세스", "Activity"),
+      tag: t("이동", "Page"),
       run: () => go("/activity"),
     },
     {
       id: "n-approvals",
-      label: "승인 대기",
-      tag: "이동",
+      label: t("승인 대기", "Approvals"),
+      tag: t("이동", "Page"),
       run: () => go("/approvals"),
     },
     {
       id: "n-settings",
-      label: "설정",
-      tag: "이동",
+      label: t("설정", "Settings"),
+      tag: t("이동", "Page"),
       run: () => go("/settings"),
     },
     // The quick window has no panel of its own.
@@ -252,8 +256,10 @@ function Bar({ quick }: { quick?: Quick }) {
       : [
           {
             id: "a-browser",
-            label: browser.shown ? "브라우저 접기" : "브라우저 열기",
-            tag: "이동",
+            label: browser.shown
+              ? t("브라우저 접기", "Hide browser")
+              : t("브라우저 열기", "Show browser"),
+            tag: t("이동", "Page"),
             run: () => {
               close();
               showBrowser(!browser.shown);
@@ -262,20 +268,20 @@ function Bar({ quick }: { quick?: Quick }) {
         ]),
     {
       id: "t-light",
-      label: "라이트 테마",
-      tag: "테마",
+      label: t("라이트 테마", "Light theme"),
+      tag: t("테마", "Theme"),
       run: () => theme("light"),
     },
     {
       id: "t-dark",
-      label: "다크 테마",
-      tag: "테마",
+      label: t("다크 테마", "Dark theme"),
+      tag: t("테마", "Theme"),
       run: () => theme("dark"),
     },
     {
       id: "t-system",
-      label: "시스템 테마 따르기",
-      tag: "테마",
+      label: t("시스템 테마 따르기", "System theme"),
+      tag: t("테마", "Theme"),
       run: () => theme("system"),
     },
   ];
@@ -311,7 +317,7 @@ function Bar({ quick }: { quick?: Quick }) {
           label:
             preview.data?.action && settled === text.trim()
               ? preview.data.action
-              : "명령 실행",
+              : t("명령 실행", "Run command"),
           tag: "Enter",
           run: () => run(),
         },
@@ -325,11 +331,20 @@ function Bar({ quick }: { quick?: Quick }) {
           ? [
               {
                 id: "ask",
-                label: `Argos에게: ${text.trim()}`,
+                label: t(
+                  `Argos에게: ${text.trim()}`,
+                  `Ask Argos: ${text.trim()}`,
+                ),
                 hint:
                   spaceId && spaceId !== todayId
-                    ? "이 스페이스의 새 대화로 보내요"
-                    : "#today의 새 대화로 보내요",
+                    ? t(
+                        "이 스페이스의 새 대화로 보내요",
+                        "Starts a new conversation in this space",
+                      )
+                    : t(
+                        "#today의 새 대화로 보내요",
+                        "Starts a new conversation in #today",
+                      ),
                 tag: "AI",
                 run: () => run(),
               },
@@ -359,21 +374,21 @@ function Bar({ quick }: { quick?: Quick }) {
       {!quick && (
         <button
           type="button"
-          aria-label="명령 창 닫기"
+          aria-label={t("명령 창 닫기", "Close command bar")}
           className="shade-in absolute inset-0 bg-black/30"
           onClick={close}
         />
       )}
       <div
         role="dialog"
-        aria-label="명령"
+        aria-label={t("명령", "Command bar")}
         className={`${popover} pop-in relative flex max-h-[70vh] w-[620px] max-w-full flex-col overflow-hidden`}
       >
         <div className="flex items-center border-b border-line-soft pr-3">
           {quick && inDesktopApp() && (
             <span
               aria-hidden="true"
-              title="창 이동"
+              title={t("창 이동", "Move window")}
               data-tauri-drag-region="deep"
               className="flex h-14 w-9 shrink-0 cursor-grab select-none items-center justify-center pl-2 text-meta"
             >
@@ -388,7 +403,7 @@ function Bar({ quick }: { quick?: Quick }) {
             aria-activedescendant={
               items[current] ? `cmd-${items[current].id}` : undefined
             }
-            aria-label="검색하거나 명령하기"
+            aria-label={t("검색하거나 명령하기", "Search or command")}
             value={text}
             readOnly={busy}
             aria-busy={busy}
@@ -398,12 +413,15 @@ function Bar({ quick }: { quick?: Quick }) {
               setActive(0);
             }}
             onKeyDown={onKey}
-            placeholder="검색하거나, /task 같은 명령, 또는 Argos에게 부탁하기"
+            placeholder={t(
+              "검색하거나, /task 같은 명령, 또는 Argos에게 부탁하기",
+              "Search, run a command like /task, or ask Argos",
+            )}
             className="command-input h-14 min-w-0 flex-1 border-0 bg-transparent px-5 text-[15px] text-text outline-none placeholder:text-meta"
           />
           <button
             type="button"
-            aria-label="입력 지우기"
+            aria-label={t("입력 지우기", "Clear")}
             hidden={!text}
             disabled={!text || busy}
             className={`${btn.icon} clear-motion`}
@@ -418,15 +436,21 @@ function Bar({ quick }: { quick?: Quick }) {
           </button>
           <button
             type="button"
-            aria-label="음성으로 말하기"
+            aria-label={t("받아쓰기", "Dictate")}
             aria-pressed={voice.listening}
             aria-disabled={!voice.supported}
             title={
               !voice.supported
                 ? UNSUPPORTED
                 : voice.local
-                  ? "눌러서 녹음 켜기/끄기 — 이 Mac의 모델로 받아써요. 소리는 저장하지 않아요."
-                  : "눌러서 받아쓰기 켜기/끄기. 소리는 저장하지 않아요."
+                  ? t(
+                      "눌러서 녹음을 시작하고 멈춰요. 이 Mac의 모델로 받아쓰고, 소리는 저장하지 않아요.",
+                      "Press to start or stop recording. A model on this Mac transcribes it. Audio isn't saved.",
+                    )
+                  : t(
+                      "눌러서 받아쓰기를 시작하고 멈춰요. 소리는 저장하지 않아요.",
+                      "Press to start or stop dictation. Audio isn't saved.",
+                    )
             }
             className={`${
               voice.listening
@@ -454,7 +478,10 @@ function Bar({ quick }: { quick?: Quick }) {
           >
             <span className="size-2 shrink-0 animate-pulse self-center rounded-full bg-step-5" />
             <span className="shrink-0 text-meta">
-              듣는 중… 다시 누르면 멈춰요
+              {t(
+                "듣는 중… 다시 누르면 멈춰요",
+                "Listening… Press again to stop",
+              )}
             </span>
             <span className="min-w-0 truncate text-text">{voice.interim}</span>
           </p>
@@ -466,13 +493,17 @@ function Bar({ quick }: { quick?: Quick }) {
           >
             <span className="size-2 shrink-0 rounded-full bg-step-5" />
             <span className="working-text">
-              {voice.phase === "transcribing" ? "받아쓰는 중…" : "정리하는 중…"}
+              {voice.phase === "transcribing"
+                ? t("받아쓰는 중…", "Transcribing…")
+                : t("정리하는 중…", "Cleaning up…")}
             </span>
           </p>
         )}
         {spoken && (
           <p className="m-0 flex items-center gap-2 px-5 pt-2.5 text-[12px] text-meta">
-            {spoken.showRaw ? "받아쓴 원문이에요" : "말버릇을 정리했어요"}
+            {spoken.showRaw
+              ? t("받아쓴 원문이에요", "This is the original transcript")
+              : t("말버릇을 정리했어요", "Filler words removed")}
             <button
               type="button"
               className="rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink"
@@ -483,7 +514,9 @@ function Bar({ quick }: { quick?: Quick }) {
                 key={String(spoken.showRaw)}
                 className="swap-in inline-block"
               >
-                {spoken.showRaw ? "정리본 보기" : "원문 보기"}
+                {spoken.showRaw
+                  ? t("정리본 보기", "Show cleaned-up text")
+                  : t("원문 보기", "Show original")}
               </span>
             </button>
           </p>
@@ -501,7 +534,7 @@ function Bar({ quick }: { quick?: Quick }) {
         <div
           id="command-list"
           role="listbox"
-          aria-label="결과"
+          aria-label={t("결과", "Results")}
           className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5"
         >
           {items.map((item, index) => (
@@ -536,10 +569,14 @@ function Bar({ quick }: { quick?: Quick }) {
           ))}
         </div>
         <p className="m-0 flex gap-3 border-t border-line-soft px-5 py-2 text-[12px] text-meta">
-          <span>↑↓ 고르기</span>
-          <span>Enter 실행</span>
-          <span>Esc 닫기</span>
-          {busy && <span className="working-text ml-auto">처리 중…</span>}
+          <span>{t("↑↓ 고르기", "↑↓ to choose")}</span>
+          <span>{t("Enter 실행", "Enter to run")}</span>
+          <span>{t("Esc 닫기", "Esc to close")}</span>
+          {busy && (
+            <span className="working-text ml-auto">
+              {t("처리 중…", "Working…")}
+            </span>
+          )}
         </p>
       </div>
     </div>

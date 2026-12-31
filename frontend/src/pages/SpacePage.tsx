@@ -18,6 +18,7 @@ import {
 } from "../api";
 import { SpaceChat } from "../chat";
 import { DraftOpener, DraftPanel } from "../DraftPanel";
+import { locale, t } from "../i18n";
 import {
   BoardIcon,
   ChevronLeftIcon,
@@ -54,10 +55,10 @@ import {
 import { KnowledgeTab } from "./KnowledgeTab";
 
 const STATUS_LABEL = {
-  todo: "대기",
-  in_progress: "진행",
-  review: "검토",
-  done: "완료",
+  todo: t("대기", "To do"),
+  in_progress: t("진행", "In progress"),
+  review: t("검토", "Review"),
+  done: t("완료", "Done"),
 } as const;
 const NEXT_STATUS = {
   todo: "in_progress",
@@ -67,11 +68,11 @@ const NEXT_STATUS = {
 } as const;
 
 const TABS = [
-  ["chat", "채팅"],
-  ["tasks", "할 일"],
-  ["events", "일정"],
-  ["memories", "기억"],
-  ["knowledge", "자료"],
+  ["chat", t("채팅", "Chat")],
+  ["tasks", t("할 일", "Tasks")],
+  ["events", t("일정", "Events")],
+  ["memories", t("기억", "Memories")],
+  ["knowledge", t("자료", "Files")],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -122,7 +123,7 @@ function TaskTitle({
   };
   return editing ? (
     <input
-      aria-label="할 일 제목"
+      aria-label={t("할 일 제목", "Task title")}
       className={`${inline} h-8 min-w-0 flex-1`}
       value={title}
       // biome-ignore lint/a11y/noAutofocus: editing starts on the user's click
@@ -141,7 +142,7 @@ function TaskTitle({
   ) : (
     <button
       type="button"
-      title="눌러서 제목 고치기"
+      title={t("눌러서 제목 고치기", "Click to rename")}
       className={`min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left text-[13.5px] ${
         task.status === "done" ? "text-meta line-through" : "text-text"
       } ${className}`}
@@ -154,8 +155,8 @@ function TaskTitle({
 
 const WAITING: Record<Task["waiting_on"], string | null> = {
   none: null,
-  user: "내 결정 대기",
-  bot: "봇 작업 중",
+  user: t("내 결정 대기", "Waiting for you"),
+  bot: t("봇 작업 중", "Bot is working"),
 };
 
 /** Who acts next on a delegated task, and a way back to where it was asked. */
@@ -181,7 +182,9 @@ function Delegation({ task }: { task: Task }) {
           to={`/s/${task.space_id}${task.source_message_id ? `?m=${task.source_message_id}` : ""}`}
           className="forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink"
         >
-          {task.artifact_step_id ? "초안 보기" : "대화 보기"}
+          {task.artifact_step_id
+            ? t("초안 보기", "View draft")
+            : t("대화 보기", "View conversation")}
           <span className="inline-block" aria-hidden="true">
             →
           </span>
@@ -218,7 +221,7 @@ function TaskItem({
       {!done && (
         <button
           type="button"
-          title="눌러서 상태 바꾸기"
+          title={t("눌러서 상태 바꾸기", "Click to change the status")}
           className={`shrink-0 cursor-pointer text-[12px] text-text-2 hover:text-ink ${task.status === "todo" ? "row-tools" : ""}`}
           onClick={() =>
             update.mutate({ id: task.id, status: NEXT_STATUS[task.status] })
@@ -230,7 +233,7 @@ function TaskItem({
       <DueLabel at={task.due_at} done={done} />
       <DeleteButton
         outside
-        label={`${task.title} 지우기`}
+        label={t(`${task.title} 지우기`, `Delete ${task.title}`)}
         onClick={() => remove.mutate(task.id)}
       />
       <ErrorText error={update.error} />
@@ -275,7 +278,7 @@ function BoardCard({
       <div className="flex items-start gap-1">
         <TaskTitle task={task} className="break-words" />
         <DeleteButton
-          label={`${task.title} 지우기`}
+          label={t(`${task.title} 지우기`, `Delete ${task.title}`)}
           onClick={() => remove.mutate(task.id)}
         />
       </div>
@@ -288,7 +291,10 @@ function BoardCard({
             <button
               type="button"
               className={btn.icon}
-              aria-label={`${task.title} ${STATUS_LABEL[STATUSES[at - 1]]}(으)로`}
+              aria-label={t(
+                `${task.title} ${STATUS_LABEL[STATUSES[at - 1]]} 열로 옮기기`,
+                `Move ${task.title} to ${STATUS_LABEL[STATUSES[at - 1]]}`,
+              )}
               onClick={() => move(at - 1)}
             >
               <ChevronLeftIcon size={14} />
@@ -298,7 +304,10 @@ function BoardCard({
             <button
               type="button"
               className={btn.icon}
-              aria-label={`${task.title} ${STATUS_LABEL[STATUSES[at + 1]]}(으)로`}
+              aria-label={t(
+                `${task.title} ${STATUS_LABEL[STATUSES[at + 1]]} 열로 옮기기`,
+                `Move ${task.title} to ${STATUS_LABEL[STATUSES[at + 1]]}`,
+              )}
               onClick={() => move(at + 1)}
             >
               <ChevronRightIcon size={14} />
@@ -326,7 +335,10 @@ function Board({ tasks }: { tasks: Task[] }) {
         return (
           <section
             key={status}
-            aria-label={`${STATUS_LABEL[status]} 열`}
+            aria-label={t(
+              `${STATUS_LABEL[status]} 열`,
+              `${STATUS_LABEL[status]} column`,
+            )}
             onDragOver={(e) => {
               if (!e.dataTransfer.types.includes("text/x-argos-task")) return;
               e.preventDefault();
@@ -398,19 +410,19 @@ function TasksTab({ space }: { space: Space }) {
     setParams(next, { replace: true });
   };
   return (
-    <section aria-label="할 일" className={panel}>
+    <section aria-label={t("할 일", "Tasks")} className={panel}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <QuickAdd kind="task" spaceId={space.id} />
         </div>
         <fieldset
-          aria-label="보기"
+          aria-label={t("보기", "View")}
           className="m-0 flex h-[50px] items-center gap-0.5 border-0 p-0"
         >
           {(
             [
-              [false, "목록", ListIcon],
-              [true, "보드", BoardIcon],
+              [false, t("목록", "List"), ListIcon],
+              [true, t("보드", "Board"), BoardIcon],
             ] as const
           ).map(([isBoard, name, Icon]) => (
             <button
@@ -435,7 +447,9 @@ function TasksTab({ space }: { space: Space }) {
         <div ref={root} className="content-in relative flex flex-col gap-5">
           {open.length === 0 && (
             <Empty>
-              {done.length ? "남은 할 일이 없어요." : "아직 할 일이 없어요."}
+              {done.length
+                ? t("남은 할 일이 없어요.", "No tasks left.")
+                : t("아직 할 일이 없어요.", "No tasks yet.")}
             </Empty>
           )}
           {DUE_GROUPS.map(([id, name]) => {
@@ -459,7 +473,10 @@ function TasksTab({ space }: { space: Space }) {
           {done.length > 0 && (
             <details>
               <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
-                끝낸 일 {done.length}개
+                {t(
+                  `끝낸 일 ${done.length}개`,
+                  `${done.length} completed ${done.length === 1 ? "task" : "tasks"}`,
+                )}
               </summary>
               <ul className={`${list} mt-1`}>
                 {done.map((t) => (
@@ -504,7 +521,7 @@ function EventsTab({ space }: { space: Space }) {
       <span className="min-w-0 flex-1 truncate">{e.title}</span>
       <DeleteButton
         outside
-        label={`${e.title} 지우기`}
+        label={t(`${e.title} 지우기`, `Delete ${e.title}`)}
         onClick={() => remove.mutate(e.id)}
       />
     </li>
@@ -513,11 +530,11 @@ function EventsTab({ space }: { space: Space }) {
     e.starts_at
       ? formatClock(new Date(e.starts_at)) +
         (e.ends_at ? `–${formatClock(new Date(e.ends_at))}` : "")
-      : "종일";
+      : t("종일", "All day");
   const weekday = (e: CalendarEvent) =>
-    `${dayOf(e).toLocaleDateString("ko-KR", { weekday: "short" })} ${hours(e)}`;
+    `${dayOf(e).toLocaleDateString(locale(), { weekday: "short" })} ${hours(e)}`;
   return (
-    <section aria-label="일정" className={panel}>
+    <section aria-label={t("일정", "Events")} className={panel}>
       <QuickAdd kind="event" spaceId={space.id} />
       {isPending ? (
         <Skeleton />
@@ -525,7 +542,9 @@ function EventsTab({ space }: { space: Space }) {
         <div ref={root} className="content-in relative flex flex-col gap-5">
           {days.size + repeating.length === 0 && (
             <Empty>
-              {past.length ? "다가오는 일정이 없어요." : "아직 일정이 없어요."}
+              {past.length
+                ? t("다가오는 일정이 없어요.", "No upcoming events.")
+                : t("아직 일정이 없어요.", "No events yet.")}
             </Empty>
           )}
           {[...days].map(([day, rows]) => (
@@ -535,8 +554,8 @@ function EventsTab({ space }: { space: Space }) {
             </section>
           ))}
           {repeating.length > 0 && (
-            <section aria-label="반복 일정">
-              <h2 className={groupTitle}>반복</h2>
+            <section aria-label={t("반복 일정", "Repeating events")}>
+              <h2 className={groupTitle}>{t("반복", "Repeating")}</h2>
               <ul className={list}>
                 {repeating.map((e) => row(e, weekday(e)))}
               </ul>
@@ -545,13 +564,16 @@ function EventsTab({ space }: { space: Space }) {
           {past.length > 0 && (
             <details>
               <summary className="cursor-pointer text-[12px] text-meta transition-colors hover:text-ink">
-                지난 일정 {past.length}개
+                {t(
+                  `지난 일정 ${past.length}개`,
+                  `${past.length} past ${past.length === 1 ? "event" : "events"}`,
+                )}
               </summary>
               <ul className={`${list} mt-1`}>
                 {past.map((e) =>
                   row(
                     e,
-                    dayOf(e).toLocaleDateString("ko-KR", {
+                    dayOf(e).toLocaleDateString(locale(), {
                       year: "numeric",
                       month: "numeric",
                       day: "numeric",
@@ -597,17 +619,23 @@ function MemoriesTab({ space }: { space: Space }) {
       key={m.id}
       memory={m}
       extra={
-        <DeleteButton label="기억 지우기" onClick={() => remove.mutate(m.id)} />
+        <DeleteButton
+          label={t("기억 지우기", "Delete memory")}
+          onClick={() => remove.mutate(m.id)}
+        />
       }
     />
   );
   return (
-    <section aria-label="기억" className={panel}>
+    <section aria-label={t("기억", "Memories")} className={panel}>
       <form onSubmit={submit} className="flex items-end gap-3">
         <input
-          aria-label="새 기억"
+          aria-label={t("새 기억", "New memory")}
           className={`${inline} min-w-0 flex-1`}
-          placeholder="이 스페이스에서 기억할 것"
+          placeholder={t(
+            "이 스페이스에서 기억할 것",
+            "Something to remember in this space",
+          )}
           value={content}
           onChange={(e) => setContent(e.target.value)}
         />
@@ -616,7 +644,7 @@ function MemoriesTab({ space }: { space: Space }) {
           className={btn.cta}
           disabled={!content.trim() || create.isPending}
         >
-          저장
+          {t("저장", "Save")}
         </button>
       </form>
       <ErrorText error={create.error} />
@@ -624,14 +652,23 @@ function MemoriesTab({ space }: { space: Space }) {
         <Skeleton />
       ) : current.length === 0 ? (
         <Empty>
-          아직 기억이 없어요. 에이전트도 대화 중에 여기 기억을 남겨요.
+          {t(
+            "아직 기억이 없어요. 에이전트도 대화 중에 여기 기억을 남겨요.",
+            "No memories yet. Agents save some here during conversations too.",
+          )}
         </Empty>
       ) : (
         <>
           {pending.length > 0 && (
-            <section aria-label="확인 대기" className="flex flex-col gap-1">
+            <section
+              aria-label={t("확인 대기", "Memories to confirm")}
+              className="flex flex-col gap-1"
+            >
               <h2 className={groupTitle}>
-                확인할 기억 {pending.length}개. 확인해야 쓰여요
+                {t(
+                  `확인할 기억 ${pending.length}개. 확인해야 쓰여요`,
+                  `${pending.length} ${pending.length === 1 ? "memory" : "memories"} to confirm. They're used only after you confirm them.`,
+                )}
               </h2>
               <ul className={list}>{pending.map(row)}</ul>
             </section>
@@ -640,7 +677,7 @@ function MemoriesTab({ space }: { space: Space }) {
           {off.length > 0 && (
             <details>
               <summary className="cursor-pointer text-[12px] text-text-3">
-                사용 중지·만료 {off.length}
+                {t(`사용 중지·만료 ${off.length}`, `${off.length} not in use`)}
               </summary>
               <ul className={list}>{off.map(row)}</ul>
             </details>
@@ -650,7 +687,10 @@ function MemoriesTab({ space }: { space: Space }) {
       {everywhere.length > 0 && (
         <details>
           <summary className="cursor-pointer text-[12px] text-text-3">
-            다른 곳에서 남긴, 어디서나 쓰는 기억 {everywhere.length}
+            {t(
+              `다른 곳에서 남긴, 어디서나 쓰는 기억 ${everywhere.length}`,
+              `${everywhere.length} saved elsewhere, used everywhere`,
+            )}
           </summary>
           <ul className={list}>{everywhere.map(row)}</ul>
         </details>
@@ -681,7 +721,13 @@ export function SpacePage() {
   if (!space)
     return (
       <div className={page}>
-        {isPending ? <Skeleton /> : <Empty>이 영역을 찾을 수 없어요.</Empty>}
+        {isPending ? (
+          <Skeleton />
+        ) : (
+          <Empty>
+            {t("이 스페이스를 찾을 수 없어요.", "Can't find this space.")}
+          </Empty>
+        )}
       </div>
     );
 
@@ -700,13 +746,16 @@ export function SpacePage() {
       >
         {space.private && (
           <span className="pt-2">
-            <Chip>비공개</Chip>
+            <Chip>{t("비공개", "Private")}</Chip>
           </span>
         )}
         <button
           type="button"
-          aria-label="스페이스 설정"
-          title="이름 바꾸기 · 비공개 · 삭제"
+          aria-label={t("스페이스 설정", "Space settings")}
+          title={t(
+            "이름 바꾸기 · 비공개 · 지우기",
+            "Rename · Private · Delete",
+          )}
           className={`${btn.icon} mt-0.5`}
           onClick={() => setSettings(true)}
         >
@@ -719,7 +768,7 @@ export function SpacePage() {
         />
       </PageHeader>
       <Tabs
-        label="스페이스 보기"
+        label={t("스페이스 보기", "Space views")}
         value={tab}
         tabs={TABS.map(
           ([id, name]) =>
@@ -747,11 +796,11 @@ export function SpacePage() {
             <>
               <div className="md:hidden">
                 <Tabs
-                  label="대화와 초안"
+                  label={t("대화와 초안", "Conversation and draft")}
                   value={mobileView}
                   tabs={[
-                    ["chat", "대화"],
-                    ["draft", "초안"],
+                    ["chat", t("대화", "Conversation")],
+                    ["draft", t("초안", "Draft")],
                   ]}
                   onChange={setMobileView}
                 />
@@ -766,7 +815,7 @@ export function SpacePage() {
                   <SpaceChat space={space} beside={mobileView} />
                 </div>
                 <aside
-                  aria-label="초안 패널"
+                  aria-label={t("초안 패널", "Draft panel")}
                   className={`panel-in min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
                 >
                   <DraftPanel

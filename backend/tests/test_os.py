@@ -15,8 +15,8 @@ from fakes import Factory, FakeLLM, answer, call
 from fastapi.testclient import TestClient
 from test_agents import post, provider, set_router, space, wait_run
 
-from argos import api_agents, drafts, services, tools
-from argos.command import parse_slash
+from argos import api_agents, drafts, i18n, services, tools
+from argos.command import describe, parse_slash
 from argos.config import Settings
 from argos.dreaming import fingerprint
 from argos.main import create_app
@@ -299,6 +299,23 @@ def test_slash_commands_parse_without_a_model() -> None:
         with pytest.raises(InvalidError) as caught:
             parse_slash(bad, "s", "Asia/Seoul", now)
         assert caught.value.code == code
+
+
+def test_slash_commands_in_english() -> None:
+    i18n.set_language("en")
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=SEOUL)
+    for text, does in [
+        ("/task Report tomorrow", "New task · Report · Due Dec 7, 23:59"),
+        ("/task Report by Tomorrow at 18:00", "New task · Report · Due Dec 7, 18:00"),
+        ("/task Today's review", "New task · Today's review"),
+        ("/task Call the day after tomorrow", "New task · Call · Due Dec 8, 23:59"),
+        ("/event Dentist today 14:00-15:30", "New event · Dentist · Dec 6, 14:00–15:30"),
+        ("/event Party on 1/5", "New event · Party · Jan 5, all day"),
+        ("/event 파티 내일", "New event · 파티 · Dec 7, all day"),
+        ("/note Likes tea", "Save to memory · Likes tea"),
+    ]:
+        slash = parse_slash(text, "s", "Asia/Seoul", now)
+        assert slash is not None and describe(slash, "Asia/Seoul") == does
 
 
 def test_command_bar_searches_creates_and_starts_turns(app_client: tuple[Any, TestClient]) -> None:

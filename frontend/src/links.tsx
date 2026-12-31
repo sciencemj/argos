@@ -1,4 +1,5 @@
 import { inDesktopApp, openExternal } from "./desktop";
+import { t } from "./i18n";
 import { showToast } from "./toast";
 
 const OPENS = new Set(["http:", "https:", "mailto:"]);
@@ -16,8 +17,11 @@ export function openable(href: string): URL | null {
 
 function copy(text: string) {
   void navigator.clipboard?.writeText(text).then(
-    () => showToast({ text: "주소를 복사했어요." }),
-    () => showToast({ text: "주소를 복사하지 못했어요." }),
+    () => showToast({ text: t("주소를 복사했어요.", "Address copied.") }),
+    () =>
+      showToast({
+        text: t("주소를 복사하지 못했어요.", "Couldn't copy the address."),
+      }),
   );
 }
 
@@ -28,8 +32,14 @@ export function confirmLink(href: string) {
   const where = url && (url.protocol === "mailto:" ? url.pathname : url.host);
   showToast({
     text: url
-      ? "바깥 링크예요. 열기 전에 주소를 확인해 주세요."
-      : "열 수 없는 주소예요. 복사만 할 수 있어요.",
+      ? t(
+          "바깥 링크예요. 열기 전에 주소를 확인해 주세요.",
+          "This link leaves Argos. Check the address before you open it.",
+        )
+      : t(
+          "열 수 없는 주소예요. 복사만 할 수 있어요.",
+          "This address can't be opened. You can only copy it.",
+        ),
     detail: (
       <>
         {where && <strong className="block font-sans">{where}</strong>}
@@ -37,11 +47,14 @@ export function confirmLink(href: string) {
       </>
     ),
     actions: [
-      { label: "주소 복사", run: () => copy(url?.href ?? href) },
+      {
+        label: t("주소 복사", "Copy address"),
+        run: () => copy(url?.href ?? href),
+      },
       ...(url
         ? [
             {
-              label: "새 창에서 열기",
+              label: t("새 창에서 열기", "Open in new window"),
               run: () => {
                 if (inDesktopApp()) void openExternal(url.href);
                 else window.open(url.href, "_blank", "noopener,noreferrer");

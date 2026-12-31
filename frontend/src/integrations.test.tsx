@@ -1,9 +1,9 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Automation, Connector } from "./api";
 import { spaces } from "./fixtures";
 import { pickOption } from "./test-select";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -146,7 +146,7 @@ test("automations are created, toggled, run and deleted", async () => {
   expect(
     within(section).getByText(/반복 · 0 8 \* \* 1-5 · 다음/),
   ).toBeVisible();
-  expect(within(section).getByText("승인 후 실행")).toBeVisible();
+  expect(within(section).getByText("바꾸기 전에 승인")).toBeVisible();
 
   fireEvent.click(within(section).getByLabelText("평일 아침 정리 켜기"));
   await vi.waitFor(async () =>
@@ -339,7 +339,7 @@ test("OS perception starts off, shows the shortcut token once and clears capture
   ).toBeVisible();
 
   fireEvent.click(
-    within(section).getByRole("button", { name: "최근 감지 맥락 지우기" }),
+    within(section).getByRole("button", { name: "최근 감지한 맥락 지우기" }),
   );
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),
@@ -422,4 +422,51 @@ test("events gone from the calendar are kept until the user decides", async () =
       ],
     },
   ]);
+});
+
+test("connectors and automations count and tell what started a rule in English", async () => {
+  const en = await english();
+  en.stubApi({
+    ...base,
+    "GET /api/v1/connectors": [
+      connector({
+        key: "caldav",
+        label: "iCloud Calendar",
+        enabled: true,
+        status: { state: "ok", conflicts: 1, counts: { created: 3, kept: 1 } },
+      }),
+    ],
+    "GET /api/v1/connectors/caldav/conflicts": [
+      {
+        id: "a",
+        calendar: "Home",
+        app_title: "Dentist",
+        calendar_title: "",
+        gone: true,
+        read_only: true,
+        version: "v",
+      },
+    ],
+    "POST /api/v1/connectors/caldav/conflicts": { done: 0, kept: 1 },
+    "GET /api/v1/automations": [
+      {
+        ...rule,
+        name: "Sort new tasks",
+        trigger_kind: "event",
+        cron_expr: null,
+        event_filter: { object_type: "task", kind: "created" },
+        next_run_at: null,
+      },
+    ],
+  });
+  const { router } = en.renderApp("/settings?tab=knowledge");
+  expect(
+    await screen.findByText(/^1 event is gone .* If it shows up/),
+  ).toBeVisible();
+  expect(screen.getByText("Synced · New: 3 · Kept here: 1")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(await screen.findByText(/^Left 1 event as is\./)).toBeVisible();
+
+  await act(() => router.navigate("/settings?tab=automation"));
+  expect(await screen.findByText("On change · Tasks: created")).toBeVisible();
 });

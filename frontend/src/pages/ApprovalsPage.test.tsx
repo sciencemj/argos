@@ -16,7 +16,7 @@ test("shows pending tool approvals and approves one", async () => {
     },
   });
   renderApp("/approvals");
-  expect(await screen.findByText("할 일 삭제")).toBeInTheDocument();
+  expect(await screen.findByText("할 일 지우기")).toBeInTheDocument();
   expect(screen.getByText(/#알고리즘/)).toBeInTheDocument();
   // The sidebar counts it too.
   expect(

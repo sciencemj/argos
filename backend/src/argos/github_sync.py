@@ -20,6 +20,7 @@ from argos.connectors import (
     post_once,
     upsert_task,
 )
+from argos.i18n import t
 from argos.models import SourceLink, Space, Task
 
 KEY = "github"
@@ -76,7 +77,11 @@ class GitHubConnector:
         }
 
     def missing(self, config: dict[str, Any]) -> str | None:
-        return None if config.get("space_id") else "가져올 스페이스를 골라 주세요"
+        return (
+            None
+            if config.get("space_id")
+            else t("가져올 스페이스를 골라 주세요", "Choose a space to import into")
+        )
 
     async def sync(self, ctx: SyncContext) -> dict[str, int]:
         counts = {"created": 0, "updated": 0, "closed": 0, "reopened": 0, "notices": 0}
@@ -86,12 +91,19 @@ class GitHubConnector:
         try:
             me = await client.get(f"{prefix}user")
             if not isinstance(me, dict) or not me.get("login"):  # pyright: ignore[reportUnknownMemberType]
-                raise ConnectorError("GitHub 계정 정보를 읽지 못했어요")
+                raise ConnectorError(
+                    t("GitHub 계정 정보를 읽지 못했어요", "Couldn't read the GitHub account")
+                )
             ctx.found["account"] = str(me["login"])  # pyright: ignore[reportUnknownArgumentType]
             async with ctx.sessionmaker() as session:
                 space = await session.get(Space, cfg["space_id"])
                 if space is None:
-                    raise ConnectorError("고른 스페이스가 없어졌어요. 다시 골라 주세요")
+                    raise ConnectorError(
+                        t(
+                            "고른 스페이스가 없어졌어요. 다시 골라 주세요",
+                            "The space you chose is gone. Choose another one.",
+                        )
+                    )
                 open_ids: set[str] = set()
                 items: list[tuple[str, dict[str, Any], str]] = []
                 # Kinds listed in full: only those may close what is missing from them
@@ -112,7 +124,8 @@ class GitHubConnector:
                     )
                     result: dict[str, Any] = found if isinstance(found, dict) else {}  # pyright: ignore[reportUnknownVariableType]
                     listed = _dicts(result.get("items"))
-                    items += [(f"review:{i['id']}", i, "리뷰 요청 · ") for i in listed if "id" in i]
+                    review = t("리뷰 요청 · ", "Review request · ")
+                    items += [(f"review:{i['id']}", i, review) for i in listed if "id" in i]
                     total = result.get("total_count")
                     if (
                         result.get("incomplete_results") is False
@@ -130,7 +143,7 @@ class GitHubConnector:
                         source=KEY,
                         external_id=external_id,
                         space_id=space.id,
-                        title=str(item.get("title") or "(제목 없음)"),
+                        title=str(item.get("title") or t("(제목 없음)", "(No title)")),
                         due_at=None,
                         notes=notes.strip(),
                         container=repo,
@@ -167,8 +180,12 @@ class GitHubConnector:
         finally:
             await client.aclose()
         ctx.note(
-            f"새로 {counts['created']} · 바뀜 {counts['updated']} · 닫힘 {counts['closed']} · "
-            f"알림 {counts['notices']}"
+            t(
+                f"새로 {counts['created']} · 바뀜 {counts['updated']} · 닫힘 {counts['closed']} · "
+                f"알림 {counts['notices']}",
+                f"New: {counts['created']} · updated: {counts['updated']} · "
+                f"closed: {counts['closed']} · notifications: {counts['notices']}",
+            )
         )
         return counts
 

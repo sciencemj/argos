@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
 from argos.config import Settings
+from argos.i18n import t
 from argos.models import utcnow
 from argos.supervisor import JobSupervisor
 
@@ -200,7 +201,9 @@ class Backups:
         await asyncio.sleep(FIRST_CHECK)  # not in the busy first minutes after a start
         while True:
             if self.settings.backup_interval_hours > 0 and self.due(utcnow()):
-                job = self.supervisor.start("DB 백업", self.run(), kind="backup")
+                job = self.supervisor.start(
+                    t("DB 백업", "Database backup"), self.run(), kind="backup"
+                )
                 with contextlib.suppress(Exception):
                     await asyncio.shield(job.task)
             await asyncio.sleep(CHECK_EVERY)

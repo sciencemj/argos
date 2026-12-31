@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import outgoing, privacy, services
+from argos.i18n import t
 from argos.knowledge import QueryEmbed
 from argos.models import Approval, Event, Space, Task
 from argos.tools import ToolContext, ToolDef, ToolRegistry, core_tools
@@ -137,7 +138,10 @@ def build_mcp(app: FastAPI) -> MCPServer:
         return {
             "approval_id": approval.id,
             "status": "pending",
-            "message": "사용자 승인을 기다리는 중이에요. 승인 전에는 삭제되지 않아요.",
+            "message": t(
+                "사용자 승인을 기다리는 중이에요. 승인 전에는 삭제되지 않아요.",
+                "Waiting for the user's approval. Nothing is deleted until they approve.",
+            ),
         }
 
     def register(tool: ToolDef) -> None:

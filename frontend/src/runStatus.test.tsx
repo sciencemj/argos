@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { clearStream, setRunState } from "./agentStream";
 import type { Run } from "./api";
 import { RunStatus } from "./runStatus";
+import { english } from "./test-utils";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -51,4 +52,21 @@ test("a run that waits says for what", () => {
   expect(
     screen.getByText("같은 말이 반복되어 잠시 멈췄어요."),
   ).toBeInTheDocument();
+});
+
+test("counts the time in English", async () => {
+  await english();
+  const stream = await import("./agentStream");
+  const own = await import("./runStatus");
+  vi.useFakeTimers();
+  stream.setRunState("r", "thinking");
+  render(
+    <own.RunStatus
+      run={{ id: "r", status: "running" } as Run}
+      toolLabel={label}
+    />,
+  );
+  const line = screen.getByText(/Thinking/);
+  act(() => vi.advanceTimersByTime(65_000));
+  expect(line).toHaveTextContent("Thinking… 1 min 5 sec");
 });

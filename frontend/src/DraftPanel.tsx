@@ -12,6 +12,7 @@ import {
   useSpaces,
   useUpdateDraft,
 } from "./api";
+import { t } from "./i18n";
 import { CloseIcon } from "./icons";
 import { Markdown } from "./markdown";
 import { btn, Chip, ErrorText, localityLabel, SelectMenu } from "./ui";
@@ -69,14 +70,17 @@ export function OpenDraftButton({
       <button
         type="button"
         className={`${btn.ghost.replace("h-9", "h-8")} self-start px-2 text-[12px]`}
-        title="대화 옆에 초안을 나란히 열어요"
+        title={t(
+          "대화 옆에 초안을 나란히 열어요",
+          "Opens the draft beside the conversation",
+        )}
         disabled={create.isPending}
         onClick={() => {
           if (draftId) return open(draftId);
           create.mutate(
             {
               spaceId,
-              title: title.slice(0, 200) || "초안",
+              title: title.slice(0, 200) || t("초안", "Draft"),
               source_message_id: sourceMessageId,
               source_step_id: sourceStepId,
             },
@@ -84,7 +88,7 @@ export function OpenDraftButton({
           );
         }}
       >
-        초안 열기 · 나란히 보기
+        {t("초안 열기 · 나란히 보기", "Open draft side by side")}
       </button>
       <ErrorText error={create.error} />
     </div>
@@ -115,8 +119,8 @@ function CommentCard({
   return (
     <div className="flex flex-col gap-2 rounded-2xl border border-line-soft bg-page p-3 text-[13.5px]">
       <p className="m-0 text-text-2">
-        <span className="text-meta">요청 · </span>
-        {comment.body || "수정 제안"}
+        <span className="text-meta">{t("요청 · ", "Request · ")}</span>
+        {comment.body || t("수정 제안", "Suggested edit")}
       </p>
       {comment.proposed_text ? (
         <div className="flex flex-col gap-1.5" data-testid="draft-diff">
@@ -129,7 +133,10 @@ function CommentCard({
         </div>
       ) : (
         <p className="m-0 text-meta" aria-live="polite">
-          대화에서 수정안을 기다리는 중…
+          {t(
+            "대화에서 수정안을 기다리는 중…",
+            "Waiting for a suggested edit from the conversation…",
+          )}
         </p>
       )}
       <div className="flex gap-2">
@@ -142,7 +149,7 @@ function CommentCard({
             disabled={resolve.isPending}
             onClick={() => act("applied")}
           >
-            적용
+            {t("적용", "Apply")}
           </button>
         )}
         <button
@@ -151,7 +158,7 @@ function CommentCard({
           disabled={resolve.isPending}
           onClick={() => act("dismissed")}
         >
-          버리기
+          {t("버리기", "Discard")}
         </button>
       </div>
       <ErrorText error={resolve.error} />
@@ -181,7 +188,7 @@ function HandoffDialog({
     if (isPrivate && provider?.locality === "cloud") return [];
     const hint = provider
       ? `${provider.name} · ${localityLabel(provider.locality)}`
-      : "라우터가 고름";
+      : t("라우터가 고름", "The router chooses");
     return [
       { value: bot.id, label: `@${bot.name} · ${bot.display_name}`, hint },
     ];
@@ -195,34 +202,46 @@ function HandoffDialog({
   };
   return (
     <section
-      aria-label="검토 봇에 보내기"
+      aria-label={t("검토 봇에 보내기", "Send for review")}
       className="flex flex-col gap-3 rounded-2xl border border-line bg-page p-4 text-[13.5px]"
     >
       <p className="m-0 text-text-2">
-        <span className="text-meta">전달 내용 · </span>
-        {draft.title} · {draft.revision}판 전체
+        <span className="text-meta">{t("전달 내용 · ", "Sending · ")}</span>
+        {t(
+          `${draft.title} · ${draft.revision}판 전체`,
+          `${draft.title} · all of version ${draft.revision}`,
+        )}
       </p>
       {isPrivate && (
         <p role="note" className="m-0 text-[12px] text-warn">
-          비공개 스페이스 — 로컬 봇만 선택 가능
+          {t(
+            "비공개 스페이스라 로컬 봇만 고를 수 있어요",
+            "Private space: only local bots can be chosen",
+          )}
         </p>
       )}
       {options.length === 0 ? (
         <p className="m-0 text-meta">
-          보낼 수 있는 봇이 없어요. 설정에서 봇을 만들어 주세요.
+          {t(
+            "보낼 수 있는 봇이 없어요. 사이드바의 봇에서 추가해 주세요.",
+            "There's no bot to send it to. Add one under Bots in the sidebar.",
+          )}
         </p>
       ) : (
         <SelectMenu
-          label="검토할 봇"
-          placeholder="봇 선택"
+          label={t("검토할 봇", "Reviewer")}
+          placeholder={t("봇 선택", "Choose a bot")}
           value={botId}
           options={options}
           onChange={setBotId}
         />
       )}
       <textarea
-        aria-label="검토 요청"
-        placeholder="예: 논리 허점과 근거만 검토해 줘"
+        aria-label={t("검토 요청", "Review request")}
+        placeholder={t(
+          "예: 논리 허점과 근거만 검토해 줘",
+          "e.g. Only check the logic and the evidence",
+        )}
         className="min-h-16 w-full resize-y rounded-xl border border-line bg-card p-2.5 text-[13.5px] text-text outline-none placeholder:text-meta focus:border-ink"
         value={instruction}
         onChange={(e) => setInstruction(e.target.value)}
@@ -234,10 +253,10 @@ function HandoffDialog({
           disabled={handoff.isPending || !botId || !instruction.trim()}
           onClick={send}
         >
-          보내기
+          {t("보내기", "Send")}
         </button>
         <button type="button" className={small} onClick={onClose}>
-          취소
+          {t("취소", "Cancel")}
         </button>
       </div>
       <ErrorText error={handoff.error} />
@@ -266,11 +285,14 @@ export function DraftPanel({
 
   if (!draft)
     return (
-      <section aria-label="초안" className="flex flex-col gap-3 p-1">
+      <section
+        aria-label={t("초안", "Draft")}
+        className="flex flex-col gap-3 p-1"
+      >
         <div className="flex justify-end">
           <button
             type="button"
-            aria-label="초안 닫기"
+            aria-label={t("초안 닫기", "Close draft")}
             className={btn.icon}
             onClick={onClose}
           >
@@ -278,7 +300,9 @@ export function DraftPanel({
           </button>
         </div>
         {isPending ? (
-          <p className="m-0 text-[13.5px] text-meta">불러오는 중…</p>
+          <p className="m-0 text-[13.5px] text-meta">
+            {t("불러오는 중…", "Loading…")}
+          </p>
         ) : (
           <ErrorText error={error} />
         )}
@@ -313,12 +337,12 @@ export function DraftPanel({
   };
 
   return (
-    <section aria-label="초안" className="flex flex-col gap-4">
+    <section aria-label={t("초안", "Draft")} className="flex flex-col gap-4">
       <header className="flex items-center gap-2">
         <h2 className="m-0 min-w-0 flex-1 truncate text-[20px] font-medium text-ink">
           {draft.title}
         </h2>
-        <Chip>{draft.revision}판</Chip>
+        <Chip>{t(`${draft.revision}판`, `v${draft.revision}`)}</Chip>
         {!editing && (
           <button
             type="button"
@@ -326,7 +350,7 @@ export function DraftPanel({
             aria-expanded={handingOff}
             onClick={() => setHandingOff(!handingOff)}
           >
-            검토 봇에 보내기
+            {t("검토 봇에 보내기", "Send for review")}
           </button>
         )}
         {!editing && (
@@ -338,12 +362,12 @@ export function DraftPanel({
               setEditing({ base: draft.revision, text: draft.content });
             }}
           >
-            직접 고치기
+            {t("직접 고치기", "Edit")}
           </button>
         )}
         <button
           type="button"
-          aria-label="초안 닫기"
+          aria-label={t("초안 닫기", "Close draft")}
           className={btn.icon}
           onClick={onClose}
         >
@@ -357,7 +381,7 @@ export function DraftPanel({
       {editing ? (
         <div className="flex flex-col gap-2">
           <textarea
-            aria-label="초안 내용"
+            aria-label={t("초안 내용", "Draft text")}
             className="min-h-[50vh] w-full resize-y rounded-2xl border border-line bg-card p-3 font-mono text-[13.5px] text-text outline-none focus:border-ink"
             value={editing.text}
             onChange={(e) => setEditing({ ...editing, text: e.target.value })}
@@ -369,14 +393,14 @@ export function DraftPanel({
               disabled={update.isPending || editing.text === draft.content}
               onClick={save}
             >
-              저장
+              {t("저장", "Save")}
             </button>
             <button
               type="button"
               className={small}
               onClick={() => setEditing(undefined)}
             >
-              취소
+              {t("취소", "Cancel")}
             </button>
             {editing.base !== draft.revision && (
               <button
@@ -387,7 +411,10 @@ export function DraftPanel({
                   setEditing({ base: draft.revision, text: draft.content });
                 }}
               >
-                최신 내용으로 다시 고치기
+                {t(
+                  "최신 내용으로 다시 고치기",
+                  "Start over from the latest version",
+                )}
               </button>
             )}
           </div>
@@ -397,7 +424,10 @@ export function DraftPanel({
         <ol className="m-0 flex list-none flex-col gap-1 p-0">
           {blocks.length === 0 && (
             <li className="text-[13.5px] text-meta">
-              빈 초안이에요. 직접 고치기로 내용을 적어 보세요.
+              {t(
+                "빈 초안이에요. 직접 고치기로 내용을 적어 보세요.",
+                "This draft is empty. Choose Edit to write something.",
+              )}
             </li>
           )}
           {blocks.map((block, index) => {
@@ -414,7 +444,10 @@ export function DraftPanel({
                   <Markdown text={block} />
                   <button
                     type="button"
-                    aria-label={`${index + 1}번째 문단에 수정 요청`}
+                    aria-label={t(
+                      `${index + 1}번째 문단에 수정 요청`,
+                      `Request a change to paragraph ${index + 1}`,
+                    )}
                     aria-pressed={active}
                     className="absolute inset-0 cursor-pointer rounded-xl"
                     onClick={() => {
@@ -428,8 +461,11 @@ export function DraftPanel({
                     <textarea
                       // biome-ignore lint/a11y/noAutofocus: opened by the click that asks for it
                       autoFocus
-                      aria-label="수정 요청"
-                      placeholder="어떻게 고칠까요? 예: 더 짧게, 근거 하나 더"
+                      aria-label={t("수정 요청", "Requested change")}
+                      placeholder={t(
+                        "어떻게 고칠까요? 예: 더 짧게, 근거 하나 더",
+                        "What should change? e.g. shorter, one more source",
+                      )}
                       className="min-h-16 w-full resize-y rounded-xl border border-line bg-card p-2.5 text-[13.5px] text-text outline-none placeholder:text-meta focus:border-ink"
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
@@ -445,14 +481,14 @@ export function DraftPanel({
                         disabled={comment.isPending || !note.trim()}
                         onClick={() => send(index)}
                       >
-                        대화로 수정 요청
+                        {t("대화로 수정 요청", "Ask in the conversation")}
                       </button>
                       <button
                         type="button"
                         className={small}
                         onClick={() => setSelected(null)}
                       >
-                        취소
+                        {t("취소", "Cancel")}
                       </button>
                     </div>
                     <ErrorText error={comment.error} />

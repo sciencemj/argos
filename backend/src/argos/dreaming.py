@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import outgoing, privacy, services
 from argos.config import Settings
+from argos.i18n import t
 from argos.models import DreamSuggestion, Memory, ModelProvider, Space, Task, utcnow
 from argos.providers import LLMFactory, LocalityProbe
 from argos.router import JSON_OBJECT, load_config, resolve_tier
@@ -42,13 +43,24 @@ MAX_PER_RUN = 3
 LIFETIME = timedelta(hours=48)
 TIMEOUT = 120.0  # seconds for the model's answer
 
-SYSTEM = """You are Argos's background planner. From the user's snapshot, suggest at most 3
+
+def system_prompt() -> str:
+    return t(
+        """You are Argos's background planner. From the user's snapshot, suggest at most 3
 small, concrete things Argos could do for the user now (split an overdue task, prepare for
 an upcoming event, follow up on something). Skip anything already done. Reply with one JSON
 object only, in Korean:
 {"suggestions": [{"title": "짧은 제목", "body": "왜 필요한지 한 문장",
 "prompt": "사용자가 Argos에게 보낼 요청 문장"}]}
-An empty list is fine when nothing is useful."""
+An empty list is fine when nothing is useful.""",
+        """You are Argos's background planner. From the user's snapshot, suggest at most 3
+small, concrete things Argos could do for the user now (split an overdue task, prepare for
+an upcoming event, follow up on something). Skip anything already done. Reply with one JSON
+object only, in English:
+{"suggestions": [{"title": "a short title", "body": "one sentence on why it is needed",
+"prompt": "the request the user would send to Argos"}]}
+An empty list is fine when nothing is useful.""",
+    )
 
 
 class _Idea(BaseModel):
@@ -130,7 +142,7 @@ class Dreamer:
         step of the event loop, so two callers can never both start one."""
         if self.job is not None and not self.job.task.done():
             raise services.ConflictError("a Dreaming run is in progress", "dream_running")
-        job = self.supervisor.start("제안 만들기", self._run(), kind="dreaming")
+        job = self.supervisor.start(t("제안 만들기", "Suggestions"), self._run(), kind="dreaming")
         self.job = job
         return job
 
@@ -168,7 +180,12 @@ class Dreamer:
             await self.expire(session)
             found = await pick_local(session, self.where)
             if found is None:
-                self._note("이 Mac이나 내 네트워크의 모델이 없어 건너뜀")
+                self._note(
+                    t(
+                        "이 Mac이나 내 네트워크의 모델이 없어 건너뜀",
+                        "Skipped: no model on this Mac or your network",
+                    )
+                )
                 return DreamRunOut(created=[], skipped="no_local_provider")
             provider, model_id = found
             snapshot, sources = await self.snapshot(session)
@@ -186,14 +203,17 @@ class Dreamer:
             if isinstance(llm.inner, MlxChatLLM):
                 llm.inner.keep_prompt = False
             messages = [
-                Msg("system", SYSTEM, sources=set()),
+                Msg("system", system_prompt(), sources=set()),
                 Msg("user", snapshot, sources=sources),
             ]
             answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)
             ideas = parse(answer.text)
         except Exception as exc:  # model down, timeout, bad JSON: try again next time
             log.info("dreaming failed: %s", type(exc).__name__)
-            self._note(f"모델 답을 쓰지 못함 ({type(exc).__name__})")
+            why = type(exc).__name__
+            self._note(
+                t(f"모델 답을 쓰지 못함 ({why})", f"Couldn't use the model's answer ({why})")
+            )
             return DreamRunOut(created=[], skipped="model_error")
         created: list[DreamOut] = []
         async with self.sessionmaker() as session:
@@ -217,7 +237,8 @@ class Dreamer:
                     ACTOR,
                 )
                 created.append(DreamOut.model_validate(row))
-        self._note(f"제안 {len(created)}개")
+        n = len(created)
+        self._note(t(f"제안 {n}개", f"{n} {'suggestion' if n == 1 else 'suggestions'}"))
         return DreamRunOut(created=created, skipped=None if created else "none_new")
 
     async def expire(self, session: AsyncSession) -> None:

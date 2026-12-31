@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { basePath } from "./api";
 import type { components } from "./api-types";
 
@@ -89,6 +89,36 @@ export const sendBrowser = (message: Record<string, unknown>) => {
     socket.send(JSON.stringify({ ...message, space_id: currentSpace() }));
 };
 
+/** What shows the picture on this screen now. */
+const pictures = { panel: 0, laptop: 0 };
+let told = "";
+/** Tells the server whether the picture can be seen here (it makes none for nobody), and
+ * whether the panel is open: then it keeps a page longer. */
+function look() {
+  const { panel, laptop } = pictures;
+  const now = {
+    picture: panel + laptop > 0 && document.visibilityState === "visible",
+    panel: panel > 0,
+  };
+  const news = JSON.stringify(now);
+  if (news === told) return;
+  told = news;
+  sendBrowser({ type: "look", ...now });
+}
+
+/** For what shows the picture, while it does (`on`). */
+export function useLook(where: keyof typeof pictures, on = true) {
+  useEffect(() => {
+    if (!on) return;
+    pictures[where] += 1;
+    queueMicrotask(look); // after both, when the panel takes the laptop's place
+    return () => {
+      pictures[where] -= 1;
+      queueMicrotask(look);
+    };
+  }, [where, on]);
+}
+
 export function connectBrowser(): () => void {
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -96,15 +126,21 @@ export function connectBrowser(): () => void {
     const url = new URL(`${basePath}/ws/browser`, location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(url);
-    socket.onopen = () => set({ connections: view.connections + 1 });
+    socket.onopen = () => {
+      told = ""; // it knows nothing yet
+      look();
+      set({ connections: view.connections + 1 });
+    };
     socket.onmessage = (event) => handleBrowser(JSON.parse(event.data));
     socket.onclose = () => {
       if (!stopped) retry = setTimeout(open, 3000);
     };
   };
   open();
+  document.addEventListener("visibilitychange", look);
   return () => {
     stopped = true;
+    document.removeEventListener("visibilitychange", look);
     clearTimeout(retry);
     socket?.close();
   };

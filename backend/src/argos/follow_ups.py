@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import privacy, services
 from argos.config import Settings
+from argos.i18n import t
 from argos.models import FollowUp, Message, Space, new_id, utcnow
 from argos.ws import Hub
 
@@ -62,7 +63,7 @@ async def schedule(
 
 
 def answer_text(prompt: str, answer: str) -> str:
-    return f"[후속 질문] {prompt}\n답: {answer}"
+    return t(f"[후속 질문] {prompt}\n답: {answer}", f"[Follow-up] {prompt}\nAnswer: {answer}")
 
 
 class FollowUps:
@@ -111,7 +112,9 @@ class FollowUps:
                         "thread_id": before.thread_id if before else message_id,
                         "space_id": follow_up.space_id,
                         "role": "assistant",
-                        "body": f"후속 질문: {follow_up.prompt}",
+                        "body": t(
+                            f"후속 질문: {follow_up.prompt}", f"Follow-up: {follow_up.prompt}"
+                        ),
                         "sources": privacy.of(follow_up),
                     }
                     message = await services.create(session, self.hub, Message, data, ACTOR)
@@ -121,7 +124,15 @@ class FollowUps:
         if asked and self.notify is not None:
             # Counts only: no question text leaves the Mac through a push service.
             try:
-                await self.notify("후속 질문", f"답할 후속 질문이 {asked}개 있어요.", "/today")
+                waiting = "1 follow-up is" if asked == 1 else f"{asked} follow-ups are"
+                await self.notify(
+                    t("후속 질문", "Follow-up"),
+                    t(
+                        f"답할 후속 질문이 {asked}개 있어요.",
+                        f"{waiting} waiting for your answer.",
+                    ),
+                    "/today",
+                )
             except Exception:
                 log.exception("follow-up notice failed")
         return asked

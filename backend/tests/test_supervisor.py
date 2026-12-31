@@ -68,6 +68,15 @@ async def test_history_is_bounded() -> None:
     assert [j.name for j in supervisor.list()] == ["3", "2"]
 
 
+def test_the_timers_names_follow_the_language(client: TestClient) -> None:
+    def names() -> set[str]:
+        return {j["name"] for j in client.get("/api/v1/jobs", params={"kind": "timer"}).json()}
+
+    assert "지식 감시" in names()
+    client.put("/api/v1/settings/language", json={"language": "en"})
+    assert "Knowledge watch" in names() and "지식 감시" not in names()
+
+
 def test_app_shutdown_awaits_jobs_before_disposing_the_engine(settings: Settings) -> None:
     """A job's cleanup can still write to the database while the app stops."""
     app = create_app(settings)

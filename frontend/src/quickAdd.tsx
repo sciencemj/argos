@@ -5,6 +5,7 @@ import {
   useCreateTask,
   useRunCommand,
 } from "./api";
+import { t } from "./i18n";
 import { CalendarCheckIcon, CloseIcon, PlusIcon } from "./icons";
 import { AutoHeight } from "./motion";
 import { btn, ErrorText, field } from "./ui";
@@ -14,7 +15,7 @@ const inline = field.replace("w-full ", "");
 // The words the server's /task and /event read (backend command.py), whole words only.
 // This one just decides whether to ask it.
 const WHEN =
-  /(?<!\S)(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}|오늘|내일|모레|\d{1,2}:\d{2}(\s*[-~]\s*\d{1,2}:\d{2})?)(까지|에)?(?!\S)/;
+  /(?<!\S)(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}|오늘|내일|모레|today|tomorrow|\d{1,2}:\d{2}(\s*[-~]\s*\d{1,2}:\d{2})?)(까지|에)?(?!\S)/i;
 
 /** "2026-12-07" + "14:00" in the viewer's timezone, as an ISO time with offset. */
 const localIso = (day: string, time: string) =>
@@ -28,16 +29,22 @@ function nextDay(day: string): string {
 
 const TEXT = {
   task: {
-    name: "새 할 일",
-    hint: "새 할 일. ‘내일 18:00까지’처럼 적으면 마감이 돼요",
-    day: "마감 날짜",
-    start: "마감 시각",
+    name: t("새 할 일", "New task"),
+    hint: t(
+      "새 할 일. ‘내일 18:00까지’처럼 적으면 마감이 돼요",
+      "New task. Add “tomorrow 18:00” to set a due date",
+    ),
+    day: t("마감 날짜", "Due date"),
+    start: t("마감 시각", "Due time"),
   },
   event: {
-    name: "새 일정",
-    hint: "새 일정. 예: 발표 12/24 14:00-15:00",
-    day: "일정 날짜",
-    start: "시작 시각",
+    name: t("새 일정", "New event"),
+    hint: t(
+      "새 일정. 예: 발표 12/24 14:00-15:00",
+      "New event, e.g. Presentation 12/24 14:00-15:00",
+    ),
+    day: t("일정 날짜", "Event date"),
+    start: t("시작 시각", "Start time"),
   },
 } as const;
 
@@ -146,8 +153,8 @@ export function QuickAdd({
             {when}
             <button
               type="button"
-              aria-label="날짜로 읽지 않기"
-              title="날짜로 읽지 않기"
+              aria-label={t("날짜로 읽지 않기", "Don't read as a date")}
+              title={t("날짜로 읽지 않기", "Don't read as a date")}
               className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-text-3 hover:text-ink"
               onClick={() => {
                 setLiteral(true);
@@ -160,8 +167,8 @@ export function QuickAdd({
         )}
         <button
           type="button"
-          aria-label="날짜 직접 고르기"
-          title="날짜 직접 고르기"
+          aria-label={t("날짜 직접 고르기", "Pick a date")}
+          title={t("날짜 직접 고르기", "Pick a date")}
           aria-expanded={picking}
           className={btn.icon}
           onClick={() => setPicking(!picking)}
@@ -173,7 +180,7 @@ export function QuickAdd({
           className={`${btn.cta} rounded-lg px-3.5`}
           disabled={!typed}
         >
-          추가
+          {t("추가", "Add")}
         </button>
       </div>
       <AutoHeight>
@@ -198,14 +205,17 @@ export function QuickAdd({
               <>
                 <input
                   type="time"
-                  aria-label="끝 시각"
+                  aria-label={t("끝 시각", "End time")}
                   className={`${inline} w-[104px] text-[13.5px]`}
                   value={end}
                   disabled={!start}
                   onChange={(e) => setEnd(e.target.value)}
                 />
                 <span className="text-[12px] text-meta">
-                  시각을 비우면 종일이에요
+                  {t(
+                    "시각을 비우면 종일이에요",
+                    "Leave the time empty for all day",
+                  )}
                 </span>
               </>
             )}

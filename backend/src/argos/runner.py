@@ -32,6 +32,7 @@ from argos.agent_browser import AgentBrowser
 from argos.config import Settings
 from argos.efforts import Efforts, apply_effort
 from argos.harness import ApprovalWaits, PermissionMode, run_loop
+from argos.i18n import t
 from argos.knowledge import QueryEmbed
 from argos.models import (
     AgentRun,
@@ -125,16 +126,19 @@ class Gate:
         await self._enter(slot)
 
 
-STATUS_NOTE = {
-    "queued": "대기 중",
-    "running": "실행 중",
-    "waiting_approval": "승인 기다리는 중",
-    "repeating": "같은 말을 반복해 멈춰 있음",
-    "done": "완료",
-    "error": "오류",
-    "cancelled": "취소됨",
-}
 STRICTNESS = {"ask": 0, "auto_edit": 1, "full_auto": 2}
+
+
+def status_note(status: str) -> str:
+    return {
+        "queued": t("대기 중", "Queued"),
+        "running": t("실행 중", "Running"),
+        "waiting_approval": t("승인 기다리는 중", "Waiting for approval"),
+        "repeating": t("같은 말을 반복해 멈춰 있음", "Paused: it repeats itself"),
+        "done": t("완료", "Done"),
+        "error": t("오류", "Error"),
+        "cancelled": t("취소됨", "Canceled"),
+    }.get(status, status)
 
 
 def stricter(*modes: str | None) -> str | None:
@@ -367,7 +371,7 @@ class Runner:
     def _status(self, run: AgentRun) -> None:
         job = self.supervisor.get(self.jobs.get(run.id, ""))
         if job is not None:
-            self.supervisor.note(job, STATUS_NOTE.get(run.status, run.status))
+            self.supervisor.note(job, status_note(run.status))
         self.hub.publish(
             {
                 "type": "agent.status",
@@ -485,7 +489,7 @@ class Runner:
                     "thread_id": hooks.thread,
                     "space_id": hooks.space_id,
                     "role": "assistant",
-                    "body": perception.CLEARED_REPLY if cleared else body,
+                    "body": perception.cleared_reply() if cleared else body,
                     "run_id": hooks.run_id,
                     "sources": hooks.sources,
                 },
@@ -734,7 +738,7 @@ class Runner:
             if wanted and (refused or not taken):
                 await self._without_effort(run, provider, wanted)
         hooks.thoughts = result.thoughts
-        body = result.text or "(빈 답변)"
+        body = result.text or t("(빈 답변)", "(Empty answer)")
         if body != "".join(hooks.written):  # the screen ends with what is saved
             hooks.show(body)
         return body

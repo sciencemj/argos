@@ -1,15 +1,16 @@
 import { type FormEvent, useRef, useState } from "react";
 import { type FollowUp, useSpaces, useUpdateFollowUp } from "./api";
+import { t } from "./i18n";
 import { useAnswerInComposer } from "./tray";
 import { btn, Chip, ErrorText, field } from "./ui";
 import { formatWhen } from "./when";
 
 const STATUS: Record<FollowUp["status"], string> = {
-  scheduled: "예정",
-  snoozed: "미룸",
-  asked: "답 기다림",
-  answered: "답함",
-  dismissed: "그만 받음",
+  scheduled: t("예정", "Scheduled"),
+  snoozed: t("미룸", "Postponed"),
+  asked: t("답 기다림", "Waiting for an answer"),
+  answered: t("답함", "Answered"),
+  dismissed: t("그만 받음", "Stopped"),
 };
 
 /** A promised question: 답하기 posts the answer in its space (Argos carries on there),
@@ -44,11 +45,16 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
   };
   return (
     <section
-      aria-label={`후속 질문: ${followUp.prompt}`}
+      aria-label={t(
+        `후속 질문: ${followUp.prompt}`,
+        `Follow-up: ${followUp.prompt}`,
+      )}
       className="flex flex-col gap-1.5"
     >
       <div className="flex min-h-5 flex-wrap items-center gap-2 pr-36 text-[12px] text-meta">
-        <span className="font-medium text-text-2">후속 질문</span>
+        <span className="font-medium text-text-2">
+          {t("후속 질문", "Follow-up")}
+        </span>
         {space && <span>#{space.name}</span>}
         <span className="tabular-nums">{formatWhen(followUp.due_at)}</span>
         {followUp.status !== "asked" && <Chip>{STATUS[followUp.status]}</Chip>}
@@ -59,8 +65,11 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
       {answering ? (
         <form onSubmit={submit} className="flex items-center gap-2">
           <input
-            aria-label="후속 질문에 답하기"
-            placeholder="답을 적으면 그 영역 대화로 이어져요"
+            aria-label={t("후속 질문에 답하기", "Answer the follow-up")}
+            placeholder={t(
+              "답을 적으면 그 스페이스의 대화로 이어져요",
+              "Your answer continues in that space's chat",
+            )}
             className={field}
             value={answer}
             // biome-ignore lint/a11y/noAutofocus: opened by the user's click
@@ -72,7 +81,7 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
             className={btn.cta}
             disabled={busy || !answer.trim()}
           >
-            보내기
+            {t("보내기", "Send")}
           </button>
         </form>
       ) : (
@@ -90,7 +99,9 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
                 : setAnswering(true)
             }
           >
-            {followUp.status === "asked" ? "답하기" : "지금 답하기"}
+            {followUp.status === "asked"
+              ? t("답하기", "Answer")
+              : t("지금 답하기", "Answer now")}
           </button>
           <button
             type="button"
@@ -98,7 +109,7 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
             disabled={busy}
             onClick={() => act({ status: "snoozed" })}
           >
-            내일로 미루기
+            {t("내일로 미루기", "Ask tomorrow")}
           </button>
           <button
             type="button"
@@ -106,7 +117,7 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
             disabled={busy}
             onClick={() => act({ status: "dismissed" })}
           >
-            그만 받기
+            {t("그만 받기", "Stop asking")}
           </button>
         </div>
       )}

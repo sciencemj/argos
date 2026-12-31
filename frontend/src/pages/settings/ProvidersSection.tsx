@@ -10,6 +10,7 @@ import {
   useProviders,
   useUpdateProvider,
 } from "../../api";
+import { t } from "../../i18n";
 import { PlusIcon } from "../../icons";
 import { ModelField } from "../../modelPicker";
 import {
@@ -33,31 +34,54 @@ type Kind = ProviderInput["kind"];
 export const KIND_OPTIONS: Option<Kind>[] = [
   {
     value: "mlx_local",
-    label: "앱 안 MLX",
-    hint: "이 Mac에서 바로 실행 (Tev1·Qwen 등)",
+    label: t("앱 안 MLX", "In-app MLX"),
+    hint: t(
+      "이 Mac에서 바로 실행 (Tev1·Qwen 등)",
+      "Runs right on this Mac (Tev1, Qwen and more)",
+    ),
   },
-  { value: "ollama", label: "Ollama", hint: "Ollama 서버 (기본 이 Mac)" },
+  {
+    value: "ollama",
+    label: "Ollama",
+    hint: t("Ollama 서버 (기본 이 Mac)", "Ollama server (this Mac by default)"),
+  },
   {
     value: "strata",
     label: "Strata",
-    hint: "메모리보다 큰 모델 (Inkling·Muse 등)",
+    hint: t(
+      "메모리보다 큰 모델 (Inkling·Muse 등)",
+      "Models larger than memory (Inkling, Muse and more)",
+    ),
   },
   {
     value: "openai",
-    label: "OpenAI 호환",
-    hint: "OpenAI·vLLM·LM Studio 등 주소",
+    label: t("OpenAI 호환", "OpenAI-compatible"),
+    hint: t(
+      "OpenAI·vLLM·LM Studio 등 주소",
+      "OpenAI, vLLM, LM Studio or another address",
+    ),
   },
   {
     value: "anthropic",
     label: "Anthropic",
-    hint: "Claude API 키 또는 ant 로그인",
+    hint: t("Claude API 키 또는 ant 로그인", "Claude API key or ant sign-in"),
   },
   {
     value: "claude_code",
     label: "Claude Code",
-    hint: "설치된 claude CLI 로그인 사용",
+    hint: t(
+      "설치된 claude CLI 로그인 사용",
+      "Uses the sign-in of the installed claude CLI",
+    ),
   },
-  { value: "codex", label: "Codex", hint: "설치된 codex CLI 로그인 사용" },
+  {
+    value: "codex",
+    label: "Codex",
+    hint: t(
+      "설치된 codex CLI 로그인 사용",
+      "Uses the sign-in of the installed codex CLI",
+    ),
+  },
 ];
 
 const kindLabel = (kind: string) =>
@@ -80,17 +104,28 @@ const OPEN_KINDS: Kind[] = [
 
 type Effort = "" | "none" | "low" | "medium" | "high";
 const EFFORT_OPTIONS: Option<Effort>[] = [
-  { value: "", label: "모델 기본값", hint: "모델에 따라 아주 오래 걸려요" },
-  { value: "none", label: "생각 안 함" },
-  { value: "low", label: "낮게" },
-  { value: "medium", label: "보통" },
-  { value: "high", label: "높게" },
+  {
+    value: "",
+    label: t("모델 기본값", "Model default"),
+    hint: t(
+      "모델에 따라 아주 오래 걸려요",
+      "Can take very long with some models",
+    ),
+  },
+  { value: "none", label: t("생각 안 함", "No thinking") },
+  { value: "low", label: t("낮게", "Low") },
+  { value: "medium", label: t("보통", "Medium") },
+  { value: "high", label: t("높게", "High") },
 ];
 
 type Auth = "key" | "ant";
 const AUTH_OPTIONS: Option<Auth>[] = [
-  { value: "key", label: "API 키" },
-  { value: "ant", label: "ant 로그인", hint: "Claude Console 계정" },
+  { value: "key", label: t("API 키", "API key") },
+  {
+    value: "ant",
+    label: t("ant 로그인", "ant sign-in"),
+    hint: t("Claude Console 계정", "Claude Console account"),
+  },
 ];
 
 function AntSignIn() {
@@ -101,18 +136,28 @@ function AntSignIn() {
     <div className="flex flex-col items-start gap-1.5">
       {!status.installed ? (
         <p className="m-0 break-keep text-[13.5px] text-text-2">
-          Anthropic의 <code>ant</code> CLI를 먼저 설치해 주세요.
+          {t(
+            <>
+              Anthropic의 <code>ant</code> CLI를 먼저 설치해 주세요.
+            </>,
+            <>
+              Install Anthropic's <code>ant</code> CLI first.
+            </>,
+          )}
         </p>
       ) : (
         <>
           <p className="m-0 text-[13.5px] text-text-2" aria-live="polite">
             {status.running
-              ? "브라우저에서 로그인을 마쳐 주세요…"
+              ? t(
+                  "브라우저에서 로그인을 마쳐 주세요…",
+                  "Finish the sign-in in your browser…",
+                )
               : status.signed_in
-                ? "로그인돼 있어요."
+                ? t("로그인돼 있어요.", "You're signed in.")
                 : status.failed
-                  ? "로그인을 마치지 못했어요."
-                  : "아직 로그인하지 않았어요."}
+                  ? t("로그인을 마치지 못했어요.", "The sign-in didn't finish.")
+                  : t("아직 로그인하지 않았어요.", "You're not signed in yet.")}
           </p>
           <button
             type="button"
@@ -120,14 +165,17 @@ function AntSignIn() {
             disabled={status.running || login.isPending}
             onClick={() => login.mutate(undefined)}
           >
-            {status.signed_in ? "다시 로그인" : "ant로 로그인"}
+            {status.signed_in
+              ? t("다시 로그인", "Sign in again")
+              : t("ant로 로그인", "Sign in with ant")}
           </button>
         </>
       )}
       <span className="break-keep text-[12px] text-meta">
-        토큰은 ant가 관리하고 Argos는 저장하지 않아요. 비용은 Console 조직에
-        청구돼요. Claude Code도 함께 쓰면 이 로그인으로 바뀔 수 있으니, 그럴 땐
-        Claude Code에서 /login을 다시 해 주세요.
+        {t(
+          "토큰은 ant가 관리하고 Argos는 저장하지 않아요. 비용은 Console 조직에 청구돼요. Claude Code도 함께 쓰면 이 로그인으로 바뀔 수 있으니, 그럴 땐 Claude Code에서 /login을 다시 해 주세요.",
+          "ant manages the token, and Argos doesn't store it. Usage is billed to your Console organization. If you also use Claude Code, it may switch to this sign-in. If it does, run /login in Claude Code again.",
+        )}
       </span>
       <ErrorText error={login.error} />
     </div>
@@ -248,13 +296,17 @@ function ProviderDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={provider ? "모델 연결 고치기" : "모델 연결 추가"}
+      title={
+        provider
+          ? t("모델 연결 고치기", "Edit model connection")
+          : t("모델 연결 추가", "Add model connection")
+      }
     >
       <form onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
-          <span className={label}>종류</span>
+          <span className={label}>{t("종류", "Type")}</span>
           <SelectMenu
-            label="종류"
+            label={t("종류", "Type")}
             value={kind}
             options={KIND_OPTIONS}
             onChange={changeKind}
@@ -263,9 +315,9 @@ function ProviderDialog({
         </div>
         {kind === "anthropic" && (
           <div className="flex flex-col gap-1">
-            <span className={label}>인증</span>
+            <span className={label}>{t("인증", "Authentication")}</span>
             <SelectMenu
-              label="인증"
+              label={t("인증", "Authentication")}
               value={auth}
               options={AUTH_OPTIONS}
               onChange={setAuth}
@@ -275,7 +327,9 @@ function ProviderDialog({
         {withAnt && <AntSignIn />}
         {URL_KINDS.includes(kind) && !withAnt && (
           <label className="flex flex-col gap-1">
-            <span className={label}>주소 (비우면 기본값)</span>
+            <span className={label}>
+              {t("주소 (비우면 기본값)", "Address (blank for default)")}
+            </span>
             <input
               className={field}
               value={url}
@@ -288,8 +342,14 @@ function ProviderDialog({
         {KEY_KINDS.includes(kind) && !withAnt && (
           <label className="flex flex-col gap-1">
             <span className={label}>
-              API 키{kind === "strata" ? " (선택)" : ""}
-              {provider?.has_key ? " (저장됨, 바꿀 때만 입력)" : ""}
+              {t("API 키", "API key")}
+              {kind === "strata" ? t(" (선택)", " (optional)") : ""}
+              {provider?.has_key
+                ? t(
+                    " (저장됨, 바꿀 때만 입력)",
+                    " (saved, fill in only to change it)",
+                  )
+                : ""}
             </span>
             <input
               className={field}
@@ -299,13 +359,16 @@ function ProviderDialog({
               onChange={(e) => setKey(e.target.value)}
             />
             <span className="text-[12px] text-meta">
-              키는 macOS 키체인에만 저장돼요.
+              {t(
+                "키는 macOS 키체인에만 저장돼요.",
+                "The key is only stored in the macOS keychain.",
+              )}
             </span>
           </label>
         )}
         <div className="flex flex-col gap-1">
           <div className="flex items-end justify-between gap-2">
-            <span className={label}>기본 모델</span>
+            <span className={label}>{t("기본 모델", "Default model")}</span>
             <button
               type="button"
               className={btn.ghost}
@@ -313,14 +376,14 @@ function ProviderDialog({
               onClick={() => load(kind)}
             >
               {probe.isPending
-                ? "불러오는 중…"
+                ? t("불러오는 중…", "Loading…")
                 : probe.data
-                  ? "다시 불러오기"
-                  : "모델 불러오기"}
+                  ? t("다시 불러오기", "Reload")
+                  : t("모델 불러오기", "Load models")}
             </button>
           </div>
           <ModelField
-            label="기본 모델"
+            label={t("기본 모델", "Default model")}
             value={model}
             onChange={setModel}
             list={probe.data}
@@ -328,18 +391,33 @@ function ProviderDialog({
           />
           <span className="break-keep text-[12px] text-meta" aria-live="polite">
             {probe.data && kind === "mlx_local" && !probe.data.models.length
-              ? "받아 둔 모델이 없어요. 아래 앱 안 MLX 모델에서 먼저 받아 주세요."
+              ? t(
+                  "받아 둔 모델이 없어요. 아래 앱 안 MLX 모델에서 먼저 받아 주세요.",
+                  "No downloaded models. Download one first under In-app MLX models below.",
+                )
               : probe.data && kind === "strata" && !probe.data.models.length
-                ? "켜진 모델이 없어요. Strata에서 모델을 먼저 켜 주세요."
-                : `${probe.data ? `모델 ${probe.data.models.length}개를 찾았어요. ` : ""}채팅에서 언제든 다른 모델로 바꿀 수 있어요.`}
+                ? t(
+                    "켜진 모델이 없어요. Strata에서 모델을 먼저 켜 주세요.",
+                    "No model is running. Start one in Strata first.",
+                  )
+                : (probe.data
+                    ? t(
+                        `모델 ${probe.data.models.length}개를 찾았어요. `,
+                        `Found ${probe.data.models.length} ${probe.data.models.length === 1 ? "model" : "models"}. `,
+                      )
+                    : "") +
+                  t(
+                    "채팅에서 언제든 다른 모델로 바꿀 수 있어요.",
+                    "You can switch to another model in Chat at any time.",
+                  )}
           </span>
           <ErrorText error={probe.error} />
         </div>
         {kind === "strata" && (
           <div className="flex flex-col gap-1">
-            <span className={label}>생각 깊이</span>
+            <span className={label}>{t("생각 단계", "Thinking level")}</span>
             <SelectMenu
-              label="생각 깊이"
+              label={t("생각 단계", "Thinking level")}
               value={effort}
               options={EFFORT_OPTIONS}
               onChange={setEffort}
@@ -347,7 +425,7 @@ function ProviderDialog({
           </div>
         )}
         <label className="flex flex-col gap-1">
-          <span className={label}>이름 (선택)</span>
+          <span className={label}>{t("이름 (선택)", "Name (optional)")}</span>
           <input
             className={field}
             value={name}
@@ -358,33 +436,44 @@ function ProviderDialog({
         {!["mlx_local", "ollama", "strata"].includes(kind) && (
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-1">
-              <span className={label}>가격을 적을 모델 (비용 계산용)</span>
+              <span className={label}>
+                {t(
+                  "가격을 적을 모델 (비용 계산용)",
+                  "Prices apply to (for cost tracking)",
+                )}
+              </span>
               <ModelField
-                label="가격을 적을 모델"
+                label={t("가격을 적을 모델", "Prices apply to")}
                 value={priced === EVERY ? "" : priced}
                 onChange={(id) => setPriced(id || EVERY)}
                 list={probe.data}
                 loading={probe.isPending}
-                top="모든 모델"
+                top={t("모든 모델", "All models")}
               />
             </div>
             <div className="flex gap-4">
-              {priceField("input", "입력 가격 ($/100만 토큰)")}
-              {priceField("output", "출력 가격 ($/100만 토큰)")}
+              {priceField(
+                "input",
+                t("입력 가격 ($/100만 토큰)", "Input price ($/1M tokens)"),
+              )}
+              {priceField(
+                "output",
+                t("출력 가격 ($/100만 토큰)", "Output price ($/1M tokens)"),
+              )}
             </div>
           </div>
         )}
         <ErrorText error={mutation.error} />
         <div className="mt-2 flex justify-end gap-2">
           <button type="button" className={btn.ghost} onClick={onClose}>
-            취소
+            {t("취소", "Cancel")}
           </button>
           <button
             type="submit"
             className={btn.cta}
             disabled={!model || mutation.isPending}
           >
-            {provider ? "저장" : "추가하기"}
+            {provider ? t("저장", "Save") : t("추가하기", "Add")}
           </button>
         </div>
       </form>
@@ -401,7 +490,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
     <li className="flex flex-col gap-1 border-t border-line-soft py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className={`min-w-0 flex-1 truncate text-[15px] ${provider.enabled ? "text-ink" : "text-meta"}`}
+          className={`min-w-0 flex-1 truncate text-[15px] ${provider.enabled ? "text-ink" : "text-meta"} ${t("", "max-md:min-w-full")}`}
         >
           {provider.name}
         </span>
@@ -414,26 +503,26 @@ function ProviderRow({ provider }: { provider: Provider }) {
             update.mutate({ id: provider.id, enabled: !provider.enabled })
           }
         >
-          {provider.enabled ? "끄기" : "켜기"}
+          {provider.enabled ? t("끄기", "Turn off") : t("켜기", "Turn on")}
         </button>
         <button
           type="button"
           className={btn.ghost}
           onClick={() => setEditing(true)}
         >
-          고치기
+          {t("고치기", "Edit")}
         </button>
         <button
           type="button"
           className={btn.ghost}
           onClick={() => setConfirming(true)}
         >
-          삭제
+          {t("지우기", "Delete")}
         </button>
       </div>
       <span className="font-mono text-[12px] text-meta">
-        {kindLabel(provider.kind)} · 기본 {provider.model_id}
-        {provider.enabled ? "" : " · 꺼짐"}
+        {kindLabel(provider.kind)} · {t("기본", "Default:")} {provider.model_id}
+        {provider.enabled ? "" : t(" · 꺼짐", " · Off")}
       </span>
       <ErrorText error={update.error ?? remove.error} />
       {editing && (
@@ -445,9 +534,12 @@ function ProviderRow({ provider }: { provider: Provider }) {
       )}
       <ConfirmDialog
         open={confirming}
-        title="모델 연결 삭제"
-        message={`"${provider.name}" 연결과 저장된 API 키를 지울까요?`}
-        confirm="삭제"
+        title={t("모델 연결 지우기", "Delete model connection")}
+        message={t(
+          `‘${provider.name}’ 연결과 저장된 API 키를 지울까요?`,
+          `Delete the connection “${provider.name}” and its saved API key?`,
+        )}
+        confirm={t("지우기", "Delete")}
         danger
         onConfirm={() => remove.mutate(provider.id)}
         onClose={() => setConfirming(false)}
@@ -466,7 +558,7 @@ export function ProvidersSection() {
     >
       <SectionTitle
         id="providers"
-        title="모델 연결"
+        title={t("모델 연결", "Model connections")}
         action={
           <button
             type="button"
@@ -474,14 +566,16 @@ export function ProvidersSection() {
             onClick={() => setAdding(true)}
           >
             <PlusIcon size={14} />
-            추가하기
+            {t("추가하기", "Add")}
           </button>
         }
       />
       {isPending ? (
         <Skeleton compact />
       ) : providers.length === 0 ? (
-        <Empty>아직 연결한 모델이 없어요.</Empty>
+        <Empty>
+          {t("아직 연결한 모델이 없어요.", "No models connected yet.")}
+        </Empty>
       ) : (
         <ul className="content-in m-0 flex list-none flex-col p-0">
           {providers.map((p) => (

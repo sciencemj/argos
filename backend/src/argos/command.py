@@ -11,18 +11,25 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos import services
+from argos.i18n import t
 from argos.models import Bot, Event, Memory, Space, Task
 from argos.schemas import SearchHit
 from argos.tools import usable_memory
 
 COMMANDS = ("task", "event", "note", "space")
 SLASH = re.compile(r"^/(\w+)\s*(.*)$", re.S)
-# Whole words only ("오늘의 회고" keeps its name), with the 까지/에 that goes with them.
+# Whole words only ("오늘의 회고" keeps its name), with the 까지/에 or by/on/at that goes with
+# them.
 DATE = re.compile(
-    r"(?<!\S)(?:(\d{4}-\d{2}-\d{2})|(\d{1,2})/(\d{1,2})|(오늘|내일|모레))(?:까지|에)?(?!\S)"
+    r"(?<!\S)(?:(?:by|on) )?(?:(\d{4}-\d{2}-\d{2})|(\d{1,2})/(\d{1,2})"
+    r"|(?:the )?(오늘|내일|모레|today|tomorrow|day after tomorrow))(?:까지|에)?(?!\S)",
+    re.I,
 )
-TIME = re.compile(r"(?<!\S)(\d{1,2}):(\d{2})(?:\s*[-~]\s*(\d{1,2}):(\d{2}))?(?:까지|에)?(?!\S)")
-RELATIVE = {"오늘": 0, "내일": 1, "모레": 2}
+TIME = re.compile(
+    r"(?<!\S)(?:(?:by|at) )?(\d{1,2}):(\d{2})(?:\s*[-~]\s*(\d{1,2}):(\d{2}))?(?:까지|에)?(?!\S)",
+    re.I,
+)
+RELATIVE = {"오늘": 0, "내일": 1, "모레": 2, "today": 0, "tomorrow": 1, "day after tomorrow": 2}
 
 
 @dataclass
@@ -35,8 +42,8 @@ class Slash:
 
 
 def _when(text: str, today: date) -> tuple[str, date | None, time | None, time | None]:
-    """Takes the first date (오늘/내일/모레, 2026-12-07, 12/7) and time (14:00, 14:00-15:30)
-    out of the text; returns the rest as the title."""
+    """Takes the first date (오늘/내일/모레, today/tomorrow, 2026-12-07, 12/7) and time (14:00,
+    14:00-15:30) out of the text; returns the rest as the title."""
     day: date | None = None
     start: time | None = None
     end: time | None = None
@@ -47,7 +54,7 @@ def _when(text: str, today: date) -> tuple[str, date | None, time | None, time |
             except ValueError as exc:  # 2026-02-30
                 raise services.InvalidError("bad date", "command_date") from exc
         elif m.group(4):
-            day = today + timedelta(days=RELATIVE[m.group(4)])
+            day = today + timedelta(days=RELATIVE[m.group(4).lower()])
         else:
             month, dom = int(m.group(2)), int(m.group(3))
             try:
@@ -115,22 +122,32 @@ def parse_slash(text: str, space_id: str, timezone: str, now: datetime) -> Slash
 
 
 def describe(slash: Slash, timezone: str) -> str:
-    """What running the command does, for the bar (Korean)."""
+    """What running the command does, for the bar."""
     tz = ZoneInfo(timezone)
-    data = slash.data
+    data, title = slash.data, slash.title
     if slash.command == "note":
-        return f"기억으로 저장 · {slash.title}"
+        return t(f"기억으로 저장 · {title}", f"Save to memory · {title}")
     if slash.command == "space":
-        return f"새 공간 만들기 · {slash.title}"
+        return t(f"새 스페이스 · {title}", f"New space · {title}")
     if slash.command == "task":
-        due = data.get("due_at")
-        return f"할 일 만들기 · {slash.title}" + (
-            f" · {due.astimezone(tz):%m월 %d일 %H:%M} 마감" if due else ""
+        if (due := data.get("due_at")) is None:
+            return t(f"할 일 만들기 · {title}", f"New task · {title}")
+        at = due.astimezone(tz)
+        return t(
+            f"할 일 만들기 · {title} · {at:%m월 %d일 %H:%M} 마감",
+            f"New task · {title} · Due {at:%b %-d, %H:%M}",
         )
     if "starts_at" in data:
         starts, ends = data["starts_at"].astimezone(tz), data["ends_at"].astimezone(tz)
-        return f"일정 만들기 · {slash.title} · {starts:%m월 %d일 %H:%M}–{ends:%H:%M}"
-    return f"일정 만들기 · {slash.title} · {data['start_date']:%m월 %d일} 종일"
+        return t(
+            f"일정 만들기 · {title} · {starts:%m월 %d일 %H:%M}–{ends:%H:%M}",
+            f"New event · {title} · {starts:%b %-d, %H:%M}–{ends:%H:%M}",
+        )
+    day = data["start_date"]
+    return t(
+        f"일정 만들기 · {title} · {day:%m월 %d일} 종일",
+        f"New event · {title} · {day:%b %-d}, all day",
+    )
 
 
 async def unique_slug(session: AsyncSession, slug: str) -> str:

@@ -1,4 +1,5 @@
 import { useBackupKeep, useBackupNow, useBackups } from "../../api";
+import { t } from "../../i18n";
 import {
   btn,
   card,
@@ -22,6 +23,7 @@ export function BackupSection() {
   const now = useBackupNow();
   const keep = useBackupKeep();
   const value = String(data?.keep ?? 14);
+  const hours = data?.interval_hours ?? 24;
   const backups = [...(data?.backups ?? [])].reverse();
   return (
     <section
@@ -30,7 +32,7 @@ export function BackupSection() {
     >
       <SectionTitle
         id="backups"
-        title="백업"
+        title={t("백업", "Backups")}
         action={
           <button
             type="button"
@@ -38,35 +40,36 @@ export function BackupSection() {
             disabled={now.isPending}
             onClick={() => now.mutate()}
           >
-            {now.isPending ? "백업하는 중…" : "지금 백업"}
+            {now.isPending
+              ? t("백업하는 중…", "Backing up…")
+              : t("지금 백업", "Back up now")}
           </button>
         }
-        hint={
-          <>
-            {data?.interval_hours ?? 24}시간마다 데이터 폴더의 backups에
-            데이터베이스를 복사해요.
-          </>
-        }
+        hint={t(
+          `${hours}시간마다 데이터 폴더의 backups에 데이터베이스를 복사해요.`,
+          `Copies the database to the backups folder in the data folder every ${hours === 1 ? "hour" : `${hours} hours`}.`,
+        )}
       />
       <div className="flex max-w-[260px] flex-col gap-1">
-        <span className={label}>남길 백업 수</span>
+        <span className={label}>{t("남길 백업 수", "Backups to keep")}</span>
         <SelectMenu
-          label="남길 백업 수"
+          label={t("남길 백업 수", "Backups to keep")}
           value={
             (KEEP as readonly string[]).includes(value) ? value : undefined
           }
-          placeholder={`${value}개`}
+          placeholder={t(`${value}개`, value)}
           onChange={(v) => keep.mutate(Number(v))}
-          options={KEEP.map((v) => ({ value: v, label: `${v}개` }))}
+          options={KEEP.map((v) => ({ value: v, label: t(`${v}개`, v) }))}
         />
       </div>
       {data?.last_error && (
         <p className="m-0 text-[12px] text-danger">
-          마지막 자동 백업 실패: {data.last_error}
+          {t("마지막 자동 백업 실패", "Last automatic backup failed")}:{" "}
+          {data.last_error}
         </p>
       )}
       {backups.length === 0 ? (
-        <Empty>아직 백업이 없어요.</Empty>
+        <Empty>{t("아직 백업이 없어요.", "No backups yet.")}</Empty>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
           {backups.map((b) => (

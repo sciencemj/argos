@@ -1,11 +1,14 @@
+import logging
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from argos import __version__, drafts, full_auto, services
+from argos import __version__, drafts, full_auto, i18n, services
+from argos.files import replace_with
 from argos.models import Event, EventLog, Space, Task
 from argos.schemas import (
     EventIn,
@@ -16,6 +19,8 @@ from argos.schemas import (
     Health,
     JobOut,
     JobStatus,
+    LanguageIn,
+    LanguageOut,
     SpaceIn,
     SpaceOut,
     SpacePatch,
@@ -27,8 +32,10 @@ from argos.supervisor import JobSupervisor
 from argos.ws import Hub
 
 router = APIRouter(prefix="/api/v1")
+log = logging.getLogger(__name__)
 
 USER = "user"
+SETUP_DONE = "setup_done"  # app_setting: the first-run setup was finished
 
 
 async def _session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -168,6 +175,45 @@ async def delete_event(event_id: str, session: Session, hub: HubDep) -> Response
     return Response(status_code=204)
 
 
+# Language ----------------------------------------------------------------------------
+
+
+async def stored_language(session: AsyncSession) -> i18n.Language | None:
+    """None: nobody has chosen yet, and the first screen picks the browser's. An install set
+    up before there was a choice is Korean."""
+    saved = await services.get_setting(session, i18n.SETTING)
+    return saved or ("ko" if await services.get_setting(session, SETUP_DONE, False) else None)
+
+
+async def load_language(session: AsyncSession, data_dir: Path) -> None:
+    """Makes the stored language the server's."""
+    i18n.set_language(await stored_language(session) or "ko")
+    _tell_mac_app(data_dir)
+
+
+def _tell_mac_app(data_dir: Path) -> None:
+    """Its menu and first messages come before the server answers, so it reads a file."""
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        replace_with(data_dir / i18n.SETTING, i18n.language().encode())
+    except OSError as exc:
+        log.warning("could not write the language file: %s", exc)
+
+
+@router.get("/settings/language")
+async def get_language(session: Session) -> LanguageOut:
+    return LanguageOut(language=await stored_language(session))
+
+
+@router.put("/settings/language")
+async def put_language(
+    body: LanguageIn, request: Request, session: Session, hub: HubDep
+) -> LanguageOut:
+    await services.set_setting(session, hub, i18n.SETTING, body.language, USER)
+    await load_language(session, request.app.state.settings.data_dir)
+    return LanguageOut(language=body.language)
+
+
 # Event log (audit, undo, replay) -----------------------------------------------------
 
 
@@ -200,9 +246,12 @@ async def list_event_log(
 
 
 @router.post("/events-log/{entry_id}/undo")
-async def undo_event(entry_id: str, session: Session, hub: HubDep) -> EventLogOut:
+async def undo_event(entry_id: str, request: Request, session: Session, hub: HubDep) -> EventLogOut:
     """Reverts the entry; returns it with `undone_at` set."""
-    return EventLogOut.model_validate(await services.undo(session, hub, entry_id, USER))
+    entry = EventLogOut.model_validate(await services.undo(session, hub, entry_id, USER))
+    if (entry.object_type, entry.object_id) == ("app_setting", i18n.SETTING):
+        await load_language(session, request.app.state.settings.data_dir)
+    return entry
 
 
 # Jobs --------------------------------------------------------------------------------

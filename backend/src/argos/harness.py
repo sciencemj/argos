@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from argos import services
 from argos.context_window import NOTE, TooLongError, bound, size, spec_tokens
+from argos.i18n import t
 from argos.models import EventLog
 from argos.privacy import SENSITIVE
 from argos.runtime import (
@@ -223,10 +224,15 @@ PUT_AWAY = (
     f"{NOTE}this picture is no longer shown. Go on with what you saw in it; look again only "
     "if the page has changed.]"
 )
-REPEATED = (
-    "\n\n(같은 도구 호출({name})을 결과 변화 없이 되풀이해 멈췄어요. 필요하면 다른 방법을 "
-    "알려 주거나 다시 물어봐 주세요.)"
-)
+
+
+def repeated(name: str) -> str:
+    return "\n\n" + t(
+        f"(같은 도구 호출({name})을 결과 변화 없이 되풀이해 멈췄어요. 필요하면 다른 방법을 "
+        "알려 주거나 다시 물어봐 주세요.)",
+        f"(Stopped: the same tool call ({name}) kept giving the same result. If you still need "
+        "this, suggest another way or ask again.)",
+    )
 
 
 def _host(url: Any) -> str:
@@ -530,7 +536,7 @@ async def run_loop(
         )
         for call in completion.tool_calls:
             if repeats.stop(call):
-                result.text = (result.text + REPEATED.format(name=call.name[:60])).strip()
+                result.text = (result.text + repeated(call.name[:60])).strip()
                 return result
             tool = registry.get(call.name)
             label: str | None = None
@@ -580,5 +586,8 @@ async def run_loop(
                 put_away(messages)
             told = frozenset(ctx.sources)
             messages.append(Msg("tool", content, tool_call_id=call.id, images=images, sources=told))
-    result.text = (result.text + "\n\n(도구 단계 한도에 도달해 멈췄습니다.)").strip()
+    limit = t(
+        "(도구 단계 한도에 도달해 멈췄습니다.)", "(Stopped: this answer used all its tool steps.)"
+    )
+    result.text = f"{result.text}\n\n{limit}".strip()
     return result

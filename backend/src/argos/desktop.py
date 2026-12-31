@@ -11,9 +11,12 @@ import sys
 import threading
 import time
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from argos import i18n
+from argos.i18n import t
 
 if TYPE_CHECKING:
     from argos.config import Settings
@@ -64,6 +67,13 @@ def prepare_environment() -> Path:
     return data
 
 
+def read_language(data: Path) -> None:
+    """Startup errors come before the database is open: from the copy api.py keeps."""
+    with suppress(OSError):
+        if (data / i18n.SETTING).read_bytes() == b"en":
+            i18n.set_language("en")
+
+
 class NewerDatabase(Exception):
     """The data was migrated by a newer Argos than this one: not touched."""
 
@@ -90,7 +100,12 @@ def migrate(settings: "Settings") -> None:
         scripts = ScriptDirectory.from_config(config)
         if current is not None and current not in {s.revision for s in scripts.walk_revisions()}:
             raise NewerDatabase(
-                "이 데이터는 더 새 버전의 Argos에서 만들어졌어요. 최신 Argos로 업데이트해 주세요."
+                t(
+                    "이 데이터는 더 새 버전의 Argos에서 만들어졌어요. "
+                    "최신 Argos로 업데이트해 주세요.",
+                    "This data was made by a newer version of Argos. Update Argos to the latest "
+                    "version.",
+                )
             )
         if current is not None and current != scripts.get_current_head():
             try:
@@ -112,11 +127,11 @@ def startup_errors() -> Generator[None]:
         sys.exit(1)
     except Exception:
         logging.exception("server failed to start")
-        print(
-            f"{STARTUP_ERROR}서버를 시작하지 못했어요. 자세한 내용은 기록에 있어요.",
-            file=sys.stderr,
-            flush=True,
+        why = t(
+            "서버를 시작하지 못했어요. 자세한 내용은 기록에 있어요.",
+            "Couldn't start the server. The log has the details.",
         )
+        print(f"{STARTUP_ERROR}{why}", file=sys.stderr, flush=True)
         sys.exit(1)
 
 
@@ -145,6 +160,7 @@ def main() -> None:
     # start a second server. This runs such a helper instead and exits.
     multiprocessing.freeze_support()
     data = prepare_environment()
+    read_language(data)
     logs = data / "logs"
     logs.mkdir(exist_ok=True)
     log_format = "%(asctime)s %(levelname)s %(name)s: %(message)s"

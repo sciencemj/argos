@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import outgoing, privacy
 from argos.dreaming import pick_local
+from argos.i18n import t
 from argos.models import Approval, FollowUp, Memory, Task
 from argos.providers import LLMFactory, LocalityProbe
 from argos.runtime import MlxChatLLM, Msg, complete
@@ -29,7 +30,7 @@ WINDOW = timedelta(days=7)
 TIMEOUT = 120.0
 LIMIT = 100
 SYSTEM = (
-    "You write the user's weekly review in Korean: 3-5 short sentences on what they "
+    "You write the user's weekly review in {language}: 3-5 short sentences on what they "
     "finished, what they decided and what is still open. Use only the facts listed; "
     "invent nothing. No headings or lists."
 )
@@ -88,21 +89,25 @@ async def weekly(session: AsyncSession, now: datetime, space_id: str | None) -> 
 
 
 def _decision(payload: dict[str, Any], status: str) -> str:
-    what = payload.get("question") or payload.get("title") or payload.get("tool") or "요청"
+    what = payload.get("question") or payload.get("title") or payload.get("tool")
     pick = payload.get("choice") or payload.get("note")
-    return f"- {what}: {pick or ('승인' if status == 'approved' else '거절')}"
+    answer = t("승인", "Approved") if status == "approved" else t("거절", "Declined")
+    return f"- {what or t('요청', 'Request')}: {pick or answer}"
 
 
 def review_text(review: WeeklyReviewOut) -> str:
-    lines = ["완료한 일:", *(f"- {t.title}" for t in review.done_tasks)]
-    lines += ["", "내린 결정:", *(_decision(a.payload_json, a.status) for a in review.decisions)]
-    lines += ["", "새로 기억한 것:", *(f"- {m.content}" for m in review.memories)]
-    lines += ["", "남은 질문 · 미결:"]
+    lines = [t("완료한 일:", "Finished:"), *(f"- {task.title}" for task in review.done_tasks)]
+    lines += ["", t("내린 결정:", "Decided:")]
+    lines += [_decision(a.payload_json, a.status) for a in review.decisions]
+    lines += ["", t("새로 기억한 것:", "Newly remembered:")]
+    lines += [f"- {m.content}" for m in review.memories]
+    lines += ["", t("남은 질문 · 미결:", "Still open:")]
+    waiting = t("결정 대기", "waiting for a decision")
     lines += [
-        f"- (결정 대기) {_decision(a.payload_json, 'pending')[2:]}" for a in review.open_approvals
+        f"- ({waiting}) {_decision(a.payload_json, 'pending')[2:]}" for a in review.open_approvals
     ]
-    lines += [f"- (마감 지남) {t.title}" for t in review.overdue_tasks]
-    lines += [f"- (후속 질문) {f.prompt}" for f in review.open_follow_ups]
+    lines += [f"- ({t('마감 지남', 'overdue')}) {task.title}" for task in review.overdue_tasks]
+    lines += [f"- ({t('후속 질문', 'follow-up')}) {f.prompt}" for f in review.open_follow_ups]
     return "\n".join(lines)
 
 
@@ -138,7 +143,7 @@ async def summarize(
         if isinstance(llm.inner, MlxChatLLM):
             llm.inner.keep_prompt = False
         messages = [
-            Msg("system", SYSTEM, sources=set()),
+            Msg("system", SYSTEM.format(language=t("Korean", "English")), sources=set()),
             Msg("user", review_text(review), sources=local),
         ]
         answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)

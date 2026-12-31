@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Option } from "./ui";
 
 export const FULL_AUTO_SETTING = "/settings?tab=automation";
@@ -14,7 +15,10 @@ export function lockFullAuto<T extends string>(
     option.value === "full_auto"
       ? {
           ...option,
-          hint: "지우는 일까지 묻지 않고 해요. 지금은 잠겨 있어서, 누르면 허용하는 설정으로 가요",
+          hint: t(
+            "지우는 일까지 묻지 않고 해요. 지금은 잠겨 있어서, 누르면 허용하는 설정으로 가요",
+            "Never asks, even before deleting. It's locked now: choose it to open the setting that allows it",
+          ),
           locked: unlock,
         }
       : option,

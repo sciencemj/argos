@@ -1,5 +1,6 @@
 import { useApprovals, useSpaces } from "../api";
 import { ApprovalCard } from "../chat";
+import { t } from "../i18n";
 import { Empty, PageHeader, page } from "../ui";
 import { formatWhen } from "../when";
 
@@ -10,9 +11,13 @@ export function ApprovalsPage() {
   const name = (id: unknown) => spaces.find((s) => s.id === id)?.name;
   return (
     <div className={`${page} gap-6 pb-10`}>
-      <PageHeader title="승인 대기" />
+      <PageHeader title={t("승인 대기", "Approvals")} />
       {approvals.length === 0 ? (
-        <Empty>{isPending ? "불러오는 중…" : "승인할 요청이 없어요."}</Empty>
+        <Empty>
+          {isPending
+            ? t("불러오는 중…", "Loading…")
+            : t("승인할 요청이 없어요.", "Nothing to approve.")}
+        </Empty>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {approvals.map((approval) => {

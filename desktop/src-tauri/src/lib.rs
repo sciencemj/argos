@@ -46,10 +46,30 @@ fn on_app(url: &str, base: &str) -> bool {
 }
 
 fn data_dir() -> PathBuf {
+    if cfg!(test) {
+        // A folder per test: never the user's own data, nor its language.
+        let test = format!(
+            "argos-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        return std::env::temp_dir().join(test);
+    }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
     home.join("Library/Application Support/Argos")
+}
+
+/// The wording in the app's language, which the server keeps in this file (api.py) so that
+/// it is known before the server is up. No file yet: Korean.
+pub(crate) fn t<T>(ko: T, en: T) -> T {
+    let saved = std::fs::read_to_string(data_dir().join("language"));
+    if saved.is_ok_and(|language| language.trim() == "en") {
+        en
+    } else {
+        ko
+    }
 }
 
 /// Where the one-file server of Argos 0.2.3 and earlier unpacked itself (`_MEI…`
@@ -83,9 +103,10 @@ fn server_program(app: &AppHandle) -> Result<PathBuf, String> {
             return Ok(built);
         }
     }
+    let what = t("서버 파일을 찾지 못했어요", "Couldn't find the server file");
     Err(match bundled {
-        Ok(program) => format!("서버 파일을 찾지 못했어요: {}", program.display()),
-        Err(e) => format!("서버 파일을 찾지 못했어요: {e}"),
+        Ok(program) => format!("{what}: {}", program.display()),
+        Err(e) => format!("{what}: {e}"),
     })
 }
 
@@ -137,8 +158,9 @@ fn start_server(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     if port_taken() {
-        return Err(format!(
-            "포트 {PORT}을 다른 프로그램이 쓰고 있어요. 그 프로그램을 끄고 Argos를 다시 열어 주세요."
+        return Err(t(
+            format!("포트 {PORT}을 다른 프로그램이 쓰고 있어요. 그 프로그램을 끄고 Argos를 다시 열어 주세요."),
+            format!("Another program is using port {PORT}. Quit that program, then open Argos again."),
         ));
     }
     let program = server_program(app)?;
@@ -152,9 +174,12 @@ fn start_server(app: &AppHandle) -> Result<(), String> {
     if let Some(bundle) = the_app_bundle() {
         command = command.env("ARGOS_DESKTOP_APP", bundle);
     }
-    let (mut events, child) = command
-        .spawn()
-        .map_err(|e| format!("서버를 시작하지 못했어요: {e}"))?;
+    let (mut events, child) = command.spawn().map_err(|e| {
+        t(
+            format!("서버를 시작하지 못했어요: {e}"),
+            format!("Couldn't start the server: {e}"),
+        )
+    })?;
     app.state::<Server>().0.lock().unwrap().replace(child);
 
     let handle = app.clone();
@@ -187,9 +212,16 @@ fn startup_error(line: &str) -> Option<&str> {
 }
 
 fn exit_message(reason: Option<&str>, code: Option<i32>, log: &std::path::Path) -> String {
+    let log = log.display();
     match reason {
-        Some(reason) => format!("{reason} 기록: {}", log.display()),
-        None => format!("서버가 멈췄어요 (코드 {code:?}). 기록: {}", log.display()),
+        Some(reason) => t(
+            format!("{reason} 기록: {log}"),
+            format!("{reason} Log: {log}"),
+        ),
+        None => t(
+            format!("서버가 멈췄어요 (코드 {code:?}). 기록: {log}"),
+            format!("The server stopped (code {code:?}). Log: {log}"),
+        ),
     }
 }
 
@@ -250,7 +282,10 @@ fn open_when_ready(app: AppHandle) {
             if started.elapsed() > START_TIMEOUT {
                 status(
                     &app,
-                    "서버가 제때 뜨지 않았어요. 기록을 확인해 주세요.",
+                    t(
+                        "서버가 제때 시작되지 않았어요. 기록을 확인해 주세요.",
+                        "The server took too long to start. Check the log.",
+                    ),
                     true,
                 );
                 return;
@@ -361,7 +396,7 @@ fn close_quick(app: &AppHandle) {
 
 fn quick_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("index.html".into()))
-        .title("Argos 빠른 입력")
+        .title(t("Argos 빠른 입력", "Argos quick entry"))
         .inner_size(560.0, 132.0)
         .resizable(false)
         .decorations(false)
@@ -415,7 +450,8 @@ fn external_link(raw: &str) -> Option<Url> {
 /// Opens a link in the default browser (or mail app), never in an Argos window.
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
-    let url = external_link(&url).ok_or("이 주소는 열 수 없어요.")?;
+    let url = external_link(&url)
+        .ok_or_else(|| t("이 주소는 열 수 없어요.", "Can't open this address."))?;
     std::process::Command::new("/usr/bin/open")
         .arg(url.as_str())
         .spawn()
@@ -494,21 +530,53 @@ pub fn run() {
             update::restart_to_update,
             uninstall
         ])
+        // For the start page (web/index.html), which shows before the server is up.
+        .append_invoke_initialization_script(t("", "window.argosEnglish = true;"))
         .setup(|app| {
             let handle = app.handle().clone();
             quick_window(&handle)?;
 
-            let open = MenuItem::with_id(app, "open", "Argos 열기", true, None::<&str>)?;
-            let quick = MenuItem::with_id(app, "quick", "빠른 입력  ⌘⇧Space", true, None::<&str>)?;
-            let logs = MenuItem::with_id(app, "logs", "기록 폴더 열기", true, None::<&str>)?;
-            let check = MenuItem::with_id(app, "update", "업데이트 확인", true, None::<&str>)?;
+            let open = MenuItem::with_id(
+                app,
+                "open",
+                t("Argos 열기", "Open Argos"),
+                true,
+                None::<&str>,
+            )?;
+            let quick = MenuItem::with_id(
+                app,
+                "quick",
+                t("빠른 입력  ⌘⇧Space", "Quick entry  ⌘⇧Space"),
+                true,
+                None::<&str>,
+            )?;
+            let logs = MenuItem::with_id(
+                app,
+                "logs",
+                t("기록 폴더 열기", "Open log folder"),
+                true,
+                None::<&str>,
+            )?;
+            let check = MenuItem::with_id(
+                app,
+                "update",
+                t("업데이트 확인", "Check for updates"),
+                true,
+                None::<&str>,
+            )?;
             app.manage(update::Updates::new(app.package_info().version.to_string()));
             app.state::<update::Updates>()
                 .menu_item
                 .lock()
                 .unwrap()
                 .replace(check.clone());
-            let quit = MenuItem::with_id(app, "quit", "Argos 종료", true, None::<&str>)?;
+            let quit = MenuItem::with_id(
+                app,
+                "quit",
+                t("Argos 종료", "Quit Argos"),
+                true,
+                None::<&str>,
+            )?;
             let separator = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open, &quick, &separator, &check, &logs, &quit])?;
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
@@ -695,5 +763,29 @@ mod tests {
             exit_message(None, Some(1), log),
             "서버가 멈췄어요 (코드 Some(1)). 기록: /tmp/server.log"
         );
+    }
+
+    #[test]
+    fn wording_follows_the_language_file() {
+        let log = std::path::Path::new("/tmp/server.log");
+        let file = data_dir().join("language");
+        assert_eq!(t("열기", "Open"), "열기"); // no file yet
+        std::fs::create_dir_all(data_dir()).unwrap();
+        std::fs::write(&file, "en").unwrap();
+        let english = [
+            exit_message(Some("Update Argos."), Some(1), log),
+            exit_message(None, None, log),
+        ];
+        std::fs::write(&file, "ko").unwrap();
+        let korean = t("열기", "Open");
+        std::fs::remove_dir_all(data_dir()).unwrap();
+        assert_eq!(
+            english,
+            [
+                "Update Argos. Log: /tmp/server.log",
+                "The server stopped (code None). Log: /tmp/server.log"
+            ]
+        );
+        assert_eq!(korean, "열기");
     }
 }

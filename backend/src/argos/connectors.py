@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import services
 from argos.config import Settings
+from argos.i18n import t
 from argos.keychain import SecretStore
 from argos.models import Message, RuntimeState, SourceLink, Space, Task, utcnow
 from argos.supervisor import Job, JobSupervisor
@@ -80,7 +81,7 @@ async def personal_space(session: AsyncSession) -> str:
     space = await session.scalar(select(Space).where(Space.kind == "personal"))
     space = space or await session.scalar(select(Space).order_by(Space.position))
     if space is None:
-        raise ConnectorError("스페이스가 하나도 없어요")
+        raise ConnectorError(t("스페이스가 하나도 없어요", "There are no spaces"))
     return space.id
 
 
@@ -109,8 +110,10 @@ class SyncContext:
 
 class Connector(Protocol):
     key: str
-    label: str
     default_interval: int  # minutes
+
+    @property
+    def label(self) -> str: ...
 
     def validate(self, config: dict[str, Any]) -> dict[str, Any]:
         """The settings to keep (normalised). Raises services.InvalidError."""
@@ -218,7 +221,8 @@ class Connectors:
         module = self.module(key)
         if self.running(key):
             raise services.ConflictError("a sync is already running", "sync_running")
-        job = self.supervisor.start(f"{module.label} 동기화", self._run(key), kind="sync", ref=key)
+        name = t(f"{module.label} 동기화", f"{module.label} sync")
+        job = self.supervisor.start(name, self._run(key), kind="sync", ref=key)
         self._jobs[key] = job
         return job
 
@@ -248,7 +252,9 @@ class Connectors:
         )
         try:
             if not secret:
-                raise ConnectorError("토큰이나 암호가 없어요")
+                raise ConnectorError(
+                    t("토큰이나 암호가 없어요", "The token or password is missing")
+                )
             if (reason := module.missing(config)) is not None:
                 raise ConnectorError(reason)
             counts = await module.sync(ctx)
@@ -259,7 +265,10 @@ class Connectors:
             status = {**status, **ctx.found, "state": "error", "last_error": str(exc)}
         except Exception as exc:  # a bug or an unexpected answer: no details (may hold data)
             log.exception("%s sync failed", key)
-            message = f"동기화 중 오류가 났어요 ({type(exc).__name__})"
+            kind = type(exc).__name__
+            message = t(
+                f"동기화 중 오류가 났어요 ({kind})", f"Something went wrong while syncing ({kind})"
+            )
             status = {**status, **ctx.found, "state": "error", "last_error": message}
         else:
             status = {
@@ -370,11 +379,21 @@ class JsonApi:
 
         parts = urlsplit(url)
         if f"{parts.scheme}://{parts.netloc}" != self.origin or not _safe_path(parts.path):
-            raise ConnectorError("허용된 주소 밖으로는 요청하지 않아요")
+            raise ConnectorError(
+                t(
+                    "허용된 주소 밖으로는 요청하지 않아요",
+                    "Argos sends no requests outside the allowed address",
+                )
+            )
         if not unquote(parts.path).startswith(self.prefix) or not parts.path.startswith(
             self.prefix
         ):
-            raise ConnectorError("허용된 주소 밖으로는 요청하지 않아요")
+            raise ConnectorError(
+                t(
+                    "허용된 주소 밖으로는 요청하지 않아요",
+                    "Argos sends no requests outside the allowed address",
+                )
+            )
 
     async def _get(self, url: str, params: dict[str, str] | None) -> Any:
         import httpx2
@@ -385,17 +404,32 @@ class JsonApi:
             self._check(str(request.url))  # as it goes on the wire
             response = await self._http.send(request)
         except httpx2.HTTPError as exc:
-            raise ConnectorError(f"서버에 연결하지 못했어요 ({type(exc).__name__})") from None
+            why = type(exc).__name__
+            raise ConnectorError(
+                t(f"서버에 연결하지 못했어요 ({why})", f"Couldn't connect to the server ({why})")
+            ) from None
         if response.status_code in {401, 403}:
-            raise ConnectorError("토큰이 맞지 않거나 권한이 없어요")
+            raise ConnectorError(
+                t("토큰이 맞지 않거나 권한이 없어요", "The token is wrong or lacks permission")
+            )
         if 300 <= response.status_code < 400:
-            raise ConnectorError("서버가 다른 주소로 보냈어요 (따라가지 않았어요)")
+            raise ConnectorError(
+                t(
+                    "서버가 다른 주소로 보냈어요 (따라가지 않았어요)",
+                    "The server redirected to another address (not followed)",
+                )
+            )
         if response.status_code >= 400:
-            raise ConnectorError(f"서버가 요청을 거절했어요 ({response.status_code})")
+            code = response.status_code
+            raise ConnectorError(
+                t(f"서버가 요청을 거절했어요 ({code})", f"The server refused the request ({code})")
+            )
         try:
             return response.json(), response.links.get("next", {}).get("url")
         except ValueError:
-            raise ConnectorError("서버가 JSON이 아닌 답을 보냈어요") from None
+            raise ConnectorError(
+                t("서버가 JSON이 아닌 답을 보냈어요", "The server's answer isn't JSON")
+            ) from None
 
     async def get(self, path: str, params: dict[str, str] | None = None) -> Any:
         body, _next = await self._get(self.origin + path, params)
@@ -412,7 +446,9 @@ class JsonApi:
             body, url = await self._get(url, params)
             params = None  # the next link carries them
             if not isinstance(body, list):
-                raise ConnectorError("서버가 목록이 아닌 답을 보냈어요")
+                raise ConnectorError(
+                    t("서버가 목록이 아닌 답을 보냈어요", "The server's answer isn't a list")
+                )
             found.extend(body)  # pyright: ignore[reportUnknownArgumentType]
         found.complete = url is None
         return found
@@ -500,6 +536,22 @@ async def link_for(session: AsyncSession, source: str, external_id: str) -> Sour
     )
 
 
+# Argos's own words in what a connector brings in, and how they are hashed in either language:
+# changing the app's language is no change outside, which would write over the user's edits.
+OWN_WORDS = {
+    "(No title)": "(제목 없음)",
+    "Untitled assignment": "과제",
+    "Review request · ": "리뷰 요청 · ",
+}
+
+
+def as_hashed(text: str) -> str:
+    for en, ko in OWN_WORDS.items():
+        if text.startswith(en):
+            return ko + text.removeprefix(en)
+    return text
+
+
 def _digest(*values: object) -> str:
     import hashlib
     import json
@@ -525,7 +577,8 @@ async def upsert_task(
     changed outside), "same", or "gone" (the user deleted the task: not brought back).
     The task's status is the user's; the space is chosen once, at creation."""
     who = f"connector:{source}"
-    digest = _digest(title, due_at.isoformat() if due_at else None, notes)
+    due = due_at.isoformat() if due_at else None
+    digest = _digest(as_hashed(title), due, notes and as_hashed(notes))
     link = await link_for(session, source, external_id)
     if link is None:
         async with services.write_lock(session):
@@ -553,7 +606,8 @@ async def upsert_task(
     task = await session.get(Task, link.object_id, populate_existing=True)
     if task is None:
         return "gone"
-    if digest == link.content_hash:
+    # Or as 0.4.6 hashed it: a title outside may start with one of our own English words.
+    if link.content_hash in (digest, _digest(title, due, notes)):
         return "same"
     async with services.write_lock(session):
         changes = {"title": title[:500], "due_at": due_at, "notes": notes}

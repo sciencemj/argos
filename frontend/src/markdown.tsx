@@ -1,6 +1,7 @@
 import { memo, type ReactNode, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { t } from "./i18n";
 import { CheckIcon, CopyIcon } from "./icons";
 import { confirmLink } from "./links";
 
@@ -30,8 +31,10 @@ function CodeBlock({ children }: { children?: ReactNode }) {
       </pre>
       <button
         type="button"
-        aria-label={copied ? "복사했어요" : "코드 복사"}
-        title="코드 복사"
+        aria-label={
+          copied ? t("복사했어요", "Copied") : t("코드 복사", "Copy code")
+        }
+        title={t("코드 복사", "Copy code")}
         onClick={copy}
         className="absolute top-1.5 right-1.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-line-soft bg-card text-text-3 opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 max-md:opacity-100"
       >
@@ -120,7 +123,11 @@ const components: Components = {
       {children}
     </td>
   ),
-  img: ({ alt }) => <span className="text-meta">[이미지: {alt}]</span>,
+  img: ({ alt }) => (
+    <span className="text-meta">
+      [{t("이미지", "Image")}: {alt}]
+    </span>
+  ),
 };
 
 /** An assistant reply as Markdown (GFM: tables, lists, fenced code). Raw HTML in the

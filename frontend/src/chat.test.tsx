@@ -15,7 +15,8 @@ import {
   spaces,
 } from "./fixtures";
 import { handleMessage } from "./realtime";
-import { renderApp, stubApi } from "./test-utils";
+
+import { english, renderApp, stubApi } from "./test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -467,7 +468,7 @@ test("the thinking choice offers what the models take and says what was applied"
   fireEvent.click(await modelButton());
   fireEvent.click(await screen.findByRole("radio", { name: "생각함" }));
   expect(screen.queryByRole("radio", { name: "생각 높게" })).toBeNull();
-  expect(screen.getByText(/받는 모델에만 적용/)).toBeInTheDocument();
+  expect(screen.getByText(/지원하는 모델에만 적용/)).toBeInTheDocument();
   expect(await modelButton()).toHaveTextContent("모델 자동생각함");
   const box = screen.getByRole("textbox", { name: "메시지" });
   fireEvent.change(box, { target: { value: "풀어서 생각해 줘" } });
@@ -496,9 +497,9 @@ test("an answer says that its model did not take the step", async () => {
     ],
   });
   renderApp("/s/s-algo");
-  const said = await screen.findByText(/생각 단계를 받지 않는 모델/);
+  const said = await screen.findByText(/생각 단계를 지원하지 않는 모델/);
   expect(said.title).toContain(
-    '이 모델은 "생각 높게"를 받지 않아 단계 없이 답했어요',
+    '이 모델은 "생각 높게"를 지원하지 않아 단계 없이 답했어요',
   );
 });
 
@@ -537,7 +538,7 @@ test("a bot with its own model offers only what that model takes", async () => {
   fireEvent.click(await screen.findByRole("radio", { name: "생각함" }));
   expect(screen.queryByRole("radio", { name: "생각 높게" })).toBeNull();
   // A pinned model takes it for sure: no "받는 모델에만" hint.
-  expect(screen.queryByText(/받는 모델에만 적용/)).toBeNull();
+  expect(screen.queryByText(/지원하는 모델에만 적용/)).toBeNull();
   // Who answers is seen without the panel, and is taken back there too.
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(screen.getByText("답할 봇: 생각 도우미")).toBeInTheDocument();
@@ -943,7 +944,7 @@ test("a model's own steps are offered, and which one the default stands for", as
     effort_default: "high" as const,
   };
   const listed = listOf(["org/qwen4", "device"]);
-  stubApi({
+  const routes = {
     ...withModels,
     "GET /api/v1/providers": [
       { ...localProvider, id: "p-mlx", kind: "mlx_local" as const },
@@ -953,7 +954,8 @@ test("a model's own steps are offered, and which one the default stands for", as
       models: listed.models.map((m) => ({ ...m, ...steps })),
     },
     "GET /api/v1/mlx/models": { unavailable: null, models: [] },
-  });
+  };
+  stubApi(routes);
   renderApp("/s/s-algo");
   await vi.waitFor(async () =>
     expect(await modelButton()).toHaveTextContent("org/qwen4"),
@@ -967,6 +969,18 @@ test("a model's own steps are offered, and which one the default stands for", as
   ).toEqual(["생각 안 함", "생각 낮게", "생각 높게", "생각 아주 높게"]);
   fireEvent.click(line.getByRole("radio", { name: "생각 아주 높게" }));
   expect(await modelButton()).toHaveTextContent("org/qwen4아주 높게");
+  cleanup();
+
+  const en = await english();
+  en.stubApi(routes);
+  en.renderApp("/s/s-algo");
+  const button = await screen.findByRole("button", {
+    name: "Model: org/qwen4",
+  });
+  fireEvent.click(button);
+  await screen.findByRole("button", { name: "Default · High" });
+  fireEvent.click(screen.getByRole("radio", { name: "Very high thinking" }));
+  expect(button).toHaveTextContent("org/qwen4Very high");
   localStorage.clear();
 });
 
@@ -1084,4 +1098,42 @@ test("the circle says how much the last request took, and never guesses", async 
     name: "대화가 차지한 길이: 아직 몰라요",
   });
   expect(screen.queryByTestId("context-used")).toBeNull();
+});
+
+test("in English the composed lines read as English", async () => {
+  const en = await english();
+  const call = doneRun.steps?.[0];
+  const steps = ["create_task", "list_events", "recall", "remember"].map(
+    (tool_name, i) => ({ ...call, id: `c${i}`, tool_name }),
+  );
+  en.stubApi({
+    ...base,
+    "GET /api/v1/approvals": [
+      { ...pendingApproval, id: "a1" },
+      { ...pendingApproval, id: "a2" },
+    ],
+    "GET /api/v1/spaces/s-algo/messages": chat,
+    "GET /api/v1/runs": [{ ...doneRun, steps }],
+    "POST /api/v1/spaces/s-algo/files": {},
+  });
+  en.renderApp("/s/s-algo");
+  expect(await screen.findByText("Answered · This device")).toBeInTheDocument();
+  expect(
+    screen.getByText("Steps: Add task, List events and 2 more"),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/2 requests need approval ·/)).toBeInTheDocument();
+  const upload = (...files: File[]) =>
+    fireEvent.change(screen.getByTestId("composer-files"), {
+      target: { files },
+    });
+  upload(new File(["a"], "a.md"));
+  expect(
+    await screen.findByText(/^Added 1 file to Files\. .* once it's indexed\.$/),
+  ).toBeInTheDocument();
+  upload(new File(["a"], "a.md"), new File(["b"], "b.md"));
+  expect(
+    await screen.findByText(
+      /^Added 2 files to Files\. .* once they're indexed\.$/,
+    ),
+  ).toBeInTheDocument();
 });

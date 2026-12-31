@@ -15,7 +15,7 @@ import {
   parseAction,
 } from "./artifact";
 import { chat, doneRun, spaces } from "./fixtures";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -87,8 +87,8 @@ test("only allowlisted, well-formed actions pass", () => {
 const V1 = "2026-12-07T00:00:01Z";
 const V9 = "2026-12-07T00:00:09Z";
 
-async function frame() {
-  const view = await screen.findByRole("figure", { name: "아티팩트: 카운터" });
+async function frame(name = "아티팩트: 카운터") {
+  const view = await screen.findByRole("figure", { name });
   const iframe = (await within(view).findByTitle(
     "카운터",
   )) as HTMLIFrameElement;
@@ -299,7 +299,7 @@ test("actions are confirmed first and anything else is refused", async () => {
     payload: { title: "복습하기" },
   });
   const dialog = await screen.findByRole("dialog", { name: "아티팩트의 요청" });
-  expect(within(dialog).getByText(/할 일 '복습하기'/)).toBeVisible();
+  expect(within(dialog).getByText(/‘복습하기’ 할 일/)).toBeVisible();
   expect(requests.some((r) => r.method === "POST")).toBe(false);
   fireEvent.click(within(dialog).getByRole("button", { name: "할 일 만들기" }));
   await vi.waitFor(async () => {
@@ -313,7 +313,7 @@ test("actions are confirmed first and anything else is refused", async () => {
     expect(new URL(sent?.url ?? "").search).toBe("?source_step_id=a1");
   });
   expect(
-    await within(view).findByText("할 일 '복습하기'을 만들었어요."),
+    await within(view).findByText("할 일을 만들었어요: ‘복습하기’"),
   ).toBeVisible();
 
   await host.send({
@@ -328,6 +328,26 @@ test("actions are confirmed first and anything else is refused", async () => {
       requests.some((r) => /messages\?source_step_id=a1$/.test(r.url)),
     ).toBe(true),
   );
+});
+
+test("in English the request names the task and its deadline on a 24-hour clock", async () => {
+  const en = await english();
+  en.stubApi({
+    ...base,
+    "GET /api/v1/artifacts/a1/state": { id: "a1", state: null },
+  });
+  en.renderApp("/s/s-algo");
+  const host = await (await frame("Artifact: 카운터")).connect();
+  await host.send({
+    type: "action",
+    name: "create_task",
+    payload: { title: "Review", due_at: "2026-12-24T18:05:00" },
+  });
+  expect(
+    await screen.findByText(
+      "The artifact “카운터” wants to create the task “Review” (due Dec 24, 2026, 18:05).",
+    ),
+  ).toBeVisible();
 });
 
 const withArtifact = (kind: string, code: string) => ({

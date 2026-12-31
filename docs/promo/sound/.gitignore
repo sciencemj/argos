@@ -1,0 +1,4 @@
+__pycache__/
+cues.*.json
+*.wav
+*.m4a

@@ -4,7 +4,7 @@
 
 # Argos
 
-**A local-first desk for school and side projects — schedules, tasks, notes and AI agents in one place.**
+**A personal AI OS that runs on your Mac: chat, tasks, calendar, memory and files in one place, with agents that can use them.**
 
 **English** · [한국어](README.ko.md)
 
@@ -17,152 +17,144 @@
 ![MCP](https://img.shields.io/badge/MCP-server-6E56CF)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.png" />
-  <img src="docs/images/today.png" alt="Argos — the Today page" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/today-dark.png" />
+  <img src="docs/images/en/today.png" alt="The Today page in Argos" width="100%" />
 </picture>
 
 </div>
 
-[![Watch the Argos intro video (83 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
+[![Watch the Argos intro video (92 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
 
-Latest intro video (83 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
+Latest intro video (92 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
 
-Every course and project gets its own channel with chat, a kanban board and a calendar. Channels open
-straight into a fresh chat: write things down the way you would text a friend — *"quiz on Friday"*,
-*"send the API draft before the meeting"* — and Argos files them as tasks, events or notes. Your
-connected AI models or agents (Hermes, Claude Code, Codex) work in the same place across threads
-and sidebar session trees, and read or write your schedule through Argos' built-in tools and MCP server.
+Argos keeps each part of your life in a space, such as a course, a project or your health notes. A space has
+its own chat, tasks, events, memories and files. Tell it *"put the midterm talk on Monday at 3 and have me draft the
+slides by the night before"* and the agent adds the event and the task. It can also search your files, remember what
+you decide and use a web browser while you watch.
 
-Everything runs on your Mac. The app binds to `127.0.0.1` only, keeps its data in
-`~/Library/Application Support/Argos`, and stores secrets in the macOS Keychain.
+You choose the model that answers. It can run inside the app, on Ollama or another server in your network, or
+in the cloud. The app listens on `127.0.0.1` only, keeps its data in `~/Library/Application Support/Argos` and
+stores keys in the macOS Keychain.
 
-> [!NOTE]
-> The interface supports Korean and English. Choose a language during setup or in Settings ([한국어 README](README.ko.md)).
+The interface is in English or Korean. Choose the language during setup or in Settings.
 
 ## Features
 
-**Organize**
-- **Channels per course and project**, grouped into areas, plus **Today** and **My Space**. Both channels and
-  My Space default to chat with a sidebar session tree, while My Space's inbox sorts captures into personal tasks, events and notes.
-- **Feed first**: plain messages land in the inbox and are sorted by a local model (Ollama) or Hermes into
-  tasks, events and notes; slash commands (`/task`, `/event`, `/note`, `/ask`, `/job`, `/debate`) skip the guessing.
-- **Kanban** with WIP warnings and drag and drop, **calendar** (week and month) with recurring events,
-  **Today** with weekly progress, the next 7 days of events and deadlines, a month calendar, the inbox
-  and daily routines.
-- **Obsidian vault**: full-text search, notes per channel, checkbox tasks synced both ways (Tasks and
-  Dataview syntax), with backups before every edit.
-- **Calendars**: an ICS feed for any calendar app and two-way iCloud (CalDAV) sync.
-- **School LMS (LearningX)**: a browser extension brings in assignments, announcements and materials.
-  Assignments become tasks with their deadline, and long notices show up in the feed as cards summed up by AI
-  ([setup](docs/lms-extension.md)).
-- **Notices and weekly review**: deadline and stale-inbox notices in the app, as macOS notifications
-  or through Hermes to your messenger; weekly reviews are available on the Review page.
-- **Model providers**: register Anthropic, Google (Gemini API), OpenAI-compatible servers, or Ollama — keep a
-  small classifier on this Mac and run bigger models on a GPU box in your network or a cloud service. Custom
-  agents and the inbox classifier each pick one; settings label each as this device, your network or cloud.
-- **Channel workspace & knowledge search**: upload files into a channel's workspace (`uploads/`) or link a
-  folder on your Mac; uploaded files and synced LMS course materials are indexed with SQLite FTS5 so agents
-  can search them via `search_knowledge`, with indexing status shown in the workspace panel.
-- **Private chat**: a ghost button in a local model's DM switches to a conversation Argos never stores —
-  no database rows, no files, no logs — for work you must not leak. Text and files go only to models on this
-  device or your network, and the chat lasts while the app is open.
-- **Morning digest**: at the hour you pick, the agent you choose gathers today's events, deadlines and new
-  LMS posts into a briefing in a #today thread and sends the same text to your messenger. Reply to keep talking.
+### Your day
 
-**Work with agents**
-- **Chat without agents · model picker · memory**: connect a model and chat right away with no agent setup;
-  pick the model and reasoning level in the composer. Default chat keeps a main memory (`remember`/`recall`),
-  while `@mentioned` agents keep their own.
-- **Native harness + external agents**: run Argos' built-in agent harness (Anthropic, Google Gemini,
-  OpenAI-compatible, Ollama) alongside **Hermes, Claude Code, and Codex** in chat-first channels, sidebar
-  session trees, and 1:1 chats.
-- **31 built-in tools · permissions · plugins**: native agents use 20 Argos domain tools (including
-  `remember`/`recall`), 8 workspace file/shell tools, inline visuals (`render_artifact`), agent delegation
-  (`ask_agent`), and web fetching (`web_fetch`). Consecutive tool calls fold into one line, per-channel
-  `auto_edit` / `ask` modes and inline approval cards gate actions, and `data_dir/plugins/*.py` loads custom
-  Python tool plugins.
-- **Attachments**: paste, drop or pick images, PDFs and text files, and agents read them.
-- **Coding jobs**: `/job` on a card runs Claude Code or Codex in an allowed folder and reports back on
-  the card (todo → in progress → review).
-- **Custom agents** with their own prompt, model and tool whitelist, importable as YAML, and
-  **debates** between agents with a moderator.
-- **MCP server** at `/mcp`: agents list channels, add tasks and events, capture notes, create new course
-  or project channels; deletions wait for your approval.
-- **Plan usage** for Claude and Codex in the status bar.
+- **Today** opens with one sentence about what is next and how many deadlines are left, then a timeline of the day
+  and your tasks. This briefing is made without a model, so it works before you connect one.
+- **Spaces** have five tabs: chat, tasks (list or board), events, memories and files. Mark a space as private to
+  keep its contents away from cloud models.
+- **Command bar** (<kbd>⌘</kbd><kbd>K</kbd>): search everything, or type `/task`, `/event`, `/note` or `/space` and
+  see what will be created before you press Enter. In the desktop app, <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Space</kbd>
+  opens it as a small window from anywhere.
+- **Weekly review** sums up the week. **Activity** lists every change and who made it, and lets you undo it.
 
-**Desktop app**
-- Menu bar app: closing the window keeps sync, jobs and notices running.
-- **Quick capture** anywhere with <kbd>⌘</kbd><kbd>⇧</kbd><kbd>Space</kbd>, straight into the inbox.
-- **Open on your phone**: with Tailscale on this Mac, one switch in Settings opens Argos on phones and iPads
-  in your tailnet (PWA). Only Tailscale accounts you allow get in, and it never opens outside your tailnet.
-- **First-run setup** that finds your agent tools and connects them (MCP + an `argos` skill) in one click.
-- **Korean and English interface**: choose a language during setup or in Settings. Argos uses your device's preferred language on first launch and remembers your choice.
-- **Automatic updates**, signed and checked against the public key built into the app.
-- **Clean uninstall** that also removes what Argos added to your agent tools, login items and Keychain.
+### Agents
+
+- **Chat with tools**: the agent reads and edits tasks and events, searches your files, saves memories, writes
+  drafts you can review side by side, schedules follow-ups and builds small interactive pages in a sandbox. You can
+  attach photos and files.
+- **Agent browser**: the agent opens pages, reads them, clicks and types while you watch in a side panel. Press
+  "Take over" to do it yourself. It asks before it submits a form, pays or deletes something on a website,
+  and it never types passwords. The browser is a separate Chromium (about 200 MB, downloaded once) with an empty
+  profile, so it has none of your logins.
+- **Permissions per space**: ask every time, edit automatically but ask before deleting (the default), or do
+  everything automatically. The last one stays locked until you allow it in settings, because it deletes tasks and
+  events without asking. You can undo those deletions in Activity.
+- **Memory**: preferences, names and decisions from your chats are saved automatically and used in later answers.
+  Edit or delete them in the memories tab, or have Argos ask before it saves.
+- **Bots and automations**: give a bot its own instructions, then run it on a schedule or when something changes.
+
+### Models
+
+- **In-app models** run on Apple silicon with MLX and need no other software. You download them in settings.
+  The list includes Qwen3.5 (2B, 4B), Ornith 1.5 9B, Gemma 4 12B and Qwen4-35B-A3B.
+- **Qwen4-35B-A3B on a 16 GB Mac**: most of the model stays on the SSD, so it uses about 8 to 9 GB of memory. It
+  reads photos, has four thinking levels and a turbo mode that answers about 1.7 times faster, and takes 32,000
+  tokens of context by default (up to 64,000). It is a 34 GB download and needs about 38 GB of free disk space.
+  On a 16 GB Mac, close other large apps first.
+- **Other connections**: Ollama, Strata, OpenAI-compatible servers (including Gemini), Anthropic, Claude Code and
+  Codex. Each is labeled as this device, your network or the cloud, and you can cap tokens and cost for cloud models.
+- **Model picker**: choose the bot, model and thinking level next to the message box, or let the router pick a model
+  for each message.
+
+### Files and connections
+
+- **File search**: upload files, link folders or connect an Obsidian vault. Argos searches PDF, Word, PowerPoint,
+  Excel, Markdown and text files by keyword and by meaning, and only reads the originals.
+- **iCloud Calendar** syncs both ways and writes only to calendars named `Argos`. **Canvas LMS** and **GitHub** are
+  read-only: they bring in assignments, issues, review requests and notifications.
+- **Notifications** arrive through macOS or Web Push and contain counts only, never your text.
+- **MCP server** at `/mcp`: Claude Code, Codex and other agents can use your spaces, tasks, events, memories and files.
+
+### Desktop app
+
+Argos stays in the menu bar when you close the window, so syncs and automations keep running. Updates install on
+their own after a signature check, and the database is backed up every day.
 
 ## Screenshots
 
-| Channel feed | Kanban |
+The data is made up, and the answers in these pictures are scripted.
+
+| Chat | Agent browser |
 |---|---|
-| ![Feed with task, event and note cards](docs/images/feed.png) | ![Kanban board of a project](docs/images/kanban.png) |
-| **Calendar** | **Settings** |
-| ![Week calendar, dark theme](docs/images/calendar.png) | ![Settings with agents and models](docs/images/settings.png) |
-| **First-run setup** | **Quick capture** (<kbd>⌘</kbd><kbd>⇧</kbd><kbd>Space</kbd>) |
-| ![Setup: connect agent tools](docs/images/welcome.png) | ![Quick capture window](docs/images/quick.png) |
+| ![The agent added an event and a task from one message](docs/images/en/chat.png) | ![The agent asks for approval before it books a room on a website](docs/images/en/browser.png) |
+| **Task board** | **Model picker** |
+| ![A space's tasks in four columns](docs/images/en/board.png) | ![Choosing the bot, model, thinking level and turbo mode](docs/images/en/models.png) |
+| **Permissions** | **Command bar** (<kbd>⌘</kbd><kbd>K</kbd>) |
+| ![The three permission modes, with full auto locked](docs/images/en/permissions.png) | ![Creating a task with /task](docs/images/en/command.png) |
 
 ## Install
+
+You need a Mac with Apple silicon and macOS 13 or later.
 
 1. Download `Argos_<version>_aarch64.dmg` from the [latest release](https://github.com/sciencemj/argos/releases/latest).
 2. Open it and drag **Argos** into **Applications**.
 3. The first time, **right-click Argos → Open**. The app is ad-hoc signed (no paid Apple developer
    certificate), so a double click shows an "unidentified developer" warning.
-4. Follow the welcome screen: choose a language, check and connect your tools, pick defaults, and turn on start at login if you want it.
+4. Follow the setup: choose a model, make your first space, then connect your calendar and turn on notifications if
+   you want them. If you used Argos 0.3, setup offers to import your data.
 
-Updates arrive on their own: Argos checks GitHub Releases every six hours, installs a new version in
-the background and applies it on the next restart (or from the menu bar right away).
+Argos checks GitHub Releases every six hours, installs a new version in the background and applies it on the next
+restart. You can also restart from the menu bar right away.
 
 ### Optional tools
 
-Argos works on its own; each tool adds more.
+| Tool | What it adds |
+|---|---|
+| [Ollama](https://ollama.com/download) | More local models |
+| [Claude Code](https://docs.claude.com/en/docs/claude-code) | Answers through your Claude Code login |
+| [Codex](https://github.com/openai/codex) | Answers through your Codex login |
+| [Obsidian](https://obsidian.md) | Your vault in file search |
 
-| Tool | Adds | Get it |
-|---|---|---|
-| [Claude Code](https://docs.claude.com/en/docs/claude-code) | Chat and coding-job agent, plan usage | `npm install -g @anthropic-ai/claude-code` |
-| [Codex](https://github.com/openai/codex) | Chat and coding-job agent, plan usage | `npm install -g @openai/codex` |
-| Hermes Agent | Chat agent, messenger notices | see [docs/hermes-setup.md](docs/hermes-setup.md) |
-| [Ollama](https://ollama.com/download) | Local inbox sorting and note grouping | install, then pick a model in settings |
-| [Obsidian](https://obsidian.md) | Notes and checkbox tasks per channel | pick your vault in settings |
+### Let other agents use Argos
 
-### Connecting your agents
+With Argos running, register its MCP server once:
 
-**Settings → Agents · Models → Tool integrations → "Connect to Argos"** registers Argos' MCP server — via
-each tool's CLI for Claude Code, Codex, Hermes and `agy`, or by updating `~/.gemini/antigravity/mcp_config.json`
-directly for Antigravity IDE — and installs an `argos` skill that explains when to use it. The same card
-removes either one again.
+```bash
+claude mcp add --transport http --scope user argos "http://127.0.0.1:8000/mcp?agent=claude"
+codex mcp add argos --url "http://127.0.0.1:8000/mcp?agent=codex"
+```
 
-| Tool | MCP | Skill |
-|---|---|---|
-| Claude Code | `claude mcp add --transport http --scope user argos …` | `~/.claude/skills/argos` |
-| Codex | `codex mcp add argos --url …` | `~/.codex/skills/argos` |
-| Hermes | `hermes config set mcp_servers.argos.url …` | added to `skills.external_dirs` |
-| Antigravity (`agy` / IDE) | `agy mcp add --type http argos …` (IDE: `~/.gemini/antigravity/mcp_config.json`) | `~/.gemini/config/skills/argos` (IDE: `~/.gemini/antigravity/…`) |
-
-After an update, Argos refreshes the skills and MCP addresses it installed — and never re-adds what you removed.
+The name after `agent=` is how the agent appears in Activity. Argos treats outside agents as cloud models, so they
+can't see private spaces, and every deletion they request waits for your approval.
 
 ## Privacy and security
 
-- The server listens on `127.0.0.1:8000` only; nothing is exposed to your network.
-- Your data stays in `~/Library/Application Support/Argos` (SQLite, daily backups).
-- The iCloud app-specific password and model provider API keys live in the Keychain; the Hermes key is read from Hermes' own
-  `.env`; Claude and Codex use their own logins. Argos never stores or logs OAuth tokens.
-- Text leaves your Mac only through the agents and models you choose (model providers outside your
-  network and Ollama `*-cloud` models are labeled as such in settings).
-- Agents cannot delete anything directly: deletions through MCP become approval requests.
+- The server listens on `127.0.0.1:8000` only. Nothing is open to your network.
+- Your data is a SQLite database in `~/Library/Application Support/Argos`. Argos keeps the last 14 daily backups.
+- API keys, tokens and the iCloud app-specific password are stored in the Keychain. Claude Code and Codex use their own logins.
+- Your text goes to a cloud model only when you connect one. Private spaces and content that looks sensitive stay
+  with local models, even if you picked a cloud model for the chat.
+- The agent browser opens public addresses only and can't download files.
+- Reading the clipboard, the front app or Shortcuts is off until you turn it on.
 
 ## Development
 
-Requirements: [uv](https://docs.astral.sh/uv/), [bun](https://bun.sh), and for the desktop app Rust
-(rustup) and the Xcode command-line tools.
+You need [uv](https://docs.astral.sh/uv/) and [bun](https://bun.sh). The desktop app also needs Rust (rustup) and the
+Xcode command-line tools.
 
 ```bash
 make install      # uv sync + bun install
@@ -181,26 +173,31 @@ uses 8100/5273 and both can run at once. Development data lives in `backend/data
 
 ```
 backend/    FastAPI + async SQLAlchemy (SQLite WAL), Alembic migrations
-  src/argos/services.py       the single write path: activity log + WebSocket events
-  src/argos/chat.py           routing a message: thread, @mention, slash command or inbox
-  src/argos/runner.py         agent runs and coding jobs, streamed over WebSocket
-  src/argos/harness.py        native agent harness: tool loop, permissions, OpenAI/Anthropic
-  src/argos/argos_tools.py    Argos domain tools shared by native harness and MCP
-  src/argos/file_tools.py     workspace file and shell tools with path guards and backups
-  src/argos/plugins.py        custom tool plugin loader (data_dir/plugins/*.py)
-  src/argos/knowledge.py      channel workspace uploads and FTS5 trigram knowledge index
-  src/argos/approval_waits.py inline tool-approval wait registry
-  src/argos/agents.py         adapters: native harness, Hermes, Claude Agent SDK, Codex, Ollama
-  src/argos/mcp_server.py     the MCP server external agents use
-  src/argos/sft_export.py     SFT trajectory exporter (CLI & local /api/v1/sft/export)
-  src/argos/desktop.py        entry point of the server inside the desktop app
+  src/argos/
+    services.py               the only write path: changes, event log, undo, WebSocket events
+    main.py, supervisor.py    app assembly and background jobs
+    runner.py                 chat turns: routing, streaming, saving the answer
+    harness.py, tools.py      the tool loop, permissions and the tools agents use
+    router.py, budgets.py     which model answers, and the limits on cloud use
+    providers.py, runtime.py  model connections behind one streaming interface
+    privacy.py, outgoing.py   the gate that decides what may go to a cloud model
+    compaction.py             fits long conversations into the model's context
+    mlx_*.py                  in-app models: chat, embeddings, voice
+    knowledge.py, parsers.py  indexing files and searching them
+    agent_browser.py          the agent's Chromium and its live view
+    connectors.py             sync schedule for iCloud, Canvas and GitHub
+    automation.py             schedules and change rules that start a bot
+    mcp_server.py             the MCP server for outside agents
+    desktop.py                entry point of the server inside the desktop app
 frontend/   React 19 + Vite + Tailwind v4 + TanStack Query
-desktop/    Tauri 2 shell: sidecar server, menu bar, quick capture, updater
-integrations/  the argos skills installed into agent tools
-training/   synthetic seed generator, Unsloth QLoRA + W&B training, tool-calling eval
+desktop/    Tauri 2 shell: sidecar server, menu bar, quick window, updater
+docs/       current design and decisions (Korean)
+experiments/  why decisions were made, benchmarks and design drafts (Korean)
+site/       the intro site
 ```
 
-More in [docs/PLAN.md](docs/PLAN.md) (design and phases), [docs/desktop.md](docs/desktop.md) (the
-app, updates and releases), [docs/mcp-setup.md](docs/mcp-setup.md) (MCP tools),
-[docs/sft-training.md](docs/sft-training.md) (SFT export, training and eval), and
-[docs/decisions.md](docs/decisions.md) (decisions made along the way).
+Qwen4 runs on [dotori](https://github.com/sciencemj/dotori), a separate package.
+
+Start with the [design and roadmap](docs/ai-os-plan.md), the [current decisions](docs/decisions.md) and the
+[design system](docs/design-system.md). Release notes are in the [changelog](CHANGELOG.md). Some older guides in
+`docs/`, such as `PLAN.md`, `desktop.md` and `mcp-setup.md`, still describe version 0.3.

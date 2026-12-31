@@ -11,6 +11,7 @@ import {
   useUnlinkSource,
   useUploadFiles,
 } from "../api";
+import { t } from "../i18n";
 import { CloseIcon, PlusIcon } from "../icons";
 import { showToast } from "../toast";
 import { btn, Chip, Empty, ErrorText, field } from "../ui";
@@ -20,16 +21,16 @@ const inline = field.replace("w-full ", "");
 const ACCEPT = ".pdf,.docx,.pptx,.xlsx,.md,.markdown,.txt";
 
 const SOURCE: Record<KnowledgeDoc["source_type"], string> = {
-  upload: "업로드",
-  linked_folder: "연결 폴더",
-  obsidian: "옵시디언",
+  upload: t("업로드", "Uploaded"),
+  linked_folder: t("연결 폴더", "Connected folder"),
+  obsidian: t("옵시디언", "Obsidian"),
 };
 
 const STATUS: Record<KnowledgeDoc["status"], string> = {
-  pending: "대기",
-  indexing: "색인 중",
-  ready: "완료",
-  error: "오류",
+  pending: t("대기", "Waiting"),
+  indexing: t("색인 중", "Indexing"),
+  ready: t("완료", "Ready"),
+  error: t("오류", "Error"),
 };
 
 function Status({ doc }: { doc: KnowledgeDoc }) {
@@ -43,10 +44,22 @@ function Status({ doc }: { doc: KnowledgeDoc }) {
 }
 
 function details(doc: KnowledgeDoc): string {
-  const parts = [`조각 ${doc.chunk_count}개`];
-  if (doc.page_count) parts.push(`${doc.page_count}쪽`);
+  const parts = [
+    t(
+      `조각 ${doc.chunk_count}개`,
+      `${doc.chunk_count} ${doc.chunk_count === 1 ? "passage" : "passages"}`,
+    ),
+  ];
+  if (doc.page_count)
+    parts.push(
+      t(
+        `${doc.page_count}쪽`,
+        `${doc.page_count} ${doc.page_count === 1 ? "page" : "pages"}`,
+      ),
+    );
   if (doc.parser) parts.push(doc.parser);
-  if (doc.status === "ready" && !doc.embed_model) parts.push("글자 검색만");
+  if (doc.status === "ready" && !doc.embed_model)
+    parts.push(t("글자 검색만", "Text search only"));
   return parts.join(" · ");
 }
 
@@ -66,13 +79,13 @@ function DocRow({ doc }: { doc: KnowledgeDoc }) {
         {doc.source_type === "upload" && (
           <button
             type="button"
-            aria-label={`${doc.title} 지우기`}
+            aria-label={t(`${doc.title} 지우기`, `Delete ${doc.title}`)}
             className={`${btn.icon} row-tools`}
             disabled={remove.isPending}
             onClick={() => {
               setGone(true);
               showToast({
-                text: "자료를 지웠어요",
+                text: t("자료를 지웠어요", "File deleted"),
                 undo: () => setGone(false),
                 commit: () => remove.mutate(doc.id),
               });
@@ -93,7 +106,7 @@ function DocRow({ doc }: { doc: KnowledgeDoc }) {
 
 function CitationCard({ hit }: { hit: Citation }) {
   const where = [
-    hit.page ? `${hit.page}쪽` : null,
+    hit.page ? t(`${hit.page}쪽`, `p. ${hit.page}`) : null,
     hit.section ? hit.section : null,
   ].filter(Boolean);
   return (
@@ -105,7 +118,9 @@ function CitationCard({ hit }: { hit: Citation }) {
         )}
         <span className="ml-auto flex gap-1">
           {hit.matched.map((m) => (
-            <Chip key={m}>{m === "lexical" ? "글자" : "의미"}</Chip>
+            <Chip key={m}>
+              {m === "lexical" ? t("글자", "Text") : t("의미", "Semantic")}
+            </Chip>
           ))}
         </span>
       </div>
@@ -126,13 +141,18 @@ function Search({ space }: { space: Space }) {
     setQuery(text.trim());
   };
   return (
-    <section className={panel} aria-label="자료 검색">
-      <h2 className="m-0 text-[15px] font-medium text-ink">자료 검색</h2>
+    <section className={panel} aria-label={t("자료 검색", "Search files")}>
+      <h2 className="m-0 text-[15px] font-medium text-ink">
+        {t("자료 검색", "Search files")}
+      </h2>
       <form className="flex flex-wrap items-center gap-3" onSubmit={submit}>
         <input
-          aria-label="자료에서 찾을 내용"
+          aria-label={t("자료에서 찾을 내용", "What to find in your files")}
           className={`${inline} min-w-0 flex-1`}
-          placeholder="예: 라운드 로빈 스케줄링"
+          placeholder={t(
+            "예: 라운드 로빈 스케줄링",
+            "e.g. round-robin scheduling",
+          )}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -143,17 +163,17 @@ function Search({ space }: { space: Space }) {
             checked={here}
             onChange={(e) => setHere(e.target.checked)}
           />
-          이 스페이스만
+          {t("이 스페이스만", "This space only")}
         </label>
         <button type="submit" className={btn.outline} disabled={!text.trim()}>
-          찾기
+          {t("찾기", "Search")}
         </button>
       </form>
       <ErrorText error={search.error} />
       {query &&
         search.isSuccess &&
         (search.data.length === 0 ? (
-          <Empty>찾은 내용이 없어요.</Empty>
+          <Empty>{t("찾은 내용이 없어요.", "No matches.")}</Empty>
         ) : (
           <ol className="m-0 flex list-none flex-col gap-2 p-0">
             {search.data.map((hit) => (
@@ -176,16 +196,27 @@ function Folders({ space }: { space: Space }) {
     if (path.trim()) link.mutate(path.trim(), { onSuccess: () => setPath("") });
   };
   return (
-    <section className={panel} aria-label="연결한 폴더">
-      <h2 className="m-0 text-[15px] font-medium text-ink">연결한 폴더</h2>
+    <section
+      className={panel}
+      aria-label={t("연결한 폴더", "Connected folders")}
+    >
+      <h2 className="m-0 text-[15px] font-medium text-ink">
+        {t("연결한 폴더", "Connected folders")}
+      </h2>
       <p className="m-0 text-[12px] text-meta">
-        이 Mac의 폴더를 읽기 전용으로 색인해요. 파일이 바뀌면 다시 색인해요.
+        {t(
+          "이 Mac의 폴더를 읽기 전용으로 색인해요. 파일이 바뀌면 다시 색인해요.",
+          "Index a folder on this Mac, read-only. Changed files are indexed again.",
+        )}
       </p>
       <form className="flex flex-wrap items-center gap-3" onSubmit={submit}>
         <input
-          aria-label="연결할 폴더 경로"
+          aria-label={t("연결할 폴더 경로", "Path of the folder to connect")}
           className={`${inline} min-w-0 flex-1 font-mono text-[13.5px]`}
-          placeholder="/Users/나/Documents/강의자료"
+          placeholder={t(
+            "/Users/나/Documents/강의자료",
+            "/Users/me/Documents/Lectures",
+          )}
           value={path}
           onChange={(e) => setPath(e.target.value)}
         />
@@ -194,7 +225,7 @@ function Folders({ space }: { space: Space }) {
           className={btn.outline}
           disabled={!path.trim() || link.isPending}
         >
-          연결
+          {t("연결", "Connect")}
         </button>
       </form>
       <ErrorText error={link.error ?? unlink.error} />
@@ -214,7 +245,7 @@ function Folders({ space }: { space: Space }) {
                 disabled={unlink.isPending}
                 onClick={() => unlink.mutate(f.id)}
               >
-                연결 해제
+                {t("연결 해제", "Disconnect")}
               </button>
             </li>
           ))}
@@ -237,16 +268,20 @@ export function KnowledgeTab({ space }: { space: Space }) {
   ).length;
   return (
     <div className="flex flex-col gap-10">
-      <section className={panel} aria-label="파일">
+      <section className={panel} aria-label={t("파일", "Files")}>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 flex-1 text-[15px] font-medium text-ink">파일</h2>
+          <h2 className="m-0 flex-1 text-[15px] font-medium text-ink">
+            {t("파일", "Files")}
+          </h2>
           <button
             type="button"
             className={btn.ghost}
             disabled={index.isPending}
             onClick={() => index.mutate({ spaceId: space.id })}
           >
-            {index.isPending ? "색인하는 중…" : "지금 색인"}
+            {index.isPending
+              ? t("색인하는 중…", "Indexing…")
+              : t("지금 색인", "Index now")}
           </button>
           <button
             type="button"
@@ -255,14 +290,16 @@ export function KnowledgeTab({ space }: { space: Space }) {
             onClick={() => picker.current?.click()}
           >
             <PlusIcon size={14} />
-            {upload.isPending ? "올리는 중…" : "파일 올리기"}
+            {upload.isPending
+              ? t("올리는 중…", "Uploading…")
+              : t("파일 올리기", "Upload files")}
           </button>
           <input
             ref={picker}
             type="file"
             multiple
             accept={ACCEPT}
-            aria-label="올릴 파일"
+            aria-label={t("올릴 파일", "Files to upload")}
             className="hidden"
             onChange={(e) => {
               const files = [...(e.target.files ?? [])];
@@ -272,15 +309,20 @@ export function KnowledgeTab({ space }: { space: Space }) {
           />
         </div>
         <p className="m-0 text-[12px] text-meta">
-          PDF·DOCX·PPTX·XLSX·Markdown·TXT. 이 Mac 안에서 읽고 색인해요
-          {working > 0 ? ` · ${working}개 색인 대기 중` : ""}.
+          {t(
+            `PDF·DOCX·PPTX·XLSX·Markdown·TXT. 이 Mac 안에서 읽고 색인해요${working > 0 ? ` · ${working}개 색인 대기 중` : ""}.`,
+            `PDF, DOCX, PPTX, XLSX, Markdown or TXT, read and indexed on this Mac.${working > 0 ? ` ${working} ${working === 1 ? "file" : "files"} left to index.` : ""}`,
+          )}
         </p>
         <ErrorText error={error ?? upload.error ?? index.error} />
         {docs.length === 0 ? (
           <Empty>
             {isPending
-              ? "불러오는 중…"
-              : "아직 자료가 없어요. 파일을 올리거나 폴더를 연결해 보세요."}
+              ? t("불러오는 중…", "Loading…")
+              : t(
+                  "아직 자료가 없어요. 파일을 올리거나 폴더를 연결해 보세요.",
+                  "No files yet. Upload some or connect a folder.",
+                )}
           </Empty>
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">

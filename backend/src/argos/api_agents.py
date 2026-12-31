@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import re
 from collections.abc import Awaitable, Callable, Set
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -28,6 +29,7 @@ from argos import (
 from argos.ant_login import AntLogin
 from argos.api import USER, HubDep, Session
 from argos.efforts import Efforts
+from argos.i18n import t
 from argos.keychain import SecretStore, provider_key
 from argos.mcp_server import MCP_ACTION, run_approved
 from argos.mlx_models import (
@@ -331,7 +333,8 @@ async def ant_login(request: Request) -> AntStatus:
         raise services.InvalidError("the ant CLI is not installed", "ant_missing")
     if not ant.running:
         ant.running, ant.failed = True, False
-        request.app.state.supervisor.start("Anthropic 로그인", ant.login())
+        name = t("Anthropic 로그인", "Sign in to Anthropic")
+        request.app.state.supervisor.start(name, ant.login())
     return await _ant_out(ant)
 
 
@@ -357,9 +360,6 @@ async def put_router(body: RouterConfig, session: Session, hub: HubDep) -> Route
 
 
 # In-app MLX chat and router models ------------------------------------------------------------
-
-
-MLX_NAME = "이 Mac"
 
 
 def _in_use(
@@ -660,8 +660,8 @@ async def use_mlx_chat_model(
             changes["model_id"] = model.repo
         if found:
             provider = found[0]
-            if provider.name.startswith(f"{MLX_NAME} · "):  # named after one model before
-                changes["name"] = MLX_NAME
+            if re.match("이 Mac · ", provider.name):  # named after one model before
+                changes["name"] = t("이 Mac", "This Mac")
             changes = {k: v for k, v in changes.items() if getattr(provider, k) != v}
             if changes:
                 provider = await services.update(
@@ -669,7 +669,7 @@ async def use_mlx_chat_model(
                 )
         else:
             data: dict[str, Any] = {
-                "name": MLX_NAME,
+                "name": t("이 Mac", "This Mac"),
                 "kind": "mlx_local",
                 "base_url": None,
                 "config_json": {},
@@ -814,7 +814,7 @@ async def list_threads(space_id: str, session: Session) -> list[ThreadOut]:
     return [
         ThreadOut(
             id=root or DEFAULT_THREAD,
-            title=" ".join(body.split())[:60] if root else "기본 대화",
+            title=" ".join(body.split())[:60] if root else t("기본 대화", "Main conversation"),
             last_at=at,
         )
         for root, body, at in rows
@@ -867,7 +867,8 @@ async def _picture_reader(
                 decision.provider_name = provider.name
                 decision.model_id = name
                 decision.locality = provider.locality
-                decision.reason = f"사진을 읽는 앱 안 모델 · {decision.reason}"
+                why = t("사진을 읽는 앱 안 모델", "In-app model that reads pictures")
+                decision.reason = f"{why} · {decision.reason}"
                 return
     raise services.ConflictError("no in-app model that reads pictures", "images_unsupported")
 
@@ -1194,11 +1195,11 @@ async def post_answer(
 
 
 def _decision_text(payload: dict[str, Any]) -> str:
-    lines = [f"[결정] {payload.get('question', '')}"]
+    lines = [f"[{t('결정', 'Decision')}] {payload.get('question', '')}"]
     if payload.get("choice"):
-        lines.append(f"선택: {payload['choice']}")
+        lines.append(f"{t('선택', 'Choice')}: {payload['choice']}")
     if payload.get("note"):
-        lines.append(f"메모: {payload['note']}")
+        lines.append(f"{t('메모', 'Note')}: {payload['note']}")
     return "\n".join(lines)
 
 

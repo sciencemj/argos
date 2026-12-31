@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from argos import services, today
 from argos.config import Settings
 from argos.connectors import get_state, put_state, seed_cursor
+from argos.i18n import t
 from argos.keychain import SecretStore
 from argos.models import Approval, EventLog, PushSubscription, utcnow
 from argos.ws import Hub
@@ -297,8 +298,14 @@ class Notifier:
             ]
         if not config["approvals"] or not pending:
             return
+        n = len(pending)
         await self.send(
-            "승인이 필요해요", f"승인을 기다리는 요청이 {len(pending)}개 있어요.", "/approvals"
+            t("승인이 필요해요", "Approval needed"),
+            t(
+                f"승인을 기다리는 요청이 {n}개 있어요.",
+                f"{'1 request is' if n == 1 else f'{n} requests are'} waiting for your approval.",
+            ),
+            "/approvals",
         )
 
     async def _briefing(self, now: datetime) -> None:
@@ -316,13 +323,19 @@ class Notifier:
                 return
             await put_state(session, BRIEFING_DAY, day)
             brief = await today.briefing(session, self.settings.timezone, now)
-        await self.send("오늘 브리핑", briefing_text(brief), "/today")
+        await self.send(t("오늘 브리핑", "Today's briefing"), briefing_text(brief), "/today")
 
 
 def briefing_text(brief: Any) -> str:
     """Counts only: a notice passes through the browser's push service (encrypted, but
     titles of private spaces have no reason to leave the Mac)."""
-    parts = [f"일정 {len(brief.events)}개", f"마감 할 일 {len(brief.due_tasks)}개"]
-    if brief.approvals:
-        parts.append(f"승인 대기 {len(brief.approvals)}개")
-    return "오늘 " + " · ".join(parts) + "이에요."
+    events, due, waiting = len(brief.events), len(brief.due_tasks), len(brief.approvals)
+    parts = [
+        t(f"일정 {events}개", f"{events} {'event' if events == 1 else 'events'}"),
+        t(f"마감 할 일 {due}개", f"{due} {'task' if due == 1 else 'tasks'} due"),
+    ]
+    if waiting:
+        approvals = "approval" if waiting == 1 else "approvals"
+        parts.append(t(f"승인 대기 {waiting}개", f"{waiting} {approvals} waiting"))
+    counts = " · ".join(parts)
+    return t(f"오늘 {counts}예요.", f"Today: {counts}")
