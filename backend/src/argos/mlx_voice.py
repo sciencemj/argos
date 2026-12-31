@@ -71,7 +71,9 @@ CATALOG: dict[str, Entry] = {
             revision="313d850181767edf09f00a9c289becca70e58cd0",
             size=712_778_752,
             license="Apache-2.0",
-            note=lambda: t("아주 가볍고 빠른 다국어 모델이에요", "Multilingual, very light and fast"),
+            note=lambda: t(
+                "아주 가볍고 빠른 다국어 모델이에요", "Multilingual, very light and fast"
+            ),
         ),
         # No 4-bit SenseVoice is published; the full model is still the fastest here.
         Entry(
