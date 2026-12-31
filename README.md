@@ -17,8 +17,8 @@
 ![MCP](https://img.shields.io/badge/MCP-server-6E56CF)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.png" />
-  <img src="docs/images/today.png" alt="The Today page in Argos" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/today-dark.png" />
+  <img src="docs/images/en/today.png" alt="The Today page in Argos" width="100%" />
 </picture>
 
 </div>
@@ -36,8 +36,7 @@ You choose the model that answers. It can run inside the app, on Ollama or anoth
 in the cloud. The app listens on `127.0.0.1` only, keeps its data in `~/Library/Application Support/Argos` and
 stores keys in the macOS Keychain.
 
-> [!NOTE]
-> The interface is in Korean for now ([한국어 README](README.ko.md)).
+The interface is in English or Korean. Choose the language during setup or in Settings.
 
 ## Features
 
@@ -58,7 +57,7 @@ stores keys in the macOS Keychain.
   drafts you can review side by side, schedules follow-ups and builds small interactive pages in a sandbox. You can
   attach photos and files.
 - **Agent browser**: the agent opens pages, reads them, clicks and types while you watch in a side panel. Press
-  "내가 하기" (I'll do it) to take over. It asks before it submits a form, pays or deletes something on a website,
+  "Take over" to do it yourself. It asks before it submits a form, pays or deletes something on a website,
   and it never types passwords. The browser is a separate Chromium (about 200 MB, downloaded once) with an empty
   profile, so it has none of your logins.
 - **Permissions per space**: ask every time, edit automatically but ask before deleting (the default), or do
@@ -101,11 +100,11 @@ The data is made up, and the answers in these pictures are scripted.
 
 | Chat | Agent browser |
 |---|---|
-| ![The agent added an event and a task from one message](docs/images/chat.png) | ![The agent asks for approval before it books a room on a website](docs/images/browser.png) |
+| ![The agent added an event and a task from one message](docs/images/en/chat.png) | ![The agent asks for approval before it books a room on a website](docs/images/en/browser.png) |
 | **Task board** | **Model picker** |
-| ![A space's tasks in four columns](docs/images/board.png) | ![Choosing the bot, model, thinking level and turbo mode](docs/images/models.png) |
+| ![A space's tasks in four columns](docs/images/en/board.png) | ![Choosing the bot, model, thinking level and turbo mode](docs/images/en/models.png) |
 | **Permissions** | **Command bar** (<kbd>⌘</kbd><kbd>K</kbd>) |
-| ![The three permission modes, with full auto locked](docs/images/permissions.png) | ![Creating a task with /task](docs/images/command.png) |
+| ![The three permission modes, with full auto locked](docs/images/en/permissions.png) | ![Creating a task with /task](docs/images/en/command.png) |
 
 ## Install
 
