@@ -1,5 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 
+// Before any module of the app loads: the tests read the Korean interface.
+globalThis.localStorage?.setItem("argos.language", "ko");
+
 // jsdom has <dialog> but not its modal API (the app's Dialog uses it).
 if (
   typeof HTMLDialogElement !== "undefined" &&

@@ -178,7 +178,7 @@ def test_cleared_os_context_takes_the_thoughts_about_it(chat: Chat) -> None:
             (run["id"],),
         )
     assert chat.client.delete(f"{API}/perception/recent").status_code == 204
-    assert chat.messages()[1]["body"] == perception.CLEARED_REPLY
+    assert chat.messages()[1]["body"] == perception.cleared_reply()
     assert [body for body, _ in chat.stored()] == ["속생각 2 가"]
 
 

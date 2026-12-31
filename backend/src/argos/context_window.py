@@ -12,6 +12,7 @@ from typing import Any, cast
 import httpx2
 
 from argos import services
+from argos.i18n import t
 from argos.mlx_models import ram_bytes
 from argos.models import ModelProvider
 from argos.providers import DEFAULT_URLS, LocalityProbe, ollama_root
@@ -65,8 +66,13 @@ class TooLongError(services.KernelError):
 
     def __init__(self) -> None:
         super().__init__(
-            "context_too_small: 이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. "
-            "메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요."
+            "context_too_small: "
+            + t(
+                "이 모델이 한 번에 읽을 수 있는 길이보다 대화가 길어요. "
+                "메시지를 줄이거나 컨텍스트가 더 큰 모델을 골라 주세요.",
+                "This conversation is longer than the model can read at once. "
+                "Shorten your message or pick a model with a larger context.",
+            )
         )
 
 

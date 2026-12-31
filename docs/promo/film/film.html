@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="{{fonts}}">
+<style>{{css}}</style>
+</head>
+<body>
+<div class="shell">
+  <div class="vp" id="vp">
+    <div class="film" id="film" aria-hidden="true">
+      <div class="stage"><div class="world" id="world">
+        {{boards}}
+        <div class="day" id="day"></div>
+      </div></div>
+      <div class="note" id="note">{{note}}</div>
+    </div>
+  </div>
+  <div class="ctrl">
+    <button type="button" id="play" aria-label="{{play}}" data-pause="{{pause}}" data-play="{{play}}">▶</button>
+    <button type="button" id="restart">{{restart}}</button>
+    <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="{{seek}}">
+    <span class="time" id="time">00:00</span>
+    <p class="hint">{{hint}}</p>
+  </div>
+</div>
+<script type="application/octet-stream" id="shot">{{shot}}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" integrity="sha512-7eHRwcbYkK4d9g/6tD/mhkf++eoTHwpNM9woBxtPUBWm67zeAfFC+HrdoE2GanKeocly/VxeLvIqwvCdk7qScg==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>{{js}}</script>
+</body>
+</html>

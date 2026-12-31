@@ -48,7 +48,9 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "files": {
-        "Resources/argos-server": "../build/dist/argos-server"
+        "Resources/argos-server": "../build/dist/argos-server",
+        "Resources/en.lproj": "infoplist/en.lproj",
+        "Resources/ko.lproj": "infoplist/ko.lproj"
       },
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist"

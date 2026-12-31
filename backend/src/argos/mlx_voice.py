@@ -21,8 +21,9 @@ from typing import Any
 
 import httpx2
 
-from argos import mlx_models, services
+from argos import i18n, mlx_models, services
 from argos.config import Settings
+from argos.i18n import t
 from argos.mlx_models import Entry, MlxDownloads, ModelsLocation, Unavailable
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.supervisor import JobSupervisor
@@ -46,7 +47,10 @@ CATALOG: dict[str, Entry] = {
             revision="321a6ead9f6e0646bc8188a54d2a470e275c6b76",
             size=468_149_658,
             license="MIT",
-            note="한국어·한영 혼용 정확도가 가장 좋아요 (추천)",
+            note=lambda: t(
+                "한국어·한영 혼용 정확도가 가장 좋아요 (추천)",
+                "The most accurate for Korean, also mixed with English (recommended)",
+            ),
         ),
         Entry(
             key="qwen3-asr-1.7b-4bit",
@@ -55,7 +59,10 @@ CATALOG: dict[str, Entry] = {
             revision="78a389c776a5483b2d0d4ea5494e11012e0d6159",
             size=1_607_630_579,
             license="Apache-2.0",
-            note="최신 다국어 고정밀 인식, 메모리를 더 써요",
+            note=lambda: t(
+                "최신 다국어 고정밀 인식, 메모리를 더 써요",
+                "The latest multilingual model, very accurate. Uses more memory",
+            ),
         ),
         Entry(
             key="qwen3-asr-0.6b-4bit",
@@ -64,7 +71,7 @@ CATALOG: dict[str, Entry] = {
             revision="313d850181767edf09f00a9c289becca70e58cd0",
             size=712_778_752,
             license="Apache-2.0",
-            note="초경량 고속 다국어 인식",
+            note=lambda: t("초경량 고속 다국어 인식", "Multilingual, very light and fast"),
         ),
         # No 4-bit SenseVoice is published; the full model is still the fastest here.
         Entry(
@@ -74,7 +81,10 @@ CATALOG: dict[str, Entry] = {
             revision="8ddd966bd96243cff196422f81f0c5d955814792",
             size=936_489_185,
             license="FunASR Model License",
-            note="비자기회귀라 아주 빨라요 (한·중·영·일)",
+            note=lambda: t(
+                "비자기회귀라 아주 빨라요 (한·중·영·일)",
+                "Non-autoregressive, so very fast (Korean, Chinese, English, Japanese)",
+            ),
         ),
     )
 }
@@ -110,7 +120,7 @@ def _load(model_id: str) -> Any:
 
     class _Loaded:
         def transcribe(self, samples: array[float]) -> str:
-            out = model.generate(np.asarray(samples, dtype=np.float32), language="ko")
+            out = model.generate(np.asarray(samples, dtype=np.float32), language=i18n.language())
             return str(out.text).strip()
 
     return _Loaded()

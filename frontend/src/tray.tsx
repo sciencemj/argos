@@ -5,6 +5,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { t } from "./i18n";
 import { ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { AutoHeight } from "./motion";
 import { btn } from "./ui";
@@ -46,7 +47,7 @@ export function DecisionTray({ asks }: { asks: Ask[] }) {
     <AutoHeight>
       {ask && (
         <section
-          aria-label="같이 정할 일"
+          aria-label={t("같이 정할 일", "To decide together")}
           className="relative border-b border-line-soft"
         >
           {folded ? (
@@ -56,8 +57,15 @@ export function DecisionTray({ asks }: { asks: Ask[] }) {
               className="rise-in flex h-10 w-full cursor-pointer items-center justify-between px-4 text-[12px] text-text-2 hover:text-ink"
               onClick={() => setFolded(false)}
             >
-              <span>정할 일이 {asks.length}개 있어요</span>
-              <span>펼치기</span>
+              <span>
+                {t(
+                  `정할 일이 ${asks.length}개 있어요`,
+                  asks.length === 1
+                    ? "1 thing to decide"
+                    : `${asks.length} things to decide`,
+                )}
+              </span>
+              <span>{t("펼치기", "Show")}</span>
             </button>
           ) : (
             <>
@@ -66,7 +74,7 @@ export function DecisionTray({ asks }: { asks: Ask[] }) {
                   <>
                     <button
                       type="button"
-                      aria-label="이전 정할 일"
+                      aria-label={t("이전 정할 일", "Previous decision")}
                       className={btn.icon}
                       disabled={index === 0}
                       onClick={() => setAt(index - 1)}
@@ -78,7 +86,7 @@ export function DecisionTray({ asks }: { asks: Ask[] }) {
                     </span>
                     <button
                       type="button"
-                      aria-label="다음 정할 일"
+                      aria-label={t("다음 정할 일", "Next decision")}
                       className={btn.icon}
                       disabled={index === asks.length - 1}
                       onClick={() => setAt(index + 1)}
@@ -92,7 +100,7 @@ export function DecisionTray({ asks }: { asks: Ask[] }) {
                   className="h-8 cursor-pointer rounded-lg px-2 transition-colors hover:text-ink"
                   onClick={() => setFolded(true)}
                 >
-                  나중에
+                  {t("나중에", "Later")}
                 </button>
               </div>
               <div

@@ -18,7 +18,7 @@ from test_runtime import OWN_CALLS, TOOL, collect, mlx_syntax, sse
 
 from argos import context_window, runtime, services
 from argos.config import Settings
-from argos.harness import REPEATED, Finished, check_call, run_loop, run_tool
+from argos.harness import Finished, check_call, repeated, run_loop, run_tool
 from argos.main import create_app
 from argos.models import Task
 from argos.runtime import Completion, Msg, ToolCall
@@ -523,9 +523,9 @@ def step(text: str, *names: str, thoughts: str = "") -> Completion:
         ([step("찾아볼게요.", "read"), step(FULL, "remember"), step("더 볼게요.", "read"),
           step(SAVED)], f"{FULL}\n\n{SAVED}", ""),
         # The other ways out: the same call again and again, and no steps left.
-        ([step(FULL, "remember!")] * 9, FULL + REPEATED.format(name="remember"), ""),
+        ([step(FULL, "remember!")] * 9, FULL + repeated("remember"), ""),
         ([step(FULL, "remember"), *[step("", "read!")] * 9],
-         FULL + REPEATED.format(name="read"), ""),
+         FULL + repeated("read"), ""),
         ([step(FULL, "remember"), step(SAVED, "remember")],
          f"{FULL}\n\n{SAVED}\n\n(도구 단계 한도에 도달해 멈췄습니다.)", ""),
     ],

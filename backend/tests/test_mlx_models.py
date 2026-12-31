@@ -24,7 +24,7 @@ from test_agents import provider, wait_run
 from test_mlx_embed import fake_hub
 from test_os import portal
 
-from argos import mlx_models
+from argos import i18n, mlx_models
 from argos.config import Settings
 from argos.keychain import MemoryStore
 from argos.main import create_app
@@ -120,6 +120,25 @@ def test_catalog_is_pinned_with_chat_and_router_roles() -> None:
     assert len({m.label for m in CHAT_CATALOG.values()}) == len(CHAT_CATALOG)
     assert {m.key for m in CHAT_CATALOG.values() if m.role == "router"} == {TEV, "tev1-4b"}
     assert all("tev" in m.repo.lower() for m in CHAT_CATALOG.values() if m.role == "router")
+
+
+def test_the_catalog_follows_the_apps_language(mlx_app: tuple[Any, TestClient]) -> None:
+    _, client = mlx_app
+    texts = ("label", "license", "note", "variant", "quality")
+
+    def shown() -> dict[str, dict[str, str]]:
+        models = client.get(f"{API}/mlx/models").json()["models"]
+        return {m["key"]: {k: m[k] for k in texts} for m in models}
+
+    korean = shown()
+    assert korean["qwen3.5-2b-8bit"]["label"] == "Qwen3.5-2B 8비트"
+    i18n.set_language("en")
+    english = shown()
+    assert english["qwen3.5-2b-8bit"]["label"] == "Qwen3.5-2B 8-bit"
+    assert english["qwen3.5-2b-8bit"]["variant"] == "8-bit"
+    assert "from the SSD" in english[QWEN4]["note"]
+    i18n.set_language("ko")
+    assert shown() == korean
 
 
 def test_ornith_is_selectable_with_the_expected_memory_warning(

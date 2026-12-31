@@ -15,7 +15,7 @@ from dateutil.rrule import rrulestr
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from argos import caldav_sync, services
+from argos import caldav_sync, i18n, services
 from argos.caldav_sync import (
     AuthError,
     CalDAVClient,
@@ -284,6 +284,29 @@ def test_second_sync_changes_nothing(app: tuple[Any, TestClient], server: FakeCa
     sync(client)
     assert server.requests == []
     assert len(client.get(f"{API}/events-log").json()) == before_log
+
+
+def test_an_untitled_event_is_the_same_in_either_language(
+    app: tuple[Any, TestClient], server: FakeCalDAV
+) -> None:
+    _, client = app
+    start = NOW + timedelta(days=1)
+    for name in ("Home", "Argos"):  # one Argos only reads, one it writes to
+        cal = server.add_calendar(name)
+        server.store(cal, "a", vevent(name, "", start, start + timedelta(hours=1)))
+    connect(client)
+    i18n.set_language("en")
+    server.requests.clear()
+    status = sync(client)["status"]
+    assert status["conflicts"] == 0 and server.requests == []
+    assert [e["title"] for e in events(client)] == ["(제목 없음)"] * 2
+
+    server.store(server.calendars_[f"{HOME}home/"], "a", vevent("Home", "", start, start))
+    assert sync(client)["status"]["counts"]["updated"] == 1
+    assert {e["title"] for e in events(client)} == {"(제목 없음)", "(No title)"}
+    i18n.set_language("ko")
+    server.requests.clear()
+    assert sync(client)["status"]["conflicts"] == 0 and server.requests == []
 
 
 def test_calendar_changes_and_deletions_reach_argos(

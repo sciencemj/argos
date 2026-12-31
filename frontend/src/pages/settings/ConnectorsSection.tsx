@@ -9,6 +9,7 @@ import {
   useSpaces,
   useSyncConnector,
 } from "../../api";
+import { t } from "../../i18n";
 import {
   btn,
   Chip,
@@ -25,48 +26,63 @@ type Settings = Record<string, unknown>;
 
 const SECRET: Record<Connector["key"], { name: string; hint: string }> = {
   caldav: {
-    name: "앱 전용 암호",
-    hint: "appleid.apple.com → 로그인 및 보안 → 앱 전용 암호에서 만들어요.",
+    name: t("앱 전용 암호", "App-specific password"),
+    hint: t(
+      "appleid.apple.com → 로그인 및 보안 → 앱 전용 암호에서 만들어요.",
+      "Create one at appleid.apple.com → Sign-In and Security → App-Specific Passwords.",
+    ),
   },
   canvas: {
-    name: "액세스 토큰",
-    hint: "Canvas 계정 → 설정 → 새 액세스 토큰. 읽기(GET)만 하고 다른 주소로는 보내지 않아요.",
+    name: t("액세스 토큰", "Access token"),
+    hint: t(
+      "Canvas 계정 → 설정 → 새 액세스 토큰. 읽기(GET)만 하고 다른 주소로는 보내지 않아요.",
+      "Canvas Account → Settings → New Access Token. Argos only reads (GET) and never sends the token to another address.",
+    ),
   },
   github: {
-    name: "개인 액세스 토큰",
-    hint: "읽기 전용 토큰이면 충분해요 (Issues·Pull requests·Notifications 읽기).",
+    name: t("개인 액세스 토큰", "Personal access token"),
+    hint: t(
+      "읽기 전용 토큰이면 충분해요 (Issues·Pull requests·Notifications 읽기).",
+      "A read-only token is enough (read access to Issues, Pull requests and Notifications).",
+    ),
   },
 };
 
 const DESCRIPTION: Record<Connector["key"], string> = {
-  caldav:
+  caldav: t(
     "iCloud 캘린더와 일정을 주고받아요. Argos는 'Argos' 캘린더(스페이스별로 나누면 'Argos · 스페이스')에만 써요.",
-  canvas:
+    "Syncs events with iCloud Calendar both ways. Argos only writes to the “Argos” calendar (or “Argos · Space” calendars if you split them by space).",
+  ),
+  canvas: t(
     "과목의 과제는 할 일로, 최근 공지는 스페이스 메시지로 가져와요. 과목마다 스페이스를 골라 주세요.",
-  github:
+    "Brings in course assignments as tasks and recent announcements as space messages. Choose a space for each course.",
+  ),
+  github: t(
     "나에게 맡겨진 이슈·리뷰 요청은 할 일로, 알림은 메시지로 한 스페이스에 가져와요.",
+    "Brings your assigned issues and review requests in as tasks and your notifications as messages, all in one space.",
+  ),
 };
 
 const STATE: Record<string, string> = {
-  never: "아직 동기화하지 않았어요",
-  syncing: "동기화하는 중…",
-  ok: "동기화됨",
-  error: "오류",
-  idle: "멈춤",
+  never: t("아직 동기화하지 않았어요", "Not synced yet"),
+  syncing: t("동기화하는 중…", "Syncing…"),
+  ok: t("동기화됨", "Synced"),
+  error: t("오류", "Error"),
+  idle: t("멈춤", "Stopped"),
 };
 
 const COUNT: Record<string, string> = {
-  created: "새로",
-  updated: "바뀜",
-  pushed: "올림",
-  deleted: "지움",
-  conflicts: "충돌",
-  kept: "지우지 않고 둠",
-  returned: "캘린더에 둠",
-  courses: "과목",
-  notices: "공지·알림",
-  closed: "닫힘",
-  reopened: "다시 열림",
+  created: t("새로", "New"),
+  updated: t("바뀜", "Updated"),
+  pushed: t("올림", "Sent"),
+  deleted: t("지움", "Deleted"),
+  conflicts: t("충돌", "Conflicts"),
+  kept: t("지우지 않고 둠", "Kept here"),
+  returned: t("캘린더에 둠", "Left in calendar"),
+  courses: t("과목", "Courses"),
+  notices: t("공지·알림", "Notices"),
+  closed: t("닫힘", "Closed"),
+  reopened: t("다시 열림", "Reopened"),
 };
 
 const text = (settings: Settings, key: string) =>
@@ -114,7 +130,7 @@ function SpaceMap({
 }) {
   const { data: spaces = [] } = useSpaces();
   const options = [
-    { value: "", label: "가져오지 않음" },
+    { value: "", label: t("가져오지 않음", "Don't import") },
     ...spaces
       .filter((s) => s.kind !== "system")
       .map((s) => ({ value: s.id, label: s.name })),
@@ -128,7 +144,7 @@ function SpaceMap({
         >
           <span className="truncate text-[13.5px] text-text-2">{row.name}</span>
           <SelectMenu
-            label={`${row.name} 스페이스`}
+            label={t(`${row.name} 스페이스`, `Space for ${row.name}`)}
             value={value[row.id] ?? ""}
             disabled={disabled}
             options={options}
@@ -159,13 +175,16 @@ function Conflicts() {
     });
   return (
     <div className="flex flex-col gap-1">
-      <span className={label}>골라야 할 일정</span>
+      <span className={label}>
+        {t("골라야 할 일정", "Events to decide on")}
+      </span>
       {gone.length > 0 && (
         <p className="m-0 flex flex-wrap items-center gap-2 text-[12px] text-meta">
-          <span className="min-w-0 flex-1">
-            {gone.length}개는 캘린더에서 사라졌어요. 한꺼번에 사라졌거나,
-            캘린더가 보이지 않거나, Argos에서 고친 내용이 있어 지우지 않고 남겨
-            뒀어요. 캘린더에 다시 보이면 저절로 정리돼요.
+          <span className={`min-w-0 flex-1 ${t("", "max-md:min-w-full")}`}>
+            {t(
+              `${gone.length}개는 캘린더에서 사라졌어요. 한꺼번에 사라졌거나, 캘린더가 보이지 않거나, Argos에서 고친 내용이 있어 지우지 않고 남겨 뒀어요. 캘린더에 다시 보이면 저절로 정리돼요.`,
+              `${gone.length} ${gone.length === 1 ? "event is" : "events are"} gone from the calendar but kept here. Argos keeps events when many disappear at once, when their calendar isn't available, or when you edited them in Argos. If ${gone.length === 1 ? "it shows" : "they show"} up in the calendar again, this notice goes away.`,
+            )}
           </span>
           {gone.length > 1 && (
             <>
@@ -175,7 +194,7 @@ function Conflicts() {
                 disabled={resolve.isPending}
                 onClick={() => choose("app", gone)}
               >
-                모두 남기기
+                {t("모두 남기기", "Keep all")}
               </button>
               <button
                 type="button"
@@ -183,7 +202,7 @@ function Conflicts() {
                 disabled={resolve.isPending}
                 onClick={() => choose("calendar", gone)}
               >
-                모두 지우기
+                {t("모두 지우기", "Delete all")}
               </button>
             </>
           )}
@@ -195,10 +214,18 @@ function Conflicts() {
             key={c.id}
             className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0"
           >
-            <span className="min-w-0 flex-1 text-[13.5px] text-text-2">
+            <span
+              className={`min-w-0 flex-1 text-[13.5px] text-text-2 ${t("", "max-md:min-w-full")}`}
+            >
               {c.gone
-                ? `${c.app_title} · 캘린더(${c.calendar})에서 사라짐`
-                : `앱: ${c.app_title} · 캘린더(${c.calendar}): ${c.calendar_title}`}
+                ? t(
+                    `${c.app_title} · 캘린더(${c.calendar})에서 사라짐`,
+                    `${c.app_title} · Gone from the calendar (${c.calendar})`,
+                  )
+                : t(
+                    `앱: ${c.app_title} · 캘린더(${c.calendar}): ${c.calendar_title}`,
+                    `App: ${c.app_title} · Calendar (${c.calendar}): ${c.calendar_title}`,
+                  )}
             </span>
             <button
               type="button"
@@ -207,10 +234,10 @@ function Conflicts() {
               onClick={() => choose("app", [c])}
             >
               {c.gone
-                ? "남기기"
+                ? t("남기기", "Keep")
                 : c.read_only
-                  ? "앱 쪽을 새 일정으로"
-                  : "앱 쪽 남기기"}
+                  ? t("앱 쪽을 새 일정으로", "Add app version as new")
+                  : t("앱 쪽 남기기", "Keep app version")}
             </button>
             <button
               type="button"
@@ -218,15 +245,19 @@ function Conflicts() {
               disabled={resolve.isPending}
               onClick={() => choose("calendar", [c])}
             >
-              {c.gone ? "지우기" : "캘린더 쪽 남기기"}
+              {c.gone
+                ? t("지우기", "Delete")
+                : t("캘린더 쪽 남기기", "Keep calendar version")}
             </button>
           </li>
         ))}
       </ul>
       {left > 0 && (
         <p role="status" className="m-0 text-[12px] text-meta">
-          {left}개는 그대로 뒀어요. 그사이 내용이 바뀌었거나, 캘린더에 다시
-          있거나, 캘린더가 답하지 않았어요. 다음 동기화 뒤에 다시 확인해 주세요.
+          {t(
+            `${left}개는 그대로 뒀어요. 그사이 내용이 바뀌었거나, 캘린더에 다시 있거나, 캘린더가 답하지 않았어요. 다음 동기화 뒤에 다시 확인해 주세요.`,
+            `Left ${left} ${left === 1 ? "event" : "events"} as is. Something changed in the meantime, the calendar has ${left === 1 ? "it" : "them"} again, or it didn't answer. Check again after the next sync.`,
+          )}
         </p>
       )}
       <ErrorText error={resolve.error} />
@@ -240,20 +271,28 @@ const FIELDS: Record<
   { key: string; name: string; placeholder: string }[]
 > = {
   caldav: [
-    { key: "username", name: "애플 ID", placeholder: "name@example.com" },
-    { key: "calendar_name", name: "Argos 캘린더 이름", placeholder: "Argos" },
+    {
+      key: "username",
+      name: t("애플 ID", "Apple Account"),
+      placeholder: "name@example.com",
+    },
+    {
+      key: "calendar_name",
+      name: t("Argos 캘린더 이름", "Argos calendar name"),
+      placeholder: "Argos",
+    },
   ],
   canvas: [
     {
       key: "url",
-      name: "LMS 주소",
+      name: t("LMS 주소", "LMS address"),
       placeholder: "https://canvas.example.edu",
     },
   ],
   github: [
     {
       key: "api_url",
-      name: "API 주소",
+      name: t("API 주소", "API address"),
       placeholder: "https://api.github.com",
     },
   ],
@@ -292,7 +331,7 @@ function ConnectorCard({ connector }: { connector: Connector }) {
 
   const counts = Object.entries(status.counts ?? {})
     .filter(([, n]) => n > 0)
-    .map(([k, n]) => `${COUNT[k] ?? k} ${n}`)
+    .map(([k, n]) => `${COUNT[k] ?? k}${t(" ", ": ")}${n}`)
     .join(" · ");
   const state = status.state ?? "never";
   const id = `connector-${key}`;
@@ -313,14 +352,16 @@ function ConnectorCard({ connector }: { connector: Connector }) {
               disabled={!connector.enabled || connector.running}
               onClick={() => sync.mutate(key)}
             >
-              {connector.running ? "동기화 중…" : "지금 동기화"}
+              {connector.running
+                ? t("동기화 중…", "Syncing…")
+                : t("지금 동기화", "Sync now")}
             </button>
             <Check
               checked={connector.enabled}
               disabled={busy}
               onChange={(enabled) => patch({ enabled })}
             >
-              켜기
+              {t("켜기", "On")}
             </Check>
           </>
         }
@@ -333,7 +374,10 @@ function ConnectorCard({ connector }: { connector: Connector }) {
         {STATE[state] ?? state}
         {state === "error" && status.last_error ? `: ${status.last_error}` : ""}
         {status.last_sync_at
-          ? ` · 마지막 성공 ${formatTime(status.last_sync_at)}`
+          ? t(
+              ` · 마지막 성공 ${formatTime(status.last_sync_at)}`,
+              ` · Last success: ${formatTime(status.last_sync_at)}`,
+            )
           : ""}
         {counts ? ` · ${counts}` : ""}
       </p>
@@ -360,23 +404,28 @@ function ConnectorCard({ connector }: { connector: Connector }) {
         <label className="flex flex-col gap-1">
           <span className={label}>
             {SECRET[key].name}
-            {connector.has_secret ? " (저장됨)" : ""}
+            {connector.has_secret ? t(" (저장됨)", " (saved)") : ""}
           </span>
           <input
             className={field}
             type="password"
             value={secret}
-            placeholder={connector.has_secret ? "바꿀 때만 적어 주세요" : ""}
+            placeholder={
+              connector.has_secret
+                ? t("바꿀 때만 적어 주세요", "Fill in only to change it")
+                : ""
+            }
             autoComplete="new-password"
             onChange={(event) => setSecret(event.target.value)}
           />
         </label>
         <div className="col-span-full flex flex-wrap items-center gap-2">
           <span className="min-w-0 flex-1 text-[12px] text-meta">
-            {SECRET[key].hint} 키체인에 저장해요.
+            {SECRET[key].hint}{" "}
+            {t("키체인에 저장해요.", "It's stored in the keychain.")}
           </span>
           <button type="submit" className={btn.outline} disabled={busy}>
-            저장
+            {t("저장", "Save")}
           </button>
         </div>
       </form>
@@ -389,19 +438,24 @@ function ConnectorCard({ connector }: { connector: Connector }) {
               disabled={busy}
               onChange={(v) => patch({ settings: { split_spaces: v } })}
             >
-              스페이스별 캘린더로 나누기
+              {t("스페이스별 캘린더로 나누기", "Use a calendar per space")}
             </Check>
             <Check
               checked={flag(settings, "push_tasks")}
               disabled={busy}
               onChange={(v) => patch({ settings: { push_tasks: v } })}
             >
-              할 일 마감도 캘린더에 올리기
+              {t(
+                "할 일 마감도 캘린더에 올리기",
+                "Add task deadlines to the calendar",
+              )}
             </Check>
           </div>
           {otherCalendars.length > 0 && (
             <div className="flex flex-col gap-1">
-              <span className={label}>가져올 캘린더 (읽기만)</span>
+              <span className={label}>
+                {t("가져올 캘린더 (읽기만)", "Calendars to import (read only)")}
+              </span>
               <SpaceMap
                 rows={otherCalendars.map((c) => ({ id: c.url, name: c.name }))}
                 value={map(settings, "calendar_spaces")}
@@ -418,7 +472,9 @@ function ConnectorCard({ connector }: { connector: Connector }) {
 
       {key === "canvas" && (status.courses ?? []).length > 0 && (
         <div className="flex flex-col gap-1">
-          <span className={label}>과목 → 스페이스</span>
+          <span className={label}>
+            {t("과목 → 스페이스", "Course → Space")}
+          </span>
           <SpaceMap
             rows={status.courses ?? []}
             value={map(settings, "course_spaces")}
@@ -431,9 +487,11 @@ function ConnectorCard({ connector }: { connector: Connector }) {
       {key === "github" && (
         <>
           <div className="flex max-w-[320px] flex-col gap-1">
-            <span className={label}>가져올 스페이스</span>
+            <span className={label}>
+              {t("가져올 스페이스", "Space to import into")}
+            </span>
             <SelectMenu
-              label="GitHub 스페이스"
+              label={t("GitHub 스페이스", "Space for GitHub")}
               value={text(settings, "space_id") || undefined}
               disabled={busy}
               options={spaces
@@ -448,21 +506,21 @@ function ConnectorCard({ connector }: { connector: Connector }) {
               disabled={busy}
               onChange={(v) => patch({ settings: { issues: v } })}
             >
-              맡은 이슈
+              {t("맡은 이슈", "Assigned issues")}
             </Check>
             <Check
               checked={flag(settings, "reviews")}
               disabled={busy}
               onChange={(v) => patch({ settings: { reviews: v } })}
             >
-              리뷰 요청
+              {t("리뷰 요청", "Review requests")}
             </Check>
             <Check
               checked={flag(settings, "notifications")}
               disabled={busy}
               onChange={(v) => patch({ settings: { notifications: v } })}
             >
-              알림
+              {t("알림", "Notifications")}
             </Check>
           </div>
         </>
@@ -480,7 +538,7 @@ export function ConnectorsSection() {
       className={`${card} flex flex-col gap-3 p-5`}
       aria-labelledby="connectors"
     >
-      <SectionTitle id="connectors" title="외부 연결" />
+      <SectionTitle id="connectors" title={t("외부 연결", "Connectors")} />
       <ul className="m-0 flex list-none flex-col p-0">
         {connectors.map((c) => (
           <ConnectorCard key={c.key} connector={c} />

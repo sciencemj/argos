@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from argos import privacy, services
+from argos.i18n import t
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -249,12 +250,17 @@ async def detail(session: AsyncSession, draft_id: str) -> tuple[Draft, list[Draf
 
 def revision_request(draft: Draft, row: DraftComment) -> str:
     """The chat message asking the space's agent for one paragraph's replacement."""
-    return (
+    return t(
         f"[초안 수정 요청] {draft.title} · 문단 {row.paragraph_index + 1}\n"
         f"> {row.quote}\n"
         f"요청: {row.body}\n"
         f"(draft_id {draft.id}, comment_id {row.id}: 이 문단만 고친 글을 "
-        "propose_draft_edit로 제안해 주세요. 초안을 직접 바꾸지 마세요.)"
+        "propose_draft_edit로 제안해 주세요. 초안을 직접 바꾸지 마세요.)",
+        f"[Draft edit request] {draft.title} · paragraph {row.paragraph_index + 1}\n"
+        f"> {row.quote}\n"
+        f"Request: {row.body}\n"
+        f"(draft_id {draft.id}, comment_id {row.id}: rewrite only this paragraph and suggest it "
+        "with propose_draft_edit. Do not change the draft directly.)",
     )
 
 
@@ -284,16 +290,28 @@ def handoff_text(draft: Draft, bot: Bot, instruction: str) -> str:
     """The review request posted in the space: who reviews what, on which revision, and
     the paragraphs by index so the reviewer can answer with propose_draft_edit."""
     lines = [
-        f"[검토 요청 → @{bot.name}] {draft.title} · {draft.revision}판",
-        f"요청: {instruction.strip()}",
-        f"(draft_id {draft.id}: 고칠 문단은 propose_draft_edit에 draft_id와 "
-        "paragraph_index를 넣어 제안해 주세요. 초안을 직접 바꾸지 마세요.)",
+        t(
+            f"[검토 요청 → @{bot.name}] {draft.title} · {draft.revision}판",
+            f"[Review request → @{bot.name}] {draft.title} · version {draft.revision}",
+        ),
+        t(f"요청: {instruction.strip()}", f"Request: {instruction.strip()}"),
+        t(
+            f"(draft_id {draft.id}: 고칠 문단은 propose_draft_edit에 draft_id와 "
+            "paragraph_index를 넣어 제안해 주세요. 초안을 직접 바꾸지 마세요.)",
+            f"(draft_id {draft.id}: suggest a change to a paragraph with propose_draft_edit, "
+            "giving its draft_id and paragraph_index. Do not change the draft directly.)",
+        ),
         "",
     ]
     used = 0
     for index, block in enumerate(paragraphs(draft.content)):
         if used + len(block) > HANDOFF_CHARS:
-            lines.append(f"(이하 생략: 초안 {draft.id}의 나머지 문단)")
+            lines.append(
+                t(
+                    f"(이하 생략: 초안 {draft.id}의 나머지 문단)",
+                    f"(The remaining paragraphs of draft {draft.id} are left out.)",
+                )
+            )
             break
         lines.append(f"[paragraph_index {index}]\n{block}\n")
         used += len(block)

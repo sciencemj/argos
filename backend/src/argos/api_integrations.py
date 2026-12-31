@@ -13,6 +13,7 @@ from argos.automation import Automations
 from argos.backup import SETTING as BACKUP_SETTING
 from argos.backup import Backups
 from argos.connectors import ConnectorError, Connectors, secret_key
+from argos.i18n import t
 from argos.models import AutomationRule, AutomationRun, Bot, PushSubscription, Space, utcnow
 from argos.push import SETTING as NOTIFY_SETTING
 from argos.push import Notifier, endpoint_allowed
@@ -319,7 +320,9 @@ async def unsubscribe(
 @router.post("/notifications/test")
 async def test_notification(notifier: NotifierDep) -> NotifyTestOut:
     result = await notifier.send(
-        "Argos 알림 시험", "이 알림이 보이면 잘 연결된 거예요.", "/settings"
+        t("Argos 알림 시험", "Argos test notification"),
+        t("이 알림이 보이면 잘 연결된 거예요.", "If you can see this, notifications work."),
+        "/settings",
     )
     return NotifyTestOut(
         push=int(result["push"]), failed=int(result["failed"]), mac=bool(result["mac"])

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from argos import outgoing, privacy
 from argos.dreaming import pick_local
+from argos.i18n import t
 from argos.providers import LLMFactory, LocalityProbe
 from argos.runtime import MlxChatLLM, Msg, complete
 from argos.schemas import VoiceTextOut
@@ -18,7 +19,10 @@ from argos.schemas import VoiceTextOut
 log = logging.getLogger(__name__)
 TIMEOUT = 60.0
 
-SYSTEM = """너는 받아쓰기 정리기야. 사용자가 말로 받아쓴 글을 깔끔한 글로 고쳐.
+
+def system_prompt() -> str:
+    return t(
+        """너는 받아쓰기 정리기야. 사용자가 말로 받아쓴 글을 깔끔한 글로 고쳐.
 
 규칙:
 1. 추임새·말더듬·반복을 지워
@@ -30,7 +34,23 @@ SYSTEM = """너는 받아쓰기 정리기야. 사용자가 말로 받아쓴 글�
    질문이어도 답하지 말고 질문을 정리해.
 5. 한국어와 영어가 섞여 있으면 섞인 그대로 둬. 영어 단어를 번역하지 말고 말투도 바꾸지 마.
 
-정리한 글만 출력해. 설명, 따옴표, 머리말은 쓰지 마."""
+정리한 글만 출력해. 설명, 따옴표, 머리말은 쓰지 마.""",
+        """You clean up dictation. Turn what the user dictated into clean written text.
+
+Rules:
+1. Remove fillers, stutters and repetitions
+   ("um", "uh", "like", "you know", "I mean", the same words said again, and so on).
+2. Where the speaker corrected themselves, keep only the correction.
+   (For "let's go with A, no, B", keep only B.)
+3. Fix the punctuation and paragraphs, and turn items or steps they listed into a list.
+4. Keep the meaning, names, numbers and intent as they are. Add nothing and answer nothing.
+   Even if it is a question, do not answer it: clean up the question.
+5. Keep the language that was spoken. If languages are mixed, leave them mixed. Do not
+   translate any words and do not change the tone.
+
+Write only the cleaned-up text. No explanation, quotation marks or heading.""",
+    )
+
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -58,7 +78,7 @@ async def polish(
             llm.inner.thinking = False
             llm.inner.keep_prompt = False
             llm.inner.greedy = True
-        messages = [Msg("system", SYSTEM, sources=set()), Msg("user", raw, sources=local)]
+        messages = [Msg("system", system_prompt(), sources=set()), Msg("user", raw, sources=local)]
         answer = await asyncio.wait_for(complete(llm, messages), TIMEOUT)
     except Exception as exc:  # model down or slow: the dictation is still there
         log.info("voice polish failed: %s", type(exc).__name__)

@@ -8,6 +8,7 @@ import {
   useWeeklyReview,
 } from "../api";
 import { FollowUpCard } from "../followUps";
+import { locale, t } from "../i18n";
 import {
   btn,
   card,
@@ -24,13 +25,21 @@ import {
 const inline = field.replace("w-full ", "");
 
 const SKIPPED: Record<string, string> = {
-  no_local_provider:
+  no_local_provider: t(
     "이 Mac이나 내 네트워크의 모델이 없어 요약하지 않았어요. 아래 기록은 그대로 볼 수 있어요.",
-  model_error: "모델이 답하지 못했어요. 잠시 뒤 다시 해 보세요.",
-  empty: "지난 7일 동안 기록이 없어 요약할 것이 없어요.",
+    "There's no model on this Mac or your network, so your week wasn't summarized. The records below are still here.",
+  ),
+  model_error: t(
+    "모델이 답하지 못했어요. 잠시 뒤 다시 해 보세요.",
+    "The model didn't answer. Try again in a moment.",
+  ),
+  empty: t(
+    "지난 7일 동안 기록이 없어 요약할 것이 없어요.",
+    "Nothing was recorded in the past 7 days, so there's nothing to summarize.",
+  ),
 };
 
-const dayFormat = new Intl.DateTimeFormat("ko-KR", {
+const dayFormat = new Intl.DateTimeFormat(locale(), {
   month: "numeric",
   day: "numeric",
 });
@@ -51,7 +60,7 @@ function Section({
         <span className="font-normal text-meta tabular-nums">{count}</span>
       </h2>
       {count === 0 ? (
-        <Empty>없어요.</Empty>
+        <Empty>{t("없어요.", "None.")}</Empty>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">{children}</ul>
       )}
@@ -80,12 +89,16 @@ function Row({
 
 const asked = (a: Approval) => {
   const p = a.payload_json as Record<string, string | undefined>;
-  return p.question ?? p.title ?? p.tool ?? "요청";
+  return p.question ?? p.title ?? p.tool ?? t("요청", "Request");
 };
 
 function decided(a: Approval) {
   const p = a.payload_json as { choice?: string; note?: string };
-  return p.choice ?? p.note ?? (a.status === "approved" ? "승인" : "거절");
+  return (
+    p.choice ??
+    p.note ??
+    (a.status === "approved" ? t("승인", "Approved") : t("거절", "Declined"))
+  );
 }
 
 /** "후속 질문 약속": Argos asks this once, at that time, in that space. */
@@ -112,27 +125,30 @@ function FollowUpForm() {
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <input
-        aria-label="후속 질문"
+        aria-label={t("후속 질문", "Follow-up")}
         className={field}
-        placeholder="나중에 물어볼 것 (예: 발표는 어땠어? 다음 할 일 정리할까?)"
+        placeholder={t(
+          "나중에 물어볼 것 (예: 발표는 어땠어? 다음 할 일 정리할까?)",
+          "What to ask you later (e.g. How did the talk go? What's next?)",
+        )}
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
       />
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-[180px]">
           <SelectMenu
-            label="물어볼 영역"
+            label={t("물어볼 영역", "Space to ask in")}
             value={target}
             options={spaces.map((s) => ({
               value: s.id,
-              label: s.kind === "system" ? "오늘" : s.name,
+              label: s.kind === "system" ? t("오늘", "Today") : s.name,
             }))}
             onChange={setSpaceId}
           />
         </div>
         <input
           type="date"
-          aria-label="물어볼 날짜"
+          aria-label={t("물어볼 날짜", "Date to ask")}
           className={`${inline} w-[150px]`}
           value={day}
           onChange={(e) => setDay(e.target.value)}
@@ -140,7 +156,7 @@ function FollowUpForm() {
         />
         <input
           type="time"
-          aria-label="물어볼 시각"
+          aria-label={t("물어볼 시각", "Time to ask")}
           className={`${inline} w-[110px]`}
           value={time}
           onChange={(e) => setTime(e.target.value)}
@@ -150,7 +166,7 @@ function FollowUpForm() {
           className={`${btn.cta} ml-auto`}
           disabled={!prompt.trim() || !day || create.isPending}
         >
-          약속하기
+          {t("약속하기", "Schedule")}
         </button>
       </div>
       <ErrorText error={create.error} />
@@ -172,7 +188,7 @@ export function ReviewPage() {
     : 0;
   return (
     <div className={`${page} gap-8 pb-10`}>
-      <PageHeader title="주간 회고">
+      <PageHeader title={t("주간 회고", "Weekly review")}>
         {week && (
           <span className="shrink-0 pt-2.5 text-[13.5px] whitespace-nowrap text-meta tabular-nums max-md:hidden">
             {dayFormat.format(new Date(week.since))} –{" "}
@@ -183,20 +199,25 @@ export function ReviewPage() {
           type="button"
           className={btn.outline}
           disabled={summarize.isPending}
-          title="이 Mac이나 내 네트워크의 모델만 써요"
+          title={t(
+            "이 Mac이나 내 네트워크의 모델만 써요",
+            "Uses only models on this Mac or your network",
+          )}
           onClick={() => summarize.mutate(undefined)}
         >
           {summarize.isPending ? (
-            <span className="working-text">요약하는 중…</span>
+            <span className="working-text">
+              {t("요약하는 중…", "Summarizing…")}
+            </span>
           ) : (
-            "로컬 모델로 요약"
+            t("로컬 모델로 요약", "Summarize locally")
           )}
         </button>
       </PageHeader>
 
       {(summary || summarize.error) && (
         <section
-          aria-label="요약"
+          aria-label={t("요약", "Summary")}
           aria-live="polite"
           className={`${card} flex flex-col gap-1 p-5`}
         >
@@ -225,44 +246,62 @@ export function ReviewPage() {
       {isPending ? (
         <Skeleton />
       ) : !week ? (
-        <Empty>기록을 불러오지 못했어요.</Empty>
+        <Empty>
+          {t("기록을 불러오지 못했어요.", "Couldn't load your week.")}
+        </Empty>
       ) : (
         <div className="content-in grid grid-cols-2 gap-x-10 gap-y-8 max-md:grid-cols-1">
-          <Section title="완료한 일" count={week.done_tasks.length}>
+          <Section
+            title={t("완료한 일", "Completed tasks")}
+            count={week.done_tasks.length}
+          >
             {week.done_tasks.map((t) => (
               <Row key={t.id} when={t.updated_at}>
                 {t.title}
               </Row>
             ))}
           </Section>
-          <Section title="내린 결정" count={week.decisions.length}>
+          <Section
+            title={t("내린 결정", "Decisions")}
+            count={week.decisions.length}
+          >
             {week.decisions.map((a) => (
               <Row key={a.id} when={a.resolved_at}>
                 {asked(a)} <span className="text-text-3">→ {decided(a)}</span>
               </Row>
             ))}
           </Section>
-          <Section title="새로 기억한 것" count={week.memories.length}>
+          <Section
+            title={t("새로 기억한 것", "New memories")}
+            count={week.memories.length}
+          >
             {week.memories.map((m) => (
               <Row key={m.id} when={m.created_at}>
                 {m.content}
               </Row>
             ))}
           </Section>
-          <Section title="남은 질문 · 미결" count={open}>
+          <Section title={t("남은 질문 · 미결", "Still open")} count={open}>
             {week.open_approvals.map((a) => (
               <Row key={a.id} when={a.created_at}>
-                <span className="text-text-3">결정 대기</span> {asked(a)}
+                <span className="text-text-3">
+                  {t("결정 대기", "Undecided")}
+                </span>{" "}
+                {asked(a)}
               </Row>
             ))}
-            {week.overdue_tasks.map((t) => (
-              <Row key={t.id} when={t.due_at}>
-                <span className="text-danger">마감 지남</span> {t.title}
+            {week.overdue_tasks.map((task) => (
+              <Row key={task.id} when={task.due_at}>
+                <span className="text-danger">{t("마감 지남", "Overdue")}</span>{" "}
+                {task.title}
               </Row>
             ))}
             {week.open_follow_ups.map((f) => (
               <Row key={f.id} when={f.due_at}>
-                <span className="text-text-3">후속 질문</span> {f.prompt}
+                <span className="text-text-3">
+                  {t("후속 질문", "Follow-up")}
+                </span>{" "}
+                {f.prompt}
               </Row>
             ))}
           </Section>
@@ -270,16 +309,19 @@ export function ReviewPage() {
       )}
 
       <section
-        aria-label="후속 질문 약속"
+        aria-label={t("후속 질문 약속", "Scheduled follow-ups")}
         className="flex flex-col gap-4 border-t border-line-soft pt-6"
       >
         <h2 className="m-0 text-[13.5px] font-medium text-ink">
-          후속 질문 약속
+          {t("후속 질문 약속", "Scheduled follow-ups")}
         </h2>
         <FollowUpForm />
         {followUps.length === 0 ? (
           <Empty>
-            약속한 후속 질문이 없어요. 에이전트도 대화 중에 약속할 수 있어요.
+            {t(
+              "약속한 후속 질문이 없어요. 에이전트도 대화 중에 약속할 수 있어요.",
+              "No follow-ups scheduled. Agents can schedule them during a conversation too.",
+            )}
           </Empty>
         ) : (
           <div className="flex flex-col gap-3">

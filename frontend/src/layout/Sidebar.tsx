@@ -13,6 +13,7 @@ import { BotDialog } from "../botDialog";
 import { BrowserSwitch } from "../browserPanel";
 import { setCommandBar } from "../commandBar";
 import { dragRegion } from "../desktop";
+import { t } from "../i18n";
 import {
   CalendarCheckIcon,
   ChartIcon,
@@ -111,7 +112,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   }
   return (
     <nav
-      aria-label="사이드바"
+      aria-label={t("사이드바", "Sidebar")}
       className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto border-r border-line-soft bg-sidebar px-2.5 py-3.5"
     >
       <div className="flex flex-col gap-2.5">
@@ -124,8 +125,8 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           {onCollapse && (
             <button
               type="button"
-              aria-label="사이드바 접기"
-              title="사이드바 접기 (⌘\)"
+              aria-label={t("사이드바 접기", "Hide sidebar")}
+              title={t("사이드바 접기 (⌘\\)", "Hide sidebar (⌘\\)")}
               onClick={onCollapse}
               className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-text-3 transition-colors hover:bg-inset hover:text-ink"
             >
@@ -138,21 +139,26 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           onClick={() => setCommandBar(true)}
           className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-card px-2.5 text-left text-[13.5px] text-meta transition-colors hover:border-step-3 hover:text-ink"
         >
-          <span className="flex-1 truncate">검색·명령</span>
+          <span className="flex-1 truncate">
+            {t("검색·명령", "Search or command")}
+          </span>
           <kbd className="font-sans text-[12px]">⌘K</kbd>
         </button>
       </div>
       <div className="flex flex-col">
         <Item to="/today" icon={<SunIcon />}>
-          <span className="flex-1">오늘</span>
+          <span className="flex-1">{t("오늘", "Today")}</span>
           {dueToday > 0 && (
-            <span className="text-[12px] text-meta" title="오늘까지 마감">
+            <span
+              className="text-[12px] text-meta"
+              title={t("오늘까지 마감", "Due today or earlier")}
+            >
               <Count value={dueToday} />
             </span>
           )}
         </Item>
         <Item to="/activity" icon={<ChartIcon />}>
-          <span className="flex-1">활동/프로세스</span>
+          <span className="flex-1">{t("활동/프로세스", "Activity")}</span>
           {running > 0 && (
             <span className="tabular-nums text-[12px] text-meta">
               <Count value={running} />
@@ -160,10 +166,10 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           )}
         </Item>
         <Item to="/review" icon={<CalendarCheckIcon />}>
-          주간 회고
+          {t("주간 회고", "Weekly review")}
         </Item>
         <Item to="/approvals" icon={<ShieldIcon />}>
-          <span className="flex-1">승인 대기</span>
+          <span className="flex-1">{t("승인 대기", "Approvals")}</span>
           {pending > 0 && (
             <span className="tabular-nums text-[12px] text-danger">
               <Count value={pending} />
@@ -176,15 +182,15 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
             `${row} cursor-pointer border-0 bg-transparent text-left hover:bg-inset ${shown ? "text-ink shadow-[inset_0_0_0_1px_var(--line)]" : "text-text-2"}`
           }
         >
-          <span className="flex-1">브라우저</span>
+          <span className="flex-1">{t("브라우저", "Browser")}</span>
         </BrowserSwitch>
       </div>
       <Group
-        title="스페이스"
+        title={t("스페이스", "Spaces")}
         action={
           <button
             type="button"
-            aria-label="스페이스 추가"
+            aria-label={t("스페이스 추가", "Add space")}
             onClick={() => setAdding(true)}
             className={smallIcon}
           >
@@ -204,9 +210,9 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
                 {at && daysUntil(at, now) < 7 && (
                   <span
                     className={`shrink-0 text-[12px] ${at < now ? "text-danger" : "text-meta"}`}
-                    title="가장 가까운 마감"
+                    title={t("가장 가까운 마감", "Next deadline")}
                   >
-                    {at < now ? "지남" : formatDay(at, now)}
+                    {at < now ? t("지남", "Overdue") : formatDay(at, now)}
                   </span>
                 )}
               </Item>
@@ -214,11 +220,11 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           })}
       </Group>
       <Group
-        title="봇"
+        title={t("봇", "Bots")}
         action={
           <button
             type="button"
-            aria-label="봇 추가"
+            aria-label={t("봇 추가", "Add bot")}
             onClick={() => setEditing(null)}
             className={smallIcon}
           >
@@ -227,13 +233,15 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
         }
       >
         {bots.length === 0 ? (
-          <p className="m-0 px-2.5 text-[12px] text-meta">아직 봇이 없어요.</p>
+          <p className="m-0 px-2.5 text-[12px] text-meta">
+            {t("아직 봇이 없어요.", "No bots yet.")}
+          </p>
         ) : (
           bots.map((bot) => (
             <div key={bot.id} className="group flex items-center">
               <button
                 type="button"
-                title={`@${bot.name}에게 말 걸기`}
+                title={t(`@${bot.name}에게 말 걸기`, `Message @${bot.name}`)}
                 onClick={() => navigate(`/today?bot=${bot.id}`)}
                 className={`${row} min-w-0 flex-1 cursor-pointer border-0 bg-transparent text-left text-text-2 hover:bg-inset`}
               >
@@ -246,13 +254,13 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
                 <span className="truncate">{bot.display_name}</span>
                 {busy.has(bot.id) && (
                   <span className="shrink-0 text-[12px] text-meta">
-                    답하는 중
+                    {t("답하는 중", "Answering")}
                   </span>
                 )}
               </button>
               <button
                 type="button"
-                aria-label={`@${bot.name} 고치기`}
+                aria-label={t(`@${bot.name} 고치기`, `Edit @${bot.name}`)}
                 onClick={() => setEditing(bot)}
                 className={`${smallIcon} opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100`}
               >
@@ -264,7 +272,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
       </Group>
       <div className="mt-auto flex flex-col">
         <Item to="/settings" icon={<SettingsIcon />}>
-          설정
+          {t("설정", "Settings")}
         </Item>
       </div>
       <AddSpaceDialog open={adding} onClose={() => setAdding(false)} />

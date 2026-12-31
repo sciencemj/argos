@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from argos.browser_proxy import PublicProxy
+from argos.i18n import t
 from argos.models import UNKNOWN
 from argos.privacy import MARKS
 from argos.supervisor import Job, JobSupervisor
@@ -32,10 +33,16 @@ NEW_TAB_WAIT = 10  # seconds for a tab a click opened to answer
 IDLE_CLOSE = 3 * 60
 IDLE_CLOSE_USER = 15 * 60  # the user drove it (they may have logged in) or has its panel open
 CONTROL_WAIT = 5 * 60  # how long a tool waits for the user to hand the browser back
-# Pressing something like this can't be taken back: always ask first.
+# Pressing something like this can't be taken back: always ask first. `_DESCRIBE` reads it as
+# JavaScript, so only what both understand. (No \b around words: 하기 may follow "cancel".)
 RISKY = re.compile(
     r"제출|결제|구매|주문|삭제|탈퇴|전송|보내|송금|이체|신청|확정|동의|해지|취소|"
-    r"submit|pay|buy|order|delete|remove|send|confirm|purchase|checkout|transfer|apply|agree",
+    r"submit|pay|buy|(?<!\bin )order|order(?! to\b)|delete|remove|send|confirm|purchase|"
+    r"checkout|check out$|transfer|apply|agree|"
+    r"(?<![a-z])(cancel|unsubscribe|terminate|withdraw|deactivate|close (my |your |this )?account|"
+    r"leave (the |this )?(group|team|community|server|organi[sz]ation)|erase|remit|"
+    r"wire (money|funds)|accept|consent|finali[sz]e|enroll?|register|sign up for)(?![a-z])|"
+    r"^request (?!for )",
     re.IGNORECASE,
 )
 
@@ -510,7 +517,9 @@ async def install_chromium(browsers: Path, note: Callable[[str], None]) -> None:
                 if text := line.decode(errors="replace").strip():
                     note(text[:200])
             if await process.wait() != 0:
-                raise BrowserError("브라우저를 내려받지 못했어요")
+                raise BrowserError(
+                    t("브라우저를 내려받지 못했어요", "Couldn't download the browser")
+                )
         finally:
             if process.returncode is None:
                 process.kill()
@@ -672,8 +681,8 @@ class AgentBrowser:
         if self._driver is None:
             if not self.installed:
                 raise BrowserError(
-                    "the browser is not downloaded yet: ask the user to download it in "
-                    "Settings → 시스템 → 에이전트 브라우저"
+                    "the browser is not downloaded yet: ask the user to download it in Settings → "
+                    + t("시스템 → 에이전트 브라우저", "System → Agent browser")
                 )
             driver = self.make_driver(self.browsers)
             self._size += 1
@@ -875,7 +884,10 @@ class AgentBrowser:
                 try:
                     await driver.goto(url if "://" in url else f"https://{url}")
                 except Exception:
-                    self.problem = "페이지를 열지 못했어요. 주소를 확인해 주세요."
+                    self.problem = t(
+                        "페이지를 열지 못했어요. 주소를 확인해 주세요.",
+                        "Couldn't open the page. Check the address.",
+                    )
                     await self._refresh(driver)
                     self._changed()
                     raise
@@ -931,9 +943,8 @@ class AgentBrowser:
             finally:
                 asyncio.get_running_loop().call_soon(self._changed)
 
-        job = self.supervisor.start(
-            "에이전트 브라우저 내려받기", work(), kind="download", ref="browser"
-        )
+        name = t("에이전트 브라우저 내려받기", "Download the agent browser")
+        job = self.supervisor.start(name, work(), kind="download", ref="browser")
         self._install = job
         self._changed()
 

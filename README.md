@@ -23,9 +23,9 @@
 
 </div>
 
-[![Watch the Argos intro video (83 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
+[![Watch the Argos intro video (92 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
 
-Latest intro video (83 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
+Latest intro video (92 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
 
 Argos keeps each part of your life in a space, such as a course, a project or your health notes. A space has
 its own chat, tasks, events, memories and files. Tell it *"put the midterm talk on Monday at 3 and have me draft the

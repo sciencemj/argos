@@ -8,6 +8,7 @@ import {
   useVoiceSettings,
   type VoiceModel,
 } from "../../api";
+import { t } from "../../i18n";
 import {
   btn,
   Chip,
@@ -19,10 +20,14 @@ import {
 import { DownloadProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
-  mlx_platform:
+  mlx_platform: t(
     "앱 안 음성 인식은 Apple Silicon Mac에서만 돌아요. 명령 창 마이크는 브라우저 받아쓰기를 써요.",
-  mlx_missing:
+    "In-app speech recognition only runs on Macs with Apple silicon. The command bar microphone uses the browser's dictation instead.",
+  ),
+  mlx_missing: t(
     "이 설치에는 MLX 음성 라이브러리(mlx-audio)가 없어요 (개발: uv sync). 명령 창 마이크는 브라우저 받아쓰기를 써요.",
+    "This install doesn't have the MLX speech library, mlx-audio (development: uv sync). The command bar microphone uses the browser's dictation instead.",
+  ),
 };
 
 const size = (bytes: number) =>
@@ -56,21 +61,21 @@ function Row({
         <span className="ml-auto flex flex-wrap items-center gap-2">
           {model.state === "absent" && (
             <>
-              <Chip>없음</Chip>
+              <Chip>{t("없음", "Not installed")}</Chip>
               <button
                 type="button"
                 className={btn.outline}
                 disabled={busy || blocked}
                 onClick={() => download.mutate(model.key)}
               >
-                받기
+                {t("받기", "Download")}
               </button>
             </>
           )}
           {model.state === "downloading" && <DownloadProgress job={progress} />}
           {model.state === "in_use" && (
             <>
-              <Chip>사용 중</Chip>
+              <Chip>{t("사용 중", "In use")}</Chip>
               <button
                 type="button"
                 className={btn.ghost}
@@ -79,7 +84,7 @@ function Row({
                   save.mutate({ model: null, polish_enabled: polish })
                 }
               >
-                끄기
+                {t("끄기", "Turn off")}
               </button>
             </>
           )}
@@ -91,7 +96,7 @@ function Row({
                 disabled={busy}
                 onClick={() => setConfirm(true)}
               >
-                지우기
+                {t("지우기", "Delete")}
               </button>
               <button
                 type="button"
@@ -101,7 +106,7 @@ function Row({
                   save.mutate({ model: model.key, polish_enabled: polish })
                 }
               >
-                사용
+                {t("사용", "Use")}
               </button>
             </>
           )}
@@ -113,9 +118,12 @@ function Row({
       <ErrorText error={download.error ?? remove.error ?? save.error} />
       <ConfirmDialog
         open={confirm}
-        title={`${model.label}을(를) 지울까요?`}
-        message={`이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 다시 받아야 해요.`}
-        confirm="지우기"
+        title={t(`${model.label}을(를) 지울까요?`, `Delete ${model.label}?`)}
+        message={t(
+          `이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 다시 받아야 해요.`,
+          `This deletes the downloaded files (${size(model.size)}) from this Mac. To use the model again, you'll have to download it again.`,
+        )}
+        confirm={t("지우기", "Delete")}
         danger
         onConfirm={() => {
           setConfirm(false);
@@ -140,13 +148,11 @@ export function VoiceSection() {
     >
       <SectionTitle
         id="voice-models"
-        title="음성 인식 (로컬 MLX)"
-        hint={
-          <>
-            명령 창 마이크를 누르는 동안 녹음해 이 Mac 안에서 받아써요. 소리는
-            저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.
-          </>
-        }
+        title={t("음성 인식 (로컬 MLX)", "Speech recognition (local MLX)")}
+        hint={t(
+          "명령 창 마이크를 누르는 동안 녹음해 이 Mac 안에서 받아써요. 소리는 저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.",
+          "Press the command bar microphone to record, and your words are transcribed on this Mac. Audio isn't saved. With no model chosen, the browser's dictation is used.",
+        )}
       />
       {data?.unavailable && (
         <p role="note" className="m-0 text-[12px] text-text-2">
@@ -166,11 +172,16 @@ export function VoiceSection() {
             })
           }
         />
-        음성 받아쓰기 자동 정리 (Typeless 방식 · 로컬 LLM)
+        {t(
+          "음성 받아쓰기 자동 정리 (Typeless 방식 · 로컬 LLM)",
+          "Clean up dictation automatically (like Typeless · local LLM)",
+        )}
       </label>
       <p className="m-0 -mt-1.5 pl-6 text-[12px] text-meta">
-        추임새·반복을 지우고 말하다 고친 부분은 고친 대로 남겨요. 라우터의 빠른
-        로컬 모델만 읽고, 없으면 원문 그대로 넣어요.
+        {t(
+          "추임새·반복을 지우고 말하다 고친 부분은 고친 대로 남겨요. 라우터의 빠른 로컬 모델만 읽고, 없으면 원문 그대로 넣어요.",
+          "Removes filler words and repeats. When you correct yourself, only the correction stays. Only the router's fast local model reads the text. Without one, your words go in unchanged.",
+        )}
       </p>
       <ErrorText error={save.error} />
       <ul className="m-0 list-none p-0">

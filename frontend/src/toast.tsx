@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { t } from "./i18n";
 import { CloseIcon } from "./icons";
 
 type Toast = {
@@ -138,8 +139,8 @@ export function Toaster() {
             </span>
             <button
               type="button"
-              aria-label="닫기"
-              title="닫기"
+              aria-label={t("닫기", "Close")}
+              title={t("닫기", "Close")}
               className="-m-1 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-on-dark/75 hover:text-on-dark"
               onClick={dismiss}
             >
@@ -182,7 +183,7 @@ export function Toaster() {
             undo?.();
           }}
         >
-          되돌리기
+          {t("되돌리기", "Undo")}
         </button>
       )}
     </div>

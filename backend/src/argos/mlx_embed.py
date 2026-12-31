@@ -19,6 +19,7 @@ import httpx2
 
 from argos import mlx_models
 from argos.config import Settings
+from argos.i18n import t
 from argos.mlx_models import Entry, MlxDownloads, ModelsLocation, Unavailable
 from argos.runtime import LLMError, MlxLocalRuntime
 from argos.supervisor import JobSupervisor
@@ -50,7 +51,10 @@ CATALOG: dict[str, EmbeddingModel] = {
             size=351_230_811,
             dim=1024,
             license="Apache-2.0",
-            note="100개 넘는 언어, 한국어 검색 품질이 좋아요 (추천)",
+            note=lambda: t(
+                "100개 넘는 언어, 한국어 검색 품질이 좋아요 (추천)",
+                "Over 100 languages, good at searching Korean (recommended)",
+            ),
             query_prefix=(
                 "Instruct: Given a web search query, retrieve relevant passages that "
                 "answer the query\nQuery:"
@@ -64,7 +68,7 @@ CATALOG: dict[str, EmbeddingModel] = {
             size=252_418_075,
             dim=384,
             license="MIT",
-            note="가장 가볍고 빨라요",
+            note=lambda: t("가장 가볍고 빨라요", "The lightest and fastest"),
             query_prefix="query: ",
             doc_prefix="passage: ",
         ),
@@ -154,7 +158,7 @@ class MlxEmbedder:
         prefix = self.entry.query_prefix if query else self.entry.doc_prefix
         out: list[list[float]] = []
         for start in range(0, len(texts), self.batch):  # chat can take its turn between
-            part = [prefix + t for t in texts[start : start + self.batch]]
+            part = [prefix + text for text in texts[start : start + self.batch]]
 
             def work(loaded: Any, part: list[str] = part) -> list[list[float]]:
                 return loaded.embed(part)

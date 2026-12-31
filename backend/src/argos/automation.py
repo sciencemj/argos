@@ -39,6 +39,7 @@ from argos import privacy, services
 from argos.config import Settings
 from argos.connectors import get_state, put_state, seed_cursor
 from argos.db import Base
+from argos.i18n import t
 from argos.models import (
     UNKNOWN,
     AgentRun,
@@ -473,7 +474,8 @@ class Automations:
                     return await self._finish(session, row, "skipped", error="disabled")
                 sources = await sources_of(session, entry) if entry is not None else set[str]()
                 prompt = render(rule.prompt_template, values_for(rule, entry, now, self.tz))
-                body = f"[자동화 · {rule.name}]\n{prompt}"
+                head = t(f"[자동화 · {rule.name}]", f"[Automation · {rule.name}]")
+                body = f"{head}\n{prompt}"
                 row.status = "starting"
                 message_id = new_id()
                 row.message_id = message_id

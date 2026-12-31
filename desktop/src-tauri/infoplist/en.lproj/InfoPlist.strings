@@ -1,0 +1,2 @@
+NSMicrophoneUsageDescription = "Argos uses the microphone only while you dictate. Audio isn't saved.";
+NSSpeechRecognitionUsageDescription = "Turns what you dictate into text.";

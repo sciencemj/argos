@@ -13,6 +13,7 @@ from markdown_it import MarkdownIt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from argos.i18n import t
 from argos.models import AgentRunStep, Message
 
 CLOSER = {
@@ -191,22 +192,26 @@ def plain(text: str, steps: list[AgentRunStep], tools: Iterable[str], results: b
         done = next(
             (r for r in ran if r[0].tool_name == span.tool and _same(r[0].args_json, raw)), None
         )
-        label = f"도구 {span.tool}" if span.tool else "도구"
+        name = f" {span.tool}" if span.tool else ""
         if done is None:
-            note = f"(글로만 쓴 {label} 호출은 실행되지 않았어요)"
+            note = t(
+                f"(글로만 쓴 도구{name} 호출은 실행되지 않았어요)",
+                f"(The{name} tool call was only written as text, so it didn't run)",
+            )
         elif not results:
             note = ""
         else:
             result = json.dumps(done[1].result_json, ensure_ascii=False, default=str)
             # A result may itself quote markup (a web page): never let it back in.
             short = "…" if _OPENER.search(result) else result[:RESULT_CHARS]
-            note = f"({label} 결과: {short}{'…' if len(result) > RESULT_CHARS else ''})"
+            short += "…" if len(result) > RESULT_CHARS else ""
+            note = t(f"(도구{name} 결과: {short})", f"(Result of the{name} tool: {short})")
         if done is not None:
             ran.remove(done)
         out += text[at : span.start] + note
         at = span.end
     out = (out + text[at:]).strip()
-    return out or "(도구를 썼어요)"  # no provider takes an empty turn
+    return out or t("(도구를 썼어요)", "(Used a tool)")  # no provider takes an empty turn
 
 
 def _same(args: Any, raw: str) -> bool:

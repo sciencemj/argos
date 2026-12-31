@@ -23,9 +23,9 @@
 
 </div>
 
-[![Argos 소개 영상 (83초) 보기](site/assets/poster-ko.jpg)](https://sciencemj.github.io/argos/#video)
+[![Argos 소개 영상 (92초) 보기](site/assets/poster-ko.jpg)](https://sciencemj.github.io/argos/#video)
 
-최신 소개 영상(83초): [소개 페이지에서 보기](https://sciencemj.github.io/argos/#video) · MP4 ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4)) · 인터랙티브 HTML ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.html))
+최신 소개 영상(92초): [소개 페이지에서 보기](https://sciencemj.github.io/argos/#video) · MP4 ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4)) · 인터랙티브 HTML ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.html))
 
 Argos에서는 과목, 프로젝트, 건강 기록처럼 따로 챙기고 싶은 일을 스페이스로 나눠요. 스페이스마다 채팅, 할 일,
 일정, 기억, 자료가 있어요. "월요일 3시에 중간 발표 잡고 전날까지 슬라이드 초안도 넣어 줘"라고 쓰면 에이전트가

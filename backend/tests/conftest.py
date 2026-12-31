@@ -56,6 +56,13 @@ def fake_ollama(request: httpx2.Request) -> httpx2.Response:
 
 
 @pytest.fixture(autouse=True)
+def korean(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The language is the process's: every test starts in Korean and leaves it so. One in
+    English calls `i18n.set_language("en")` (with a client: after the app started)."""
+    monkeypatch.setattr("argos.i18n._language", "ko")
+
+
+@pytest.fixture(autouse=True)
 def no_real_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every app in tests talks to a fake Ollama server (model list only; /v1/systemone
     answers 404) instead of a real one; a test installs its own transport to change that."""

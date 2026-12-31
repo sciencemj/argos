@@ -1,0 +1,2 @@
+NSMicrophoneUsageDescription = "명령 창에서 누르고 말하는 동안만 마이크를 써요. 소리는 저장하지 않아요.";
+NSSpeechRecognitionUsageDescription = "누르고 말한 내용을 글자로 바꿔 명령 창에 넣어요.";

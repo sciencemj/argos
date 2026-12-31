@@ -16,7 +16,9 @@ import {
   useSpaces,
 } from "./api";
 import { dragRegion } from "./desktop";
+import { t } from "./i18n";
 import { CheckIcon, DogIcon } from "./icons";
+import { LanguageChoice } from "./language";
 import { ConnectorsSection } from "./pages/settings/ConnectorsSection";
 import { MlxModelsSection } from "./pages/settings/MlxModelsSection";
 import { NotificationsSection } from "./pages/settings/NotificationsSection";
@@ -40,25 +42,61 @@ type StepId =
 
 const TITLES: Record<StepId, [string, string]> = {
   welcome: [
-    "Argos 0.4에 오신 걸 환영해요",
-    "이 Mac에서 도는 나만의 AI OS로 새로 만들었어요. 몇 가지만 정하면 바로 쓸 수 있어요.",
+    t("Argos 0.4에 오신 걸 환영해요", "Welcome to Argos 0.4"),
+    t(
+      "이 Mac에서 도는 나만의 AI OS로 새로 만들었어요. 몇 가지만 정하면 바로 쓸 수 있어요.",
+      "Rebuilt as your own AI OS that runs on this Mac. Choose a few things and you're ready to go.",
+    ),
   ],
   import: [
-    "쓰던 설정 가져오기",
-    "0.3에서 쓰던 연결이 이 Mac에 남아 있어요. 예전 파일은 읽기만 해요. 키체인 접근을 물으면 허용해 주세요.",
+    t("쓰던 설정 가져오기", "Import your old settings"),
+    t(
+      "0.3에서 쓰던 연결이 이 Mac에 남아 있어요. 예전 파일은 읽기만 해요. 키체인 접근을 물으면 허용해 주세요.",
+      "The connections you used in 0.3 are still on this Mac. The old files are only read. If macOS asks for keychain access, allow it.",
+    ),
   ],
-  model: ["모델 연결", "대화에 쓸 모델을 하나 이상 연결해요."],
-  space: ["첫 스페이스", "과목이나 프로젝트처럼 주제별 공간을 만들어요."],
+  model: [
+    t("모델 연결", "Connect a model"),
+    t(
+      "대화에 쓸 모델을 하나 이상 연결해요.",
+      "Connect at least one model to chat with.",
+    ),
+  ],
+  space: [
+    t("첫 스페이스", "Your first space"),
+    t(
+      "과목이나 프로젝트처럼 주제별 공간을 만들어요.",
+      "Make a space for each topic, such as a course or a project.",
+    ),
+  ],
   connect: [
-    "캘린더 · LMS",
-    "연결을 켜고 동기화한 뒤, LMS 과목이 들어갈 스페이스를 골라 주세요.",
+    t("캘린더 · LMS", "Calendar · LMS"),
+    t(
+      "연결을 켜고 동기화한 뒤, LMS 과목이 들어갈 스페이스를 골라 주세요.",
+      "Turn on a connection and sync it, then choose a space for each LMS course.",
+    ),
   ],
   cleanup: [
-    "겹치는 마감 정리",
-    "0.3이 캘린더에 올린 마감 중, 새 버전이 다시 올린 것만 보여요. 직접 적은 마감은 건드리지 않아요.",
+    t("겹치는 마감 정리", "Remove duplicate deadlines"),
+    t(
+      "0.3이 캘린더에 올린 마감 중, 새 버전이 다시 올린 것만 보여요. 직접 적은 마감은 건드리지 않아요.",
+      "These are deadlines 0.3 put in your calendar and this version added again. Deadlines you wrote yourself are left alone.",
+    ),
   ],
-  notify: ["알림", "마감과 승인 요청을 놓치지 않게 알려 줘요."],
-  done: ["준비 끝", "설정에서 언제든 이 화면을 다시 열 수 있어요."],
+  notify: [
+    t("알림", "Notifications"),
+    t(
+      "마감과 승인 요청을 놓치지 않게 알려 줘요.",
+      "Hear about deadlines and approval requests in time.",
+    ),
+  ],
+  done: [
+    t("준비 끝", "All set"),
+    t(
+      "설정에서 언제든 이 화면을 다시 열 수 있어요.",
+      "You can open this guide again from Settings at any time.",
+    ),
+  ],
 };
 
 /** Entrance order for `.setup-item`. */
@@ -150,7 +188,7 @@ function ImportStep({ legacy }: { legacy: Legacy }) {
           <Pick
             checked={calendar}
             onChange={setCalendar}
-            title="iCloud 캘린더"
+            title={t("iCloud 캘린더", "iCloud Calendar")}
             detail={legacy.calendar.username}
           />
         </Row>
@@ -160,7 +198,7 @@ function ImportStep({ legacy }: { legacy: Legacy }) {
           <Pick
             checked={lms}
             onChange={setLms}
-            title="학교 LMS"
+            title={t("학교 LMS", "School LMS")}
             detail={legacy.lms.url}
           />
         </Row>
@@ -175,13 +213,22 @@ function ImportStep({ legacy }: { legacy: Legacy }) {
               checked={value.on}
               onChange={(on) => set({ on })}
               title={p.name}
-              detail={`모델 연결 · ${p.kind}`}
+              detail={t(
+                `모델 연결 · ${p.kind}`,
+                `Model connection · ${p.kind}`,
+              )}
             />
             {value.on && (
               <input
                 className={field}
-                aria-label={`${p.name} 모델 이름`}
-                placeholder="모델 이름 (예: llama3.2)"
+                aria-label={t(
+                  `${p.name} 모델 이름`,
+                  `Model name for ${p.name}`,
+                )}
+                placeholder={t(
+                  "모델 이름 (예: llama3.2)",
+                  "Model name (e.g. llama3.2)",
+                )}
                 value={value.model}
                 onChange={(e) => set({ model: e.target.value })}
               />
@@ -198,7 +245,9 @@ function ImportStep({ legacy }: { legacy: Legacy }) {
         }
         onClick={() => run.mutate({ calendar, lms, providers: chosen })}
       >
-        {run.isPending ? "가져오는 중…" : "선택한 항목 가져오기"}
+        {run.isPending
+          ? t("가져오는 중…", "Importing…")
+          : t("선택한 항목 가져오기", "Import selected")}
       </button>
     </div>
   );
@@ -236,8 +285,8 @@ function SpaceStep() {
       >
         <input
           className={field}
-          aria-label="스페이스 이름"
-          placeholder="예: 알고리즘"
+          aria-label={t("스페이스 이름", "Space name")}
+          placeholder={t("예: 알고리즘", "e.g. Algorithms")}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -246,7 +295,7 @@ function SpaceStep() {
           className={btn.outline}
           disabled={create.isPending}
         >
-          추가
+          {t("추가", "Add")}
         </button>
       </form>
       {create.error && <ErrorText error={create.error} />}
@@ -267,15 +316,23 @@ function CleanupStep() {
       {found.error && <ErrorText error={found.error} />}
       {remove.data && (
         <p className="pop-in m-0 text-[13.5px] text-text">
-          {remove.data.deleted}개를 지웠어요.
+          {t(
+            `${remove.data.deleted}개를 지웠어요.`,
+            `Deleted ${remove.data.deleted} ${remove.data.deleted === 1 ? "deadline" : "deadlines"}.`,
+          )}
           {remove.data.kept > 0 &&
-            ` ${remove.data.kept}개는 그사이 바뀌어서 그대로 뒀어요.`}
+            t(
+              ` ${remove.data.kept}개는 그사이 바뀌어서 그대로 뒀어요.`,
+              ` Kept ${remove.data.kept} that changed in the meantime.`,
+            )}
         </p>
       )}
       {!list.length && !found.error && (
         <p className="m-0 break-keep text-[13.5px] text-text-2">
-          겹치는 마감이 없어요. 앞 단계에서 LMS와 캘린더를 차례로 동기화한 뒤
-          다시 확인해 주세요.
+          {t(
+            "겹치는 마감이 없어요. 앞 단계에서 LMS와 캘린더를 차례로 동기화한 뒤 다시 확인해 주세요.",
+            "No duplicate deadlines. Go back a step, sync the LMS and then the calendar, and check again.",
+          )}
         </p>
       )}
       {list.map((d, i) => (
@@ -289,7 +346,7 @@ function CleanupStep() {
               setKept(next);
             }}
             title={d.title}
-            detail={`${d.due_at ? formatWhen(d.due_at) : "마감 없음"} · ${d.calendar}`}
+            detail={`${d.due_at ? formatWhen(d.due_at) : t("마감 없음", "No deadline")} · ${d.calendar}`}
           />
         </Row>
       ))}
@@ -301,7 +358,7 @@ function CleanupStep() {
           disabled={found.isFetching}
           onClick={() => found.refetch()}
         >
-          다시 확인
+          {t("다시 확인", "Check again")}
         </button>
         {list.length > 0 && (
           <button
@@ -310,15 +367,18 @@ function CleanupStep() {
             disabled={!hrefs.length || remove.isPending}
             onClick={() => setAsking(true)}
           >
-            {hrefs.length}개 지우기
+            {t(`${hrefs.length}개 지우기`, `Delete ${hrefs.length}`)}
           </button>
         )}
       </div>
       <ConfirmDialog
         open={asking}
-        title="예전 마감 지우기"
-        message={`iCloud 캘린더에서 ${hrefs.length}개를 지워요. 되돌릴 수 없어요.`}
-        confirm="지우기"
+        title={t("예전 마감 지우기", "Delete old deadlines")}
+        message={t(
+          `iCloud 캘린더에서 ${hrefs.length}개를 지워요. 되돌릴 수 없어요.`,
+          `This deletes ${hrefs.length} ${hrefs.length === 1 ? "deadline" : "deadlines"} from iCloud Calendar. It can't be undone.`,
+        )}
+        confirm={t("지우기", "Delete")}
         danger
         onClose={() => setAsking(false)}
         onConfirm={() => {
@@ -382,7 +442,7 @@ export function SetupPage() {
       >
         <div
           role="progressbar"
-          aria-label="설정 진행"
+          aria-label={t("설정 진행", "Setup progress")}
           aria-valuemin={1}
           aria-valuemax={steps.length}
           aria-valuenow={at + 1}
@@ -394,7 +454,7 @@ export function SetupPage() {
           />
         </div>
         <button type="button" className={btn.ghost} onClick={leave}>
-          나중에 하기
+          {t("나중에 하기", "Do this later")}
         </button>
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
@@ -428,14 +488,22 @@ export function SetupPage() {
             </p>
           </div>
           {step === "welcome" && (
-            <button
-              type="button"
-              className={`${btn.cta} setup-item`}
-              style={order(4)}
-              onClick={() => go(at + 1)}
-            >
-              시작하기
-            </button>
+            <>
+              <div
+                className="setup-item flex flex-col items-center gap-2"
+                style={order(3)}
+              >
+                <LanguageChoice />
+              </div>
+              <button
+                type="button"
+                className={`${btn.cta} setup-item`}
+                style={order(4)}
+                onClick={() => go(at + 1)}
+              >
+                {t("시작하기", "Get started")}
+              </button>
+            </>
           )}
           {step === "done" && (
             <button
@@ -444,7 +512,7 @@ export function SetupPage() {
               style={order(4)}
               onClick={leave}
             >
-              Argos 열기
+              {t("Argos 열기", "Open Argos")}
             </button>
           )}
           {step === "import" && legacy && <ImportStep legacy={legacy} />}
@@ -468,14 +536,14 @@ export function SetupPage() {
             className={btn.ghost}
             onClick={() => go(at - 1)}
           >
-            이전
+            {t("이전", "Back")}
           </button>
           <button
             type="button"
             className={btn.outline}
             onClick={() => go(at + 1)}
           >
-            다음
+            {t("다음", "Next")}
           </button>
         </footer>
       )}

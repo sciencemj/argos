@@ -27,7 +27,7 @@ async def restarting(loop: Callable[[], Awaitable[object]], retry: float = 30.0)
 @dataclass
 class Job:
     id: str
-    name: str
+    label: Callable[[], str]
     kind: str
     task: asyncio.Task[Any] = field(repr=False)
     status: JobStatus = "running"
@@ -40,6 +40,10 @@ class Job:
     done: int | None = None
     total: int | None = None
     shown_at: float = field(default=0.0, repr=False)  # when progress was last sent
+
+    @property
+    def name(self) -> str:
+        return self.label()
 
     def note(self, line: str, keep: int = 20) -> None:
         """A log line the Process Manager shows (the latest `keep` are kept)."""
@@ -61,7 +65,7 @@ class JobSupervisor:
 
     def start(
         self,
-        name: str,
+        name: str | Callable[[], str],  # called each time: follows the app's language
         coro: Coroutine[Any, Any, Any],
         *,
         kind: str = "task",
@@ -70,8 +74,12 @@ class JobSupervisor:
         if self._closed:
             coro.close()
             raise RuntimeError("supervisor is shut down")
-        task = asyncio.create_task(coro, name=name)
-        job = Job(id=new_id(), name=name, kind=kind, task=task, ref=ref)
+
+        def label() -> str:
+            return name() if callable(name) else name
+
+        task = asyncio.create_task(coro, name=label())
+        job = Job(id=new_id(), label=label, kind=kind, task=task, ref=ref)
         self._jobs[job.id] = job
         job.task.add_done_callback(lambda _t: self._finished(job))
         self._notify(job)

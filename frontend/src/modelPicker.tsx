@@ -19,6 +19,7 @@ import {
   useProviderLists,
   useProviderModels,
 } from "./api";
+import { t } from "./i18n";
 import {
   BoltIcon,
   BoxIcon,
@@ -112,7 +113,7 @@ function ModelSearch({
       if (typed && group.custom && !group.items.some((i) => i.label === typed))
         items.push({
           value: group.custom(typed),
-          label: `“${typed}” 직접 쓰기`,
+          label: t(`“${typed}” 직접 쓰기`, `Use “${typed}”`),
         });
       return { ...group, items };
     })
@@ -149,7 +150,7 @@ function ModelSearch({
           // biome-ignore lint/a11y/noAutofocus: the list was just opened to pick from
           autoFocus
           role="combobox"
-          aria-label={`${name} 검색`}
+          aria-label={t(`${name} 검색`, `Search models: ${name}`)}
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={flat[at] ? `${listId}-${at}` : undefined}
@@ -175,7 +176,7 @@ function ModelSearch({
         >
           {flat.length === 0 && typed && (
             <p className="m-0 px-2.5 py-2 text-[13.5px] text-meta">
-              맞는 모델이 없어요.
+              {t("맞는 모델이 없어요.", "No matching models.")}
             </p>
           )}
           {shown.map((group) => (
@@ -305,7 +306,7 @@ function ModelMenu({
         >
           <ModelSearch
             label={name}
-            placeholder="모델 검색"
+            placeholder={t("모델 검색", "Search models")}
             value={value}
             groupsFor={() => groups}
             onChoose={(next) => {
@@ -327,7 +328,7 @@ const Chevron = ({ open }: { open: boolean }) => (
   </span>
 );
 
-const LOADING = "모델을 불러오는 중…";
+const LOADING = t("모델을 불러오는 중…", "Loading models…");
 
 /** One connection's model, from its list or typed. "" is `top` (when there is one). */
 export function ModelField({
@@ -337,7 +338,7 @@ export function ModelField({
   list,
   loading = false,
   top,
-  placeholder = "모델 고르기",
+  placeholder = t("모델 고르기", "Choose a model"),
 }: {
   label: string;
   value: string;
@@ -360,7 +361,10 @@ export function ModelField({
     : list?.error
       ? errorText(422, { code: list.error })
       : items.length === 0
-        ? "목록이 없으면 위에 모델 이름을 적어 주세요."
+        ? t(
+            "목록이 없으면 위에 모델 이름을 적어 주세요.",
+            "If there's no list, type the model name above.",
+          )
         : undefined;
   return (
     <ModelMenu
@@ -458,19 +462,19 @@ const split = (value: string): Pin | undefined => {
 
 // Order and words of the thinking choice ("" keeps the connection's or the model's own).
 export const EFFORT_LABEL: Record<Effort, string> = {
-  off: "생각 안 함",
-  on: "생각함",
-  low: "생각 낮게",
-  medium: "생각 보통",
-  high: "생각 높게",
-  xhigh: "생각 아주 높게",
-  max: "생각 최대",
+  off: t("생각 안 함", "No thinking"),
+  on: t("생각함", "Thinking"),
+  low: t("생각 낮게", "Low thinking"),
+  medium: t("생각 보통", "Medium thinking"),
+  high: t("생각 높게", "High thinking"),
+  xhigh: t("생각 아주 높게", "Very high thinking"),
+  max: t("생각 최대", "Max thinking"),
 };
-/** Beside a model's name: "보통", but "생각 안 함" in full. */
+/** Beside a model's name: "보통" ("Medium"), but "생각 안 함" in full. */
 const shortEffort = (effort: Effort) =>
   effort === "off"
     ? EFFORT_LABEL.off
-    : EFFORT_LABEL[effort].replace("생각 ", "");
+    : EFFORT_LABEL[effort].replace(/^생각 | thinking$/, "");
 
 /** Our own drawings: what kind of connection it is. */
 const KIND_ICON: Record<Provider["kind"], ReactNode> = {
@@ -539,11 +543,11 @@ function EffortSteps({
   return (
     <div className="flex items-center gap-3">
       <span className="w-[88px] shrink-0 text-[13px] font-medium text-text">
-        {value ? EFFORT_LABEL[value] : "생각 기본"}
+        {value ? EFFORT_LABEL[value] : t("생각 기본", "Default thinking")}
       </span>
       <div
         role="radiogroup"
-        aria-label="생각"
+        aria-label={t("생각", "Thinking")}
         className="relative flex h-6 max-w-[240px] min-w-0 flex-1 touch-none rounded-full bg-inset has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-cta"
       >
         {at >= 0 && (
@@ -591,11 +595,15 @@ function EffortSteps({
       <button
         type="button"
         aria-pressed={!value}
-        title="연결이나 모델에 정해 둔 대로"
+        title={t(
+          "연결이나 모델에 정해 둔 대로",
+          "As set for the connection or model",
+        )}
         className={`h-7 shrink-0 cursor-pointer rounded-full border px-3 text-[12px] whitespace-nowrap transition-colors ${value ? "border-line text-text-2 hover:border-step-3 hover:text-ink" : "border-transparent bg-inset font-medium text-ink"}`}
         onClick={() => onChange("")}
       >
-        기본{usual && ` · ${shortEffort(usual)}`}
+        {t("기본", "Default")}
+        {usual && ` · ${shortEffort(usual)}`}
       </button>
     </div>
   );
@@ -608,17 +616,17 @@ function TurboRow({ turbo }: { turbo: ReturnType<typeof useTurboOf> }) {
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-3">
         <span className="w-[88px] shrink-0 text-[13px] font-medium text-text">
-          터보 모드
+          {t("터보 모드", "Turbo mode")}
         </span>
         <Segments
-          label="Qwen4 터보 모드"
+          label={t("Qwen4 터보 모드", "Qwen4 turbo mode")}
           value={turbo.value}
           options={[
-            { value: "off", label: "끄기" },
-            { value: "on", label: "켜기" },
+            { value: "off", label: t("끄기", "Off") },
+            { value: "on", label: t("켜기", "On") },
             {
               value: "extreme",
-              label: "최고 속도",
+              label: t("최고 속도", "Fastest"),
               disabled: !!turbo.missing,
               why: turbo.missing && FASTEST,
             },
@@ -628,14 +636,16 @@ function TurboRow({ turbo }: { turbo: ReturnType<typeof useTurboOf> }) {
       </div>
       <p className="m-0 text-[12px] break-keep text-meta">
         {turbo.missing && `${FASTEST} `}
-        다음 답부터 써요.
+        {t("다음 답부터 써요.", "Used from the next answer on.")}
       </p>
       <ErrorText error={turbo.error} />
     </div>
   );
 }
-const FASTEST =
-  "최고 속도는 설정의 앱 안 모델에서 새 파일을 받으면 고를 수 있어요.";
+const FASTEST = t(
+  "최고 속도는 설정의 앱 안 모델에서 새 파일을 받으면 고를 수 있어요.",
+  "To choose Fastest, download the new file under In-app MLX models in Settings.",
+);
 
 /** The composer's one button for who answers and how. Its panel: the bots, any model of any
  * connection or the automatic choice, how long it thinks, and Qwen4's turbo mode. */
@@ -669,8 +679,17 @@ export function ModelPicker({
   useAway(root, open, () => setOpen(false));
   const own = providers.find((p) => p.id === bot?.provider_id);
   const auto = own
-    ? { label: "봇 모델", hint: `${own.name} · ${bot?.model || own.model_id}` }
-    : { label: "모델 자동", hint: "라우터가 메시지마다 골라요" };
+    ? {
+        label: t("봇 모델", "Bot's model"),
+        hint: `${own.name} · ${bot?.model || own.model_id}`,
+      }
+    : {
+        label: t("모델 자동", "Auto model"),
+        hint: t(
+          "라우터가 메시지마다 골라요",
+          "The router picks one for each message",
+        ),
+      };
   const { pin, provider, model } = chosen;
   const name = pin ? (model?.label ?? pin.model_id) : auto.label;
   // What answers without a pick here: a bot's own model.
@@ -680,8 +699,9 @@ export function ModelPicker({
   );
   const fast =
     turbo?.value === "on"
-      ? "터보 모드 켜짐"
-      : turbo?.value === "extreme" && "터보 모드: 최고 속도";
+      ? t("터보 모드 켜짐", "Turbo mode on")
+      : turbo?.value === "extreme" &&
+        t("터보 모드: 최고 속도", "Turbo mode: Fastest");
   const how = effort && EFFORT_LABEL[effort];
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: watches what is inside it
@@ -706,7 +726,7 @@ export function ModelPicker({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`모델: ${[name, how, fast].filter(Boolean).join(" · ")}`}
+        aria-label={`${t("모델", "Model")}: ${[name, how, fast].filter(Boolean).join(" · ")}`}
         title={[
           pin
             ? `${provider?.name} · ${pin.model_id}`
@@ -807,7 +827,10 @@ function Panel({
       return {
         ...head,
         items: [],
-        note: "비공개 스페이스에서는 쓸 수 없어요.",
+        note: t(
+          "비공개 스페이스에서는 쓸 수 없어요.",
+          "Not available in private spaces.",
+        ),
       };
     const list = lists[i];
     const open = (list?.models ?? []).filter(
@@ -819,7 +842,7 @@ function Panel({
       vision: m.vision,
       hint:
         [
-          m.id === provider.model_id && "기본 모델",
+          m.id === provider.model_id && t("기본 모델", "Default model"),
           // Ollama can pass a model on to the cloud.
           m.locality !== provider.locality && localityLabel(m.locality),
         ]
@@ -834,7 +857,7 @@ function Panel({
         : list.error
           ? errorText(422, { code: list.error })
           : items.length === 0
-            ? "고를 수 있는 모델이 없어요."
+            ? t("고를 수 있는 모델이 없어요.", "No models to choose from.")
             : undefined,
       custom: list && !list.complete ? (n) => join(provider.id, n) : undefined,
     };
@@ -843,13 +866,15 @@ function Panel({
   return (
     <div
       role="dialog"
-      aria-label="답할 모델과 방식"
+      aria-label={t("답할 모델과 방식", "Model and how it answers")}
       className={`${popover} menu-motion absolute right-2 bottom-full z-30 mb-1 flex max-h-[min(480px,70dvh)] w-[min(460px,calc(100%-16px))] origin-bottom-right flex-col overflow-hidden`}
     >
       <ModelSearch
-        label="모델"
+        label={t("모델", "Model")}
         placeholder={
-          enabled.length > 1 ? "모든 연결에서 모델 검색" : "모델 검색"
+          enabled.length > 1
+            ? t("모든 연결에서 모델 검색", "Search models in all connections")
+            : t("모델 검색", "Search models")
         }
         value={pin ? join(pin.provider_id, pin.model_id) : AUTO}
         groupsFor={(searching) => [
@@ -862,7 +887,7 @@ function Panel({
         beside={
           enabled.length > 1 && (
             <fieldset
-              aria-label="연결"
+              aria-label={t("연결", "Connections")}
               className="m-0 flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-0 border-r border-line-soft p-0 py-1.5"
             >
               {enabled.map((p) => (
@@ -885,10 +910,10 @@ function Panel({
         {bots.length > 0 && (
           <div className="flex max-h-[84px] shrink-0 items-start gap-2 overflow-y-auto border-b border-line-soft px-4 py-2">
             <span className="shrink-0 pt-1.5 text-[12px] text-meta">
-              답할 봇
+              {t("답할 봇", "Answering bot")}
             </span>
             <Segments
-              label="답할 봇"
+              label={t("답할 봇", "Answering bot")}
               value={bot?.id ?? ""}
               options={[
                 { value: "", label: "Argos" },
@@ -921,7 +946,10 @@ function Panel({
               {/* The router may pick a model that cannot take it: then it is skipped. */}
               {routed && effort && (
                 <p className="m-0 text-[12px] text-meta">
-                  이 단계를 받는 모델에만 적용돼요.
+                  {t(
+                    "이 단계를 받는 모델에만 적용돼요.",
+                    "Applies only to models that take this level.",
+                  )}
                 </p>
               )}
             </div>

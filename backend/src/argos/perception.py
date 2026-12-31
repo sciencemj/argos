@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from argos import connectors, services
+from argos.i18n import t
 from argos.models import (
     AgentRun,
     AgentRunStep,
@@ -143,9 +144,20 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         ),
     ),
     ("rrn", re.compile(r"\b\d{6}-[1-4]\d{6}\b")),  # 주민등록번호
+    (  # a US social security number; those never issued stay
+        "ssn",
+        re.compile(r"(?<![\d-])(?!000|666|9)\d{3}([ -])(?!00)\d{2}\1(?!0000)\d{4}(?![\d-])"),
+    ),
     ("card", re.compile(r"\b(?:\d{4}[ -]?){3}\d{4}\b")),
     ("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")),
-    ("phone", re.compile(r"(?<![\d-])(?:\+82[ -]?|0)1[016-9][ -]?\d{3,4}[ -]?\d{4}(?![\d-])")),
+    (  # Korean mobile, American (ten bare digits could be any number: separators or +1 only)
+        "phone",
+        re.compile(
+            r"(?<![\d-])(?:\+82[ -]?|0)1[016-9][ -]?\d{3,4}[ -]?\d{4}(?![\d-])|"
+            r"(?<![\d.-])(?:(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[ .-])[2-9]\d{2}[ .-]|"
+            r"\+1[2-9]\d{2}[2-9]\d{2})\d{4}(?![\d-])"
+        ),
+    ),
 ]
 
 
@@ -221,7 +233,11 @@ async def recent(session: AsyncSession) -> list[dict[str, Any]]:
     return list(await connectors.get_state(session, RECENT, []))
 
 
-CLEARED_REPLY = "[감지 맥락이 지워져 답을 비웠어요]"
+def cleared_reply() -> str:
+    return t(
+        "[감지 맥락이 지워져 답을 비웠어요]",
+        "[Answer removed because the recent context it used was cleared]",
+    )
 
 
 async def read_then_cleared(session: AsyncSession, decision: dict[str, Any] | None) -> bool:
@@ -239,13 +255,14 @@ def scrub_step(kind: str, args: Any, result: Any) -> tuple[Any, Any]:
 
 async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
     """Forgets the captures and everything derived from them in runs that read them: the
-    reply body becomes CLEARED_REPLY (in the message and its event_log entries alike), the
+    reply body becomes `cleared_reply()` (in the message and its event_log entries alike), the
     tool steps after the first os_context call lose their inputs and outputs, as do the
     approvals they asked for, and states of artifacts drawn in those steps are deleted
     (event_log copies too). Returns the ids of those runs still going, for the caller to
     cancel (their pending approvals then expire); in the meantime they check CLEARED_AT
     before every tool call, step and reply. Written directly, not through services: an
     audited update would keep the old values in its own before_json."""
+    cleared = cleared_reply()
     async with services.write_lock(session):
         await connectors.put_state(session, RECENT, [])
         await connectors.put_state(session, CLEARED_AT, utcnow().isoformat())
@@ -255,13 +272,13 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
                 select(Message).where(
                     Message.run_id.in_(readers),
                     Message.role == "assistant",
-                    Message.body != CLEARED_REPLY,
+                    Message.body != cleared,  # one in the other language: written again
                 )
             )
         )
         ids = [m.id for m in replies]
         for message in replies:
-            message.body = CLEARED_REPLY
+            message.body = cleared
         await session.execute(delete(MessageThoughts).where(MessageThoughts.id.in_(ids)))
         await session.execute(  # they may have been summarised for later turns
             delete(ContextSummary).where(ContextSummary.space_id.in_({m.space_id for m in replies}))
@@ -335,7 +352,7 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
                         {**cast(dict[str, Any], value), "payload_json": {"cleared": True}},
                     )
                 elif "body" in value:
-                    setattr(entry, attr, {**cast(dict[str, Any], value), "body": CLEARED_REPLY})
+                    setattr(entry, attr, {**cast(dict[str, Any], value), "body": cleared})
     # After the commit: screens refetch the emptied replies, steps and artifacts.
     events = (
         [("message", i) for i in ids]
@@ -349,7 +366,7 @@ async def clear_recent(session: AsyncSession, hub: Hub) -> list[str]:
                 "object_type": object_type,
                 "object_id": object_id,
                 "actor": "system",
-                "data": {"body": CLEARED_REPLY} if object_type == "message" else {},
+                "data": {"body": cleared} if object_type == "message" else {},
             }
         )
     for run_id in {s.run_id for s in steps}:

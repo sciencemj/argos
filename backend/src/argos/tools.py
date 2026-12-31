@@ -25,6 +25,7 @@ from argos import drafts, follow_ups, full_auto, knowledge, page_text, perceptio
 from argos.agent_browser import AgentBrowser, BrowserError, Driver, Element
 from argos.config import Settings
 from argos.context_window import tokens
+from argos.i18n import t
 from argos.models import UNKNOWN, Approval, Draft, Event, Memory, Message, Space, Task, utcnow
 from argos.runtime import MEMORIES, ToolSpec
 from argos.schemas import (
@@ -740,11 +741,16 @@ async def browser_open(ctx: ToolContext, args: BrowserOpenArgs) -> Any:
         status = await driver.goto(url)
         return {**_answered(status, url), **await _page(ctx, driver)}
 
-    return await _browse(ctx, f"{urlsplit(url).hostname or url[:80]} 여는 중", work, opens=True)
+    host = urlsplit(url).hostname or url[:80]
+    return await _browse(ctx, t(f"{host} 여는 중", f"Opening {host}"), work, opens=True)
 
 
 async def browser_read(ctx: ToolContext, args: BrowserReadArgs) -> Any:
-    return await _browse(ctx, "페이지 읽는 중", lambda driver: _page(ctx, driver, args.whole))
+    return await _browse(
+        ctx,
+        t("페이지 읽는 중", "Reading the page"),
+        lambda driver: _page(ctx, driver, args.whole),
+    )
 
 
 async def browser_find(ctx: ToolContext, args: BrowserFindArgs) -> Any:
@@ -772,7 +778,8 @@ async def browser_find(ctx: ToolContext, args: BrowserFindArgs) -> Any:
             notes.append(f"{found.more} more matching part(s) are not shown: use more exact words.")
         return {**where, "found": True, "note": " ".join(notes), "page": UNTRUSTED + found.text}
 
-    return await _browse(ctx, f"페이지에서 '{words[:40]}' 찾는 중", work)
+    doing = t(f"페이지에서 '{words[:40]}' 찾는 중", f"Looking for '{words[:40]}' on the page")
+    return await _browse(ctx, doing, work)
 
 
 async def browser_screenshot(ctx: ToolContext, args: NoArgs) -> Any:
@@ -788,7 +795,7 @@ async def browser_screenshot(ctx: ToolContext, args: NoArgs) -> Any:
             "_image": await driver.screenshot(),
         }
 
-    return await _browse(ctx, "화면 보는 중", work)
+    return await _browse(ctx, t("화면 보는 중", "Looking at the page"), work)
 
 
 async def browser_back(ctx: ToolContext, args: NoArgs) -> Any:
@@ -796,7 +803,7 @@ async def browser_back(ctx: ToolContext, args: NoArgs) -> Any:
         await driver.back()
         return await _page(ctx, driver)
 
-    return await _browse(ctx, "뒤로 가는 중", work)
+    return await _browse(ctx, t("뒤로 가는 중", "Going back"), work)
 
 
 async def confirm_click(ctx: ToolContext, arguments: dict[str, Any]) -> str | None:
@@ -865,10 +872,9 @@ async def _still(ctx: ToolContext, driver: Driver, ref: str, asked: Element) -> 
         raise BrowserError(f"the text was typed, but Enter was not pressed: {why}")
 
 
-def _doing(ctx: ToolContext, what: str) -> str:
-    """For the watching user, with the name the page gives the element."""
-    name = ctx.asked.name[:40] if ctx.asked else ""
-    return f"'{name}'{what}" if name else what.removeprefix("에").strip()
+def _asked_name(ctx: ToolContext) -> str:
+    """For the watching user: the name the page gives the element."""
+    return ctx.asked.name[:40] if ctx.asked else ""
 
 
 async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
@@ -878,7 +884,9 @@ async def browser_click(ctx: ToolContext, args: BrowserRefArgs) -> Any:
             _browser(ctx).point(*at)
         return await _page(ctx, driver)
 
-    return await _browse(ctx, _doing(ctx, " 누르는 중"), work)
+    name = _asked_name(ctx)
+    doing = t(f"'{name}' 누르는 중", f"Clicking '{name}'") if name else t("누르는 중", "Clicking")
+    return await _browse(ctx, doing, work)
 
 
 async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
@@ -894,7 +902,11 @@ async def browser_type(ctx: ToolContext, args: BrowserTypeArgs) -> Any:
             await driver.enter(args.ref)
         return await _page(ctx, driver)
 
-    return await _browse(ctx, _doing(ctx, "에 입력하는 중"), work)
+    name = _asked_name(ctx)
+    doing = (
+        t(f"'{name}'에 입력하는 중", f"Typing in '{name}'") if name else t("입력하는 중", "Typing")
+    )
+    return await _browse(ctx, doing, work)
 
 
 async def delete_task(ctx: ToolContext, args: IdArgs) -> dict[str, Any]:

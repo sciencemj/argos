@@ -6,6 +6,7 @@ import {
   useSendMessage,
 } from "./api";
 import { hostScript, WORKER_SHIM, workerApp } from "./artifactRuntime";
+import { locale, t } from "./i18n";
 import { ConfirmDialog } from "./ui";
 
 /** Artifacts an agent drew with render_artifact. Everything renders inside an
@@ -282,7 +283,12 @@ export function ArtifactView({
     if (data?.type === "save_state") {
       const size = JSON.stringify(data.state ?? null).length;
       if (size > MAX_STATE) {
-        setNote("저장하려는 내용이 너무 커서 저장하지 않았어요.");
+        setNote(
+          t(
+            "저장하려는 내용이 너무 커서 저장하지 않았어요.",
+            "Not saved. There's too much to save.",
+          ),
+        );
         return;
       }
       const made = typeof data.base === "string" ? data.base : null;
@@ -294,7 +300,12 @@ export function ArtifactView({
     } else if (data?.type === "action") {
       const action = parseAction(data.name, data.payload);
       if (!action)
-        setNote(`허용되지 않은 요청(${String(data.name)})을 막았어요.`);
+        setNote(
+          t(
+            `허용되지 않은 요청(${String(data.name)})을 막았어요.`,
+            `Blocked a request that isn't allowed (${String(data.name)}).`,
+          ),
+        );
       // One request at a time: a frame can't stack prompts behind the open one.
       else setPending((open) => open ?? action);
     }
@@ -324,7 +335,12 @@ export function ArtifactView({
             });
           } else {
             // Someone else saved first: take theirs instead of overwriting it.
-            setNote("다른 화면에서 바뀐 상태로 맞췄어요.");
+            setNote(
+              t(
+                "다른 화면에서 바뀐 상태로 맞췄어요.",
+                "Updated with a change from another screen.",
+              ),
+            );
             const fresh = await saved.refetch();
             if (fresh.data) applyRef.current(fresh.data);
           }
@@ -405,7 +421,13 @@ export function ArtifactView({
           sourceStepId: stepId,
         },
         {
-          onSuccess: () => setNote(`할 일 '${action.title}'을 만들었어요.`),
+          onSuccess: () =>
+            setNote(
+              t(
+                `할 일 '${action.title}'을 만들었어요.`,
+                `Created the task “${action.title}”.`,
+              ),
+            ),
           onError: (e) => setNote(e.message),
         },
       );
@@ -413,15 +435,26 @@ export function ArtifactView({
       send.mutate(
         { body: action.text, sourceStepId: stepId },
         {
-          onSuccess: () => setNote("메시지를 보냈어요."),
+          onSuccess: () => setNote(t("메시지를 보냈어요.", "Message sent.")),
           onError: (e) => setNote(e.message),
         },
       );
   };
 
+  const due =
+    pending?.name === "create_task" &&
+    pending.due_at &&
+    new Date(pending.due_at).toLocaleString(
+      locale(),
+      t<Intl.DateTimeFormatOptions>(
+        {},
+        { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" },
+      ),
+    );
+
   return (
     <figure
-      aria-label={`아티팩트: ${title}`}
+      aria-label={t(`아티팩트: ${title}`, `Artifact: ${title}`)}
       className={`m-0 flex flex-col overflow-hidden border border-line-soft bg-card ${
         wide
           ? "fixed inset-3 z-40 rounded-2xl shadow-2xl md:inset-8"
@@ -436,7 +469,9 @@ export function ArtifactView({
           {kind}
         </span>
         {save.isPending && (
-          <span className="text-[12px] text-meta">저장 중…</span>
+          <span className="text-[12px] text-meta">
+            {t("저장 중…", "Saving…")}
+          </span>
         )}
         <button
           type="button"
@@ -444,14 +479,14 @@ export function ArtifactView({
           onClick={() => setSource(!source)}
           className="h-7 cursor-pointer rounded-full px-2.5 text-[12px] text-text-3 hover:text-ink aria-pressed:bg-inset aria-pressed:text-ink"
         >
-          {source ? "미리보기" : "소스 보기"}
+          {source ? t("미리보기", "Preview") : t("소스 보기", "View source")}
         </button>
         <button
           type="button"
           onClick={() => setWide(!wide)}
           className="h-7 cursor-pointer rounded-full px-2.5 text-[12px] text-text-3 hover:text-ink"
         >
-          {wide ? "작게 보기" : "크게 보기"}
+          {wide ? t("작게 보기", "Collapse") : t("크게 보기", "Expand")}
         </button>
       </figcaption>
       {source ? (
@@ -460,11 +495,14 @@ export function ArtifactView({
         </pre>
       ) : error ? (
         <p role="alert" className="m-0 p-3 text-[12px] text-danger">
-          그리지 못했어요: {error}
+          {t(`그리지 못했어요: ${error}`, `Couldn't show it: ${error}`)}
         </p>
       ) : navigated ? (
         <p role="alert" className="m-0 p-3 text-[12px] text-danger">
-          아티팩트가 다른 페이지로 이동하려 해서 멈췄어요.
+          {t(
+            "아티팩트가 다른 페이지로 이동하려 해서 멈췄어요.",
+            "Stopped because the artifact tried to go to another page.",
+          )}
         </p>
       ) : doc ? (
         <iframe
@@ -501,7 +539,7 @@ export function ArtifactView({
           <button
             type="button"
             className="cursor-pointer text-meta hover:text-ink"
-            aria-label="알림 닫기"
+            aria-label={t("알림 닫기", "Dismiss")}
             onClick={() => setNote(null)}
           >
             ×
@@ -510,15 +548,25 @@ export function ArtifactView({
       )}
       <ConfirmDialog
         open={pending !== null}
-        title="아티팩트의 요청"
+        title={t("아티팩트의 요청", "Request from an artifact")}
         message={
           pending?.name === "create_task"
-            ? `'${title}' 아티팩트가 할 일 '${pending.title}'${pending.due_at ? ` (마감 ${new Date(pending.due_at).toLocaleString("ko-KR")})` : ""}을 만들려고 해요.`
+            ? t(
+                `'${title}' 아티팩트가 할 일 '${pending.title}'${due ? ` (마감 ${due})` : ""}을 만들려고 해요.`,
+                `The artifact “${title}” wants to create the task “${pending.title}”${due ? ` (due ${due})` : ""}.`,
+              )
             : pending?.name === "send_message"
-              ? `'${title}' 아티팩트가 이 스페이스에 메시지를 보내려고 해요: "${pending.text}"`
+              ? t(
+                  `'${title}' 아티팩트가 이 스페이스에 메시지를 보내려고 해요: "${pending.text}"`,
+                  `The artifact “${title}” wants to send a message in this space: “${pending.text}”`,
+                )
               : ""
         }
-        confirm={pending?.name === "create_task" ? "할 일 만들기" : "보내기"}
+        confirm={
+          pending?.name === "create_task"
+            ? t("할 일 만들기", "Create task")
+            : t("보내기", "Send")
+        }
         onClose={() => setPending(null)}
         onConfirm={() => pending && run(pending)}
       />

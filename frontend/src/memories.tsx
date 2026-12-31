@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { type Memory, useSpaces, useUpdateMemory } from "./api";
+import { t } from "./i18n";
 import { btn, Chip, ConfirmDialog, ErrorText, field, formatTime } from "./ui";
 
 const inline = field.replace("w-full ", "");
@@ -24,7 +25,9 @@ function Source({ memory }: { memory: Memory }) {
   if (!source)
     return (
       <span className="text-[12px] text-meta">
-        {memory.source_message_id ? "출처 메시지가 지워졌어요" : "출처 미지정"}
+        {memory.source_message_id
+          ? t("출처 메시지가 지워졌어요", "Source message deleted")
+          : t("출처 미지정", "No source")}
       </span>
     );
   const today = spaces.find((s) => s.kind === "system")?.id;
@@ -39,7 +42,8 @@ function Source({ memory }: { memory: Memory }) {
         className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-text-3 underline-offset-2 hover:text-ink hover:underline"
         onClick={() => setOpen(!open)}
       >
-        출처 · {source.space_name ?? "지워진 영역"}
+        {t("출처", "Source")} ·{" "}
+        {source.space_name ?? t("지워진 영역", "Deleted space")}
       </button>
       {open && (
         <blockquote className="m-0 w-full rounded-xl bg-inset px-3 py-2 text-[12px] text-text-2">
@@ -50,7 +54,7 @@ function Source({ memory }: { memory: Memory }) {
             to={to}
             className="forward-link mt-1 block text-[12px] text-text-3 hover:text-ink"
           >
-            대화 열기
+            {t("대화 열기", "Open conversation")}
             <span className="inline-block" aria-hidden="true">
               →
             </span>
@@ -89,7 +93,7 @@ export function MemoryRow({
       <div className="flex min-h-8 flex-wrap items-center gap-2">
         {editing ? (
           <input
-            aria-label="기억 정정"
+            aria-label={t("기억 정정", "Edit memory")}
             className={`${inline} h-8 min-w-0 flex-1`}
             value={content}
             // biome-ignore lint/a11y/noAutofocus: editing starts on the user's click
@@ -114,8 +118,8 @@ export function MemoryRow({
             {memory.content}
           </span>
         )}
-        {pending && <Chip>확인 대기</Chip>}
-        {retracted && <Chip>사용 중지</Chip>}
+        {pending && <Chip>{t("확인 대기", "Unconfirmed")}</Chip>}
+        {retracted && <Chip>{t("사용 중지", "Not in use")}</Chip>}
         {memory.expires_at && (
           <span
             className={`tabular-nums text-[12px] whitespace-nowrap ${
@@ -124,9 +128,15 @@ export function MemoryRow({
                 : "text-meta"
             }`}
           >
-            {expired ? "만료 · " : ""}
-            {formatTime(memory.expires_at)}
-            {expired ? "" : "까지"}
+            {expired
+              ? t(
+                  `만료 · ${formatTime(memory.expires_at)}`,
+                  `Expired · ${formatTime(memory.expires_at)}`,
+                )
+              : t(
+                  `${formatTime(memory.expires_at)}까지`,
+                  `Until ${formatTime(memory.expires_at)}`,
+                )}
           </span>
         )}
         {extra}
@@ -142,20 +152,26 @@ export function MemoryRow({
             <button
               type="button"
               className={smallCta}
-              aria-label={`${memory.content} 확인`}
+              aria-label={t(
+                `${memory.content} 확인`,
+                `Confirm: ${memory.content}`,
+              )}
               disabled={update.isPending}
               onClick={() => set({ status: "active" })}
             >
-              확인
+              {t("확인", "Confirm")}
             </button>
             <button
               type="button"
               className={smallGhost}
-              aria-label={`${memory.content} 거절`}
+              aria-label={t(
+                `${memory.content} 거절`,
+                `Decline: ${memory.content}`,
+              )}
               disabled={update.isPending}
               onClick={() => set({ status: "retracted" })}
             >
-              거절
+              {t("거절", "Decline")}
             </button>
           </>
         ) : retracted ? (
@@ -165,25 +181,31 @@ export function MemoryRow({
             disabled={update.isPending}
             onClick={() => set({ status: "active" })}
           >
-            다시 사용
+            {t("다시 사용", "Use again")}
           </button>
         ) : (
           <>
             <button
               type="button"
               className={smallGhost}
-              aria-label={`${memory.content} 정정`}
+              aria-label={t(
+                `${memory.content} 정정`,
+                `Edit: ${memory.content}`,
+              )}
               onClick={() => setEditing(true)}
             >
-              수정
+              {t("수정", "Edit")}
             </button>
             <button
               type="button"
               className={smallGhost}
-              aria-label={`${memory.content} 사용 중지`}
+              aria-label={t(
+                `${memory.content} 사용 중지`,
+                `Stop using: ${memory.content}`,
+              )}
               onClick={() => setRetracting(true)}
             >
-              사용 중지
+              {t("사용 중지", "Stop using")}
             </button>
           </>
         )}
@@ -191,9 +213,12 @@ export function MemoryRow({
       <ErrorText error={update.error} />
       <ConfirmDialog
         open={retracting}
-        title="이 기억을 그만 쓸까요?"
-        message="사용 중지한 기억은 앞으로 검색, 에이전트 대화, 오늘 요약과 제안에 쓰이지 않아요. 바뀐 기록은 활동 기록에 따로 남고, 언제든 다시 쓸 수 있어요."
-        confirm="사용 중지"
+        title={t("이 기억을 그만 쓸까요?", "Stop using this memory?")}
+        message={t(
+          "사용 중지한 기억은 앞으로 검색, 에이전트 대화, 오늘 요약과 제안에 쓰이지 않아요. 바뀐 기록은 활동 기록에 따로 남고, 언제든 다시 쓸 수 있어요.",
+          "It won't be used in search, agent conversations, or Today's summary and suggestions. The change stays in Activity, and you can use the memory again anytime.",
+        )}
+        confirm={t("사용 중지", "Stop using")}
         onConfirm={() => {
           setRetracting(false);
           set({ status: "retracted" });

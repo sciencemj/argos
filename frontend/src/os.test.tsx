@@ -5,7 +5,7 @@ import { setCommandBar } from "./commandBar";
 import { pendingApproval, spaces } from "./fixtures";
 import { headline } from "./pages/TodayPage";
 import { lanes } from "./ribbon";
-import { renderApp, stubApi } from "./test-utils";
+import { english, renderApp, stubApi } from "./test-utils";
 
 const leave = () =>
   act(() => {
@@ -1024,6 +1024,60 @@ test("the headline says what is next, then what is due", () => {
   expect(headline([], [], now)).toBe("오늘은 일정도 마감도 없어요.");
 });
 
+test("the headline in English, in every branch", async () => {
+  await english();
+  const { headline } = await import("./pages/TodayPage");
+  const [event] = today.events; // 01:00Z–02:15Z
+  const lecture = { ...event, title: "Algorithms lecture" };
+  const now = new Date("2026-12-06T00:00:00Z");
+  const during = new Date("2026-12-06T02:00:00Z");
+  const after = new Date("2026-12-06T05:00:00Z");
+  const due = (n: number, at = "2026-12-06T09:00:00Z") =>
+    Array.from({ length: n }, () => ({ ...today.due_tasks[0], due_at: at }));
+  const late = (n: number) => due(n, "2026-12-01T09:00:00Z");
+  expect(headline([lecture], [], now)).toBe(
+    "Algorithms lecture starts in 1 hr.",
+  );
+  expect(headline([lecture], [...due(1), ...late(1)], now)).toBe(
+    "Algorithms lecture starts in 1 hr. You have one task due today.",
+  );
+  expect(headline([lecture], late(2), during)).toBe(
+    "Algorithms lecture ends in 15 min. You have two overdue tasks.",
+  );
+  expect(headline([lecture], due(5), after)).toBe(
+    "You have 5 tasks due today.",
+  );
+  expect(headline([], late(1), now)).toBe("You have one overdue task.");
+  expect(headline([lecture], [], after)).toBe("No more events today.");
+  expect(headline([], [], now)).toBe("Nothing scheduled or due today.");
+});
+
+test("Today in English: the date, the ribbon and what is counted below", async () => {
+  const en = await english();
+  en.stubApi({
+    ...base,
+    "GET /api/v1/today": {
+      ...today,
+      due_tasks: [],
+      done_tasks: today.due_tasks,
+      pending_memories: [
+        memory({ id: "m2", status: "pending" }),
+        memory({ id: "m3", status: "pending" }),
+      ],
+    },
+  });
+  en.renderApp("/today");
+  expect(
+    await screen.findByText(
+      "1 completed task, 1 memory, 2 memories to confirm",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getAllByText("Sunday, December 6")).not.toHaveLength(0);
+  expect(
+    screen.getByRole("region", { name: "Day timeline" }),
+  ).toBeInTheDocument();
+});
+
 test("a ribbon label sits above every later one it would touch", () => {
   const spans: [number, number][] = [
     [0, 100],
@@ -1032,4 +1086,24 @@ test("a ribbon label sits above every later one it would touch", () => {
     [300, 60],
   ];
   expect(lanes(spans)).toEqual([2, 1, 0, 0]);
+});
+
+test("in English a task's date is read from today and tomorrow", async () => {
+  const en = await english();
+  const requests = en.stubApi({
+    ...base,
+    "GET /api/v1/tasks": [],
+    "POST /api/v1/command": {
+      kind: "preview",
+      hits: [],
+      action: "New task · Report · Due Dec 24, 18:00",
+    },
+  });
+  en.renderApp("/s/s-algo?tab=tasks");
+  const box = await screen.findByRole("textbox", { name: "New task" });
+  fireEvent.change(box, { target: { value: "Plan tomorrow's talk" } });
+  await new Promise((r) => setTimeout(r, 250)); // longer than typing settles
+  expect(requests.some((r) => r.method === "POST")).toBe(false);
+  fireEvent.change(box, { target: { value: "Report Tomorrow 18:00" } });
+  expect(await screen.findByText("Due Dec 24, 18:00")).toBeInTheDocument();
 });

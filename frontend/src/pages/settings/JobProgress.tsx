@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type Job, useCancelJob } from "../../api";
+import { t } from "../../i18n";
 import { btn, ConfirmDialog, ErrorText } from "../../ui";
 
 export const bytes = (n: number) =>
@@ -61,25 +62,32 @@ export function DownloadProgress({
   const sent = cancel.variables === job?.id && !cancel.isError;
   return (
     <>
-      <JobProgress job={job} label={job && sent ? "취소하는 중" : "받는 중"} />
+      <JobProgress
+        job={job}
+        label={
+          job && sent
+            ? t("취소하는 중", "Canceling")
+            : t("받는 중", "Downloading")
+        }
+      />
       {job && (
         <button
           type="button"
           className={btn.ghost}
-          aria-label={`${job.name} 취소`}
+          aria-label={t(`${job.name} 취소`, `Cancel: ${job.name}`)}
           disabled={sent}
           onClick={() => setAsking(true)}
         >
-          취소
+          {t("취소", "Cancel")}
         </button>
       )}
       <ErrorText error={cancel.error} />
       <ConfirmDialog
         open={asking}
-        title="받기를 취소할까요?"
-        message={`지금까지 받은 파일을 지워요. 다시 받으면 처음부터 받아요.${stays && ` ${stays}`}`}
-        confirm="받기 취소"
-        dismiss="계속 받기"
+        title={t("받기를 취소할까요?", "Cancel the download?")}
+        message={`${t("지금까지 받은 파일을 지워요. 다시 받으면 처음부터 받아요.", "This deletes what has been downloaded so far. Downloading again starts from the beginning.")}${stays && ` ${stays}`}`}
+        confirm={t("받기 취소", "Cancel download")}
+        dismiss={t("계속 받기", "Keep downloading")}
         danger
         onConfirm={() => job && cancel.mutate(job.id)}
         onClose={() => setAsking(false)}
