@@ -135,7 +135,7 @@ async fn run_check(app: &AppHandle) -> Result<(), String> {
         .builder()
         .title(t("Argos 업데이트 준비됨", "Argos update ready"))
         .body(t(
-            format!("{version} — 메뉴 막대에서 다시 시작하면 적용돼요"),
+            format!("메뉴 막대에서 다시 시작하면 {version} 버전을 쓸 수 있어요"),
             format!("Restart from the menu bar to use {version}"),
         ))
         .show();

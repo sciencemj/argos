@@ -283,7 +283,7 @@ fn open_when_ready(app: AppHandle) {
                 status(
                     &app,
                     t(
-                        "서버가 제때 뜨지 않았어요. 기록을 확인해 주세요.",
+                        "서버가 제때 시작되지 않았어요. 기록을 확인해 주세요.",
                         "The server took too long to start. Check the log.",
                     ),
                     true,
