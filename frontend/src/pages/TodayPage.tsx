@@ -391,7 +391,7 @@ export function TodayPage() {
                       {t("제안 만드는 중…", "Making suggestions…")}
                     </span>
                   ) : (
-                    t("지금 제안 생성", "Suggest now")
+                    t("지금 제안 만들기", "Suggest now")
                   )}
                 </button>
                 <span className="text-[12px] text-meta" aria-live="polite">

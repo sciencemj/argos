@@ -424,7 +424,7 @@ export function ArtifactView({
           onSuccess: () =>
             setNote(
               t(
-                `할 일 '${action.title}'을 만들었어요.`,
+                `할 일을 만들었어요: ‘${action.title}’`,
                 `Created the task “${action.title}”.`,
               ),
             ),
@@ -552,12 +552,12 @@ export function ArtifactView({
         message={
           pending?.name === "create_task"
             ? t(
-                `'${title}' 아티팩트가 할 일 '${pending.title}'${due ? ` (마감 ${due})` : ""}을 만들려고 해요.`,
+                `‘${title}’ 아티팩트가 ‘${pending.title}’ 할 일을 만들려고 해요${due ? ` (마감 ${due})` : ""}.`,
                 `The artifact “${title}” wants to create the task “${pending.title}”${due ? ` (due ${due})` : ""}.`,
               )
             : pending?.name === "send_message"
               ? t(
-                  `'${title}' 아티팩트가 이 스페이스에 메시지를 보내려고 해요: "${pending.text}"`,
+                  `‘${title}’ 아티팩트가 이 스페이스에 메시지를 보내려고 해요: “${pending.text}”`,
                   `The artifact “${title}” wants to send a message in this space: “${pending.text}”`,
                 )
               : ""

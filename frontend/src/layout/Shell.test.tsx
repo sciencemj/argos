@@ -165,7 +165,9 @@ test("space settings rename, make private and delete a space", async () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "스페이스 설정" }));
   const again = await screen.findByRole("dialog", { name: "스페이스 설정" });
-  fireEvent.click(within(again).getByRole("button", { name: "스페이스 삭제" }));
+  fireEvent.click(
+    within(again).getByRole("button", { name: "스페이스 지우기" }),
+  );
   const confirm = await screen.findByRole("dialog", {
     name: "스페이스를 지울까요?",
   });

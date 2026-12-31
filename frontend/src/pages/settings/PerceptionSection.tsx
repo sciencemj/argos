@@ -259,7 +259,7 @@ export function PerceptionSection() {
               disabled={data.recent.length === 0 || clear.isPending}
               onClick={() => clear.mutate()}
             >
-              {t("최근 감지 맥락 지우기", "Clear recent context")}
+              {t("최근 감지한 맥락 지우기", "Clear recent context")}
             </button>
           </div>
           <ErrorText error={capture.error ?? clear.error} />

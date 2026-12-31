@@ -106,15 +106,15 @@ export const TOOL_LABEL: Record<string, string> = {
   list_spaces: t("스페이스 보기", "List spaces"),
   list_tasks: t("할 일 보기", "List tasks"),
   create_task: t("할 일 추가", "Add task"),
-  update_task: t("할 일 수정", "Edit task"),
-  delete_task: t("할 일 삭제", "Delete task"),
+  update_task: t("할 일 고치기", "Edit task"),
+  delete_task: t("할 일 지우기", "Delete task"),
   list_events: t("일정 보기", "List events"),
   create_event: t("일정 추가", "Add event"),
-  update_event: t("일정 수정", "Edit event"),
-  delete_event: t("일정 삭제", "Delete event"),
+  update_event: t("일정 고치기", "Edit event"),
+  delete_event: t("일정 지우기", "Delete event"),
   remember: t("기억하기", "Save memory"),
   recall: t("기억 찾기", "Search memories"),
-  search_knowledge: t("문서 찾기", "Search documents"),
+  search_knowledge: t("자료 찾기", "Search files"),
   render_artifact: t("아티팩트 그리기", "Create artifact"),
   os_context: t("최근 맥락 보기", "Read recent context"),
   create_draft: t("초안 만들기", "Create draft"),
@@ -200,8 +200,8 @@ export function RouterBadge({ run }: { run: Run }) {
     d.reason,
     d.effort_refused &&
       t(
-        `이 모델은 "${EFFORT_LABEL[d.effort_refused]}"를 받지 않아 단계 없이 답했어요`,
-        `This model doesn't take "${EFFORT_LABEL[d.effort_refused]}", so it answered without a thinking level`,
+        `이 모델은 "${EFFORT_LABEL[d.effort_refused]}"를 지원하지 않아 단계 없이 답했어요`,
+        `This model doesn't support "${EFFORT_LABEL[d.effort_refused]}", so it answered without a thinking level`,
       ),
   ]
     .filter(Boolean)
@@ -211,7 +211,8 @@ export function RouterBadge({ run }: { run: Run }) {
     d.source === "fallback" && t("대체", "Fallback"),
     d.downgraded && t("예산 한도로 로컬", "Local (budget limit)"),
     d.effort && EFFORT_LABEL[d.effort],
-    d.effort_refused && t("생각 단계를 받지 않는 모델", "No thinking levels"),
+    d.effort_refused &&
+      t("생각 단계를 지원하지 않는 모델", "No thinking levels"),
   ].filter(Boolean);
   return (
     <span
@@ -1386,7 +1387,7 @@ function Composer({
         <ContextRing runs={runs} pin={model.pin} />
         <button
           type="button"
-          aria-label={t("음성으로 말하기", "Dictate")}
+          aria-label={t("받아쓰기", "Dictate")}
           aria-pressed={voice.listening}
           aria-disabled={!voice.supported}
           title={
@@ -1397,11 +1398,11 @@ function Composer({
                 )
               : voice.local
                 ? t(
-                    "눌러서 음성 받아쓰기 켜기/끄기 또는 ⌘E (이 Mac의 모델로 받아써요 · 소리 미저장)",
+                    "누르거나 ⌘E로 받아쓰기를 시작하고 멈춰요 (이 Mac의 모델로 받아써요 · 소리는 저장하지 않아요)",
                     "Click or press ⌘E to start or stop dictation (uses a model on this Mac · audio isn't saved)",
                   )
                 : t(
-                    "눌러서 음성 받아쓰기 켜기/끄기 또는 ⌘E (소리 미저장)",
+                    "누르거나 ⌘E로 받아쓰기를 시작하고 멈춰요 (소리는 저장하지 않아요)",
                     "Click or press ⌘E to start or stop dictation (audio isn't saved)",
                   )
           }

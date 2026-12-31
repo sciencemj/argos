@@ -415,9 +415,9 @@ function ProviderDialog({
         </div>
         {kind === "strata" && (
           <div className="flex flex-col gap-1">
-            <span className={label}>{t("생각 깊이", "Thinking depth")}</span>
+            <span className={label}>{t("생각 단계", "Thinking level")}</span>
             <SelectMenu
-              label={t("생각 깊이", "Thinking depth")}
+              label={t("생각 단계", "Thinking level")}
               value={effort}
               options={EFFORT_OPTIONS}
               onChange={setEffort}
@@ -517,7 +517,7 @@ function ProviderRow({ provider }: { provider: Provider }) {
           className={btn.ghost}
           onClick={() => setConfirming(true)}
         >
-          {t("삭제", "Delete")}
+          {t("지우기", "Delete")}
         </button>
       </div>
       <span className="font-mono text-[12px] text-meta">
@@ -534,12 +534,12 @@ function ProviderRow({ provider }: { provider: Provider }) {
       )}
       <ConfirmDialog
         open={confirming}
-        title={t("모델 연결 삭제", "Delete model connection")}
+        title={t("모델 연결 지우기", "Delete model connection")}
         message={t(
-          `"${provider.name}" 연결과 저장된 API 키를 지울까요?`,
+          `‘${provider.name}’ 연결과 저장된 API 키를 지울까요?`,
           `Delete the connection “${provider.name}” and its saved API key?`,
         )}
-        confirm={t("삭제", "Delete")}
+        confirm={t("지우기", "Delete")}
         danger
         onConfirm={() => remove.mutate(provider.id)}
         onClose={() => setConfirming(false)}

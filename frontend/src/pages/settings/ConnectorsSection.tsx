@@ -273,7 +273,7 @@ const FIELDS: Record<
   caldav: [
     {
       key: "username",
-      name: t("애플 ID", "Apple Account"),
+      name: t("Apple 계정", "Apple Account"),
       placeholder: "name@example.com",
     },
     {

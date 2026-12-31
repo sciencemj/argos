@@ -48,7 +48,7 @@ test("clicking the mic toggles dictation into the editable input, then it is sen
     },
   });
   renderApp("/quick");
-  const mic = await screen.findByRole("button", { name: "음성으로 말하기" });
+  const mic = await screen.findByRole("button", { name: "받아쓰기" });
   fireEvent.click(mic);
   const recognition = FakeRecognition.last;
   expect(recognition?.start).toHaveBeenCalledOnce();
@@ -86,7 +86,7 @@ test("clicking the mic twice toggles listening", async () => {
   vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
   stubApi(base);
   renderApp("/quick");
-  const mic = await screen.findByRole("button", { name: "음성으로 말하기" });
+  const mic = await screen.findByRole("button", { name: "받아쓰기" });
   fireEvent.click(mic);
   expect(FakeRecognition.last?.start).toHaveBeenCalledOnce();
   fireEvent.click(mic);
@@ -97,7 +97,7 @@ test("clicking the mic twice toggles listening", async () => {
 test("without speech recognition the mic is disabled with a Korean hint", async () => {
   stubApi(base);
   renderApp("/quick");
-  const mic = await screen.findByRole("button", { name: "음성으로 말하기" });
+  const mic = await screen.findByRole("button", { name: "받아쓰기" });
   expect(mic).toHaveAttribute("aria-disabled", "true");
   expect(mic.getAttribute("title")).toMatch(/음성 받아쓰기를 지원하지 않아요/);
   fireEvent.click(mic);
@@ -170,9 +170,9 @@ test("with an in-app model the mic records, transcribes locally and offers the r
       }),
   });
   renderApp("/quick");
-  const button = await screen.findByRole("button", { name: "음성으로 말하기" });
+  const button = await screen.findByRole("button", { name: "받아쓰기" });
   await vi.waitFor(() =>
-    expect(button.getAttribute("title")).toMatch(/이 Mac의 모델로 받아써요/),
+    expect(button.getAttribute("title")).toMatch(/이 Mac의 모델로 받아쓰고/),
   );
   fireEvent.click(button);
   await vi.waitFor(() => expect(mic.recorder()?.state).toBe("recording"));
@@ -218,7 +218,7 @@ test("letting go before the microphone permission arrives never leaves it on", a
   );
   stubApi({ ...base, "GET /api/v1/voice/settings": local });
   renderApp("/quick");
-  const button = await screen.findByRole("button", { name: "음성으로 말하기" });
+  const button = await screen.findByRole("button", { name: "받아쓰기" });
   await vi.waitFor(() =>
     expect(button.getAttribute("title")).toMatch(/이 Mac의 모델로/),
   );
@@ -243,7 +243,7 @@ test("browser dictation is cleaned by the local model when cleanup is on", async
     },
   });
   renderApp("/quick");
-  const button = await screen.findByRole("button", { name: "음성으로 말하기" });
+  const button = await screen.findByRole("button", { name: "받아쓰기" });
   await vi.waitFor(() =>
     expect(requests.some((r) => r.url.endsWith("/voice/settings"))).toBe(true),
   );

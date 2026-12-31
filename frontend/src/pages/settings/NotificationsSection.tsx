@@ -27,7 +27,7 @@ function ThisDevice({ vapidKey }: { vapidKey: string }) {
     return (
       <p className="m-0 text-[12px] text-meta">
         {t(
-          "이 화면에서는 웹 푸시를 쓸 수 없어요. 폰에서는 홈 화면에 추가한 Argos(https 주소)에서 켜 주세요. 데스크톱 앱은 아래 macOS 알림을 써요.",
+          "이 화면에서는 웹 푸시를 쓸 수 없어요. 폰에서는 홈 화면에 추가한 Argos(https 주소)에서 켜 주세요. 데스크톱 앱에서는 위의 macOS 알림을 써요.",
           "Web push doesn't work here. On your phone, add Argos to the Home Screen from its https address and turn it on there. In the desktop app, use macOS notifications above.",
         )}
       </p>

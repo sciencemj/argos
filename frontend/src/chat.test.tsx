@@ -468,7 +468,7 @@ test("the thinking choice offers what the models take and says what was applied"
   fireEvent.click(await modelButton());
   fireEvent.click(await screen.findByRole("radio", { name: "생각함" }));
   expect(screen.queryByRole("radio", { name: "생각 높게" })).toBeNull();
-  expect(screen.getByText(/받는 모델에만 적용/)).toBeInTheDocument();
+  expect(screen.getByText(/지원하는 모델에만 적용/)).toBeInTheDocument();
   expect(await modelButton()).toHaveTextContent("모델 자동생각함");
   const box = screen.getByRole("textbox", { name: "메시지" });
   fireEvent.change(box, { target: { value: "풀어서 생각해 줘" } });
@@ -497,9 +497,9 @@ test("an answer says that its model did not take the step", async () => {
     ],
   });
   renderApp("/s/s-algo");
-  const said = await screen.findByText(/생각 단계를 받지 않는 모델/);
+  const said = await screen.findByText(/생각 단계를 지원하지 않는 모델/);
   expect(said.title).toContain(
-    '이 모델은 "생각 높게"를 받지 않아 단계 없이 답했어요',
+    '이 모델은 "생각 높게"를 지원하지 않아 단계 없이 답했어요',
   );
 });
 
@@ -538,7 +538,7 @@ test("a bot with its own model offers only what that model takes", async () => {
   fireEvent.click(await screen.findByRole("radio", { name: "생각함" }));
   expect(screen.queryByRole("radio", { name: "생각 높게" })).toBeNull();
   // A pinned model takes it for sure: no "받는 모델에만" hint.
-  expect(screen.queryByText(/받는 모델에만 적용/)).toBeNull();
+  expect(screen.queryByText(/지원하는 모델에만 적용/)).toBeNull();
   // Who answers is seen without the panel, and is taken back there too.
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(screen.getByText("답할 봇: 생각 도우미")).toBeInTheDocument();

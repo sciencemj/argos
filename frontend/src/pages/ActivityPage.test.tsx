@@ -25,7 +25,7 @@ test("activity lists jobs and the event log, and undoes an entry", async () => {
     expect(requests.some((r) => r.url.endsWith("/jobs/j1/cancel"))).toBe(true),
   );
 
-  fireEvent.click(screen.getByRole("tab", { name: "감사 · 되돌리기 원장" }));
+  fireEvent.click(screen.getByRole("tab", { name: "변경 기록 · 되돌리기" }));
   expect((await screen.findAllByText("보고서 쓰기")).length).toBeGreaterThan(0);
   // An agent's write wears its badge; the user's own reads "나".
   expect(screen.getByText("나")).toBeInTheDocument();

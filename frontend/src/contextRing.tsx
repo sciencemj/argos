@@ -93,7 +93,7 @@ export function ContextRing({ runs, pin }: { runs: Run[]; pin?: Pin }) {
             {!run
               ? t(
                   "모델이 한 번에 읽을 수 있는 길이 중 이 대화가 얼마나 쓰는지 첫 답부터 보여요.",
-                  "From the first answer on, this shows how much of what the model can read at once this conversation uses.",
+                  "The model can only read so much at once. From the first answer on, this shows how much of that the conversation uses.",
                 )
               : ACTIVE.has(run.status)
                 ? t(

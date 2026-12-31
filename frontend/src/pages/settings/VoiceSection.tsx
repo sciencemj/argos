@@ -118,7 +118,7 @@ function Row({
       <ErrorText error={download.error ?? remove.error ?? save.error} />
       <ConfirmDialog
         open={confirm}
-        title={t(`${model.label}을(를) 지울까요?`, `Delete ${model.label}?`)}
+        title={t(`${model.label} 모델을 지울까요?`, `Delete ${model.label}?`)}
         message={t(
           `이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 다시 받아야 해요.`,
           `This deletes the downloaded files (${size(model.size)}) from this Mac. To use the model again, you'll have to download it again.`,
@@ -150,7 +150,7 @@ export function VoiceSection() {
         id="voice-models"
         title={t("음성 인식 (로컬 MLX)", "Speech recognition (local MLX)")}
         hint={t(
-          "명령 창 마이크를 누르는 동안 녹음해 이 Mac 안에서 받아써요. 소리는 저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.",
+          "명령 창 마이크를 누르면 녹음해서 이 Mac 안에서 받아써요. 소리는 저장하지 않아요. 고른 모델이 없으면 브라우저 받아쓰기를 써요.",
           "Press the command bar microphone to record, and your words are transcribed on this Mac. Audio isn't saved. With no model chosen, the browser's dictation is used.",
         )}
       />

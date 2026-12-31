@@ -67,7 +67,7 @@ export function FollowUpCard({ followUp }: { followUp: FollowUp }) {
           <input
             aria-label={t("후속 질문에 답하기", "Answer the follow-up")}
             placeholder={t(
-              "답을 적으면 그 영역 대화로 이어져요",
+              "답을 적으면 그 스페이스의 대화로 이어져요",
               "Your answer continues in that space's chat",
             )}
             className={field}

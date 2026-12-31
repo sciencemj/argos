@@ -436,7 +436,7 @@ function Bar({ quick }: { quick?: Quick }) {
           </button>
           <button
             type="button"
-            aria-label={t("음성으로 말하기", "Dictate")}
+            aria-label={t("받아쓰기", "Dictate")}
             aria-pressed={voice.listening}
             aria-disabled={!voice.supported}
             title={
@@ -444,11 +444,11 @@ function Bar({ quick }: { quick?: Quick }) {
                 ? UNSUPPORTED
                 : voice.local
                   ? t(
-                      "눌러서 녹음 켜기/끄기 — 이 Mac의 모델로 받아써요. 소리는 저장하지 않아요.",
+                      "눌러서 녹음을 시작하고 멈춰요. 이 Mac의 모델로 받아쓰고, 소리는 저장하지 않아요.",
                       "Press to start or stop recording. A model on this Mac transcribes it. Audio isn't saved.",
                     )
                   : t(
-                      "눌러서 받아쓰기 켜기/끄기. 소리는 저장하지 않아요.",
+                      "눌러서 받아쓰기를 시작하고 멈춰요. 소리는 저장하지 않아요.",
                       "Press to start or stop dictation. Audio isn't saved.",
                     )
             }

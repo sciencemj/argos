@@ -215,7 +215,7 @@ function HandoffDialog({
       {isPrivate && (
         <p role="note" className="m-0 text-[12px] text-warn">
           {t(
-            "비공개 스페이스 — 로컬 봇만 선택 가능",
+            "비공개 스페이스라 로컬 봇만 고를 수 있어요",
             "Private space: only local bots can be chosen",
           )}
         </p>
@@ -223,13 +223,13 @@ function HandoffDialog({
       {options.length === 0 ? (
         <p className="m-0 text-meta">
           {t(
-            "보낼 수 있는 봇이 없어요. 설정에서 봇을 만들어 주세요.",
+            "보낼 수 있는 봇이 없어요. 사이드바의 봇에서 추가해 주세요.",
             "There's no bot to send it to. Add one under Bots in the sidebar.",
           )}
         </p>
       ) : (
         <SelectMenu
-          label={t("검토할 봇", "Reviewing bot")}
+          label={t("검토할 봇", "Reviewer")}
           placeholder={t("봇 선택", "Choose a bot")}
           value={botId}
           options={options}

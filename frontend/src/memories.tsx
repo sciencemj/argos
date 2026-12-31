@@ -43,7 +43,7 @@ function Source({ memory }: { memory: Memory }) {
         onClick={() => setOpen(!open)}
       >
         {t("출처", "Source")} ·{" "}
-        {source.space_name ?? t("지워진 영역", "Deleted space")}
+        {source.space_name ?? t("지워진 스페이스", "Deleted space")}
       </button>
       {open && (
         <blockquote className="m-0 w-full rounded-xl bg-inset px-3 py-2 text-[12px] text-text-2">
@@ -93,7 +93,7 @@ export function MemoryRow({
       <div className="flex min-h-8 flex-wrap items-center gap-2">
         {editing ? (
           <input
-            aria-label={t("기억 정정", "Edit memory")}
+            aria-label={t("기억 고치기", "Edit memory")}
             className={`${inline} h-8 min-w-0 flex-1`}
             value={content}
             // biome-ignore lint/a11y/noAutofocus: editing starts on the user's click
@@ -189,12 +189,12 @@ export function MemoryRow({
               type="button"
               className={smallGhost}
               aria-label={t(
-                `${memory.content} 정정`,
+                `${memory.content} 고치기`,
                 `Edit: ${memory.content}`,
               )}
               onClick={() => setEditing(true)}
             >
-              {t("수정", "Edit")}
+              {t("고치기", "Edit")}
             </button>
             <button
               type="button"
@@ -215,7 +215,7 @@ export function MemoryRow({
         open={retracting}
         title={t("이 기억을 그만 쓸까요?", "Stop using this memory?")}
         message={t(
-          "사용 중지한 기억은 앞으로 검색, 에이전트 대화, 오늘 요약과 제안에 쓰이지 않아요. 바뀐 기록은 활동 기록에 따로 남고, 언제든 다시 쓸 수 있어요.",
+          "사용 중지한 기억은 앞으로 검색, 에이전트 대화, 오늘 요약과 제안에 쓰이지 않아요. 바꾼 기록은 활동에 남고, 언제든 다시 쓸 수 있어요.",
           "It won't be used in search, agent conversations, or Today's summary and suggestions. The change stays in Activity, and you can use the memory again anytime.",
         )}
         confirm={t("사용 중지", "Stop using")}

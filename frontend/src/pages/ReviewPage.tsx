@@ -101,7 +101,7 @@ function decided(a: Approval) {
   );
 }
 
-/** "후속 질문 약속": Argos asks this once, at that time, in that space. */
+/** "예약한 후속 질문": Argos asks this once, at that time, in that space. */
 function FollowUpForm() {
   const { data: spaces = [] } = useSpaces();
   const create = useCreateFollowUp();
@@ -137,7 +137,7 @@ function FollowUpForm() {
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-[180px]">
           <SelectMenu
-            label={t("물어볼 영역", "Space to ask in")}
+            label={t("물어볼 스페이스", "Space to ask in")}
             value={target}
             options={spaces.map((s) => ({
               value: s.id,
@@ -166,7 +166,7 @@ function FollowUpForm() {
           className={`${btn.cta} ml-auto`}
           disabled={!prompt.trim() || !day || create.isPending}
         >
-          {t("약속하기", "Schedule")}
+          {t("예약하기", "Schedule")}
         </button>
       </div>
       <ErrorText error={create.error} />
@@ -281,7 +281,7 @@ export function ReviewPage() {
               </Row>
             ))}
           </Section>
-          <Section title={t("남은 질문 · 미결", "Still open")} count={open}>
+          <Section title={t("아직 안 끝난 것", "Still open")} count={open}>
             {week.open_approvals.map((a) => (
               <Row key={a.id} when={a.created_at}>
                 <span className="text-text-3">
@@ -309,17 +309,17 @@ export function ReviewPage() {
       )}
 
       <section
-        aria-label={t("후속 질문 약속", "Scheduled follow-ups")}
+        aria-label={t("예약한 후속 질문", "Scheduled follow-ups")}
         className="flex flex-col gap-4 border-t border-line-soft pt-6"
       >
         <h2 className="m-0 text-[13.5px] font-medium text-ink">
-          {t("후속 질문 약속", "Scheduled follow-ups")}
+          {t("예약한 후속 질문", "Scheduled follow-ups")}
         </h2>
         <FollowUpForm />
         {followUps.length === 0 ? (
           <Empty>
             {t(
-              "약속한 후속 질문이 없어요. 에이전트도 대화 중에 약속할 수 있어요.",
+              "예약한 후속 질문이 없어요. 에이전트도 대화 중에 예약할 수 있어요.",
               "No follow-ups scheduled. Agents can schedule them during a conversation too.",
             )}
           </Empty>

@@ -216,7 +216,7 @@ test("hands a draft to a local bot for review; a private space hides cloud bots"
   const dialog = screen.getByRole("region", { name: "검토 봇에 보내기" });
   expect(within(dialog).getByText(/보고서 초안 · 1판/)).toBeInTheDocument();
   expect(
-    within(dialog).getByText("비공개 스페이스 — 로컬 봇만 선택 가능"),
+    within(dialog).getByText("비공개 스페이스라 로컬 봇만 고를 수 있어요"),
   ).toBeInTheDocument();
   fireEvent.click(
     await within(dialog).findByRole("button", { name: "검토할 봇" }),

@@ -300,7 +300,7 @@ function Ledger() {
   return (
     <section
       className="flex flex-col gap-4"
-      aria-label={t("감사 · 되돌리기 원장", "History · Undo")}
+      aria-label={t("변경 기록 · 되돌리기", "History · Undo")}
     >
       <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
         <SelectMenu
@@ -406,7 +406,7 @@ function Ledger() {
 
 const TABS = [
   ["processes", t("프로세스", "Processes")],
-  ["ledger", t("감사 · 되돌리기 원장", "History · Undo")],
+  ["ledger", t("변경 기록 · 되돌리기", "History · Undo")],
 ] as const;
 
 /** Process manager (JobSupervisor) and the audit / undo ledger (event_log). */

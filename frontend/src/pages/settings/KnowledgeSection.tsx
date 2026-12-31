@@ -29,12 +29,12 @@ import { DownloadProgress } from "./JobProgress";
 
 const UNAVAILABLE: Record<string, string> = {
   mlx_platform: t(
-    "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요. 외부 로컬 프로바이더를 쓰세요.",
-    "In-app MLX models only run on Macs with Apple silicon. Use an external local provider instead.",
+    "앱 안 MLX 모델은 Apple Silicon Mac에서만 돌아요. Ollama 같은 로컬 연결을 쓰세요.",
+    "In-app MLX models only run on Macs with Apple silicon. Use a local connection such as Ollama instead.",
   ),
   mlx_missing: t(
-    "이 설치에는 MLX 임베딩 라이브러리가 없어요 (개발: uv sync). 외부 로컬 프로바이더를 쓸 수 있어요.",
-    "This install doesn't have the MLX embedding library (development: uv sync). You can use an external local provider.",
+    "이 설치에는 MLX 임베딩 라이브러리가 없어요 (개발: uv sync). Ollama 같은 로컬 연결을 쓸 수 있어요.",
+    "This install doesn't have the MLX embedding library (development: uv sync). You can use a local connection such as Ollama.",
   ),
 };
 
@@ -193,10 +193,7 @@ function Embedding({ settings }: { settings: KnowledgeSettings }) {
     ["mlx", t("내장 MLX 모델 (추천)", "Built-in MLX models (recommended)")],
     [
       "provider",
-      t(
-        "외부 로컬 프로바이더 (Ollama 등)",
-        "External local provider (e.g. Ollama)",
-      ),
+      t("다른 로컬 연결 (Ollama 등)", "Another local connection (e.g. Ollama)"),
     ],
   ] as const;
   return (
@@ -368,7 +365,7 @@ export function KnowledgeSection() {
           <SelectMenu
             label={t("볼트를 넣을 스페이스", "Space for the vault")}
             value={vaultSpace}
-            placeholder={t("내 공간", "Personal space")}
+            placeholder={t("개인 스페이스", "Personal space")}
             onChange={setVaultSpace}
             options={spaceOptions}
           />

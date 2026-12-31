@@ -65,7 +65,7 @@ const TITLES: Record<StepId, [string, string]> = {
   space: [
     t("첫 스페이스", "Your first space"),
     t(
-      "과목이나 프로젝트처럼 주제별 공간을 만들어요.",
+      "과목이나 프로젝트처럼 주제별로 스페이스를 만들어요.",
       "Make a space for each topic, such as a course or a project.",
     ),
   ],

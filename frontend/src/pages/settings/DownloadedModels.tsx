@@ -131,7 +131,7 @@ export function DownloadedModels({
           .map((m) => `· ${m.label} (${size(m.size)})`)
           .join(
             "\n",
-          )}\n\n${t(`${size(freed)}를 비워요. 다시 쓰려면 다시 받아야 해요.`, `This frees ${size(freed)}. To use a model again, you'll have to download it again.`)}`}
+          )}\n\n${t(`저장 공간 ${size(freed)}를 비워요. 다시 쓰려면 새로 받아야 해요.`, `This frees ${size(freed)}. To use a model again, you'll have to download it again.`)}`}
         confirm={t("지우기", "Delete")}
         danger
         onConfirm={() => {

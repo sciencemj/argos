@@ -143,7 +143,7 @@ export function BudgetSection() {
         id="budgets"
         title={t("예산과 자원", "Budget and resources")}
         hint={t(
-          "클라우드 한도를 넘으면 빠른 로컬 모델로 바꿔 답합니다. 로컬 모델은 세지 않아요.",
+          "클라우드 한도를 넘으면 빠른 로컬 모델이 대신 답해요. 로컬 모델은 세지 않아요.",
           "When a cloud limit is reached, the fast local model answers instead. Local models don't count.",
         )}
       />

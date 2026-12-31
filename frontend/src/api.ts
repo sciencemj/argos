@@ -131,7 +131,7 @@ const ERROR_TEXT: Record<string, string> = {
   ),
   forbidden: t("허용되지 않은 동작이에요.", "That isn't allowed."),
   perception_off: t(
-    "켜진 맥락 감지가 없어요. 먼저 클립보드나 앞 창 감지를 켜 주세요.",
+    "맥락 감지가 꺼져 있어요. 먼저 클립보드나 앞 창 감지를 켜 주세요.",
     "Context sensing is off. Turn on clipboard or front window sensing first.",
   ),
   artifact_state_size: t(
@@ -143,7 +143,7 @@ const ERROR_TEXT: Record<string, string> = {
     "There are no 0.3 settings to import.",
   ),
   calendar_unreachable: t(
-    "캘린더에 연결하지 못했어요. 애플 ID와 앱 암호를 확인해 주세요.",
+    "캘린더에 연결하지 못했어요. Apple 계정과 앱 전용 암호를 확인해 주세요.",
     "Couldn't connect to the calendar. Check your Apple Account and app-specific password.",
   ),
   not_local: t(
@@ -205,7 +205,7 @@ const ERROR_TEXT: Record<string, string> = {
   run_inactive: t("이미 끝난 실행이에요.", "This run has already ended."),
   dream_running: t(
     "이미 제안을 만드는 중이에요. 끝나면 다시 해 주세요.",
-    "Suggestions are already being made. Try again when that's done.",
+    "Already working on suggestions. Try again when that's done.",
   ),
   dream_cancelled: t(
     "제안 만들기를 취소했어요.",
@@ -216,7 +216,7 @@ const ERROR_TEXT: Record<string, string> = {
     "This suggestion was already handled or has expired.",
   ),
   no_today: t(
-    "#today 공간을 찾을 수 없어요.",
+    "#today 스페이스를 찾을 수 없어요.",
     "Couldn't find the #today space.",
   ),
   unknown_command: t(
@@ -240,12 +240,12 @@ const ERROR_TEXT: Record<string, string> = {
     "The approved tool can't be run.",
   ),
   full_auto_locked: t(
-    "'전부 자동'은 잠겨 있어요. 설정 → 자동화 · 알림에서 허용한 뒤 골라 주세요.",
-    "'Full auto' is locked. Allow it in Settings → Automation, then choose it.",
+    "‘전부 자동’은 잠겨 있어요. 설정 → 자동화 · 알림에서 허용한 뒤 골라 주세요.",
+    "“Full auto” is locked. Allow it in Settings → Automation, then choose it.",
   ),
   undo_full_auto: t(
-    "'전부 자동' 허용은 설정 → 자동화 · 알림에서 켜고 꺼 주세요.",
-    "Allow or lock 'Full auto' in Settings → Automation.",
+    "‘전부 자동’ 허용은 설정 → 자동화 · 알림에서 켜고 꺼 주세요.",
+    "Allow or lock “Full auto” in Settings → Automation.",
   ),
   undo_unsupported: t(
     "이 기록은 되돌릴 수 없어요. 자료 색인은 파일에서 다시 만들어져요.",

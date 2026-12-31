@@ -50,7 +50,7 @@ const RUN_STATUS: Record<string, string> = {
 const objectName = (value?: string | null) =>
   OBJECTS.find((o) => o.value === value)?.label ??
   value ??
-  t("모든 객체", "Anything");
+  t("모든 항목", "Anything");
 
 function trigger(rule: Automation): string {
   if (rule.trigger_kind === "cron")
@@ -96,7 +96,7 @@ function RuleRow({ rule }: { rule: Automation }) {
         </label>
         {space && <Chip>{space}</Chip>}
         {rule.require_approval && (
-          <Chip>{t("승인 후 실행", "Asks before changes")}</Chip>
+          <Chip>{t("바꾸기 전에 승인", "Asks before changes")}</Chip>
         )}
         <span className="ml-auto flex items-center gap-1">
           <button
@@ -138,7 +138,7 @@ function RuleRow({ rule }: { rule: Automation }) {
         open={confirm}
         title={t("자동화 지우기", "Delete automation")}
         message={t(
-          `'${rule.name}' 자동화를 지울까요? 활동 기록에서 되돌릴 수 있어요.`,
+          `‘${rule.name}’ 자동화를 지울까요? 활동에서 되돌릴 수 있어요.`,
           `Delete the automation “${rule.name}”? You can undo this in Activity.`,
         )}
         confirm={t("지우기", "Delete")}
@@ -379,7 +379,7 @@ export function AutomationsSection() {
           )
         }
         hint={t(
-          "정해진 시각이나 변화가 생기면 봇이 스페이스에 초안을 써요. 비공개 스페이스의 변화는 그 스페이스의 자동화만 알아요.",
+          "정해진 시각이 되거나 무언가 바뀌면 봇이 스페이스에 초안을 써요. 비공개 스페이스의 변화는 그 스페이스의 자동화만 알아요.",
           "At a set time, or when something changes, a bot writes a draft in the space. Changes in a private space are only seen by that space's own automations.",
         )}
       />

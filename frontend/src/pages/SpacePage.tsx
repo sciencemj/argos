@@ -292,7 +292,7 @@ function BoardCard({
               type="button"
               className={btn.icon}
               aria-label={t(
-                `${task.title} ${STATUS_LABEL[STATUSES[at - 1]]}(으)로`,
+                `${task.title} ${STATUS_LABEL[STATUSES[at - 1]]} 열로 옮기기`,
                 `Move ${task.title} to ${STATUS_LABEL[STATUSES[at - 1]]}`,
               )}
               onClick={() => move(at - 1)}
@@ -305,7 +305,7 @@ function BoardCard({
               type="button"
               className={btn.icon}
               aria-label={t(
-                `${task.title} ${STATUS_LABEL[STATUSES[at + 1]]}(으)로`,
+                `${task.title} ${STATUS_LABEL[STATUSES[at + 1]]} 열로 옮기기`,
                 `Move ${task.title} to ${STATUS_LABEL[STATUSES[at + 1]]}`,
               )}
               onClick={() => move(at + 1)}
@@ -725,7 +725,7 @@ export function SpacePage() {
           <Skeleton />
         ) : (
           <Empty>
-            {t("이 영역을 찾을 수 없어요.", "Can't find this space.")}
+            {t("이 스페이스를 찾을 수 없어요.", "Can't find this space.")}
           </Empty>
         )}
       </div>
@@ -752,7 +752,10 @@ export function SpacePage() {
         <button
           type="button"
           aria-label={t("스페이스 설정", "Space settings")}
-          title={t("이름 바꾸기 · 비공개 · 삭제", "Rename · Private · Delete")}
+          title={t(
+            "이름 바꾸기 · 비공개 · 지우기",
+            "Rename · Private · Delete",
+          )}
           className={`${btn.icon} mt-0.5`}
           onClick={() => setSettings(true)}
         >

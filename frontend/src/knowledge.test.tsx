@@ -287,7 +287,7 @@ test("Without MLX the catalog says why; a local provider can be used instead", a
 
   fireEvent.click(
     within(section).getByRole("button", {
-      name: "외부 로컬 프로바이더 (Ollama 등)",
+      name: "다른 로컬 연결 (Ollama 등)",
     }),
   );
   // Cloud connections are not offered for embeddings.

@@ -228,9 +228,9 @@ function Row({
       />
       <ConfirmDialog
         open={confirm}
-        title={t(`${model.label}을(를) 지울까요?`, `Delete ${model.label}?`)}
+        title={t(`${model.label} 모델을 지울까요?`, `Delete ${model.label}?`)}
         message={t(
-          `이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 다시 받아야 해요.`,
+          `이 Mac에 받은 파일(${size(model.size)})을 지워요. 다시 쓰려면 새로 받아야 해요.`,
           `This deletes the downloaded files (${size(model.size)}) from this Mac. To use the model again, you'll have to download it again.`,
         )}
         confirm={t("지우기", "Delete")}
@@ -282,14 +282,14 @@ function AnswerLimit({ settings }: { settings: MlxSettings }) {
       {put.isSuccess && (
         <span role="status" className="text-[12px] text-meta">
           {t(
-            "저장했어요. 다음 답부터 써요.",
+            "저장했어요. 다음 답부터 적용돼요.",
             "Saved. It applies from the next answer.",
           )}
         </span>
       )}
       <p className="m-0 basis-full text-[12px] text-meta">
         {t(
-          `앱 안 MLX 모델에만 적용돼요(기본 8192, ${LIMIT.min}–${LIMIT.max}). 생각 켜기를 쓰면 생각할 몫이 이 위에 더해져요. 다른 연결은 그대로예요.`,
+          `앱 안 MLX 모델에만 적용돼요(기본 8192, ${LIMIT.min}–${LIMIT.max}). 생각을 켜면 생각에 쓸 토큰이 여기에 더해져요. 다른 연결은 그대로예요.`,
           `Only for in-app MLX models (default 8192, ${LIMIT.min}–${LIMIT.max}). With thinking on, tokens for thinking are added on top. Other connections don't change.`,
         )}
       </p>
@@ -404,14 +404,14 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
       <div id={more} hidden={!open} className="flex flex-col gap-3 pt-1">
         <p className="m-0 text-[12px] break-keep text-meta">
           {t(
-            "대화 길이는 한 번에 읽는 글의 양이에요. 넘치면 앞부분은 요약해서 읽어요. 길수록 메모리를 더 쓰고, 긴 대화를 처음 읽을 때 오래 걸려요. 다음 답부터 써요.",
-            "Conversation length is how much text is read at once. Beyond it, the beginning is read as a summary. A longer one uses more memory and takes longer the first time a long conversation is read. Used from the next answer on.",
+            "대화 길이는 한 번에 읽는 글의 양이에요. 넘치면 앞부분은 요약해서 읽어요. 길수록 메모리를 더 쓰고, 긴 대화를 처음 읽을 때 오래 걸려요. 다음 답부터 적용돼요.",
+            "Conversation length is how much text is read at once. When a conversation is longer than that, its beginning is read as a summary. A longer setting uses more memory, and a long conversation takes longer to read the first time. Applies from the next answer.",
           )}
         </p>
         <p className="m-0 text-[12px] break-keep text-meta">
           {t(
-            "담아 둘 메모리는 SSD에 있는 Qwen4에서 자주 쓰는 부분을 두는 크기예요. 3.0 GB로 줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은 그대로예요. 답하는 중이 아닐 때 바뀌어요.",
-            "Kept in memory is the room for the parts of Qwen4 that are used most; the rest stays on the SSD. At 3.0 GB it uses about 1.5 GB less memory and answers 12–16% slower. The answers stay the same. It changes when no answer is being written.",
+            "‘담아 둘 메모리’는 SSD에 있는 Qwen4에서 자주 쓰는 부분을 메모리에 올려 두는 크기예요. 3.0 GB로 줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은 그대로예요. 답하는 중이 아닐 때 바뀌어요.",
+            "“Kept in memory” sets how much memory holds the parts of Qwen4 that are used most. The rest stays on the SSD. At 3.0 GB, it uses about 1.5 GB less memory and answers come 12–16% slower. The answers stay the same. The change waits until no answer is being written.",
           )}
         </p>
         <p className="m-0 text-[12px] break-keep text-meta">
@@ -420,16 +420,16 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
               터보 모드를 켜면 답이 약 1.7배 빨리 나와요
               {model.extra_size > 0 && "(아래의 새 파일이 있을 때 잰 값)"}. 최고
               속도는 약 2배예요. 생각하지 않는 짧은 답에 알맞고, 생각하고 답할
-              때는 결론이 늦어져 켜기보다 오래 걸릴 수 있어요. 끄기와는 답이
-              조금 다를 수 있어요. 다음 답부터 써요.
+              때는 결론이 늦게 나와 ‘켜기’보다 오래 걸릴 수 있어요. ‘끄기’일
+              때와 답이 조금 다를 수 있어요. 다음 답부터 적용돼요.
             </>,
             <>
               With turbo mode on, answers come about 1.7 times as fast
               {model.extra_size > 0 && " (measured with the new file below)"}.
-              Fastest is about 2 times as fast. It suits short answers without
+              “Fastest” is about 2 times as fast. It suits short answers without
               thinking; with thinking, the conclusion can come later than with
-              On. Answers may differ slightly from Off. Used from the next
-              answer on.
+              “On”. Answers may differ slightly from “Off”. Applies from the
+              next answer.
             </>,
           )}
           {why && ` ${t(`최고 속도는 ${why}`, `Fastest: ${why}`)}`}
@@ -530,7 +530,7 @@ function Unload() {
       <p className="m-0 text-[12px] text-meta">
         {t(
           "이 시간 동안 쓰지 않으면 메모리에서 내려요. 내린 뒤 첫 답은 모델을 다시 불러오느라 몇 초 더 걸려요.",
-          "A model leaves memory when it isn't used for this long. The next answer then takes a few seconds longer, while the model loads again.",
+          "A model is unloaded from memory when it hasn't been used for this long. The next answer then takes a few seconds longer while it loads again.",
         )}
       </p>
       {memory && (

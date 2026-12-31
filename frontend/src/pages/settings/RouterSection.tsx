@@ -26,7 +26,7 @@ const ADAPTERS: [Adapter, string, string][] = [
     "tev",
     t("Tev1 기본", "Tev1 (default)"),
     t(
-      "작은 라우터 모델(Tev1)이 이 기기에서 고릅니다.",
+      "작은 라우터 모델(Tev1)이 이 기기에서 골라요.",
       "A small router model (Tev1) chooses, on this device.",
     ),
   ],
@@ -34,7 +34,7 @@ const ADAPTERS: [Adapter, string, string][] = [
     "custom_model",
     t("직접 모델 선택", "Your own model"),
     t(
-      "연결한 모델 하나를 라우터로 씁니다.",
+      "연결한 모델 하나를 라우터로 써요.",
       "One of your connected models works as the router.",
     ),
   ],
@@ -42,7 +42,7 @@ const ADAPTERS: [Adapter, string, string][] = [
     "rule",
     t("규칙 기반", "Rules"),
     t(
-      "모델 없이 길이·키워드 규칙으로 고릅니다.",
+      "모델 없이 길이와 키워드 규칙으로 골라요.",
       "Length and keyword rules choose, without a model.",
     ),
   ],
@@ -89,7 +89,7 @@ export function RouterSection() {
         id="router"
         title={t("라우터", "Router")}
         hint={t(
-          "메시지마다 어느 모델이 답할지 고릅니다. 비공개 스페이스와 민감한 내용은 항상 로컬 모델로 갑니다.",
+          "메시지마다 어느 모델이 답할지 골라요. 비공개 스페이스와 민감한 내용은 항상 로컬 모델로만 보내요.",
           "Picks the model that answers each message. Private spaces and sensitive content always go to a local model.",
         )}
       />

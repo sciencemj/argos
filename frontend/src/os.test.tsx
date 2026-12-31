@@ -153,7 +153,7 @@ test("Today shows the briefing; accepting starts the #today turn on the server",
     requests.filter((r) => r.method === "POST" && r.url.includes("/messages")),
   ).toEqual([]);
 
-  fireEvent.click(screen.getByRole("button", { name: "지금 제안 생성" }));
+  fireEvent.click(screen.getByRole("button", { name: "지금 제안 만들기" }));
   expect(
     await screen.findByText(/이 Mac이나 내 네트워크의 모델이 없어/),
   ).toBeInTheDocument();
@@ -485,7 +485,7 @@ test("the tasks board shows columns and moves a card by drag or button", async (
   // A failed move shows the card in its new column, then puts it back.
   fireEvent.click(
     await within(column("진행")).findByRole("button", {
-      name: "보고서 검토(으)로",
+      name: "보고서 검토 열로 옮기기",
     }),
   );
   expect(await within(column("검토")).findByText("보고서")).toBeInTheDocument();
@@ -607,7 +607,7 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
     await screen.findByText("다른 곳에서 남긴, 어디서나 쓰는 기억 1"),
   );
   expect(
-    screen.getByRole("button", { name: "어디서나 기억 정정" }),
+    screen.getByRole("button", { name: "어디서나 기억 고치기" }),
   ).toBeInTheDocument();
   expect(await screen.findByText("커피는 라떼")).toBeInTheDocument();
   expect(screen.queryByText("옛 기억")).toBeNull(); // replaced by a correction
@@ -616,8 +616,8 @@ test("the space 기억 tab corrects, retracts and keeps retracted ones apart", a
   expect(screen.getByText("사용 중지·만료 2")).toBeInTheDocument();
   expect(screen.getByText(/^만료 · /)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "커피는 라떼 정정" }));
-  const input = screen.getByRole("textbox", { name: "기억 정정" });
+  fireEvent.click(screen.getByRole("button", { name: "커피는 라떼 고치기" }));
+  const input = screen.getByRole("textbox", { name: "기억 고치기" });
   fireEvent.change(input, { target: { value: "커피는 디카페인" } });
   fireEvent.keyDown(input, { key: "Enter" });
   await vi.waitFor(() =>
@@ -862,7 +862,7 @@ test("the weekly review shows the week, a local summary and promised follow-ups"
   expect(
     screen.getByRole("region", { name: "새로 기억한 것" }),
   ).toHaveTextContent("커피는 디카페인");
-  const open = screen.getByRole("region", { name: "남은 질문 · 미결" });
+  const open = screen.getByRole("region", { name: "아직 안 끝난 것" });
   expect(open).toHaveTextContent("마감 지남 과제 3");
   expect(open).toHaveTextContent("후속 질문 발표는 어땠어?");
   expect(screen.getByRole("link", { name: "주간 회고" })).toBeInTheDocument();
@@ -874,7 +874,7 @@ test("the weekly review shows the week, a local summary and promised follow-ups"
     ),
   ).toBeInTheDocument();
 
-  const promises = screen.getByRole("region", { name: "후속 질문 약속" });
+  const promises = screen.getByRole("region", { name: "예약한 후속 질문" });
   fireEvent.change(
     within(promises).getByRole("textbox", { name: "후속 질문" }),
     {
@@ -884,7 +884,7 @@ test("the weekly review shows the week, a local summary and promised follow-ups"
   fireEvent.change(within(promises).getByLabelText("물어볼 날짜"), {
     target: { value: "2026-12-10" },
   });
-  fireEvent.click(within(promises).getByRole("button", { name: "약속하기" }));
+  fireEvent.click(within(promises).getByRole("button", { name: "예약하기" }));
   await vi.waitFor(() => expect(created).toHaveLength(1));
   expect(created[0]).toMatchObject({
     space_id: "s-today",

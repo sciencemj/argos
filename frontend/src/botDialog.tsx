@@ -30,14 +30,14 @@ const MODES = [
   {
     value: "auto_edit",
     label: t("자동 편집", "Auto edit"),
-    hint: t("삭제는 여전히 물어요", "Still asks before deleting"),
+    hint: t("지우기 전에는 물어요", "Still asks before deleting"),
   },
   {
     value: "full_auto",
     label: t("전부 자동", "Full auto"),
     hint: t(
-      "지우는 일까지 묻지 않아요. 스페이스도 '전부 자동'일 때만 그래요",
-      "Never asks, even before deleting. Only when the space is set to 'Full auto' too",
+      "지우는 일까지 묻지 않아요. 스페이스도 ‘전부 자동’일 때만 그래요",
+      "Never asks, even before deleting. Only when the space is set to “Full auto” too",
     ),
   },
 ];
@@ -237,7 +237,7 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
           open={confirming}
           title={t("봇 지우기", "Delete bot")}
           message={t(
-            `'${bot.display_name}' 봇을 지울까요? 활동 원장에서 되돌릴 수 있어요.`,
+            `‘${bot.display_name}’ 봇을 지울까요? 활동에서 되돌릴 수 있어요.`,
             `Delete the bot “${bot.display_name}”? You can undo this in Activity.`,
           )}
           confirm={t("지우기", "Delete")}

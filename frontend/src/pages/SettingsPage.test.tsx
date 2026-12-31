@@ -329,7 +329,7 @@ test("in-app MLX models download, go to use in one click and delete after a conf
   ).toBeInTheDocument();
   fireEvent.click(within(qwen).getByRole("button", { name: "지우기" }));
   const confirm = await screen.findByRole("dialog", {
-    name: "Qwen3.5-2B을(를) 지울까요?",
+    name: "Qwen3.5-2B 모델을 지울까요?",
   });
   expect(requests.some((r) => r.method === "DELETE")).toBe(false);
   const asked = (path: string) =>
@@ -597,7 +597,7 @@ test("the in-app answer limit is saved for in-app models only", async () => {
   fireEvent.change(input, { target: { value: "4096" } });
   fireEvent.click(within(section).getByRole("button", { name: "저장" }));
   expect(
-    await within(section).findByText("저장했어요. 다음 답부터 써요."),
+    await within(section).findByText("저장했어요. 다음 답부터 적용돼요."),
   ).toBeInTheDocument();
   expect(await bodies(requests, "PATCH /api/v1/mlx/settings")).toEqual([
     { answer_tokens: 4096 },
@@ -879,7 +879,7 @@ test("전부 자동 is allowed after a question that says what it means, and tak
   const box = () => screen.findByRole("checkbox", { name: /전부 자동/ });
   fireEvent.click(await box());
   const dialog = await screen.findByRole("dialog", {
-    name: "'전부 자동'을 허용할까요?",
+    name: "‘전부 자동’을 허용할까요?",
   });
   expect(dialog).toHaveTextContent("할 일과 일정을 묻지 않고 지워요");
   expect(await bodies(requests, key)).toEqual([]);

@@ -146,7 +146,7 @@ test("automations are created, toggled, run and deleted", async () => {
   expect(
     within(section).getByText(/반복 · 0 8 \* \* 1-5 · 다음/),
   ).toBeVisible();
-  expect(within(section).getByText("승인 후 실행")).toBeVisible();
+  expect(within(section).getByText("바꾸기 전에 승인")).toBeVisible();
 
   fireEvent.click(within(section).getByLabelText("평일 아침 정리 켜기"));
   await vi.waitFor(async () =>
@@ -339,7 +339,7 @@ test("OS perception starts off, shows the shortcut token once and clears capture
   ).toBeVisible();
 
   fireEvent.click(
-    within(section).getByRole("button", { name: "최근 감지 맥락 지우기" }),
+    within(section).getByRole("button", { name: "최근 감지한 맥락 지우기" }),
   );
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),

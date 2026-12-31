@@ -637,7 +637,7 @@ function TurboRow({ turbo }: { turbo: ReturnType<typeof useTurboOf> }) {
       </div>
       <p className="m-0 text-[12px] break-keep text-meta">
         {turbo.missing && `${FASTEST} `}
-        {t("다음 답부터 써요.", "Used from the next answer on.")}
+        {t("다음 답부터 적용돼요.", "Applies from the next answer.")}
       </p>
       <ErrorText error={turbo.error} />
     </div>
@@ -948,8 +948,8 @@ function Panel({
               {routed && effort && (
                 <p className="m-0 text-[12px] text-meta">
                   {t(
-                    "이 단계를 받는 모델에만 적용돼요.",
-                    "Applies only to models that take this level.",
+                    "이 단계를 지원하는 모델에만 적용돼요.",
+                    "Applies only to models that support this level.",
                   )}
                 </p>
               )}
