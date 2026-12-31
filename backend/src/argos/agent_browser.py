@@ -520,6 +520,7 @@ class AgentBrowser:
         self._size = 0
         self._resizing = False
         self._missed = False  # the user's last click was such a one: typing has no place
+        self.turn = 0  # how often the browser was handed back: nothing sent before counts then
         self._install: Job | None = None
         self._used = 0.0
         self.height = HEIGHT[0]
@@ -737,6 +738,7 @@ class AgentBrowser:
                 self._cut = True
                 self._step.cancel()
         else:
+            self.turn += 1
             self._free.set()
         self._changed()
 
@@ -779,10 +781,11 @@ class AgentBrowser:
         address, back and forward mean the same on any page."""
         if not self.controlled:
             return
-        kind = message.get("type")
+        kind, turn = message.get("type"), self.turn
         waited = self._step is not None and kind not in ("goto", "back", "forward")
         async with self._lock:
-            if waited or not self.controlled:  # or handed back while this waited
+            # Or handed back while this waited, even if they took it again since.
+            if waited or not self.controlled or turn != self.turn:
                 return
             if kind in ("click", "scroll") and message.get("size") != self._size:
                 self._missed = self._missed or kind == "click"
@@ -826,10 +829,14 @@ class AgentBrowser:
             else:
                 return
             self._used = asyncio.get_running_loop().time()
+            before = self.state()
             await self._refresh(driver)
-            self._changed()
+            # Some pages change their address as they are scrolled; most scrolls tell nothing.
+            if kind != "scroll" or self.state() != before:
+                self._changed()
 
     async def close(self) -> None:
+        self.turn += 1
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
         self._missed = False

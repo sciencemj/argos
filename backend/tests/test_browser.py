@@ -2,8 +2,9 @@
 
 import asyncio
 import io
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -1197,3 +1198,161 @@ def test_a_cancelled_browser_download_leaves_no_browser(
         until(lambda: job()["status"] == "cancelled")
         state = client.get("/api/v1/browser").json()
         assert not state["installing"] and not state["installed"] and not scratch.exists()
+
+
+class SlowDriver(FakeDriver):
+    """Its first click takes until `go`: what is sent meanwhile waits."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.busy, self.go = threading.Event(), threading.Event()
+
+    async def mouse(self, x: float, y: float) -> None:
+        await super().mouse(x, y)
+        self.busy.set()
+        await asyncio.to_thread(self.go.wait, 5)
+
+
+@pytest.fixture
+def slow(settings: Settings) -> Iterator[tuple[TestClient, AgentBrowser, SlowDriver]]:
+    """A page the user has, in the middle of a click."""
+    (settings.data_dir / "browsers/chromium_headless_shell-1/INSTALLATION_COMPLETE").mkdir(
+        parents=True
+    )
+    app, driver = create_app(settings), SlowDriver()
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        app.state.browser.make_driver = lambda _path: driver  # pyright: ignore[reportUnknownLambdaType]
+        yield client, app.state.browser, driver
+        driver.go.set()
+
+
+START: list[dict[str, Any]] = [
+    {"type": "control", "on": True},
+    {"type": "goto", "url": "a.example"},
+    {"type": "click", "x": 1, "y": 1, "size": 1},
+]
+
+
+def settled(what: Callable[[], bool]) -> None:
+    until = time.monotonic() + 5
+    while not what():
+        assert time.monotonic() < until
+        time.sleep(0.005)
+
+
+def test_scrolls_that_wait_become_one_and_keep_their_place(slow: Any) -> None:
+    client, _browser, driver = slow
+
+    def scroll(dy: Any, size: int = 1) -> dict[str, Any]:
+        return {"type": "scroll", "dy": dy, "size": size}
+
+    with client.websocket_connect("/ws/browser") as socket:
+        for message in START:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        for message in [
+            *[scroll(10)] * 5,
+            {"type": "key", "key": "Tab"},
+            scroll(1),
+            scroll("no number"),
+            scroll(2),
+            {"type": "text", "text": "a"},
+            scroll(7),
+            scroll(100, size=9),  # on a picture of before: dropped, and never added to another
+            scroll(8),
+            scroll(-3),  # the other way: at the end of a page 8 is not 8
+            {"type": "back"},
+            scroll(4),
+        ]:
+            socket.send_json(message)
+        time.sleep(0.05)
+        driver.go.set()
+        settled(lambda: ("scroll", 4) in driver.done)
+    assert driver.done[1:] == [
+        ("scroll", 50),
+        ("key", "Tab"),
+        ("scroll", 3),
+        ("text", "a"),
+        ("scroll", 7),
+        ("scroll", 8),
+        ("scroll", -3),
+        ("back", None),
+        ("scroll", 4),
+    ]
+
+
+@pytest.mark.parametrize("by", ["another screen", "closing the page"])
+def test_nothing_that_waited_is_done_once_the_browser_was_handed_back(slow: Any, by: str) -> None:
+    client, browser, driver = slow
+    with (
+        client.websocket_connect("/ws/browser") as socket,
+        client.websocket_connect("/ws/browser") as other,
+    ):
+        for message in START:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        socket.send_json({"type": "text", "text": "old"})
+        socket.send_json({"type": "key", "key": "Enter"})
+        time.sleep(0.05)
+        if by == "another screen":
+            other.send_json({"type": "control", "on": False})
+        else:
+            client.delete("/api/v1/browser")
+        settled(lambda: not browser.controlled)
+        # Taken again before the click is over: that does not bring the old ones back.
+        other.send_json({"type": "control", "on": True})
+        settled(lambda: browser.controlled)
+        other.send_json({"type": "goto", "url": "b.example"})
+        driver.go.set()
+        other.send_json({"type": "text", "text": "new"})
+        settled(lambda: ("text", "new") in driver.done)
+        time.sleep(0.05)
+        assert [d for d in driver.done if d[0] in ("text", "key")] == [("text", "new")]
+
+
+def test_what_one_screen_sends_around_its_own_hand_back_keeps_its_order(slow: Any) -> None:
+    client, browser, driver = slow
+    with client.websocket_connect("/ws/browser") as socket:
+        for message in [
+            *START,
+            {"type": "text", "text": "a"},
+            {"type": "control", "on": False},
+            {"type": "text", "text": "nobody's"},
+            {"type": "control", "on": True},
+            {"type": "text", "text": "b"},
+        ]:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        driver.go.set()
+        settled(lambda: ("text", "b") in driver.done)
+        assert driver.done[1:] == [("text", "a"), ("text", "b")]
+        driver.busy.clear()
+        driver.go.clear()
+        socket.send_json(START[2])
+        assert driver.busy.wait(5)
+        socket.send_json({"type": "text", "text": "last"})
+        socket.close()
+        time.sleep(0.05)
+        assert browser.controlled
+        driver.go.set()
+        settled(lambda: not browser.controlled)
+        # What was typed before the panel closed counts; then the browser is the agent's.
+        assert driver.done[-1] == ("text", "last")
+
+
+def test_a_scroll_tells_the_screens_only_what_changed(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "a.example"})
+        screen = browser.watch()
+        while not screen.empty():
+            screen.get_nowait()
+        await browser.input({"type": "scroll", "dy": 5, "size": 1})
+        assert driver.done == [("scroll", 5.0)] and screen.empty()
+        driver.url = "https://a.example/2"  # the next article, as some pages do
+        await browser.input({"type": "scroll", "dy": 5, "size": 1})
+        assert screen.get_nowait()["url"] == "https://a.example/2"
+
+    asyncio.run(go())
