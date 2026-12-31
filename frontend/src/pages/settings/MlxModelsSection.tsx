@@ -362,9 +362,7 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
           />
         </span>
         <span className="flex items-center gap-2">
-          <span className={label}>
-            {t("담아 둘 메모리", "Memory to keep it in")}
-          </span>
+          <span className={label}>{t("담아 둘 메모리", "Kept in memory")}</span>
           <SelectMenu
             label={t("Qwen4를 담아 둘 메모리", "Memory for Qwen4")}
             value={settings.qwen4_pool ?? "4.5"}
@@ -413,7 +411,7 @@ function Qwen4Settings({ model }: { model: MlxModel }) {
         <p className="m-0 text-[12px] break-keep text-meta">
           {t(
             "담아 둘 메모리는 SSD에 있는 Qwen4에서 자주 쓰는 부분을 두는 크기예요. 3.0 GB로 줄이면 메모리를 약 1.5 GB 덜 쓰고, 답은 12~16% 느려져요. 답의 내용은 그대로예요. 답하는 중이 아닐 때 바뀌어요.",
-            "Memory to keep it in holds the parts of Qwen4 that are used most, while the rest stays on the SSD. At 3.0 GB it uses about 1.5 GB less memory and answers 12–16% slower. The answers stay the same. It changes when no answer is being written.",
+            "Kept in memory is the room for the parts of Qwen4 that are used most; the rest stays on the SSD. At 3.0 GB it uses about 1.5 GB less memory and answers 12–16% slower. The answers stay the same. It changes when no answer is being written.",
           )}
         </p>
         <p className="m-0 text-[12px] break-keep text-meta">

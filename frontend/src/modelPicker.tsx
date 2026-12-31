@@ -523,6 +523,9 @@ function Segments<T extends string>({
   );
 }
 
+// "Very high thinking" is longer than "생각 아주 높게"; a phone has no room, there it wraps.
+const rowName = `shrink-0 text-[13px] font-medium text-text ${t("w-[88px]", "w-[88px] md:w-[120px]")}`;
+
 /** How long it thinks, as steps on a line: press, drag or ← →. Without a chosen step the
  * line is empty, and the connection's or the model's own way counts. */
 function EffortSteps({
@@ -542,7 +545,7 @@ function EffortSteps({
   const middle = `${((at + 0.5) / steps.length) * 100}%`;
   return (
     <div className="flex items-center gap-3">
-      <span className="w-[88px] shrink-0 text-[13px] font-medium text-text">
+      <span className={rowName}>
         {value ? EFFORT_LABEL[value] : t("생각 기본", "Default thinking")}
       </span>
       <div
@@ -615,9 +618,7 @@ function TurboRow({ turbo }: { turbo: ReturnType<typeof useTurboOf> }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-3">
-        <span className="w-[88px] shrink-0 text-[13px] font-medium text-text">
-          {t("터보 모드", "Turbo mode")}
-        </span>
+        <span className={rowName}>{t("터보 모드", "Turbo mode")}</span>
         <Segments
           label={t("Qwen4 터보 모드", "Qwen4 turbo mode")}
           value={turbo.value}

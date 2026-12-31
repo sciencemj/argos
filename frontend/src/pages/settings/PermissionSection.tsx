@@ -71,5 +71,5 @@ You can bring deleted tasks and events back in Activity, under 'History · Undo'
 
 Work started by automations, suggestions or macOS Shortcuts, and outside agents (MCP), still ask before deleting. Sending, paying or deleting on websites always asks too.
 
-Spaces and bots that were set to 'Full auto' before now use 'Auto edit'. Choose it again to use it.`,
+Spaces and bots already set to 'Full auto' switch to 'Auto edit'. To use 'Full auto' there, choose it again.`,
 );
