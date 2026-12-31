@@ -338,4 +338,4 @@ def briefing_text(brief: Any) -> str:
         approvals = "approval" if waiting == 1 else "approvals"
         parts.append(t(f"승인 대기 {waiting}개", f"{waiting} {approvals} waiting"))
     counts = " · ".join(parts)
-    return t(f"오늘 {counts}이에요.", f"Today: {counts}")
+    return t(f"오늘 {counts}예요.", f"Today: {counts}")

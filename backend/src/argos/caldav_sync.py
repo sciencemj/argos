@@ -280,7 +280,7 @@ class CalDAVClient:
         if response.status_code == 401:
             raise AuthError(
                 t(
-                    "애플 ID나 앱 전용 암호가 맞지 않아요",
+                    "Apple 계정이나 앱 전용 암호가 맞지 않아요",
                     "The Apple Account or the app-specific password is wrong",
                 )
             )
@@ -1768,7 +1768,7 @@ class CalDAVConnector:
         return (
             None
             if config.get("username")
-            else t("애플 ID를 적어 주세요", "Enter your Apple Account")
+            else t("Apple 계정을 적어 주세요", "Enter your Apple Account")
         )
 
     async def sync(self, ctx: SyncContext) -> dict[str, int]:

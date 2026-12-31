@@ -128,7 +128,7 @@ def describe(slash: Slash, timezone: str) -> str:
     if slash.command == "note":
         return t(f"기억으로 저장 · {title}", f"Save to memory · {title}")
     if slash.command == "space":
-        return t(f"새 공간 만들기 · {title}", f"New space · {title}")
+        return t(f"새 스페이스 · {title}", f"New space · {title}")
     if slash.command == "task":
         if (due := data.get("due_at")) is None:
             return t(f"할 일 만들기 · {title}", f"New task · {title}")

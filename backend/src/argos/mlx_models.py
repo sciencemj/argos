@@ -248,7 +248,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=1_749_079_691,
             license="Apache-2.0",
             note=lambda: t(
-                "한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+                "한국어로 대화하고 도구를 쓰고 사진도 읽어요. 메모리가 적은 Mac에서도 가벼워요",
                 "Korean chat, tool calls and pictures. Light enough for Macs with little memory",
             ),
             role="chat",
@@ -265,7 +265,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=2_689_718_309,
             license="Apache-2.0",
             note=lambda: t(
-                "한국어 대화와 도구 호출, 사진도 읽어요. 메모리가 적은 Mac에서 가볍게",
+                "한국어로 대화하고 도구를 쓰고 사진도 읽어요. 메모리가 적은 Mac에서도 가벼워요",
                 "Korean chat, tool calls and pictures. Light enough for Macs with little memory",
             ),
             role="chat",
@@ -283,7 +283,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=3_061_129_077,
             license="Apache-2.0",
             note=lambda: t(
-                "한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+                "한국어로 대화하고 도구를 쓰고 사진도 읽어요. 2B보다 정확해요 (추천)",
                 "Korean chat, tool calls and pictures. More accurate than 2B (recommended)",
             ),
             role="chat",
@@ -300,7 +300,7 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             size=5_163_524_489,
             license="Apache-2.0",
             note=lambda: t(
-                "한국어 대화와 도구 호출, 사진도 읽어요. 2B보다 정확해요 (추천)",
+                "한국어로 대화하고 도구를 쓰고 사진도 읽어요. 2B보다 정확해요 (추천)",
                 "Korean chat, tool calls and pictures. More accurate than 2B (recommended)",
             ),
             role="chat",
@@ -432,10 +432,10 @@ CHAT_CATALOG: dict[str, ChatModel] = {
             thinks=True,
             license="Apache-2.0",
             note=lambda: t(
-                "큰 모델(35B)이지만 일부만 메모리에 올려요. 사진도 읽어요. "
-                "답하는 동안 SSD에서 읽어요",
-                "A large model (35B) that keeps only part of itself in memory. Reads pictures "
-                "too. Reads from the SSD while it answers",
+                "큰 모델(35B)이지만 일부만 메모리에 올리고, 답하는 동안 나머지를 SSD에서 "
+                "불러와요. 사진도 읽어요",
+                "A large model (35B) that keeps only part of itself in memory and loads the "
+                "rest from the SSD while it answers. Reads pictures too",
             ),
             role="chat",
             family="Qwen4-35B-A3B",

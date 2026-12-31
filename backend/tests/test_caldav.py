@@ -66,7 +66,7 @@ class FakeCalDAV:
 
     async def calendars(self) -> list[RemoteCalendar]:
         if self.fail_auth:
-            raise AuthError("애플 ID나 앱 전용 암호가 맞지 않아요")
+            raise AuthError("Apple 계정이나 앱 전용 암호가 맞지 않아요")
         return list(self.calendars_.values())
 
     async def create_calendar(self, name: str) -> RemoteCalendar:
@@ -613,7 +613,7 @@ def test_sync_errors_are_reported_without_the_password(
     server.fail_auth = True
     connector = connect(client)
     assert connector["status"]["state"] == "error"
-    assert connector["status"]["last_error"] == "애플 ID나 앱 전용 암호가 맞지 않아요"
+    assert connector["status"]["last_error"] == "Apple 계정이나 앱 전용 암호가 맞지 않아요"
     assert "app-pass" not in json.dumps(connector)
     jobs = client.get(f"{API}/jobs", params={"kind": "sync"}).json()
     assert jobs and jobs[0]["status"] == "failed" and "app-pass" not in json.dumps(jobs)

@@ -60,7 +60,7 @@ CATALOG: dict[str, Entry] = {
             size=1_607_630_579,
             license="Apache-2.0",
             note=lambda: t(
-                "최신 다국어 고정밀 인식, 메모리를 더 써요",
+                "최신 다국어 모델이고 아주 정확해요. 메모리를 더 써요",
                 "The latest multilingual model, very accurate. Uses more memory",
             ),
         ),
@@ -71,7 +71,7 @@ CATALOG: dict[str, Entry] = {
             revision="313d850181767edf09f00a9c289becca70e58cd0",
             size=712_778_752,
             license="Apache-2.0",
-            note=lambda: t("초경량 고속 다국어 인식", "Multilingual, very light and fast"),
+            note=lambda: t("아주 가볍고 빠른 다국어 모델이에요", "Multilingual, very light and fast"),
         ),
         # No 4-bit SenseVoice is published; the full model is still the fastest here.
         Entry(
@@ -82,8 +82,8 @@ CATALOG: dict[str, Entry] = {
             size=936_489_185,
             license="FunASR Model License",
             note=lambda: t(
-                "비자기회귀라 아주 빨라요 (한·중·영·일)",
-                "Non-autoregressive, so very fast (Korean, Chinese, English, Japanese)",
+                "한 번에 받아써서 아주 빨라요 (한·중·영·일)",
+                "Transcribes in one pass, so very fast (Korean, Chinese, English, Japanese)",
             ),
         ),
     )
