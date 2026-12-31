@@ -86,7 +86,8 @@ class Driver(Protocol):
     async def enter(self, ref: str) -> None: ...  # the Enter key, in that field
     async def mouse(self, x: float, y: float) -> None: ...
     async def key(self, key: str) -> None: ...
-    async def insert(self, text: str) -> None: ...
+    async def insert(self, text: str) -> None: ...  # in place of what is being composed
+    async def compose(self, text: str) -> None: ...  # a syllable not finished yet, or none
     async def scroll(self, dy: float) -> None: ...
     async def current(self) -> tuple[str, str]: ...  # (url, title)
     async def ways(self) -> tuple[bool, bool]: ...  # is there a page (before, after)
@@ -446,6 +447,12 @@ class PlaywrightDriver:
     async def insert(self, text: str) -> None:
         await self._page.keyboard.insert_text(text)
 
+    async def compose(self, text: str) -> None:
+        end = len(text.encode("utf-16-le")) // 2  # the caret, as the page counts
+        await self._cdp.send(
+            "Input.imeSetComposition", {"text": text, "selectionStart": end, "selectionEnd": end}
+        )
+
     async def scroll(self, dy: float) -> None:
         await self._page.mouse.wheel(0, dy)
 
@@ -520,6 +527,7 @@ class AgentBrowser:
         self._size = 0
         self._resizing = False
         self._missed = False  # the user's last click was such a one: typing has no place
+        self._composing = ("", 0)  # what the page's field shows unfinished, and in which turn
         self.turn = 0  # how often the browser was handed back: nothing sent before counts then
         self._install: Job | None = None
         self._used = 0.0
@@ -606,6 +614,7 @@ class AgentBrowser:
     def _on_load(self, on: bool) -> None:
         """The address and the title as the page gets them, not only after a step."""
         self.loading = on
+        self._composing = ("", 0)  # gone with its page
         self._changed()
 
         async def look(driver: Driver) -> None:
@@ -681,6 +690,7 @@ class AgentBrowser:
                         await self.close()
                 elif self._driver is None or (cloud and private):
                     raise BrowserError("no page you may see is open: open one with browser_open")
+                await self._finish()
                 driver = await self._open()
                 if self.controlled:
                     continue
@@ -771,14 +781,22 @@ class AgentBrowser:
         if shot := shot or (self._frame or {}).get("data"):
             self._on_frame(shot, height)
 
+    async def _finish(self) -> None:
+        """What the user was composing when something else came stays as it is, like in any
+        browser when its field is left: Enter would not send the form before that."""
+        (text, _), self._composing = self._composing, ("", 0)
+        if text and self._driver is not None:
+            with contextlib.suppress(Exception):
+                await self._driver.insert(text)
+
     async def input(self, message: dict[str, Any]) -> None:
-        """A click, a key, text or a scroll from the panel. Only while the user has it.
-        Where it leads belongs to the space the user was in (`space_id`), like a message
-        written there; in no space, nobody knows whose it is. A click or a scroll on a
-        picture of another size is dropped, and so is what is typed after such a click: it
-        was meant for what they pressed. They see the new picture and press again. What had
-        to wait for a step of the agent is dropped too: that may have opened another page. An
-        address, back and forward mean the same on any page."""
+        """A click, a key, text (`compose`: not finished yet) or a scroll from the panel. Only while
+        the user has it. Where it leads belongs to the space the user was in (`space_id`), like a
+        message written there; in no space, nobody knows whose it is. A click or a scroll on a
+        picture of another size is dropped, and so is what is typed after such a click: it was meant
+        for what they pressed. They see the new picture and press again. What had to wait for a step
+        of the agent is dropped too: that may have opened another page. An address, back and forward
+        mean the same on any page."""
         if not self.controlled:
             return
         kind, turn = message.get("type"), self.turn
@@ -790,13 +808,16 @@ class AgentBrowser:
             if kind in ("click", "scroll") and message.get("size") != self._size:
                 self._missed = self._missed or kind == "click"
                 return
-            if kind in ("key", "text") and self._missed:
+            if kind in ("key", "text", "compose") and self._missed:
                 return
             if kind != "scroll" and (kind == "goto" or self._driver is not None):
                 self.sources.add(str(message.get("space_id") or UNKNOWN))
                 self.problem = ""
             if kind in ("goto", "back", "forward", "reload"):
                 self._missed = False
+            types = kind in ("text", "compose") and self._composing[1] == turn
+            if kind != "scroll" and not types:
+                await self._finish()
             if kind == "goto":
                 if self._driver is None:  # opened by hand: shown where they were
                     self.space_id = message.get("space_id") or None
@@ -823,7 +844,11 @@ class AgentBrowser:
             elif kind == "key":
                 await driver.key(str(message["key"])[:40])
             elif kind == "text":
+                self._composing = ("", 0)
                 await driver.insert(str(message["text"])[:2000])
+            elif kind == "compose":
+                self._composing = (str(message["text"])[:2000], turn)
+                await driver.compose(self._composing[0])
             elif kind == "scroll":
                 await driver.scroll(float(message["dy"]))
             else:
@@ -839,7 +864,7 @@ class AgentBrowser:
         self.turn += 1
         driver, self._driver = self._driver, None
         self._frame, self.url, self.title, self.action = None, "", "", ""
-        self._missed = False
+        self._missed, self._composing = False, ("", 0)
         self.ways, self.loading, self.problem = (False, False), False, ""
         self.run_id = self.space_id = None
         self.sources = set()

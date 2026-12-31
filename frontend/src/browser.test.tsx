@@ -446,3 +446,111 @@ test("what the user does in the browser says which space they are in", async () 
   expect(await from()).toBeNull(); // nobody's
   stop();
 });
+
+/** A textarea's events as an engine sends them: [type, the field's text now, extra]. */
+type Typed = [string, string, Record<string, unknown>?];
+
+test.each<[string, Typed[], unknown[]]>([
+  [
+    "Chrome: a syllable, the next one, Enter",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["input", "하"],
+      ["keyDown", "하", { key: "Process", keyCode: 229, isComposing: true }],
+      ["input", "하"],
+      ["compositionEnd", "하"],
+      ["compositionStart", ""],
+      ["input", "ㄱ"],
+      ["keyDown", "ㄱ", { key: "Enter", keyCode: 229, isComposing: true }],
+      ["compositionEnd", "ㄱ"],
+      ["keyDown", "", { key: "Enter", keyCode: 13 }],
+    ],
+    ["~ㅎ", "~하", "하", "~ㄱ", "ㄱ", "Enter"],
+  ],
+  [
+    "Safari: each input before its key, the field emptied before the end",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["keyDown", "ㅎ", { key: "g", keyCode: 229, isComposing: true }],
+      ["input", "ㅎ"],
+      ["input", "하"],
+      ["input", "", { inputType: "deleteCompositionText" }],
+      ["input", "하", { inputType: "insertFromComposition" }],
+      ["compositionEnd", "하"],
+      ["keyDown", "", { key: "Enter", keyCode: 13 }],
+    ],
+    ["~ㅎ", "~하", "하", "Enter"],
+  ],
+  [
+    "Safari: Backspace empties a syllable, the next one is for the page",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["input", "", { inputType: "deleteCompositionText" }],
+      ["compositionEnd", ""],
+      ["keyDown", "", { key: "Backspace", keyCode: 229 }],
+      ["compositionEnd", ""],
+      ["keyDown", "", { key: "Backspace", keyCode: 8 }],
+    ],
+    ["~ㅎ", "~", "Backspace"],
+  ],
+  [
+    "Chrome: Backspace empties a syllable",
+    [
+      ["compositionStart", ""],
+      ["input", "ㅎ"],
+      ["input", ""],
+      ["compositionEnd", ""],
+    ],
+    ["~ㅎ", "~"],
+  ],
+  [
+    "Safari: Enter that only chooses a Japanese word",
+    [
+      ["compositionStart", ""],
+      ["input", "か"],
+      ["input", "蚊"],
+      ["compositionEnd", "蚊"],
+      ["keyDown", "", { key: "Enter", keyCode: 229 }],
+    ],
+    ["~か", "~蚊", "蚊"],
+  ],
+])("a syllable goes over as it grows. %s", async (_, typed, told) => {
+  stubApi({ "GET /api/v1/spaces": spaces });
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      static OPEN = 1;
+      readyState = 1;
+      send = (text: string) => sent.push(JSON.parse(text));
+      close = () => {};
+    },
+  );
+  const stop = connectBrowser();
+  renderApp("/s/s-algo");
+  await screen.findByRole("button", { name: "검색·명령" });
+  act(() => {
+    handleBrowser({ ...state, controlled: true, action: "" });
+    showBrowser(true);
+  });
+  const field =
+    await screen.findByLabelText<HTMLTextAreaElement>(/브라우저에 입력/);
+  const put = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
+  sent.length = 0;
+  for (const [type, text, extra] of typed) {
+    put?.call(field, text);
+    fireEvent[type as "input"](field, extra);
+  }
+  expect(
+    sent.map((m) => (m.type === "compose" ? `~${m.text}` : (m.text ?? m.key))),
+  ).toEqual(told);
+  expect(field).toHaveValue("");
+  act(() => showBrowser(false));
+  stop();
+});

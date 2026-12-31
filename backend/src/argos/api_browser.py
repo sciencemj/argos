@@ -44,10 +44,11 @@ async def close_browser(browser: BrowserDep) -> BrowserOut:
 @router.websocket("/ws/browser")
 async def browser_socket(websocket: WebSocket) -> None:
     """Out: {type: state|frame|pointer}. In: control, size (the panel's), and while the
-    user has the browser, click, key, text, scroll, goto, back, forward and
-    reload. A frame has the number of its page's size (`size`), a click and a scroll the
-    number of the frame they were made on. What comes in while the browser is busy waits in
-    order, and scrolls that wait one behind the other become one."""
+    user has the browser, click, key, text, compose (text not finished yet), scroll, goto,
+    back, forward and reload. A frame has the number of its page's size (`size`), a click
+    and a scroll the number of the frame they were made on. What comes in while the browser
+    is busy waits in order: scrolls one behind the other become one, and of `compose` the
+    last counts."""
     extra: list[str] = websocket.app.state.settings.ws_allowed_origins
     if not origin_allowed(websocket.headers.get("origin"), extra):
         await websocket.close(code=1008)
@@ -66,12 +67,13 @@ async def browser_socket(websocket: WebSocket) -> None:
     gave = 0  # hand-backs by this very screen: what it sent after one still counts
 
     def take(message: dict[str, Any]) -> None:
-        turn = browser.turn - gave
-        if waiting and message.get("type") == "scroll":
-            sent, last = waiting[-1]
-            same = last.get("type") == "scroll" and last.get("size") == message.get("size")
+        turn, kind = browser.turn - gave, message.get("type")
+        sent, last = waiting[-1] if waiting else (turn, {})
+        if sent == turn and last.get("type") == kind == "compose":
+            waiting.pop()
+        elif sent == turn and last.get("type") == kind == "scroll":
             # Not one up and one down: at the end of a page they do not add up.
-            if same and sent == turn and (last["dy"] < 0) == (message["dy"] < 0):
+            if last.get("size") == message.get("size") and (last["dy"] < 0) == (message["dy"] < 0):
                 last["dy"] += message["dy"]
                 return
         waiting.append((turn, message))

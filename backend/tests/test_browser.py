@@ -125,6 +125,9 @@ class FakeDriver:
     async def insert(self, text: str) -> None:
         self.done.append(("text", text))
 
+    async def compose(self, text: str) -> None:
+        self.done.append(("compose", text))
+
     async def scroll(self, dy: float) -> None:
         self.done.append(("scroll", dy))
 
@@ -559,13 +562,15 @@ def test_a_click_counts_only_on_a_picture_of_the_page_as_it_is(tmp_path: Path) -
         async def press(size: int) -> list[tuple[str, Any]]:
             driver.done.clear()
             await browser.input({"type": "click", "x": 5, "y": 6, "size": size})
+            await browser.input({"type": "compose", "text": "비밀"})
             await browser.input({"type": "text", "text": "비밀"})
             await browser.input({"type": "key", "key": "Enter"})
             await browser.input({"type": "scroll", "dy": 9, "size": size})
             return list(driver.done)
 
         [old] = shown()
-        everything = [("mouse", (5.0, 6.0)), ("text", "비밀"), ("key", "Enter"), ("scroll", 9.0)]
+        typed = [("compose", "비밀"), ("text", "비밀"), ("key", "Enter")]
+        everything = [("mouse", (5.0, 6.0)), *typed, ("scroll", 9.0)]
         assert await press(old) == everything
 
         # Pressed while the page is laid out anew, on the picture from before.
@@ -1354,5 +1359,76 @@ def test_a_scroll_tells_the_screens_only_what_changed(tmp_path: Path) -> None:
         driver.url = "https://a.example/2"  # the next article, as some pages do
         await browser.input({"type": "scroll", "dy": 5, "size": 1})
         assert screen.get_nowait()["url"] == "https://a.example/2"
+
+    asyncio.run(go())
+
+
+def test_of_a_syllable_that_grows_while_it_waits_the_last_counts(slow: Any) -> None:
+    client, browser, driver = slow
+    with client.websocket_connect("/ws/browser") as socket:
+        for message in START:
+            socket.send_json(message)
+        assert driver.busy.wait(5)
+        for kind, text in [
+            *[("compose", t) for t in ("ㄱ", "가", "갑", "값")],
+            ("text", "값"),
+            *[("compose", t) for t in ("ㅇ", "이")],
+            ("text", "이"),
+            ("compose", "ㅋ"),
+            ("compose", ""),  # given up
+        ]:
+            socket.send_json({"type": kind, "text": text, "space_id": "s2"})
+        time.sleep(0.05)
+        driver.go.set()
+        settled(lambda: ("compose", "") in driver.done)
+    assert driver.done[1:] == [
+        ("compose", "값"),
+        ("text", "값"),
+        ("compose", "이"),
+        ("text", "이"),
+        ("compose", ""),
+    ]
+    assert "s2" in browser.sources  # like any typing
+
+
+def test_what_was_being_composed_is_finished_before_anything_else(tmp_path: Path) -> None:
+    async def go() -> None:
+        driver = FakeDriver()
+        browser = make(tmp_path, driver)
+        browser.control(True)
+        await browser.input({"type": "goto", "url": "a.example"})
+
+        async def send(*messages: tuple[str, str]) -> list[tuple[str, Any]]:
+            driver.done.clear()
+            for kind, what in messages:
+                await browser.input({"type": kind, "text": what, "key": what, "dy": 1, "size": 1})
+            return list(driver.done)
+
+        # A scroll leaves it alone, and finished text takes its place.
+        told = [("compose", "하"), ("scroll", ""), ("text", "한"), ("key", "Tab")]
+        assert [d[0] for d in await send(*told)] == [kind for kind, _ in told]
+        # A key that comes without it being finished (Enter would not send the form).
+        assert await send(("compose", "하"), ("key", "Enter")) == [
+            ("compose", "하"),
+            ("text", "하"),
+            ("key", "Enter"),
+        ]
+        # Handed back in the middle: finished before the agent's step, once.
+        await send(("compose", "하"))
+        browser.control(False)
+        assert await send(("text", "한")) == []
+        for _ in range(2):
+            await browser.use("r", "enter", lambda d: d.enter("e1"))
+        assert driver.done == [("text", "하"), ("enter", "e1"), ("enter", "e1")]
+        # Handed back and taken again: what comes now does not replace it.
+        browser.control(True)
+        await send(("compose", "하"))
+        browser.control(False)
+        browser.control(True)
+        assert await send(("compose", "ㄱ")) == [("text", "하"), ("compose", "ㄱ")]
+        # Another page by itself: there is nothing to finish on it.
+        browser._on_load(True)  # pyright: ignore[reportPrivateUsage]
+        assert await send(("key", "Tab")) == [("key", "Tab")]
+        await browser.close()
 
     asyncio.run(go())

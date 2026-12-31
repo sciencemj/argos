@@ -130,6 +130,11 @@ function Screen({ controlled }: { controlled: boolean }) {
   const height = state?.height ?? HEIGHT[0];
   const typing = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
+  const composed = useRef(""); // what the page shows of it
+  const compose = (text: string) => {
+    if (text !== composed.current) sendBrowser({ type: "compose", text });
+    composed.current = text;
+  };
   // Whatever the field holds (typed, pasted or a finished Hangul syllable) goes over.
   const flush = () => {
     const input = typing.current;
@@ -150,7 +155,14 @@ function Screen({ controlled }: { controlled: boolean }) {
     typing.current?.focus();
   };
   const key = (event: KeyboardEvent) => {
-    if (composing.current || event.nativeEvent.isComposing) return;
+    // 229: the input method took this key. Safari tells of it after `compositionend`: the
+    // Backspace that emptied a syllable is not one for the page.
+    if (
+      composing.current ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return;
     // Tab goes to the page, so another key has to lead out of it.
     if (event.key === "F6") document.getElementById("browser-control")?.focus();
     const shortcut = (event.metaKey || event.ctrlKey) && event.key === "a";
@@ -194,10 +206,18 @@ function Screen({ controlled }: { controlled: boolean }) {
         }}
         onCompositionEnd={() => {
           composing.current = false;
+          if (!typing.current?.value) compose(""); // given up
+          composed.current = "";
           flush();
         }}
-        onInput={() => {
+        onInput={(event) => {
           if (!composing.current) flush();
+          // Safari empties the field for a moment before it puts the finished text there.
+          else if (
+            (event.nativeEvent as InputEvent).inputType !==
+            "deleteCompositionText"
+          )
+            compose(event.currentTarget.value);
         }}
       />
     </div>
