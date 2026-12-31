@@ -91,7 +91,8 @@ TOOLISH = re.compile(
     r"(?<![a-z])(to-?dos?|to do lists?|(?<!in )due(?! (to|diligence|process|respect)\b)|overdue|"
     r"assignments?|homework|appointments?)(?![a-z])|"
     # Only as a request, like 추가해: not "climate change".
-    r"(^\s*|[.!?\n]\s*|\b(please|you) )(add|register|move|delete|remove|change)(?![a-z])",
+    # [^\S\n], not \s: a run of empty lines would take quadratic time.
+    r"(^\s*|[.!?\n][^\S\n]*|\b(please|you) )(add|register|move|delete|remove|change)(?![a-z])",
     re.I,
 )
 HARD = re.compile(

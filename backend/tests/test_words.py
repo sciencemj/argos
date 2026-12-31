@@ -1,12 +1,14 @@
 """The word lists that read what people and web pages say: English has what Korean has, and
 ordinary words are left alone."""
 
+import time
+
 import pytest
 
 from argos.agent_browser import Element
 from argos.perception import redact
 from argos.privacy import SENSITIVE
-from argos.router import RuleRouterAdapter
+from argos.router import TOOLISH, RuleRouterAdapter
 
 
 @pytest.mark.parametrize(
@@ -175,3 +177,10 @@ def test_american_numbers_are_masked_too(text: str, kind: str) -> None:
 )
 def test_other_numbers_stay(text: str) -> None:
     assert redact(text) == (text, [])
+
+
+def test_many_empty_lines_do_not_slow_the_rules_down() -> None:
+    started = time.perf_counter()
+    assert not TOOLISH.search("a" + "\n" * 50_000 + "x")  # was quadratic
+    assert time.perf_counter() - started < 2
+    assert TOOLISH.search("Hello.\n\n  add milk")
