@@ -534,10 +534,10 @@ function ProviderRow({ provider }: { provider: Provider }) {
       )}
       <ConfirmDialog
         open={confirming}
-        title={t("모델 연결 지우기", "Delete model connection")}
+        title={t("모델 연결을 지울까요?", "Delete this model connection?")}
         message={t(
-          `‘${provider.name}’ 연결과 저장된 API 키를 지울까요?`,
-          `Delete the connection “${provider.name}” and its saved API key?`,
+          `‘${provider.name}’ 연결과 저장된 API 키를 지워요. 다시 쓰려면 새로 연결해야 해요.`,
+          `This deletes the connection “${provider.name}” and its saved API key. To use it again, you'll have to connect it again.`,
         )}
         confirm={t("지우기", "Delete")}
         danger

@@ -28,6 +28,10 @@ export const btn = {
   danger: `${press} h-9 gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger disabled:opacity-50`,
 };
 
+/** A line of text as a button or a link: 12px more height to press, none of it seen. */
+export const reach =
+  "relative before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-['']";
+
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
 
 /** Every floating menu (select, context menu, model picker, slash menu): one surface. */
@@ -111,6 +115,13 @@ export function Floating({ children }: { children: ReactNode }) {
   return layer && createPortal(children, layer);
 }
 
+/** Names the browser tab; VoiceOver reads it when a page opens. */
+export function usePageName(name: string) {
+  useEffect(() => {
+    document.title = `${name} · Argos`;
+  }, [name]);
+}
+
 /** The page's title line; `children` is the quiet slot on its right. */
 export function PageHeader({
   title,
@@ -124,7 +135,7 @@ export function PageHeader({
       data-tauri-drag-region={dragRegion()}
       className="flex min-h-9 items-start gap-4 max-md:gap-3"
     >
-      <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-light tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
+      <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-normal tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
         {title}
       </h1>
       {children}
@@ -132,16 +143,19 @@ export function PageHeader({
   );
 }
 
-/** Tabs with one underline that slides to the chosen one. */
+/** Tabs with one underline that slides to the chosen one. One Tab stop: ← → Home End move
+ * and choose. `panel` is the id of the TabPanel they fill. */
 export function Tabs<T extends string>({
   label: name,
   value,
   tabs,
+  panel,
   onChange,
 }: {
   label: string;
   value: T;
   tabs: readonly (readonly [T, ReactNode])[];
+  panel?: string;
   onChange: (value: T) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -152,7 +166,8 @@ export function Tabs<T extends string>({
     if (!root) return;
     const measure = () => {
       const tab = root.querySelector<HTMLElement>("[aria-selected=true]");
-      if (tab) setLine({ left: tab.offsetLeft, width: tab.offsetWidth });
+      if (tab)
+        setLine({ left: tab.offsetLeft + 4, width: tab.offsetWidth - 8 });
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -161,20 +176,42 @@ export function Tabs<T extends string>({
     for (const tab of root.children) observer.observe(tab);
     return () => observer.disconnect();
   }, [value]);
+  const onKey = (event: KeyboardEvent) => {
+    const at = tabs.findIndex(([id]) => id === value);
+    const moves: Record<string, number> = {
+      ArrowLeft: (at - 1 + tabs.length) % tabs.length,
+      ArrowRight: (at + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    // ⌘← and the like stay the browser's.
+    if (!(event.key in moves) || event.metaKey || event.ctrlKey || event.altKey)
+      return;
+    event.preventDefault();
+    const to = moves[event.key];
+    (list.current?.children[to] as HTMLElement | undefined)?.focus();
+    onChange(tabs[to][0]);
+  };
   return (
     <div
       ref={list}
       role="tablist"
       aria-label={name}
-      className="relative flex shrink-0 gap-5 overflow-x-auto border-b border-line-soft [scrollbar-width:none]"
+      onKeyDown={onKey}
+      // 4px wider on both sides than its line: the strip cuts off what sticks out, and a
+      // tab's focus outline needs the room.
+      className="relative -mx-1 flex shrink-0 gap-5 overflow-x-auto bg-[linear-gradient(var(--line-soft),var(--line-soft))] bg-[length:calc(100%-8px)_1px] bg-bottom bg-no-repeat px-1 pb-px [scrollbar-width:none]"
     >
       {tabs.map(([id, text]) => (
         <button
           key={id}
           type="button"
           role="tab"
+          id={panel && `${panel}-${id}`}
+          aria-controls={panel}
           aria-selected={value === id}
-          className={`h-10 shrink-0 cursor-pointer text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
+          tabIndex={value === id ? 0 : -1}
+          className={`-mx-1 h-10 shrink-0 cursor-pointer px-1 focus-visible:-outline-offset-2 text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
             value === id ? "font-medium text-ink" : "text-text-3 hover:text-ink"
           }`}
           onClick={() => onChange(id)}
@@ -185,10 +222,32 @@ export function Tabs<T extends string>({
       {line && (
         <span
           aria-hidden="true"
-          className="absolute bottom-0 left-0 h-0.5 rounded-full bg-ink transition-[translate,width] duration-200 ease-out"
+          className="absolute bottom-px left-0 h-0.5 rounded-full bg-ink transition-[translate,width] duration-200 ease-out"
           style={{ width: line.width, translate: `${line.left}px 0` }}
         />
       )}
+    </div>
+  );
+}
+
+/** What the chosen tab shows; lays its parts out as the page does. */
+export function TabPanel({
+  id,
+  tab,
+  children,
+}: {
+  id: string;
+  tab: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      id={id}
+      aria-labelledby={`${id}-${tab}`}
+      className="flex grow flex-col gap-6"
+    >
+      {children}
     </div>
   );
 }
@@ -318,7 +377,7 @@ export function Dialog({
       aria-label={title}
       className="dialog-motion glass m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
     >
-      <h2 className="m-0 mb-5 text-[20px] font-light tracking-[-0.02em] text-ink">
+      <h2 className="m-0 mb-5 text-[20px] font-normal tracking-[-0.02em] text-ink">
         {title}
       </h2>
       {children}
@@ -543,7 +602,7 @@ export function SelectMenu<T extends string>({
           aria-activedescendant={`${listId}-${active}`}
           tabIndex={-1}
           onKeyDown={onKey}
-          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1" : "origin-top-left top-full mt-1"} ${end ? "right-0" : "left-0"} z-30 flex max-h-[360px] w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
+          className={`${popover} menu-motion absolute ${up ? "origin-bottom-left bottom-full mb-1 max-h-[min(360px,calc(100dvh-var(--titlebar,0px)-116px))]" : "origin-top-left top-full mt-1 max-h-[360px]"} ${end ? "right-0" : "left-0"} z-30 flex w-full min-w-[220px] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none`}
         >
           {options.map((option, index) => {
             const selected = option.value === value;
@@ -561,7 +620,9 @@ export function SelectMenu<T extends string>({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
                 className={`flex items-start gap-2 rounded-xl px-2.5 py-2 ${
-                  index === active ? "bg-inset" : ""
+                  index === active
+                    ? "bg-inset in-focus-visible:outline-2 in-focus-visible:-outline-offset-2 in-focus-visible:outline-focus"
+                    : ""
                 } ${option.disabled ? "cursor-default" : "cursor-pointer"}`}
               >
                 {option.icon && (

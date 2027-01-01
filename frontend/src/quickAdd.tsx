@@ -149,13 +149,13 @@ export function QuickAdd({
           }}
         />
         {when && (
-          <span className="pop-in inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-inset pr-0.5 pl-2.5 text-[12px] whitespace-nowrap text-ink tabular-nums">
+          <span className="pop-in inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-inset pl-2.5 text-[12px] whitespace-nowrap text-ink tabular-nums">
             {when}
             <button
               type="button"
               aria-label={t("날짜로 읽지 않기", "Don't read as a date")}
               title={t("날짜로 읽지 않기", "Don't read as a date")}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-text-3 hover:text-ink"
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-text-3 hover:text-ink"
               onClick={() => {
                 setLiteral(true);
                 input.current?.focus();

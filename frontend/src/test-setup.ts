@@ -24,3 +24,5 @@ import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 afterEach(cleanup);
+// Settings open on the tab used last; each test starts without one.
+afterEach(() => globalThis.localStorage?.removeItem("argos.settings-tab"));

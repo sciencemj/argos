@@ -21,7 +21,9 @@ import {
   SelectMenu,
   Skeleton,
   segment,
+  TabPanel,
   Tabs,
+  usePageName,
 } from "../ui";
 
 const KIND = {
@@ -411,6 +413,7 @@ const TABS = [
 
 /** Process manager (JobSupervisor) and the audit / undo ledger (event_log). */
 export function ActivityPage() {
+  usePageName(t("활동", "Activity"));
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "ledger" ? "ledger" : "processes";
   return (
@@ -420,11 +423,14 @@ export function ActivityPage() {
         label={t("활동 보기", "Activity views")}
         value={tab}
         tabs={TABS}
+        panel="activity-panel"
         onChange={(id) =>
           setParams(id === "processes" ? {} : { tab: id }, { replace: true })
         }
       />
-      {tab === "processes" ? <Processes /> : <Ledger />}
+      <TabPanel id="activity-panel" tab={tab}>
+        {tab === "processes" ? <Processes /> : <Ledger />}
+      </TabPanel>
     </div>
   );
 }

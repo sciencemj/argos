@@ -298,7 +298,9 @@ test("actions are confirmed first and anything else is refused", async () => {
     name: "create_task",
     payload: { title: "복습하기" },
   });
-  const dialog = await screen.findByRole("dialog", { name: "아티팩트의 요청" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "할 일을 만들까요?",
+  });
   expect(within(dialog).getByText(/‘복습하기’ 할 일/)).toBeVisible();
   expect(requests.some((r) => r.method === "POST")).toBe(false);
   fireEvent.click(within(dialog).getByRole("button", { name: "할 일 만들기" }));
@@ -321,7 +323,7 @@ test("actions are confirmed first and anything else is refused", async () => {
     name: "send_message",
     payload: { text: "정리해 줘" },
   });
-  const ask = await screen.findByRole("dialog", { name: "아티팩트의 요청" });
+  const ask = await screen.findByRole("dialog", { name: "메시지를 보낼까요?" });
   fireEvent.click(within(ask).getAllByRole("button").at(-1) as HTMLElement);
   await vi.waitFor(() =>
     expect(

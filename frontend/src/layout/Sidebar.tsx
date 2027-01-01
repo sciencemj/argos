@@ -32,7 +32,7 @@ import { daysUntil, formatDay } from "../when";
 const row =
   "flex h-[34px] items-center gap-2 rounded-lg px-2.5 text-[13.5px] break-keep transition-colors duration-150";
 const smallIcon =
-  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-text-3 hover:bg-inset hover:text-ink";
+  "-mr-0.5 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-text-3 hover:bg-inset hover:text-ink";
 
 function Item({
   to,

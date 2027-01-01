@@ -144,7 +144,7 @@ function ModelSearch({
   let index = -1;
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line-soft px-4 text-text-3">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line-soft focus-within:border-step-3 px-4 text-text-3">
         <SearchIcon size={15} />
         <input
           // biome-ignore lint/a11y/noAutofocus: the list was just opened to pick from
@@ -506,7 +506,7 @@ function Segments<T extends string>({
         <label
           key={option.value}
           title={option.why}
-          className={`${segment(option.value === value)} flex max-w-full items-center gap-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-cta has-disabled:cursor-default has-disabled:text-meta has-disabled:opacity-60`}
+          className={`${segment(option.value === value)} flex max-w-full items-center gap-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus has-disabled:cursor-default has-disabled:text-meta has-disabled:opacity-60`}
         >
           <input
             type="radio"
@@ -551,7 +551,7 @@ function EffortSteps({
       <div
         role="radiogroup"
         aria-label={t("생각", "Thinking")}
-        className="relative flex h-6 max-w-[240px] min-w-0 flex-1 touch-none rounded-full bg-inset has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-cta"
+        className="relative flex h-6 max-w-[240px] min-w-0 flex-1 touch-none rounded-full bg-inset has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus"
       >
         {at >= 0 && (
           <span
@@ -868,7 +868,7 @@ function Panel({
     <div
       role="dialog"
       aria-label={t("답할 모델과 방식", "Model and how it answers")}
-      className={`${popover} menu-motion absolute right-2 bottom-full z-30 mb-1 flex max-h-[min(480px,70dvh)] w-[min(460px,calc(100%-16px))] origin-bottom-right flex-col overflow-hidden`}
+      className={`${popover} menu-motion absolute right-2 bottom-full z-30 mb-1 flex max-h-[min(480px,70dvh,calc(100dvh-var(--titlebar,0px)-124px))] [@media(height<480px)]:bottom-14 w-[min(460px,calc(100%-16px))] origin-bottom-right flex-col overflow-hidden`}
     >
       <ModelSearch
         label={t("모델", "Model")}

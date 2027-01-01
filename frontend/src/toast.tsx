@@ -8,6 +8,7 @@ import {
 } from "react";
 import { t } from "./i18n";
 import { CloseIcon } from "./icons";
+import { reach } from "./ui";
 
 type Toast = {
   text: string;
@@ -53,6 +54,13 @@ export function showToast(toast: Toast) {
   if (!current?.onClose) settle(current);
   set(toast);
 }
+
+/** Where ⌘Z takes back typing. A checkbox or a button is no such place. */
+const editable = (el: EventTarget | null) =>
+  el instanceof Element &&
+  el.closest(
+    "textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=range])",
+  ) !== null;
 
 /** One notice at a time, above everything: what just happened, and a way back. */
 export function Toaster() {
@@ -101,6 +109,28 @@ export function Toaster() {
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
   }, []);
+  const undoable = Boolean(toast?.undo);
+  const takeBack = () => {
+    setHeld(false);
+    const undo = current?.undo;
+    set(null);
+    undo?.();
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: takeBack reads the live toast
+  useEffect(() => {
+    if (!undoable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      // A Korean layout can report "ㅋ": then its place on the keyboard counts.
+      const key = e.key > "~" ? e.code : e.key;
+      if (!/^(key)?z$/i.test(key)) return;
+      if (e.defaultPrevented || editable(e.target)) return;
+      e.preventDefault();
+      takeBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undoable]);
   const shown = toast ?? last.current;
   const dismiss = () => close(toast?.onClose);
   return (
@@ -118,7 +148,7 @@ export function Toaster() {
           before.current = e.relatedTarget as HTMLElement | null;
       }}
       onBlur={() => setHeld(false)}
-      className={`toast-motion glass toast fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 ${shown?.actions?.length ? "w-[32rem]" : ""} rounded-xl bg-step-5 px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift`}
+      className={`toast-motion glass toast fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 ${shown?.actions?.length ? "w-[32rem]" : ""} rounded-xl bg-step-5 [--focus:var(--on-dark)] px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift`}
     >
       {shown?.actions?.length ? (
         <div
@@ -161,7 +191,7 @@ export function Toaster() {
                 key={a.label}
                 data-choice
                 type="button"
-                className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
+                className={`${reach} shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]`}
                 onClick={() => close(a.run)}
               >
                 {a.label}
@@ -175,13 +205,9 @@ export function Toaster() {
       {shown?.undo && (
         <button
           type="button"
-          className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
-          onClick={() => {
-            setHeld(false);
-            const undo = toast?.undo;
-            set(null);
-            undo?.();
-          }}
+          className={`${reach} shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]`}
+          title={t("되돌리기 (⌘Z)", "Undo (⌘Z)")}
+          onClick={takeBack}
         >
           {t("되돌리기", "Undo")}
         </button>

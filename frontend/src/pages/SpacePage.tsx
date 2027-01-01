@@ -41,9 +41,12 @@ import {
   field,
   PageHeader,
   page,
+  reach,
   Skeleton,
+  TabPanel,
   Tabs,
   TaskCheck,
+  usePageName,
 } from "../ui";
 import {
   DUE_GROUPS,
@@ -180,7 +183,7 @@ function Delegation({ task }: { task: Task }) {
       {linked && (
         <Link
           to={`/s/${task.space_id}${task.source_message_id ? `?m=${task.source_message_id}` : ""}`}
-          className="forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink"
+          className={`${reach} forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink`}
         >
           {task.artifact_step_id
             ? t("초안 보기", "View draft")
@@ -216,13 +219,13 @@ function TaskItem({
           done ? update.mutate({ id: task.id, status: "todo" }) : onFinish(task)
         }
       />
-      <TaskTitle task={task} className="truncate" />
+      <TaskTitle task={task} className="h-7 truncate" />
       <Delegation task={task} />
       {!done && (
         <button
           type="button"
           title={t("눌러서 상태 바꾸기", "Click to change the status")}
-          className={`shrink-0 cursor-pointer text-[12px] text-text-2 hover:text-ink ${task.status === "todo" ? "row-tools" : ""}`}
+          className={`-mx-1 h-7 min-w-7 shrink-0 cursor-pointer px-1 text-[12px] text-text-2 hover:text-ink ${task.status === "todo" ? "row-tools" : ""}`}
           onClick={() =>
             update.mutate({ id: task.id, status: NEXT_STATUS[task.status] })
           }
@@ -276,7 +279,7 @@ function BoardCard({
       className={`lift-card flex cursor-grab flex-col gap-1.5 rounded-xl border border-line-soft bg-card p-3 active:cursor-grabbing ${dragged ? "opacity-40" : ""}`}
     >
       <div className="flex items-start gap-1">
-        <TaskTitle task={task} className="break-words" />
+        <TaskTitle task={task} className={`${reach} break-words`} />
         <DeleteButton
           label={t(`${task.title} 지우기`, `Delete ${task.title}`)}
           onClick={() => remove.mutate(task.id)}
@@ -704,6 +707,7 @@ export function SpacePage() {
   const [params, setParams] = useSearchParams();
   const { data: spaces, isPending } = useSpaces();
   const space = spaces?.find((s) => s.id === spaceId);
+  usePageName(space?.name ?? t("스페이스", "Space"));
   const tab = (TABS.find(([id]) => id === params.get("tab"))?.[0] ??
     "chat") as Tab;
   const [settings, setSettings] = useState(false);
@@ -769,6 +773,7 @@ export function SpacePage() {
       </PageHeader>
       <Tabs
         label={t("스페이스 보기", "Space views")}
+        panel="space-panel"
         value={tab}
         tabs={TABS.map(
           ([id, name]) =>
@@ -790,50 +795,52 @@ export function SpacePage() {
           setParams(id === "chat" ? {} : { tab: id }, { replace: true })
         }
       />
-      {tab === "chat" && (
-        <DraftOpener.Provider value={openDraft}>
-          {draftId ? (
-            <>
-              <div className="md:hidden">
-                <Tabs
-                  label={t("대화와 초안", "Conversation and draft")}
-                  value={mobileView}
-                  tabs={[
-                    ["chat", t("대화", "Conversation")],
-                    ["draft", t("초안", "Draft")],
-                  ]}
-                  onChange={setMobileView}
-                />
-              </div>
-              <div
-                data-testid="draft-split"
-                className="grid grow gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
-              >
-                <div
-                  className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
-                >
-                  <SpaceChat space={space} beside={mobileView} />
-                </div>
-                <aside
-                  aria-label={t("초안 패널", "Draft panel")}
-                  className={`panel-in min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
-                >
-                  <DraftPanel
-                    draftId={draftId}
-                    onClose={() => setParams({}, { replace: true })}
+      <TabPanel id="space-panel" tab={tab}>
+        {tab === "chat" && (
+          <DraftOpener.Provider value={openDraft}>
+            {draftId ? (
+              <>
+                <div className="md:hidden">
+                  <Tabs
+                    label={t("대화와 초안", "Conversation and draft")}
+                    value={mobileView}
+                    tabs={[
+                      ["chat", t("대화", "Conversation")],
+                      ["draft", t("초안", "Draft")],
+                    ]}
+                    onChange={setMobileView}
                   />
-                </aside>
-              </div>
-            </>
-          ) : (
-            <SpaceChat space={space} />
-          )}
-        </DraftOpener.Provider>
-      )}
-      {tab === "tasks" && <TasksTab space={space} />}
-      {tab === "events" && <EventsTab space={space} />}
-      {tab === "memories" && <MemoriesTab space={space} />}
-      {tab === "knowledge" && <KnowledgeTab space={space} />}
+                </div>
+                <div
+                  data-testid="draft-split"
+                  className="grid grow gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+                >
+                  <div
+                    className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
+                  >
+                    <SpaceChat space={space} beside={mobileView} />
+                  </div>
+                  <aside
+                    aria-label={t("초안 패널", "Draft panel")}
+                    className={`panel-in min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
+                  >
+                    <DraftPanel
+                      draftId={draftId}
+                      onClose={() => setParams({}, { replace: true })}
+                    />
+                  </aside>
+                </div>
+              </>
+            ) : (
+              <SpaceChat space={space} />
+            )}
+          </DraftOpener.Provider>
+        )}
+        {tab === "tasks" && <TasksTab space={space} />}
+        {tab === "events" && <EventsTab space={space} />}
+        {tab === "memories" && <MemoriesTab space={space} />}
+        {tab === "knowledge" && <KnowledgeTab space={space} />}
+      </TabPanel>
     </div>
   );
 }

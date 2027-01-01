@@ -75,3 +75,30 @@ test("another notice covers the advice only for its time", () => {
   expect(commit).toHaveBeenCalledOnce();
   expect(screen.getByText(ADVICE)).toBeVisible();
 });
+
+test("⌘Z takes back what the toast offers, except in a field", () => {
+  const undo = vi.fn();
+  const commit = vi.fn();
+  const press = (el: Element, more = {}) =>
+    fireEvent.keyDown(el, { key: "z", code: "KeyZ", metaKey: true, ...more });
+  expect(press(document.body)).toBe(true); // nothing to take back: the key is left alone
+  act(() => showToast({ text: "지웠어요", undo, commit }));
+  expect(press(screen.getByRole("textbox"))).toBe(true); // typing has its own undo
+  press(document.body, { shiftKey: true });
+  press(document.body, { key: ";" }); // Dvorak: another letter in Z's place
+  expect(undo).not.toHaveBeenCalled();
+
+  expect(press(document.body, { key: "ㅋ" })).toBe(false);
+  expect(undo).toHaveBeenCalledOnce();
+  expect(commit).not.toHaveBeenCalled();
+  press(document.body);
+  expect(undo).toHaveBeenCalledOnce();
+});
+
+test("⌘Z works from the checkbox that was just ticked", () => {
+  const undo = vi.fn();
+  render(<input type="checkbox" aria-label="할 일" />);
+  act(() => showToast({ text: "끝냈어요", undo }));
+  fireEvent.keyDown(screen.getByRole("checkbox"), { key: "z", ctrlKey: true });
+  expect(undo).toHaveBeenCalledOnce();
+});

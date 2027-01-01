@@ -1,11 +1,12 @@
 import { useApprovals, useSpaces } from "../api";
 import { ApprovalCard } from "../chat";
 import { t } from "../i18n";
-import { Empty, PageHeader, page } from "../ui";
+import { Empty, PageHeader, page, usePageName } from "../ui";
 import { formatWhen } from "../when";
 
 /** Tool calls waiting for the user's yes or no, newest first. */
 export function ApprovalsPage() {
+  usePageName(t("승인 대기", "Approvals"));
   const { data: approvals = [], isPending } = useApprovals();
   const { data: spaces = [] } = useSpaces();
   const name = (id: unknown) => spaces.find((s) => s.id === id)?.name;

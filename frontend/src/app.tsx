@@ -7,6 +7,7 @@ import { connectBrowser } from "./browserStore";
 import { registerServiceWorker } from "./push";
 import { connectRealtime } from "./realtime";
 import { routes } from "./routes";
+import { watchScrollbars } from "./scrollbars";
 
 const queryClient = new QueryClient({
   // Realtime events invalidate what changed; no polling needed.
@@ -15,6 +16,7 @@ const queryClient = new QueryClient({
 connectRealtime(queryClient);
 connectBrowser();
 registerServiceWorker();
+watchScrollbars();
 
 const router = createBrowserRouter(routes, { basename: basePath || "/" });
 

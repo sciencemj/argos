@@ -235,10 +235,10 @@ function BotForm({ bot, onClose }: { bot?: Bot; onClose: () => void }) {
       {bot && (
         <ConfirmDialog
           open={confirming}
-          title={t("봇 지우기", "Delete bot")}
+          title={t("봇을 지울까요?", "Delete this bot?")}
           message={t(
-            `‘${bot.display_name}’ 봇을 지울까요? 활동에서 되돌릴 수 있어요.`,
-            `Delete the bot “${bot.display_name}”? You can undo this in Activity.`,
+            `‘${bot.display_name}’ 봇과 그 설정을 지워요. 활동에서 되돌릴 수 있어요.`,
+            `This deletes “${bot.display_name}” and its settings. You can undo this in Activity.`,
           )}
           confirm={t("지우기", "Delete")}
           danger

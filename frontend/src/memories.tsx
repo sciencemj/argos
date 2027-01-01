@@ -2,7 +2,15 @@ import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { type Memory, useSpaces, useUpdateMemory } from "./api";
 import { t } from "./i18n";
-import { btn, Chip, ConfirmDialog, ErrorText, field, formatTime } from "./ui";
+import {
+  btn,
+  Chip,
+  ConfirmDialog,
+  ErrorText,
+  field,
+  formatTime,
+  reach,
+} from "./ui";
 
 const inline = field.replace("w-full ", "");
 // The row's buttons, a size down from btn's.
@@ -39,7 +47,7 @@ function Source({ memory }: { memory: Memory }) {
       <button
         type="button"
         aria-expanded={open}
-        className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-text-3 underline-offset-2 hover:text-ink hover:underline"
+        className={`${reach} cursor-pointer border-0 bg-transparent p-0 text-[12px] text-text-3 underline-offset-2 hover:text-ink hover:underline`}
         onClick={() => setOpen(!open)}
       >
         {t("출처", "Source")} ·{" "}
