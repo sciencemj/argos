@@ -1,5 +1,6 @@
 //! The few AppKit calls the app needs: which app the user was in (so closing quick
-//! capture goes back there) and moving files to the Trash (uninstall stays recoverable).
+//! capture goes back there), moving files to the Trash (uninstall stays recoverable) and
+//! whether the user asked for less transparency.
 
 use std::path::Path;
 
@@ -18,6 +19,11 @@ pub fn activate(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .map(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
         .unwrap_or(false)
+}
+
+/// "Reduce transparency" in the accessibility settings.
+pub fn reduces_transparency() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
 }
 
 /// Moves a file or folder to the Trash. A path that does not exist is fine.

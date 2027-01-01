@@ -328,6 +328,15 @@
     --glass-fill: var(--card);
   }
 }
+/* The desktop app sets data-solid (lib.rs): WebKit does not know the media query below. */
+[data-look="glass"][data-solid] .glass.glass {
+  --glass-fill: var(--card);
+}
+[data-look="glass"][data-solid] .glass.glass.glass,
+[data-look="glass"][data-solid] .glass.glass.glass::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 @media (prefers-reduced-transparency: reduce) {
   [data-look="glass"] .glass.glass {
     --glass-fill: var(--card);

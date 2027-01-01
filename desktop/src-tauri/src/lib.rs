@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, Url, Webview, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
@@ -371,6 +371,19 @@ fn toggle_quick(app: &AppHandle) {
     }
 }
 
+/// Marks the page `data-solid` while the Mac's "Reduce transparency" is on (glass.css):
+/// WebKit does not know the media query for it.
+#[cfg(target_os = "macos")]
+fn follow_transparency(page: &Webview) {
+    let solid = macos::reduces_transparency();
+    let _ = page.eval(format!(
+        "document.documentElement.toggleAttribute('data-solid', {solid})"
+    ));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn follow_transparency(_page: &Webview) {}
+
 /// Hides quick capture only (the main window stays where it was) and gives the focus
 /// back to the app that had it: Argos' window, or the other app the user was in.
 fn close_quick(app: &AppHandle) {
@@ -533,6 +546,8 @@ pub fn run() {
             uninstall
         ])
         .on_menu_event(menu::clicked)
+        // As the page starts to load, so before it draws anything.
+        .on_page_load(|page, _| follow_transparency(page))
         // For the start page (web/index.html), which shows before the server is up.
         .append_invoke_initialization_script(t("", "window.argosEnglish = true;"))
         .setup(|app| {
@@ -621,6 +636,12 @@ pub fn run() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(_) if window.label() == "main" => menu::resized(window),
+            // The setting is changed in another app: coming back is when to look again.
+            WindowEvent::Focused(true) => {
+                if let Some(page) = window.app_handle().get_webview_window(window.label()) {
+                    follow_transparency(page.as_ref());
+                }
+            }
             WindowEvent::CloseRequested { api, .. } => {
                 // Closing hides: the server keeps serving the iPad, sync and notices.
                 api.prevent_close();

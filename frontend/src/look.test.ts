@@ -72,3 +72,13 @@ test("every rule of glass.css is for the glass look only", () => {
   for (const selector of selectors)
     expect(selector).toContain('[data-look="glass"]');
 });
+
+test("the desktop app's data-solid makes the glass as solid as the media query", () => {
+  const css = glass.replace(/\s+/g, " ");
+  const query = "@media (prefers-reduced-transparency: reduce) { ";
+  const rules = css.split(query)[1].split(" } @media")[0];
+  expect(rules).toContain("backdrop-filter: none");
+  expect(css).toContain(
+    rules.replaceAll('[data-look="glass"]', '[data-look="glass"][data-solid]'),
+  );
+});

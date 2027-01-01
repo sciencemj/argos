@@ -145,7 +145,8 @@ Tailwind v4에서는 `@theme inline`으로 `--color-<이름>: var(--<이름>)`�
 - **내용이 밑으로 지나간다**: 스크롤 영역에 마스크를 씌워 위아래 끝을 옅게 한다. 페이지 바탕은 `--card`와 `--rail` 사이의 은은한 명암이다.
 - **모서리**: 창 가장자리에서 8px 떨어진 사이드바는 18px(안의 줄 8px + 여백 10px), 입력창은 26px(보내기 버튼 18px + 여백 8px), 메뉴는 18px.
 - **불투명하게 바뀌는 때**: "투명도 줄이기"(`prefers-reduced-transparency`), "대비 높이기"(색은 2.6의 토큰 그대로), `backdrop-filter`가 없는
-  엔진, 빠른 입력 창(다른 앱 위라서 흐릴 수 없음). WebKit은 `prefers-reduced-transparency`를 모르므로 데스크톱 앱에서는 "대비 높이기"만 통한다.
+  엔진, 빠른 입력 창(다른 앱 위라서 흐릴 수 없음). WebKit은 `prefers-reduced-transparency`를 모르므로 데스크톱
+  앱은 macOS의 "투명도 줄이기"를 직접 읽어 `<html data-solid>`를 정한다(`lib.rs`, 페이지를 열 때와 창으로 돌아올 때).
 - 가장자리의 굴절(SVG 변위)은 Chromium에서만 되므로 쓰지 않는다.
 
 ## 3. 글꼴
