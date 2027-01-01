@@ -868,7 +868,7 @@ function Panel({
     <div
       role="dialog"
       aria-label={t("답할 모델과 방식", "Model and how it answers")}
-      className={`${popover} menu-motion absolute right-2 bottom-full z-30 mb-1 flex max-h-[min(480px,70dvh)] w-[min(460px,calc(100%-16px))] origin-bottom-right flex-col overflow-hidden`}
+      className={`${popover} menu-motion absolute right-2 bottom-full z-30 mb-1 flex max-h-[min(480px,70dvh,calc(100dvh-var(--titlebar,0px)-124px))] [@media(height<480px)]:bottom-14 w-[min(460px,calc(100%-16px))] origin-bottom-right flex-col overflow-hidden`}
     >
       <ModelSearch
         label={t("모델", "Model")}

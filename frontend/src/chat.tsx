@@ -1155,7 +1155,7 @@ function Composer({
         placeholder={
           answering ? t("답을 적어 보내세요", "Write your answer") : placeholder
         }
-        className="field-sizing-content block max-h-[220px] min-h-8 w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
+        className="field-sizing-content block max-h-[min(220px,calc(100dvh-var(--titlebar,0px)-132px))] min-h-8 w-full resize-none border-0 bg-transparent px-1 text-[15px] leading-[1.6] text-text outline-none select-text placeholder:text-meta focus-visible:outline-none"
       />
       {voice.listening && (
         <p
