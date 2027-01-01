@@ -118,7 +118,7 @@ export function Toaster() {
           before.current = e.relatedTarget as HTMLElement | null;
       }}
       onBlur={() => setHeld(false)}
-      className={`toast-motion fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 ${shown?.actions?.length ? "w-[32rem]" : ""} rounded-xl bg-step-5 px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift`}
+      className={`toast-motion fixed bottom-[calc(var(--dock,0px)+24px)] left-[calc(50%+var(--side,0px)/2)] max-md:left-1/2 z-50 [--toast-from:8px] flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-4 ${shown?.actions?.length ? "w-[32rem]" : ""} rounded-xl bg-step-5 [--focus:var(--on-dark)] px-4 py-2.5 text-[13.5px] text-on-dark shadow-lift`}
     >
       {shown?.actions?.length ? (
         <div

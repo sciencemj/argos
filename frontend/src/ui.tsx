@@ -561,7 +561,9 @@ export function SelectMenu<T extends string>({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
                 className={`flex items-start gap-2 rounded-xl px-2.5 py-2 ${
-                  index === active ? "bg-inset" : ""
+                  index === active
+                    ? "bg-inset in-focus-visible:outline-2 in-focus-visible:-outline-offset-2 in-focus-visible:outline-focus"
+                    : ""
                 } ${option.disabled ? "cursor-default" : "cursor-pointer"}`}
               >
                 {option.icon && (

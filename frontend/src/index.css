@@ -24,6 +24,7 @@
   --on-dark: #ffffff;
   --cta: #f69251;
   --on-cta: #000000;
+  --focus: #b8541a; /* --cta is 2.1:1 on a light page; an outline needs 3:1 */
   --danger: #a4545f;
   --danger-bg: #f7ecee;
   --danger-line: #ebcfd3;
@@ -78,6 +79,7 @@
   --step-4: #c6c6d0;
   --step-5: #ececf1;
   --on-dark: #181825;
+  --focus: #f69251;
   --danger: #e2a0a8;
   --danger-bg: #2e2330;
   --danger-line: #4a3440;
@@ -128,6 +130,7 @@
   --danger: var(--private-danger);
   --danger-bg: var(--private-danger-bg);
   --danger-line: var(--private-danger-line);
+  --focus: #f69251;
   --shadow-sm: var(--private-shadow-sm);
   color-scheme: dark;
 }
@@ -157,6 +160,7 @@
   --color-on-dark: var(--on-dark);
   --color-cta: var(--cta);
   --color-on-cta: var(--on-cta);
+  --color-focus: var(--focus);
   --color-danger: var(--danger);
   --color-danger-bg: var(--danger-bg);
   --color-danger-line: var(--danger-line);
@@ -235,7 +239,7 @@ body {
   }
 
   :focus-visible {
-    outline: 2px solid var(--cta);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 
