@@ -294,14 +294,33 @@ body {
     outline-offset: 2px;
   }
 
-  /* Vertical panes (sidebar, pages, panels) scroll without a visible bar: with a mouse
-     macOS shows bars always, a grey stripe beside every column. Wheel, trackpad and
-     keyboard still scroll; horizontal strips (timeline, board) keep theirs. */
-  .overflow-y-auto {
+  /* Only where the system keeps room for its bars (scrollbars.ts draws one thumb instead);
+     a bar over the content is the system's own, and any rule here would turn it off. */
+  :root[data-bars]
+    :is(
+      [class*="overflow-y-auto"],
+      [class*="overflow-auto"],
+      textarea,
+      dialog
+    ) {
     scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
-  .overflow-y-auto::-webkit-scrollbar {
-    display: none;
+  .scroll-thumb {
+    position: fixed;
+    inset: 0 auto auto 0;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    border-radius: 99px;
+    background: var(--step-3);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .scroll-thumb:popover-open {
+    opacity: 1;
   }
 }
 
@@ -580,6 +599,12 @@ body {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .scroll-thumb {
+    transition:
+      opacity 160ms ease-out,
+      overlay 160ms allow-discrete,
+      display 160ms allow-discrete;
+  }
   .content-in:not(:empty) {
     animation: fade-in 180ms ease-out;
   }

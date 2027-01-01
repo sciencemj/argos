@@ -166,7 +166,8 @@ export function Tabs<T extends string>({
     if (!root) return;
     const measure = () => {
       const tab = root.querySelector<HTMLElement>("[aria-selected=true]");
-      if (tab) setLine({ left: tab.offsetLeft, width: tab.offsetWidth });
+      if (tab)
+        setLine({ left: tab.offsetLeft + 4, width: tab.offsetWidth - 8 });
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -197,7 +198,9 @@ export function Tabs<T extends string>({
       role="tablist"
       aria-label={name}
       onKeyDown={onKey}
-      className="relative flex shrink-0 gap-5 overflow-x-auto border-b border-line-soft [scrollbar-width:none]"
+      // 4px wider on both sides than its line: the strip cuts off what sticks out, and a
+      // tab's focus outline needs the room.
+      className="relative -mx-1 flex shrink-0 gap-5 overflow-x-auto bg-[linear-gradient(var(--line-soft),var(--line-soft))] bg-[length:calc(100%-8px)_1px] bg-bottom bg-no-repeat px-1 pb-px [scrollbar-width:none]"
     >
       {tabs.map(([id, text]) => (
         <button
@@ -208,7 +211,7 @@ export function Tabs<T extends string>({
           aria-controls={panel}
           aria-selected={value === id}
           tabIndex={value === id ? 0 : -1}
-          className={`h-10 shrink-0 cursor-pointer text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
+          className={`-mx-1 h-10 shrink-0 cursor-pointer px-1 focus-visible:-outline-offset-2 text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
             value === id ? "font-medium text-ink" : "text-text-3 hover:text-ink"
           }`}
           onClick={() => onChange(id)}
@@ -219,7 +222,7 @@ export function Tabs<T extends string>({
       {line && (
         <span
           aria-hidden="true"
-          className="absolute bottom-0 left-0 h-0.5 rounded-full bg-ink transition-[translate,width] duration-200 ease-out"
+          className="absolute bottom-px left-0 h-0.5 rounded-full bg-ink transition-[translate,width] duration-200 ease-out"
           style={{ width: line.width, translate: `${line.left}px 0` }}
         />
       )}
