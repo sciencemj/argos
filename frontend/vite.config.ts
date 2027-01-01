@@ -56,5 +56,6 @@ export default defineConfig(({ command }) => ({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
+    css: { include: [/glass\.css/] }, // look.test.ts reads it
   },
 }));

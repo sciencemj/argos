@@ -1,8 +1,10 @@
-/* The "Liquid Glass" look (docs/design-system.md 2.4), on while <html data-look="glass">
+/* The "Liquid Glass" look (docs/design-system.md 2.9), on while <html data-look="glass">
    (look.ts). Glass is for what floats above the content: the sidebar, the bars, the message
    box, menus, dialogs and toasts. Components only carry hooks: `glass` is a floating surface,
    `glass-under` draws it on a pseudo-element, because a menu that opens from inside a blurred
    element could not blur what is behind that element. */
+
+/* biome-ignore-all lint/style/noDescendingSpecificity: grouped by what they draw; the order was checked on screen */
 
 /* The page: quiet light from above and shade below, so the glass has something to show. It
    stays within --rail and --card, where the page's small text keeps 4.5:1. */
@@ -37,23 +39,28 @@
 }
 
 [data-look="glass"] .glass {
-  --glass-fill: color-mix(in srgb, var(--card) 62%, transparent);
+  --glass-fill: color-mix(in srgb, var(--card) 67%, transparent);
   --glass-shine: var(--card);
-  --inset: color-mix(in srgb, var(--ink) 6%, transparent);
-  --line-soft: color-mix(in srgb, var(--ink) 9%, transparent);
-  --meta: var(--text-2);
-  --text-3: var(--text-2);
-  --hash: var(--text-2);
-  --danger: var(--glass-danger);
-  --warn: var(--glass-warn);
   border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
   box-shadow: var(--shadow-lift);
 }
-[data-look="glass"] .desk {
-  --tutor: var(--glass-tutor);
-  --hermes-text: var(--glass-hermes);
-  --claude-text: var(--glass-claude);
-  --codex-text: var(--glass-codex);
+/* With more contrast asked for, the surfaces are solid and index.css has the colors. */
+@media not all and (prefers-contrast: more) {
+  [data-look="glass"] .glass {
+    --inset: color-mix(in srgb, var(--ink) 6%, transparent);
+    --line-soft: color-mix(in srgb, var(--ink) 9%, transparent);
+    --meta: var(--text-2);
+    --text-3: var(--text-2);
+    --hash: var(--text-2);
+    --danger: var(--glass-danger);
+    --warn: var(--glass-warn);
+  }
+  [data-look="glass"] .desk {
+    --tutor: var(--glass-tutor);
+    --hermes-text: var(--glass-hermes);
+    --claude-text: var(--glass-claude);
+    --codex-text: var(--glass-codex);
+  }
 }
 :is([data-theme="dark"][data-look="glass"], [data-look="glass"] .private-scope)
   .glass {
@@ -112,7 +119,7 @@
   overflow-x: visible;
 }
 [data-look="glass"] .side-slot > .glass {
-  --glass-fill: color-mix(in srgb, var(--card) 70%, transparent);
+  --glass-fill: color-mix(in srgb, var(--card) 72%, transparent);
   border: 0;
   box-shadow: none;
 }
@@ -133,6 +140,11 @@
   position: absolute;
   inset: max(0px, 8px - var(--titlebar, 0px)) 0 8px 8px;
   border-radius: 18px;
+}
+
+/* scrollbars.ts draws it over the glass too. */
+[data-look="glass"] .scroll-thumb {
+  background: var(--text-3);
 }
 
 /* Corners that run with what they hold. */
@@ -199,6 +211,10 @@
 }
 [data-look="glass"] .page-layer .top-bar {
   max-width: 55%;
+}
+/* The open model panel can reach up to the conversation's bar: it goes over it. */
+[data-look="glass"] .page-layer > :has(.dock [role="dialog"]) {
+  z-index: 21;
 }
 @container (max-width: 940px) {
   [data-look="glass"] [data-folded] .slim {
@@ -288,6 +304,21 @@
   }
 }
 
+/* A low window (zoomed in): the bar takes less, and the message box stops below the
+   conversation's bar. */
+@media (max-width: 767px) and (max-height: 420px) {
+  [data-look="glass"] {
+    --phone-bar: calc(48px + env(safe-area-inset-top));
+  }
+  [data-look="glass"] .phone-bar {
+    top: calc(4px + env(safe-area-inset-top));
+    height: 42px;
+  }
+  [data-look="glass"] .desk textarea {
+    max-height: calc(100dvh - var(--titlebar, 0px) - 184px);
+  }
+}
+
 /* Solid surfaces for those who ask for them, and where the engine cannot blur. */
 @supports not (
     (backdrop-filter: blur(1px)) or
@@ -310,11 +341,10 @@
 @media (prefers-contrast: more) {
   [data-look="glass"] .glass.glass {
     --glass-fill: var(--card);
-    --line-soft: var(--line);
-    border-color: var(--step-3);
+    border-color: var(--line);
   }
   [data-look="glass"] .side-slot > .glass::before {
-    border-color: var(--step-3);
+    border-color: var(--line);
   }
   [data-look="glass"] .glass.glass.glass,
   [data-look="glass"] .glass.glass.glass::before {
