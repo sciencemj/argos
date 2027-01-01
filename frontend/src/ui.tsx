@@ -111,6 +111,13 @@ export function Floating({ children }: { children: ReactNode }) {
   return layer && createPortal(children, layer);
 }
 
+/** Names the browser tab; VoiceOver reads it when a page opens. */
+export function usePageName(name: string) {
+  useEffect(() => {
+    document.title = `${name} · Argos`;
+  }, [name]);
+}
+
 /** The page's title line; `children` is the quiet slot on its right. */
 export function PageHeader({
   title,

@@ -30,6 +30,7 @@ import {
   page,
   Skeleton,
   TaskCheck,
+  usePageName,
 } from "../ui";
 import { countWord, formatSpan } from "../when";
 
@@ -209,6 +210,7 @@ const list = "m-0 flex list-none flex-col p-0";
 /** Today: the day in a sentence and on a ribbon, what is due, then the #today
  * conversation. What waits for a decision sits on the composer, one at a time. */
 export function TodayPage() {
+  usePageName(t("오늘", "Today"));
   const { data: today, error, isPending } = useToday();
   const { data: spaces = [] } = useSpaces();
   const todaySpace = spaces.find((s) => s.id === today?.today_space_id);

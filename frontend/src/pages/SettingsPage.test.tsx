@@ -236,8 +236,10 @@ test("settings open on the tab seen last; an address with a tab wins", async () 
   const chosen = () => screen.getByRole("tab", { selected: true }).textContent;
   await screen.findAllByRole("tab");
   await act(() => router.navigate("/today"));
+  expect(document.title).toBe("오늘 · Argos");
   await act(() => router.navigate("/settings"));
   expect(chosen()).toBe("시스템");
+  expect(document.title).toBe("설정 · Argos");
   await act(() => router.navigate("/settings?tab=models"));
   expect(chosen()).toBe("모델 · 라우터");
   await act(() => router.navigate("/settings"));

@@ -45,6 +45,7 @@ import {
   TabPanel,
   Tabs,
   TaskCheck,
+  usePageName,
 } from "../ui";
 import {
   DUE_GROUPS,
@@ -705,6 +706,7 @@ export function SpacePage() {
   const [params, setParams] = useSearchParams();
   const { data: spaces, isPending } = useSpaces();
   const space = spaces?.find((s) => s.id === spaceId);
+  usePageName(space?.name ?? t("스페이스", "Space"));
   const tab = (TABS.find(([id]) => id === params.get("tab"))?.[0] ??
     "chat") as Tab;
   const [settings, setSettings] = useState(false);

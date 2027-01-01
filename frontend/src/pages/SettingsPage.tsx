@@ -15,6 +15,7 @@ import {
   segment,
   TabPanel,
   Tabs,
+  usePageName,
 } from "../ui";
 import { AutomationsSection } from "./settings/AutomationsSection";
 import { BackupSection } from "./settings/BackupSection";
@@ -56,6 +57,7 @@ const lastTab = () => {
 
 /** Settings in four tabs: ?tab=, else the one last seen on this device, else 모델 · 라우터. */
 export function SettingsPage() {
+  usePageName(t("설정", "Settings"));
   const [params, setParams] = useSearchParams();
   const known = (tab: string | null) => TABS.find(([id]) => id === tab)?.[0];
   const tab: Tab = known(params.get("tab")) ?? known(lastTab()) ?? "models";

@@ -20,6 +20,7 @@ import {
   page,
   SelectMenu,
   Skeleton,
+  usePageName,
 } from "../ui";
 
 const inline = field.replace("w-full ", "");
@@ -177,6 +178,7 @@ function FollowUpForm() {
 /** 주간 회고: the last 7 days from the database, an optional local summary, and the
  * follow-up questions Argos promised to ask. */
 export function ReviewPage() {
+  usePageName(t("주간 회고", "Weekly review"));
   const { data: week, isPending } = useWeeklyReview();
   const { data: followUps = [] } = useFollowUps();
   const summarize = useSummarizeWeek();

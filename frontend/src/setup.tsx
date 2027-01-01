@@ -24,7 +24,15 @@ import { MlxModelsSection } from "./pages/settings/MlxModelsSection";
 import { NotificationsSection } from "./pages/settings/NotificationsSection";
 import { ProvidersSection } from "./pages/settings/ProvidersSection";
 import { Toaster } from "./toast";
-import { btn, ConfirmDialog, card, ErrorText, field, Skeleton } from "./ui";
+import {
+  btn,
+  ConfirmDialog,
+  card,
+  ErrorText,
+  field,
+  Skeleton,
+  usePageName,
+} from "./ui";
 import { formatWhen } from "./when";
 
 type Legacy = NonNullable<
@@ -392,6 +400,7 @@ function CleanupStep() {
 
 /** The first-run setup (`/setup`), one step at a time. Every step can be passed by. */
 export function SetupPage() {
+  usePageName(t("처음 설정", "Setup"));
   const { data: setup, error } = useSetup();
   const finish = useFinishSetup();
   const navigate = useNavigate();

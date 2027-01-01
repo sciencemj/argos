@@ -23,6 +23,7 @@ import {
   segment,
   TabPanel,
   Tabs,
+  usePageName,
 } from "../ui";
 
 const KIND = {
@@ -412,6 +413,7 @@ const TABS = [
 
 /** Process manager (JobSupervisor) and the audit / undo ledger (event_log). */
 export function ActivityPage() {
+  usePageName(t("활동", "Activity"));
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "ledger" ? "ledger" : "processes";
   return (
