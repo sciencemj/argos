@@ -23,7 +23,7 @@
 
 </div>
 
-[![Argos 소개 영상 (92초) 보기](site/assets/poster-ko.jpg)](https://sciencemj.github.io/argos/#video)
+https://github.com/user-attachments/assets/f48bd867-7900-4dd1-a0df-b83f82ce9707
 
 최신 소개 영상(92초): [소개 페이지에서 보기](https://sciencemj.github.io/argos/#video) · MP4 ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4)) · 인터랙티브 HTML ([한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html) · [English](https://sciencemj.github.io/argos/media/argos-intro.en.html))
 

@@ -23,7 +23,7 @@
 
 </div>
 
-[![Watch the Argos intro video (92 s)](site/assets/poster-en.jpg)](https://sciencemj.github.io/argos/#video)
+https://github.com/user-attachments/assets/a7156715-2345-4c88-aa21-8e771f9ad0d6
 
 Latest intro video (92 s): [Watch on the intro site](https://sciencemj.github.io/argos/#video) · MP4 ([English](https://sciencemj.github.io/argos/media/argos-intro.en.mp4) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.mp4)) · Interactive HTML ([English](https://sciencemj.github.io/argos/media/argos-intro.en.html) · [한국어](https://sciencemj.github.io/argos/media/argos-intro.ko.html))
 
