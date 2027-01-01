@@ -1,9 +1,9 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { setConversation } from "./conversation";
+import { conversation, setConversation } from "./conversation";
 import { chat, doneRun, spaces } from "./fixtures";
 import { pickOption } from "./test-select";
-import { renderApp, stubApi } from "./test-utils";
+import { renderApp, stubApi, stubDesktop } from "./test-utils";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -260,6 +260,45 @@ test("새 대화 keeps the unsent text and puts the focus in the composer", asyn
       expect.objectContaining({ body: "새 주제", new_thread: true }),
     ]),
   );
+});
+
+const quietDay = {
+  day: "2026-12-06",
+  timezone: "Asia/Seoul",
+  today_space_id: "s-today",
+  events: [],
+  due_tasks: [],
+  approvals: [],
+};
+
+test("⌘N starts a new conversation in the space on screen, elsewhere in Today", async () => {
+  const requests = stubApi({ ...algo, "GET /api/v1/today": quietDay });
+  const { tell } = stubDesktop();
+  const { router } = renderApp("/s/s-algo?m=t1", { fresh: true });
+  await screen.findByText("시험 계획 세우자");
+  const box = () => screen.getByRole("textbox", { name: "메시지" });
+  fireEvent.change(box(), { target: { value: "새 주제" } });
+  tell("argos:command", "new-chat");
+  expect(conversation("s-algo")).toBe("new");
+  expect(box()).toHaveFocus();
+  expect(box()).toHaveValue("새 주제");
+
+  // From another tab of the space: its chat opens first.
+  await act(() => router.navigate("/s/s-algo?tab=tasks"));
+  act(() => setConversation("s-algo", "t1"));
+  tell("argos:command", "new-chat");
+  expect(router.state.location.search).toBe("");
+  await vi.waitFor(() => expect(box()).toHaveFocus());
+  expect(conversation("s-algo")).toBe("new");
+
+  await act(() => router.navigate("/approvals"));
+  act(() => setConversation("s-today", "default"));
+  tell("argos:command", "new-chat");
+  expect(router.state.location.pathname).toBe("/today");
+  await vi.waitFor(() => expect(box()).toHaveFocus());
+  expect(conversation("s-today")).toBe("new");
+  // Only the page changed: no answer was stopped, nothing was sent.
+  expect(requests.every((r) => r.method === "GET")).toBe(true);
 });
 
 test("the message box is outside what scrolls, and the wheel over it still scrolls", async () => {

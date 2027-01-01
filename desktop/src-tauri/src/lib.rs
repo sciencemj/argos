@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "macos")]
 mod macos;
+mod menu;
 mod update;
 
 use std::io::{Read, Write};
@@ -528,8 +529,10 @@ pub fn run() {
             update::update_status,
             update::check_update,
             update::restart_to_update,
+            menu::menu_state,
             uninstall
         ])
+        .on_menu_event(menu::clicked)
         // For the start page (web/index.html), which shows before the server is up.
         .append_invoke_initialization_script(t("", "window.argosEnglish = true;"))
         .setup(|app| {
@@ -546,21 +549,21 @@ pub fn run() {
             let quick = MenuItem::with_id(
                 app,
                 "quick",
-                t("빠른 입력  ⌘⇧Space", "Quick entry  ⌘⇧Space"),
+                t("빠른 입력  ⌘⇧Space", "Quick Entry  ⌘⇧Space"),
                 true,
                 None::<&str>,
             )?;
             let logs = MenuItem::with_id(
                 app,
                 "logs",
-                t("기록 폴더 열기", "Open log folder"),
+                t("기록 폴더 열기", "Open Log Folder"),
                 true,
                 None::<&str>,
             )?;
             let check = MenuItem::with_id(
                 app,
                 "update",
-                t("업데이트 확인", "Check for updates"),
+                t("업데이트 확인", "Check for Updates"),
                 true,
                 None::<&str>,
             )?;
@@ -578,6 +581,7 @@ pub fn run() {
                 None::<&str>,
             )?;
             let separator = PredefinedMenuItem::separator(app)?;
+            menu::set(&handle, &check, &quick)?;
             let menu = Menu::with_items(app, &[&open, &quick, &separator, &check, &logs, &quit])?;
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
             TrayIconBuilder::with_id("argos")
@@ -586,27 +590,6 @@ pub fn run() {
                 .tooltip("Argos")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_main(app, None),
-                    "quick" => toggle_quick(app),
-                    "logs" => {
-                        let _ = std::process::Command::new("/usr/bin/open")
-                            .arg(data_dir().join("logs"))
-                            .spawn();
-                    }
-                    "update" => {
-                        if app.state::<update::Updates>().state.lock().unwrap().ready {
-                            update::restart(app);
-                        } else {
-                            let app = app.clone();
-                            tauri::async_runtime::spawn(async move {
-                                update::check(&app).await;
-                            });
-                        }
-                    }
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
@@ -636,8 +619,9 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) if window.label() == "main" => menu::resized(window),
+            WindowEvent::CloseRequested { api, .. } => {
                 // Closing hides: the server keeps serving the iPad, sync and notices.
                 api.prevent_close();
                 let _ = window.hide();
@@ -645,6 +629,7 @@ pub fn run() {
                     dock_icon(window.app_handle(), false);
                 }
             }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building the Argos app");

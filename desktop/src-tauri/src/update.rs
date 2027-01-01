@@ -69,7 +69,7 @@ pub async fn check(app: &AppHandle) -> UpdateState {
         state.checking = true;
         state.error = None;
     }
-    set_menu(app, t("업데이트 확인 중…", "Checking for updates…"));
+    set_menu(app, t("업데이트 확인 중…", "Checking for Updates…"));
     let result = run_check(app).await;
     let snapshot = {
         let mut state = updates.state.lock().unwrap();
@@ -86,10 +86,10 @@ pub async fn check(app: &AppHandle) -> UpdateState {
             app,
             &t(
                 format!("다시 시작해 업데이트 ({version})"),
-                format!("Restart to update ({version})"),
+                format!("Restart to Update ({version})"),
             ),
         ),
-        _ => set_menu(app, t("업데이트 확인", "Check for updates")),
+        _ => set_menu(app, t("업데이트 확인", "Check for Updates")),
     }
     snapshot
 }
@@ -117,7 +117,7 @@ async fn run_check(app: &AppHandle) -> Result<(), String> {
         app,
         &t(
             format!("업데이트 받는 중 ({version})…"),
-            format!("Downloading update ({version})…"),
+            format!("Downloading Update ({version})…"),
         ),
     );
     update
@@ -160,6 +160,18 @@ async fn tokio_sleep(duration: Duration) {
 pub fn restart(app: &AppHandle) {
     crate::stop_server(app);
     app.restart();
+}
+
+/// The menu item: restarts into an update that is ready, or looks for one.
+pub fn check_or_restart(app: &AppHandle) {
+    if app.state::<Updates>().state.lock().unwrap().ready {
+        restart(app);
+    } else {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            check(&app).await;
+        });
+    }
 }
 
 // --- commands the settings page calls (desktop.ts) ----------------------------------------
