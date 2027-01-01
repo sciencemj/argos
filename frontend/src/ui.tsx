@@ -124,7 +124,7 @@ export function PageHeader({
       data-tauri-drag-region={dragRegion()}
       className="flex min-h-9 items-start gap-4 max-md:gap-3"
     >
-      <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-light tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
+      <h1 className="m-0 min-w-0 flex-1 text-[28px] leading-[1.35] font-normal tracking-[-0.03em] break-keep text-ink max-md:text-[24px]">
         {title}
       </h1>
       {children}
@@ -318,7 +318,7 @@ export function Dialog({
       aria-label={title}
       className="dialog-motion m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
     >
-      <h2 className="m-0 mb-5 text-[20px] font-light tracking-[-0.02em] text-ink">
+      <h2 className="m-0 mb-5 text-[20px] font-normal tracking-[-0.02em] text-ink">
         {title}
       </h2>
       {children}
