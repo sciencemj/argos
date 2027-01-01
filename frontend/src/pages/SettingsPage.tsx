@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useHealth } from "../api";
 import { BrowserSection } from "../browserPanel";
@@ -44,11 +45,27 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-/** Settings in four tabs (?tab=, 모델 · 라우터 first). */
+const KEY = "argos.settings-tab";
+const lastTab = () => {
+  try {
+    return localStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+};
+
+/** Settings in four tabs: ?tab=, else the one last seen on this device, else 모델 · 라우터. */
 export function SettingsPage() {
   const [params, setParams] = useSearchParams();
-  const tab: Tab =
-    TABS.find(([id]) => id === params.get("tab"))?.[0] ?? "models";
+  const known = (tab: string | null) => TABS.find(([id]) => id === tab)?.[0];
+  const tab: Tab = known(params.get("tab")) ?? known(lastTab()) ?? "models";
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEY, tab);
+    } catch {
+      // No storage: settings open on the first tab.
+    }
+  }, [tab]);
   return (
     <div className={`${page} gap-6 pb-10`}>
       <PageHeader title={t("설정", "Settings")} />
@@ -57,9 +74,7 @@ export function SettingsPage() {
         value={tab}
         tabs={TABS}
         panel="settings-panel"
-        onChange={(id) =>
-          setParams(id === "models" ? {} : { tab: id }, { replace: true })
-        }
+        onChange={(id) => setParams({ tab: id }, { replace: true })}
       />
       <TabPanel id="settings-panel" tab={tab}>
         {tab === "models" && (

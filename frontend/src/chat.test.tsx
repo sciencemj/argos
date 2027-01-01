@@ -397,7 +397,7 @@ test("without a model connection the chat says so and links to settings", async 
   expect(note).toHaveTextContent("아직 연결된 모델이 없어요");
   expect(
     within(note).getByRole("link", { name: "모델 연결하기" }),
-  ).toHaveAttribute("href", "/settings");
+  ).toHaveAttribute("href", "/settings?tab=models");
 });
 
 test("attached or dropped files go to the space's knowledge with feedback", async () => {

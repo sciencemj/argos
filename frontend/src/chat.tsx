@@ -1713,7 +1713,10 @@ export function SpaceChat({
                 "No model is connected yet. Connect one to start chatting.",
               )}
             </span>
-            <Link to="/settings" className={`${btn.outline} forward-link h-8`}>
+            <Link
+              to="/settings?tab=models"
+              className={`${btn.outline} forward-link h-8`}
+            >
               {t("모델 연결하기", "Connect a model")}
               <span className="max-sm:hidden" aria-hidden="true">
                 →

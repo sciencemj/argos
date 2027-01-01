@@ -230,6 +230,20 @@ test("settings come in four tabs; the tab lives in the address", async () => {
   expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
 });
 
+test("settings open on the tab seen last; an address with a tab wins", async () => {
+  stubApi(base);
+  const { router } = renderApp("/settings?tab=system");
+  const chosen = () => screen.getByRole("tab", { selected: true }).textContent;
+  await screen.findAllByRole("tab");
+  await act(() => router.navigate("/today"));
+  await act(() => router.navigate("/settings"));
+  expect(chosen()).toBe("시스템");
+  await act(() => router.navigate("/settings?tab=models"));
+  expect(chosen()).toBe("모델 · 라우터");
+  await act(() => router.navigate("/settings"));
+  expect(chosen()).toBe("모델 · 라우터");
+});
+
 test("arrow keys, Home and End move between tabs; only the chosen one is a Tab stop", async () => {
   stubApi(base);
   renderApp("/settings?tab=models");
