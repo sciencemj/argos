@@ -69,7 +69,7 @@ function usePageTitle(pathname: string): string {
   const titles: [string, string][] = [
     ["/today", t("오늘", "Today")],
     ["/settings", t("설정", "Settings")],
-    ["/activity", t("활동/프로세스", "Activity")],
+    ["/activity", t("활동", "Activity")],
     ["/approvals", t("승인 대기", "Approvals")],
     ["/review", t("주간 회고", "Weekly review")],
   ];

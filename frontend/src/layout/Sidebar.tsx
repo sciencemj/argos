@@ -158,7 +158,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
           )}
         </Item>
         <Item to="/activity" icon={<ChartIcon />}>
-          <span className="flex-1">{t("활동/프로세스", "Activity")}</span>
+          <span className="flex-1">{t("활동", "Activity")}</span>
           {running > 0 && (
             <span className="tabular-nums text-[12px] text-meta">
               <Count value={running} />

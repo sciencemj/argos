@@ -46,7 +46,7 @@ test("one sidebar holds navigation, spaces, bots and settings; / goes to /today"
     "/today",
   );
   expect(
-    within(sidebar).getByRole("link", { name: /활동\/프로세스/ }),
+    within(sidebar).getByRole("link", { name: /활동/ }),
   ).toBeInTheDocument();
   expect(within(sidebar).getByText("승인 대기")).toBeInTheDocument();
   // System spaces open from 오늘; the others are listed with the add button.

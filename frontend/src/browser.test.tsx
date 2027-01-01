@@ -181,9 +181,7 @@ test("the panel opens without an agent, folds at the same place, and is told by 
   expect(phones).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(item); // no pointer: `detail` is 0
   // The page behind it stays the marked one.
-  expect(screen.getByRole("link", { name: "활동/프로세스" })).toHaveClass(
-    "bg-inset",
-  );
+  expect(screen.getByRole("link", { name: "활동" })).toHaveClass("bg-inset");
   expect(item).not.toHaveClass("bg-inset");
   const fold = screen.getByRole("button", { name: "브라우저 접기" });
   expect(fold).toHaveFocus();

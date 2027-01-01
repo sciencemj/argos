@@ -415,7 +415,7 @@ export function ActivityPage() {
   const tab = params.get("tab") === "ledger" ? "ledger" : "processes";
   return (
     <div className={`${page} gap-6 pb-10`}>
-      <PageHeader title={t("활동/프로세스", "Activity")} />
+      <PageHeader title={t("활동", "Activity")} />
       <Tabs
         label={t("활동 보기", "Activity views")}
         value={tab}

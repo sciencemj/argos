@@ -234,7 +234,7 @@ function Bar({ quick }: { quick?: Quick }) {
     },
     {
       id: "n-activity",
-      label: t("활동/프로세스", "Activity"),
+      label: t("활동", "Activity"),
       tag: t("이동", "Page"),
       run: () => go("/activity"),
     },
