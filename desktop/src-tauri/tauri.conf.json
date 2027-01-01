@@ -23,8 +23,8 @@
         "hiddenTitle": true,
         "dragDropEnabled": false,
         "trafficLightPosition": {
-          "x": 8,
-          "y": 20
+          "x": 20,
+          "y": 29
         }
       }
     ],

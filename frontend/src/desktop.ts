@@ -66,7 +66,7 @@ export const dragRegion = () => (inDesktopApp() ? "deep" : undefined);
  * guideline asks. */
 const ZOOM = [0.75, 2] as const;
 
-/** The native traffic lights stay at y=20 in window points as the page zooms.
+/** The native traffic lights stay 20 to 34 points from the top of the window as the page zooms.
  * Reserve 44 points, even at minimum zoom. Keep the quick webview at its own size. */
 export function watchTitleBar(change: (height: number) => void) {
   const main = tauri()?.window?.getCurrentWindow();
