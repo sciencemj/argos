@@ -223,7 +223,7 @@ function TaskItem({
         <button
           type="button"
           title={t("눌러서 상태 바꾸기", "Click to change the status")}
-          className={`shrink-0 cursor-pointer text-[12px] text-text-2 hover:text-ink ${task.status === "todo" ? "row-tools" : ""}`}
+          className={`-mx-1 h-7 min-w-7 shrink-0 cursor-pointer px-1 text-[12px] text-text-2 hover:text-ink ${task.status === "todo" ? "row-tools" : ""}`}
           onClick={() =>
             update.mutate({ id: task.id, status: NEXT_STATUS[task.status] })
           }

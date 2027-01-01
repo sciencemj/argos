@@ -147,7 +147,7 @@ export function DayRibbon({
                   <Link
                     to={item.to}
                     title={`${item.when} ${item.title}`}
-                    className={`absolute flex h-5 items-center gap-1.5 text-[12px] whitespace-nowrap transition-colors duration-150 hover:text-ink ${item.past ? "text-meta" : "text-text"}`}
+                    className={`absolute flex h-5 items-center gap-1.5 before:absolute before:inset-x-0 before:-inset-y-[3px] before:content-[''] text-[12px] whitespace-nowrap transition-colors duration-150 hover:text-ink ${item.past ? "text-meta" : "text-text"}`}
                     style={{ left, top: y, maxWidth: w }}
                   >
                     <span className="shrink-0 text-meta tabular-nums">

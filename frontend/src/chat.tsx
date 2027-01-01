@@ -1221,7 +1221,7 @@ function Composer({
               <button
                 type="button"
                 aria-label={t(`사진 ${i + 1} 빼기`, `Remove picture ${i + 1}`)}
-                className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full bg-ink text-on-dark"
+                className="absolute -top-1.5 -right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full before:absolute before:-inset-1 before:content-[''] bg-ink text-on-dark"
                 onClick={() =>
                   setPictures((now) => now.filter((x) => x.id !== p.id))
                 }
