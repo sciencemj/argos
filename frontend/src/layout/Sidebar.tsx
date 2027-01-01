@@ -113,7 +113,7 @@ export function Sidebar({ onCollapse }: { onCollapse?: () => void }) {
   return (
     <nav
       aria-label={t("사이드바", "Sidebar")}
-      className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto border-r border-line-soft bg-sidebar px-2.5 py-3.5"
+      className="sidebar flex h-full min-h-0 flex-col gap-5 overflow-y-auto border-r border-line-soft bg-sidebar px-2.5 py-3.5"
     >
       <div className="flex flex-col gap-2.5">
         <div

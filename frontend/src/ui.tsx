@@ -31,7 +31,7 @@ export const btn = {
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
 
 /** Every floating menu (select, context menu, model picker, slash menu): one surface. */
-export const popover = "rounded-2xl border border-line bg-card shadow-lift";
+export const popover = "glass rounded-2xl border border-line bg-card shadow-lift";
 
 export const field =
   "h-10 w-full border-0 border-b border-line bg-transparent px-0.5 text-[15px] text-text outline-none placeholder:text-meta focus:border-ink";
@@ -316,7 +316,7 @@ export function Dialog({
       ref={ref}
       onClose={onClose}
       aria-label={title}
-      className="dialog-motion m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
+      className="dialog-motion glass m-auto w-[420px] max-w-[calc(100vw-32px)] rounded-3xl border border-line-soft bg-card p-6 text-text shadow-lift backdrop:bg-black/30"
     >
       <h2 className="m-0 mb-5 text-[20px] font-light tracking-[-0.02em] text-ink">
         {title}

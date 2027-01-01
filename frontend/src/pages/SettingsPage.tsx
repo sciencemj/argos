@@ -3,6 +3,7 @@ import { useHealth } from "../api";
 import { BrowserSection } from "../browserPanel";
 import { t } from "../i18n";
 import { LANGUAGE_TITLE, LanguageChoice } from "../language";
+import { type Look, setLook, useLookPref } from "../look";
 import { setThemePref, type ThemePref, useThemePref } from "../theme";
 import {
   btn,
@@ -33,6 +34,11 @@ const THEMES: [ThemePref, string][] = [
   ["system", t("시스템", "System")],
   ["light", t("라이트", "Light")],
   ["dark", t("다크", "Dark")],
+];
+
+const LOOKS: [Look, string][] = [
+  ["default", t("기본", "Default")],
+  ["glass", t("리퀴드 글라스", "Liquid Glass")],
 ];
 
 const TABS = [
@@ -90,6 +96,7 @@ export function SettingsPage() {
 
 function SystemTab() {
   const theme = useThemePref();
+  const look = useLookPref();
   const { data: health, isPending } = useHealth();
   return (
     <>
@@ -134,6 +141,35 @@ function SystemTab() {
               aria-pressed={theme === value}
               className={segment(theme === value)}
               onClick={() => setThemePref(value)}
+            >
+              {name}
+            </button>
+          ))}
+        </fieldset>
+      </section>
+      <section
+        className={`${card} flex flex-col gap-3 p-5`}
+        aria-labelledby="look"
+      >
+        <SectionTitle
+          id="look"
+          title={t("화면 스타일", "Style")}
+          hint={t(
+            "리퀴드 글라스는 사이드바, 입력창, 메뉴를 내용이 비치는 유리로 그려요.",
+            "Liquid Glass draws the sidebar, message box and menus as glass that lets content show through.",
+          )}
+        />
+        <fieldset
+          aria-labelledby="look"
+          className="m-0 flex flex-wrap gap-2 border-0 p-0"
+        >
+          {LOOKS.map(([value, name]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={look === value}
+              className={segment(look === value)}
+              onClick={() => setLook(value)}
             >
               {name}
             </button>

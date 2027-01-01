@@ -82,7 +82,7 @@ export function ContextRing({ runs, pin }: { runs: Run[]; pin?: Pin }) {
       {shown && (
         <div
           role="tooltip"
-          className="menu-motion absolute right-0 bottom-full z-30 mb-1 flex w-[272px] origin-bottom-right flex-col gap-1 rounded-2xl border border-line bg-card px-4 py-3 shadow-lift"
+          className="menu-motion glass absolute right-0 bottom-full z-30 mb-1 flex w-[272px] origin-bottom-right flex-col gap-1 rounded-2xl border border-line bg-card px-4 py-3 shadow-lift"
         >
           {run && (
             <span className="text-[13.5px] font-medium text-ink tabular-nums">

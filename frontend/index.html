@@ -15,7 +15,7 @@
     <meta name="theme-color" content="#1c1c27" media="(prefers-color-scheme: dark)" />
     <title>Argos</title>
     <script>
-      // Resolve the theme before first paint (see src/theme.ts).
+      // Resolve the theme and the look before first paint (see src/theme.ts, src/look.ts).
       (() => {
         try {
           const saved = localStorage.getItem("argos.theme");
@@ -23,6 +23,8 @@
             saved === "dark" ||
             (saved !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
           document.documentElement.dataset.theme = dark ? "dark" : "light";
+          if (localStorage.getItem("argos.look") === "glass")
+            document.documentElement.dataset.look = "glass";
         } catch {
           // No storage: the light default from CSS stays.
         }

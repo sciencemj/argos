@@ -1,0 +1,324 @@
+/* The "Liquid Glass" look (docs/design-system.md 2.4), on while <html data-look="glass">
+   (look.ts). Glass is for what floats above the content: the sidebar, the bars, the message
+   box, menus, dialogs and toasts. Components only carry hooks: `glass` is a floating surface,
+   `glass-under` draws it on a pseudo-element, because a menu that opens from inside a blurred
+   element could not blur what is behind that element. */
+
+/* The page: quiet light from above and shade below, so the glass has something to show. It
+   stays within --rail and --card, where the page's small text keeps 4.5:1. */
+[data-look="glass"] body {
+  background:
+    radial-gradient(
+      90% 70% at 85% 0%,
+      var(--card),
+      color-mix(in srgb, var(--card) 0%, transparent) 70%
+    ),
+    radial-gradient(
+      120% 80% at 15% 100%,
+      var(--rail),
+      color-mix(in srgb, var(--rail) 0%, transparent) 75%
+    ),
+    var(--page);
+}
+[data-look="glass"] .canvas {
+  background: none;
+}
+
+/* Muted and colored text needs more ink on glass than on a card. Resolved here and not on
+   .glass, where a variable cannot be mixed from itself. */
+[data-look="glass"],
+[data-look="glass"] .private-scope {
+  --glass-danger: color-mix(in srgb, var(--danger) 60%, var(--ink));
+  --glass-warn: color-mix(in srgb, var(--warn) 60%, var(--ink));
+  --glass-tutor: color-mix(in srgb, var(--tutor) 60%, var(--ink));
+  --glass-hermes: color-mix(in srgb, var(--hermes-text) 60%, var(--ink));
+  --glass-claude: color-mix(in srgb, var(--claude-text) 60%, var(--ink));
+  --glass-codex: color-mix(in srgb, var(--codex-text) 60%, var(--ink));
+}
+
+[data-look="glass"] .glass {
+  --glass-fill: color-mix(in srgb, var(--card) 62%, transparent);
+  --glass-shine: var(--card);
+  --inset: color-mix(in srgb, var(--ink) 6%, transparent);
+  --line-soft: color-mix(in srgb, var(--ink) 9%, transparent);
+  --meta: var(--text-2);
+  --text-3: var(--text-2);
+  --hash: var(--text-2);
+  --danger: var(--glass-danger);
+  --warn: var(--glass-warn);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: var(--shadow-lift);
+}
+[data-look="glass"] .desk {
+  --tutor: var(--glass-tutor);
+  --hermes-text: var(--glass-hermes);
+  --claude-text: var(--glass-claude);
+  --codex-text: var(--glass-codex);
+}
+:is([data-theme="dark"][data-look="glass"], [data-look="glass"] .private-scope)
+  .glass {
+  --glass-shine: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+/* contrast() and brightness() keep what shines through inside a narrow band, so text on the
+   glass stays at 4.5:1 or better even over pure black and pure white. */
+[data-look="glass"] .glass:not(.glass-under),
+[data-look="glass"] .glass-under::before {
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8) contrast(0.4)
+    brightness(1.4);
+  backdrop-filter: blur(14px) saturate(1.8) contrast(0.4) brightness(1.4);
+}
+:is([data-theme="dark"][data-look="glass"], [data-look="glass"] .private-scope)
+  .glass:not(.glass-under),
+:is([data-theme="dark"][data-look="glass"], [data-look="glass"] .private-scope)
+  .glass-under::before {
+  -webkit-backdrop-filter: blur(14px) saturate(1.8) contrast(0.4)
+    brightness(0.5);
+  backdrop-filter: blur(14px) saturate(1.8) contrast(0.4) brightness(0.5);
+}
+[data-look="glass"] .glass:not(.glass-under) {
+  box-shadow:
+    inset 0 1px 0 var(--glass-shine),
+    var(--shadow-lift);
+}
+[data-look="glass"] .glass-under {
+  isolation: isolate;
+  background: none;
+}
+[data-look="glass"] .glass-under::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  height: auto;
+  border: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 var(--glass-shine);
+  pointer-events: none;
+}
+
+/* Glass never lies on glass: a menu inside a dialog is solid. So is the quick window, which
+   stands over other apps, where the page cannot blur anything. */
+[data-look="glass"] :is(dialog, .quick) .glass {
+  --glass-fill: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The sidebar: a panel 8px from the window's edge. In the desktop app it reaches up around
+   the window's buttons. */
+[data-look="glass"] .side-slot {
+  overflow-x: visible;
+}
+[data-look="glass"] .side-slot > .glass {
+  --glass-fill: color-mix(in srgb, var(--card) 70%, transparent);
+  border: 0;
+  box-shadow: none;
+}
+[data-look="glass"] .side-slot > .glass::before {
+  inset: calc(8px - var(--titlebar, 0px)) 0 8px 8px;
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 var(--glass-shine),
+    var(--shadow-raised);
+}
+[data-look="glass"] .sidebar {
+  border: 0;
+  background: none;
+}
+[data-look="glass"] .side-slot .sidebar {
+  height: auto;
+  position: absolute;
+  inset: max(0px, 8px - var(--titlebar, 0px)) 0 8px 8px;
+  border-radius: 18px;
+}
+
+/* Corners that run with what they hold. */
+[data-look="glass"] .glass.rounded-2xl {
+  border-radius: 18px;
+}
+[data-look="glass"] .glass.toast {
+  --on-dark: var(--ink);
+  border-radius: 20px;
+  color: var(--ink);
+}
+[data-look="glass"] .desk {
+  border-radius: 26px;
+}
+[data-look="glass"] .desk .rounded-\[18px\] {
+  border-radius: inherit;
+}
+[data-look="glass"] .desk:focus-within {
+  border-color: var(--step-3);
+}
+
+/* The bars over the conversation, and the messages that pass under them. */
+[data-look="glass"] .dock,
+[data-look="glass"] .top-row {
+  background: none;
+}
+[data-look="glass"] .top-row::after {
+  content: none;
+}
+[data-look="glass"] .top-bar {
+  position: relative;
+  width: auto;
+  height: 40px;
+  margin-top: 8px;
+  padding: 0 3px 0 6px;
+  border-radius: 20px;
+}
+[data-look="glass"] .top-bar button {
+  border-color: transparent;
+  border-radius: 20px;
+  background-color: transparent;
+}
+[data-look="glass"] .top-bar button:hover {
+  background-color: var(--inset);
+}
+[data-look="glass"] .top-bar > button {
+  height: 32px;
+  padding-inline: 12px;
+}
+[data-look="glass"] .page-layer {
+  container-type: inline-size;
+}
+[data-look="glass"] .slim {
+  width: fit-content;
+  max-width: calc(100% + 16px);
+  height: 40px;
+  margin-top: 8px;
+  padding-inline: 16px;
+  border-radius: 20px;
+}
+/* Beside the conversation's bar, or not at all when there is no room for both. */
+[data-look="glass"] .page-layer:has(.top-bar) .slim {
+  max-width: 45%;
+}
+[data-look="glass"] .page-layer .top-bar {
+  max-width: 55%;
+}
+@container (max-width: 940px) {
+  [data-look="glass"] [data-folded] .slim {
+    margin-left: 54px;
+  }
+}
+@container (max-width: 640px) {
+  [data-look="glass"] .page-layer:has(.top-bar) .slim {
+    visibility: hidden;
+  }
+  [data-look="glass"] .page-layer .top-bar {
+    max-width: 100%;
+  }
+}
+
+/* The scroll edge effect: the page fades out under what floats over it. A mask, because the
+   page behind has no single color to fade to. */
+[data-look="glass"] :where(.view-in) > [data-scroller] {
+  --fade: linear-gradient(
+    transparent,
+    #000 var(--top, 0px),
+    #000 calc(100% - var(--bottom, 0px)),
+    transparent calc(100% - var(--under, 0px))
+  );
+}
+[data-look="glass"] .view-in:has(.dock) > [data-scroller] {
+  --bottom: 88px;
+  --under: 12px;
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+/* A line of text stands below the message box. */
+[data-look="glass"] .view-in:has(.dock > p) > [data-scroller] {
+  --bottom: 104px;
+  --under: 44px;
+}
+[data-look="glass"] [data-folded] .view-in > [data-scroller],
+[data-look="glass"]
+  .view-in:has(.page-layer .top-bar, .slim:not([hidden]))
+  > [data-scroller] {
+  --top: 64px;
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+
+@media (max-width: 767px) {
+  [data-look="glass"] {
+    --phone-bar: calc(60px + env(safe-area-inset-top));
+  }
+  [data-look="glass"] .canvas {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  [data-look="glass"] .phone-bar {
+    position: fixed;
+    z-index: 20;
+    inset: calc(8px + env(safe-area-inset-top)) 8px auto;
+    height: 48px;
+    padding-top: 0;
+    border-radius: 24px;
+  }
+  [data-look="glass"] .phone-bar::before {
+    content: none;
+  }
+  [data-look="glass"] .page-layer {
+    top: var(--phone-bar);
+  }
+  [data-look="glass"] .canvas .view-in > [data-scroller][data-scroller] {
+    --top: calc(var(--phone-bar) + 12px);
+    padding-top: var(--phone-bar);
+    -webkit-mask-image: var(--fade);
+    mask-image: var(--fade);
+  }
+  [data-look="glass"] .top-row.sticky {
+    top: var(--phone-bar);
+  }
+  [data-look="glass"] .drawer {
+    inset-block: calc(8px + env(safe-area-inset-top)) 8px;
+    left: 8px;
+    padding-top: 0;
+    border-radius: 24px;
+  }
+  [data-look="glass"] .drawer.-translate-x-full {
+    translate: calc(-100% - 16px) 0;
+  }
+  [data-look="glass"] .drawer .sidebar {
+    border-radius: inherit;
+  }
+}
+
+/* Solid surfaces for those who ask for them, and where the engine cannot blur. */
+@supports not (
+    (backdrop-filter: blur(1px)) or
+    (-webkit-backdrop-filter: blur(1px))
+  ) {
+  [data-look="glass"] .glass.glass {
+    --glass-fill: var(--card);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  [data-look="glass"] .glass.glass {
+    --glass-fill: var(--card);
+  }
+  [data-look="glass"] .glass.glass.glass,
+  [data-look="glass"] .glass.glass.glass::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  [data-look="glass"] .glass.glass {
+    --glass-fill: var(--card);
+    --line-soft: var(--line);
+    border-color: var(--step-3);
+  }
+  [data-look="glass"] .side-slot > .glass::before {
+    border-color: var(--step-3);
+  }
+  [data-look="glass"] .glass.glass.glass,
+  [data-look="glass"] .glass.glass.glass::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

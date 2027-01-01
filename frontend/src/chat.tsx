@@ -1654,9 +1654,9 @@ export function SpaceChat({
   const half = beside ? "-mx-2 md:mr-0 md:w-1/2" : "-mx-2";
   // On Today the slim bar is behind the row, so only its right end is painted there, or
   // all of it when there is no room for both.
-  const rowBox = `pointer-events-none @container z-5 flex has-[[aria-expanded=true]]:z-20 h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
+  const rowBox = `top-row pointer-events-none @container z-5 flex has-[[aria-expanded=true]]:z-20 h-11 shrink-0 justify-end ${fromTop ? "" : "bg-page after:absolute after:inset-x-0 after:top-full after:h-3 after:bg-[linear-gradient(var(--page),transparent)]"}`;
   const row = (
-    <div className="pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 md:in-data-folded:pl-16 @max-xl:w-full @max-xl:bg-page">
+    <div className="top-bar glass glass-under pointer-events-auto flex h-[43px] max-w-full min-w-0 items-center justify-end gap-2 bg-[linear-gradient(to_right,transparent,var(--page)_24px)] pr-2 pl-8 md:in-data-folded:pl-16 @max-xl:w-full @max-xl:bg-page">
       <div className="min-w-0">
         <SelectMenu
           pill
@@ -1867,14 +1867,14 @@ export function SpaceChat({
         <div className={`${chatColumn} absolute inset-x-0 bottom-0 z-10`}>
           <div
             ref={follow.dock}
-            className={`${half} pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
+            className={`${half} dock pointer-events-auto relative flex flex-col gap-1.5 bg-[linear-gradient(transparent,var(--page)_24px)] px-2 pt-6 pb-[calc(16px+env(safe-area-inset-bottom))] max-md:pb-[calc(12px+env(safe-area-inset-bottom))]`}
           >
             <button
               type="button"
               aria-label={t("맨 아래로", "Scroll to bottom")}
               title={t("맨 아래로", "Scroll to bottom")}
               hidden={!follow.away}
-              className={`clear-motion absolute -top-4 ${laptop && !aside ? "left-3/4" : "left-1/2"} inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink`}
+              className={`clear-motion glass absolute -top-4 ${laptop && !aside ? "left-3/4" : "left-1/2"} inline-flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-line-soft bg-card text-text-2 shadow-raised hover:text-ink`}
               onClick={(event) => {
                 // Chrome drops the smooth scroll when the focused button hides on the way.
                 event.currentTarget.blur();
@@ -1885,7 +1885,7 @@ export function SpaceChat({
                 <ArrowUpIcon size={16} />
               </span>
             </button>
-            <div className="desk relative rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
+            <div className="desk glass glass-under relative rounded-[18px] border border-line-soft bg-card shadow-lift transition-[border-color] duration-150 focus-within:border-step-3">
               <BrowserMini spaceId={space.id} aside={aside} />
               <AnswerContext value={setAnswering}>
                 <DecisionTray asks={waiting} />

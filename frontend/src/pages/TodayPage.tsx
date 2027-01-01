@@ -120,7 +120,7 @@ function SlimBar({ children }: { children: ReactNode }) {
             type="button"
             hidden={!away}
             title={t("맨 위로", "Back to top")}
-            className="toast-motion pointer-events-auto -mx-2 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
+            className="toast-motion glass slim pointer-events-auto -mx-2 flex h-11 cursor-pointer items-center border-b border-line-soft bg-page px-2 text-left text-[13.5px] text-text-2 hover:text-ink"
             onClick={(event) => {
               event.currentTarget.blur(); // hiding a focused button stops the scroll
               mark.current

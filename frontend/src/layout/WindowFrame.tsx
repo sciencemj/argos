@@ -12,7 +12,7 @@ export function WindowFrame() {
     <div
       // What reaches up beside the window buttons (`.to-window-top`) needs its height.
       style={{ "--titlebar": `${height}px` } as CSSProperties}
-      className="flex h-full flex-col bg-page"
+      className="canvas flex h-full flex-col bg-page"
     >
       <div
         aria-hidden="true"

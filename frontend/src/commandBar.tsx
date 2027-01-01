@@ -17,6 +17,7 @@ import { showBrowser, useBrowser } from "./browserStore";
 import { hideQuickWindow, inDesktopApp, openMainWindow } from "./desktop";
 import { t } from "./i18n";
 import { CloseIcon, MicIcon, StopIcon } from "./icons";
+import { setLook, useLookPref } from "./look";
 import { setThemePref, type ThemePref } from "./theme";
 import { btn, Chip, ErrorText, popover } from "./ui";
 import { UNSUPPORTED, useVoice } from "./voice";
@@ -125,6 +126,7 @@ function Bar({ quick }: { quick?: Quick }) {
   const preview = useCommandPreview(settled, spaceId);
   const runCommand = useRunCommand();
   const browser = useBrowser();
+  const look = useLookPref();
   const input = useRef<HTMLInputElement>(null);
   const slash = text.trimStart().startsWith("/");
 
@@ -284,6 +286,18 @@ function Bar({ quick }: { quick?: Quick }) {
       tag: t("테마", "Theme"),
       run: () => theme("system"),
     },
+    {
+      id: "t-look",
+      label:
+        look === "glass"
+          ? t("기본 스타일로 바꾸기", "Switch style to Default")
+          : t("리퀴드 글라스 스타일로 바꾸기", "Switch style to Liquid Glass"),
+      tag: t("스타일", "Style"),
+      run: () => {
+        setLook(look === "glass" ? "default" : "glass");
+        close();
+      },
+    },
   ];
   const query = text.trim().toLowerCase();
   const hits: Item[] =
@@ -369,7 +383,7 @@ function Bar({ quick }: { quick?: Quick }) {
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-start justify-center ${quick ? "p-2" : "px-4 pt-[12vh] max-md:pt-[calc(env(safe-area-inset-top)+16px)]"}`}
+      className={`fixed inset-0 z-50 flex items-start justify-center ${quick ? "quick p-2" : "px-4 pt-[12vh] max-md:pt-[calc(env(safe-area-inset-top)+16px)]"}`}
     >
       {!quick && (
         <button

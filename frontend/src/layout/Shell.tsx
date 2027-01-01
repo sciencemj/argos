@@ -90,7 +90,7 @@ function ConnectionBanner() {
     <div
       role="status"
       hidden={status === "open" || !late}
-      className="toast-motion pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
+      className="toast-motion glass pointer-events-none fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-card px-4 py-1.5 text-[12px] whitespace-nowrap text-text-2 shadow-lift max-md:top-[calc(56px+env(safe-area-inset-top))]"
     >
       {t(
         "실시간 연결이 끊겼어요 · 다시 연결하는 중…",
@@ -105,7 +105,7 @@ function ConnectionBanner() {
 function Page() {
   const [layer] = useState(() => {
     const el = document.createElement("div");
-    el.className = "pointer-events-none absolute inset-0";
+    el.className = "page-layer pointer-events-none absolute inset-0";
     return el;
   });
   const attach = useCallback(
@@ -168,19 +168,19 @@ export function Shell() {
     <div
       // Where the main column starts, so a toast centers on it.
       style={{ "--side": collapsed ? "0px" : "224px" } as CSSProperties}
-      className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
+      className="canvas grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[minmax(0,1fr)] bg-page max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[auto_minmax(0,1fr)]"
     >
       {/* Width animates; the inner column stays 224px so labels never rewrap mid-slide. */}
       <div
         data-testid="sidebar-slot"
         aria-hidden={collapsed}
         inert={collapsed}
-        className={`min-h-0 overflow-x-clip transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
+        className={`side-slot min-h-0 overflow-x-clip transition-[width] duration-200 ease-out motion-reduce:transition-none max-md:hidden ${
           collapsed ? "w-0" : "w-[224px]"
         }`}
       >
         <div
-          className={`to-window-top relative h-full w-[224px] before:border-r transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
+          className={`to-window-top glass glass-under relative h-full w-[224px] before:border-r transition-[translate,opacity] duration-200 ease-out motion-reduce:transition-none ${
             collapsed ? "-translate-x-6 opacity-0" : "translate-x-0 opacity-100"
           }`}
         >
@@ -189,7 +189,7 @@ export function Shell() {
       </div>
       <header
         data-tauri-drag-region={dragRegion()}
-        className="to-window-top relative hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
+        className="phone-bar glass to-window-top relative hidden items-center gap-2 border-b border-line-soft bg-sidebar px-4 pt-[env(safe-area-inset-top)] max-md:flex max-md:h-[calc(48px+env(safe-area-inset-top))]"
       >
         <button
           type="button"
@@ -216,7 +216,7 @@ export function Shell() {
         className="relative min-h-0 overflow-hidden"
       >
         {collapsed && (
-          <div className="fixed top-3 left-3 z-30 flex rounded-full border border-line-soft bg-card p-px shadow-raised max-md:hidden">
+          <div className="glass fixed top-3 left-3 z-30 flex rounded-full border border-line-soft bg-card p-px shadow-raised max-md:hidden">
             <button
               type="button"
               aria-label={t("사이드바 펼치기", "Show sidebar")}
@@ -260,7 +260,7 @@ export function Shell() {
         <div
           role="dialog"
           aria-label={t("메뉴", "Menu")}
-          className={`absolute inset-y-0 left-0 w-[264px] max-w-[85vw] bg-sidebar pt-[env(safe-area-inset-top)] shadow-lift transition-transform duration-200 ease-out motion-reduce:transition-none ${
+          className={`drawer glass absolute inset-y-0 left-0 w-[264px] max-w-[85vw] bg-sidebar pt-[env(safe-area-inset-top)] shadow-lift transition-transform duration-200 ease-out motion-reduce:transition-none ${
             drawer ? "translate-x-0" : "-translate-x-full"
           }`}
         >
