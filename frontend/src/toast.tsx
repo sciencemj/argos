@@ -54,6 +54,13 @@ export function showToast(toast: Toast) {
   set(toast);
 }
 
+/** Where ⌘Z takes back typing. A checkbox or a button is no such place. */
+const editable = (el: EventTarget | null) =>
+  el instanceof Element &&
+  el.closest(
+    "textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=range])",
+  ) !== null;
+
 /** One notice at a time, above everything: what just happened, and a way back. */
 export function Toaster() {
   const toast = useSyncExternalStore(
@@ -101,6 +108,28 @@ export function Toaster() {
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
   }, []);
+  const undoable = Boolean(toast?.undo);
+  const takeBack = () => {
+    setHeld(false);
+    const undo = current?.undo;
+    set(null);
+    undo?.();
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: takeBack reads the live toast
+  useEffect(() => {
+    if (!undoable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      // A Korean layout can report "ㅋ": then its place on the keyboard counts.
+      const key = e.key > "~" ? e.code : e.key;
+      if (!/^(key)?z$/i.test(key)) return;
+      if (e.defaultPrevented || editable(e.target)) return;
+      e.preventDefault();
+      takeBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undoable]);
   const shown = toast ?? last.current;
   const dismiss = () => close(toast?.onClose);
   return (
@@ -176,12 +205,8 @@ export function Toaster() {
         <button
           type="button"
           className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
-          onClick={() => {
-            setHeld(false);
-            const undo = toast?.undo;
-            set(null);
-            undo?.();
-          }}
+          title={t("되돌리기 (⌘Z)", "Undo (⌘Z)")}
+          onClick={takeBack}
         >
           {t("되돌리기", "Undo")}
         </button>
