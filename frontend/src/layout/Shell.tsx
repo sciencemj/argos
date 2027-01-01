@@ -2,19 +2,34 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useRef,
   useState,
+  useSyncExternalStore,
   type WheelEvent,
 } from "react";
-import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
+import {
+  matchPath,
+  Navigate,
+  Outlet,
+  useLocation,
+  useNavigate,
+} from "react-router";
 import { useSetup, useSpaces } from "../api";
 import {
   BrowserPanel,
   BrowserSwitch,
+  toggleBrowser,
   useBrowserShortcut,
 } from "../browserPanel";
-import { useBrowser } from "../browserStore";
+import { readBrowser, useBrowser } from "../browserStore";
+import { newConversation } from "../chat";
 import { CommandBar, setCommandBar, useCommandShortcut } from "../commandBar";
-import { dragRegion, onMainNavigate } from "../desktop";
+import {
+  dragRegion,
+  onMainNavigate,
+  onMenuCommand,
+  reportMenu,
+} from "../desktop";
 import { t } from "../i18n";
 import { MenuIcon, PanelLeftIcon } from "../icons";
 import { useRealtimeStatus } from "../realtime";
@@ -32,7 +47,7 @@ function readCollapsed(): boolean {
   }
 }
 
-/** Sidebar folded away on desktop, remembered per device; ⌘\ (Ctrl+\) toggles. */
+/** Sidebar folded away on desktop, remembered per device. */
 function useCollapsed(): [boolean, () => void] {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = () =>
@@ -44,19 +59,74 @@ function useCollapsed(): [boolean, () => void] {
       }
       return !was;
     });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: toggle only uses the setter
+  return [collapsed, toggle];
+}
+
+// Tailwind's `max-md`: the sidebar is in the drawer.
+const narrow = () =>
+  typeof matchMedia === "function" ? matchMedia("(width < 48rem)") : undefined;
+
+const useNarrow = () =>
+  useSyncExternalStore(
+    (listener) => {
+      const query = narrow();
+      query?.addEventListener("change", listener);
+      return () => query?.removeEventListener("change", listener);
+    },
+    () => narrow()?.matches ?? false,
+  );
+
+/** The menu bar of the Mac app, and ⌘\ (Ctrl+\) for the sidebar in a browser too. */
+function useCommands(sidebar: boolean, toggleSidebar: () => void) {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const { data: spaces } = useSpaces();
+  const { state, shown } = useBrowser();
+  const browser = state ? shown : null;
+  useEffect(() => void reportMenu(sidebar, browser), [sidebar, browser]);
+
+  const startConversation = () => {
+    const open = matchPath("/s/:spaceId", pathname)?.params.spaceId;
+    const space = open ?? spaces?.find((s) => s.kind === "system")?.id;
+    const chat = open ? `/s/${open}` : "/today";
+    // On the chat already, a draft beside it stays open.
+    if (pathname !== chat || new URLSearchParams(search).has("tab"))
+      navigate(chat);
+    if (space) newConversation(space);
+  };
+  const run = (command: string) => {
+    if (command === "search") return setCommandBar(true);
+    if (command === "sidebar") return toggleSidebar();
+    if (command === "browser") return toggleBrowser(!readBrowser().shown, true);
+    if (command === "new-chat") {
+      setCommandBar(false);
+      startConversation();
+    }
+  };
+  const latest = useRef({ run, navigate });
+  latest.current = { run, navigate };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey) return; // the browser panel's
       if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
         event.preventDefault();
-        toggle();
+        latest.current.run("sidebar");
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const stopCommands = onMenuCommand((command) =>
+      latest.current.run(command),
+    );
+    const stopNavigate = onMainNavigate((path) => {
+      setCommandBar(false);
+      latest.current.navigate(path);
+    });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      stopCommands();
+      stopNavigate();
+    };
   }, []);
-  return [collapsed, toggle];
 }
 
 /** What the phone header names: the page or the space. */
@@ -154,9 +224,10 @@ export function Shell() {
   const { data: setup } = useSetup();
   useCommandShortcut();
   useBrowserShortcut();
-  const navigate = useNavigate();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: subscribe once
-  useEffect(() => onMainNavigate((path) => navigate(path)), []);
+  const inDrawer = useNarrow();
+  useCommands(inDrawer ? drawer : !collapsed, () =>
+    inDrawer ? setDrawer(!drawer) : toggleCollapsed(),
+  );
   const { shown } = useBrowser();
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on navigation, and for the browser it opened
   useEffect(() => setDrawer(false), [pathname, shown]);

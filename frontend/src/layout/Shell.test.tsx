@@ -1,8 +1,15 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Bot } from "../api";
+import { handleBrowser, showBrowser } from "../browserStore";
 import { runningJob, spaces } from "../fixtures";
-import { renderApp, stubApi } from "../test-utils";
+import { renderApp, stubApi, stubDesktop } from "../test-utils";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -232,7 +239,7 @@ test("browser pages leave dragging and zoom to the browser", () => {
 test("desktop title bar follows native zoom and fullscreen while the sidebar folds", async () => {
   let fullscreen = false;
   const setZoom = vi.fn(async () => {});
-  vi.stubGlobal("__TAURI__", {
+  stubDesktop({
     window: {
       getCurrentWindow: () => ({ isFullscreen: async () => fullscreen }),
     },
@@ -261,16 +268,100 @@ test("desktop title bar follows native zoom and fullscreen while the sidebar fol
   ).toHaveAttribute("data-tauri-drag-region", "deep");
   fireEvent.keyDown(window, { key: "0", metaKey: true });
   await vi.waitFor(() => expect(bar).toHaveStyle({ height: "44px" }));
-  for (let i = 0; i < 6; i++)
+  for (let i = 0; i < 12; i++)
     fireEvent.keyDown(window, { key: "+", metaKey: true });
-  expect(setZoom).toHaveBeenLastCalledWith(1.5);
-  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "30px" }));
+  expect(setZoom).toHaveBeenLastCalledWith(2);
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "22px" }));
   fullscreen = true;
   fireEvent.resize(window);
   await vi.waitFor(() => expect(bar).toHaveStyle({ height: "0px" }));
   fullscreen = false;
   fireEvent.resize(window);
-  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "30px" }));
+  await vi.waitFor(() => expect(bar).toHaveStyle({ height: "22px" }));
+});
+
+test("the menu bar's items act once, and it knows what is on screen", async () => {
+  const setZoom = vi.fn(async () => {});
+  const { tell, invoked, heard } = stubDesktop({
+    webview: { getCurrentWebview: () => ({ setZoom }) },
+  });
+  stubApi(base);
+  const { router } = renderApp("/activity");
+  const slot = screen.getByTestId("sidebar-slot");
+  // No browser yet: its item is off.
+  expect(invoked.at(-1)).toEqual([
+    "menu_state",
+    { sidebar: true, browser: null },
+  ]);
+  tell("argos:command", "sidebar");
+  expect(slot).toHaveAttribute("inert");
+  expect(invoked.at(-1)?.[1]).toEqual({ sidebar: false, browser: null });
+
+  act(() =>
+    handleBrowser({
+      type: "state",
+      open: false,
+      url: "",
+      title: "",
+      action: "",
+      installed: true,
+      installing: false,
+      controlled: false,
+      run_id: null,
+      space_id: null,
+      height: 700,
+      can_back: false,
+      can_forward: false,
+      loading: false,
+      problem: "",
+    }),
+  );
+  tell("argos:command", "browser");
+  expect(invoked.at(-1)?.[1]).toEqual({ sidebar: false, browser: true });
+  act(() => showBrowser(false));
+
+  tell("argos:command", "search");
+  expect(screen.getByRole("combobox")).toBeInTheDocument();
+  tell("argos:navigate", "/review"); // and the command bar makes way
+  expect(router.state.location.pathname).toBe("/review");
+  expect(screen.queryByRole("combobox")).toBeNull();
+
+  tell("argos:command", "zoom-in");
+  expect(setZoom).toHaveBeenLastCalledWith(1.1);
+  tell("argos:command", "zoom-out");
+  tell("argos:command", "zoom-out");
+  expect(setZoom).toHaveBeenLastCalledWith(0.9);
+  tell("argos:command", "zoom-reset");
+  expect(setZoom).toHaveBeenLastCalledWith(1);
+  expect(setZoom).toHaveBeenCalledTimes(4);
+
+  // A key the page used goes no further, so the menu's item does not act on it too.
+  for (const key of ["\\", "k", "=", "-", "0"])
+    expect(fireEvent.keyDown(window, { key, metaKey: true })).toBe(false);
+
+  cleanup();
+  await vi.waitFor(() =>
+    expect([...heard.values()].every((handlers) => !handlers.size)).toBe(true),
+  );
+});
+
+test("in a narrow window the sidebar item opens and closes the drawer", () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(width < 48rem)",
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  const { tell, invoked } = stubDesktop();
+  stubApi(base);
+  renderApp("/activity");
+  const drawer = screen.getByTestId("drawer");
+  expect(invoked.at(-1)?.[1]).toMatchObject({ sidebar: false });
+  tell("argos:command", "sidebar");
+  expect(drawer).not.toHaveAttribute("inert");
+  expect(invoked.at(-1)?.[1]).toMatchObject({ sidebar: true });
+  fireEvent.keyDown(window, { key: "\\", metaKey: true });
+  expect(drawer).toHaveAttribute("inert");
+  expect(localStorage.getItem("argos.sidebarCollapsed")).toBeNull();
 });
 
 test("desktop setup has a draggable header", async () => {

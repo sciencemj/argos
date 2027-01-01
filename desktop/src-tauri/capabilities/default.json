@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The Argos pages (served by the bundled server on 127.0.0.1:8000) may call the app's own commands only: notifications, the quick command window (⌘⇧Space), opening the main window, opening http(s)/mailto links in the default browser (checked in lib.rs external_link), updates, uninstalling (moving the app to the Trash, after a confirmation in settings) and the interface zoom (⌘= / ⌘- / ⌘0). No shell, no files.",
+  "description": "The Argos pages (served by the bundled server on 127.0.0.1:8000) may call the app's own commands only: notifications, the quick command window (⌘⇧Space), opening the main window, opening http(s)/mailto links in the default browser (checked in lib.rs external_link), updates, the titles of the menu bar's show/hide items, uninstalling (moving the app to the Trash, after a confirmation in settings) and the interface zoom (⌘= / ⌘- / ⌘0). No shell, no files.",
   "windows": [
     "main",
     "quick"
@@ -23,6 +23,7 @@
     "allow-update-status",
     "allow-check-update",
     "allow-restart-to-update",
+    "allow-menu-state",
     "allow-uninstall"
   ]
 }

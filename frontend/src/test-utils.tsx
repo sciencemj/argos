@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
 import { setConversation } from "./conversation";
@@ -22,6 +22,36 @@ export function stubApi(handlers: Record<string, Handler | unknown>) {
     return body instanceof Response ? body : Response.json(body);
   });
   return requests;
+}
+
+/** The desktop app around the page: `tell` sends an event of its own, as a menu item does;
+ * `invoked` is what the page asked of it. */
+export function stubDesktop(more: Record<string, unknown> = {}) {
+  const heard = new Map<string, Set<(event: { payload: unknown }) => void>>();
+  const invoked: [string, unknown][] = [];
+  vi.stubGlobal("__TAURI__", {
+    core: {
+      invoke: async (command: string, args?: unknown) => {
+        invoked.push([command, args]);
+      },
+    },
+    event: {
+      listen: async (
+        event: string,
+        handler: (event: { payload: unknown }) => void,
+      ) => {
+        const handlers = heard.get(event) ?? new Set();
+        heard.set(event, handlers.add(handler));
+        return () => handlers.delete(handler);
+      },
+    },
+    ...more,
+  });
+  const tell = (event: string, payload: string) =>
+    act(() => {
+      for (const handler of heard.get(event) ?? []) handler({ payload });
+    });
+  return { tell, invoked, heard };
 }
 
 /** The app's modules loaded again in English. Use what it returns, and import whatever

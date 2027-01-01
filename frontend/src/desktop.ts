@@ -31,18 +31,40 @@ export const hideQuickWindow = () => invoke("hide_quick");
 /** Brings the main window forward at an app path. */
 export const openMainWindow = (path: string) => invoke("open_main", { path });
 
-/** The app asks an already open main window to go to a path (lib.rs show_main): routing
- * in the page instead of reloading keeps what lives only in memory. */
-export function onMainNavigate(cb: (path: string) => void) {
-  void tauri()
-    ?.event?.listen("argos:navigate", (event) => {
-      if (typeof event.payload === "string") cb(event.payload);
+/** Hears an event of the app, until the returned function is called. */
+function listen(event: string, cb: (payload: string) => void) {
+  let stopped = false;
+  const unlisten = tauri()
+    ?.event?.listen(event, ({ payload }) => {
+      if (!stopped && typeof payload === "string") cb(payload);
     })
     .catch(() => undefined);
+  return () => {
+    stopped = true;
+    void unlisten?.then((stop) => typeof stop === "function" && stop());
+  };
 }
+
+/** The app asks an already open main window to go to a path (lib.rs show_main): routing
+ * in the page instead of reloading keeps what lives only in memory. */
+export const onMainNavigate = (cb: (path: string) => void) =>
+  listen("argos:navigate", cb);
+
+/** An item of the Mac's menu bar that the page carries out (its id in menu.rs). */
+export const onMenuCommand = (cb: (command: string) => void) =>
+  listen("argos:command", cb);
+
+/** What is on screen, for the menu bar's show/hide titles; `browser` is null while there
+ * is no browser to show. */
+export const reportMenu = (sidebar: boolean, browser: boolean | null) =>
+  invoke("menu_state", { sidebar, browser });
 
 // Tauri's deep regions skip interactive descendants, including icons inside buttons.
 export const dragRegion = () => (inDesktopApp() ? "deep" : undefined);
+
+/** As far as the page shrinks and grows: text at twice its size, as Apple's accessibility
+ * guideline asks. */
+const ZOOM = [0.75, 2] as const;
 
 /** The native traffic lights stay at y=20 in window points as the page zooms.
  * Reserve 44 points, even at minimum zoom. Keep the quick webview at its own size. */
@@ -74,7 +96,10 @@ export function watchTitleBar(change: (height: number) => void) {
   }
   async function apply(value: number) {
     if (!view) return;
-    requested = Math.max(0.75, Math.min(1.5, Math.round(value * 100) / 100));
+    requested = Math.max(
+      ZOOM[0],
+      Math.min(ZOOM[1], Math.round(value * 100) / 100),
+    );
     const next = requested;
     try {
       await view.setZoom(next);
@@ -94,12 +119,17 @@ export function watchTitleBar(change: (height: number) => void) {
   function keydown(e: KeyboardEvent) {
     if (!view || !e.metaKey || e.altKey || e.ctrlKey) return;
     if (!["=", "+", "-", "0"].includes(e.key)) return;
-    e.preventDefault();
+    e.preventDefault(); // and so the menu bar's item does not act on it too
     void apply(e.key === "0" ? 1 : requested + (e.key === "-" ? -0.1 : 0.1));
   }
+  const stopCommands = onMenuCommand((command) => {
+    if (command === "zoom-in") void apply(requested + 0.1);
+    else if (command === "zoom-out") void apply(requested - 0.1);
+    else if (command === "zoom-reset") void apply(1);
+  });
   try {
     const saved = Number(localStorage.getItem("argos.zoom"));
-    if (saved >= 0.75 && saved <= 1.5) void apply(saved);
+    if (saved >= ZOOM[0] && saved <= ZOOM[1]) void apply(saved);
   } catch {
     // Use native zoom.
   }
@@ -108,6 +138,7 @@ export function watchTitleBar(change: (height: number) => void) {
   window.addEventListener("keydown", keydown, true);
   return () => {
     disposed = true;
+    stopCommands();
     window.clearTimeout(timer);
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", keydown, true);

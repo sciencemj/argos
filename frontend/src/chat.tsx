@@ -1525,6 +1525,16 @@ function useFreshAfterIdle(spaceId: string, busy: () => boolean) {
   }, [spaceId, queryClient]);
 }
 
+const NEW_CONVERSATION = "argos:new-conversation";
+/** The space a new conversation was asked for (⌘N) and whose chat has not started it yet. */
+let wanted: string | undefined;
+
+/** What the button "새 대화" does, from outside the chat: at once, or when it opens. */
+export function newConversation(spaceId: string) {
+  wanted = spaceId;
+  window.dispatchEvent(new Event(NEW_CONVERSATION));
+}
+
 /** Conversations listed under an empty new one; the menu has all of them. */
 const RECENT = 3;
 
@@ -1570,6 +1580,23 @@ export function SpaceChat({
     space.id,
     () => linked || send.isPending || holding.current,
   );
+  const startNew = () => {
+    setThread("new");
+    // What is typed stays, and now starts the new conversation.
+    setAnswering(null);
+    textarea.current?.focus({ preventScroll: true });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: startNew only uses setters and the space's id
+  useEffect(() => {
+    const take = () => {
+      if (wanted !== space.id) return;
+      wanted = undefined;
+      startNew();
+    };
+    take();
+    window.addEventListener(NEW_CONVERSATION, take);
+    return () => window.removeEventListener(NEW_CONVERSATION, take);
+  }, [space.id]);
   const follow = useFollowEnd(!fromTop);
   const [rowMark, rowPassed] = usePassed();
   // Another conversation (the menu, a link, an answer sent) opens at its last message.
@@ -1678,16 +1705,7 @@ export function SpaceChat({
         />
       </div>
       {thread !== "new" && (
-        <button
-          type="button"
-          className={btn.outline}
-          onClick={() => {
-            setThread("new");
-            // What is typed stays, and now starts the new conversation.
-            setAnswering(null);
-            textarea.current?.focus({ preventScroll: true });
-          }}
-        >
+        <button type="button" className={btn.outline} onClick={startNew}>
           <PlusIcon size={14} />
           {t("새 대화", "New conversation")}
         </button>
