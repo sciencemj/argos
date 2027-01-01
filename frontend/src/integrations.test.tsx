@@ -192,7 +192,9 @@ test("automations are created, toggled, run and deleted", async () => {
   );
 
   fireEvent.click(within(section).getByRole("button", { name: "지우기" }));
-  const dialog = await screen.findByRole("dialog", { name: "자동화 지우기" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "자동화를 지울까요?",
+  });
   fireEvent.click(within(dialog).getByRole("button", { name: "지우기" }));
   await vi.waitFor(() =>
     expect(requests.some((r) => r.method === "DELETE")).toBe(true),

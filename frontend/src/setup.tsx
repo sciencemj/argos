@@ -373,7 +373,7 @@ function CleanupStep() {
       </div>
       <ConfirmDialog
         open={asking}
-        title={t("예전 마감 지우기", "Delete old deadlines")}
+        title={t("예전 마감을 지울까요?", "Delete the old deadlines?")}
         message={t(
           `iCloud 캘린더에서 ${hrefs.length}개를 지워요. 되돌릴 수 없어요.`,
           `This deletes ${hrefs.length} ${hrefs.length === 1 ? "deadline" : "deadlines"} from iCloud Calendar. It can't be undone.`,

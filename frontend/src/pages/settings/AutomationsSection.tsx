@@ -136,10 +136,10 @@ function RuleRow({ rule }: { rule: Automation }) {
       <ErrorText error={update.error ?? run.error ?? remove.error} />
       <ConfirmDialog
         open={confirm}
-        title={t("자동화 지우기", "Delete automation")}
+        title={t("자동화를 지울까요?", "Delete this automation?")}
         message={t(
-          `‘${rule.name}’ 자동화를 지울까요? 활동에서 되돌릴 수 있어요.`,
-          `Delete the automation “${rule.name}”? You can undo this in Activity.`,
+          `‘${rule.name}’ 자동화를 지우면 더는 실행되지 않아요. 활동에서 되돌릴 수 있어요.`,
+          `“${rule.name}” will no longer run. You can undo this in Activity.`,
         )}
         confirm={t("지우기", "Delete")}
         danger

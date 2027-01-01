@@ -548,7 +548,11 @@ export function ArtifactView({
       )}
       <ConfirmDialog
         open={pending !== null}
-        title={t("아티팩트의 요청", "Request from an artifact")}
+        title={
+          pending?.name === "create_task"
+            ? t("할 일을 만들까요?", "Create this task?")
+            : t("메시지를 보낼까요?", "Send this message?")
+        }
         message={
           pending?.name === "create_task"
             ? t(
