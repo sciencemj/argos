@@ -265,6 +265,11 @@ body {
   summary {
     list-style: none;
   }
+  /* A line of text, but 28px to press. */
+  summary:not(.list-none) {
+    margin-block: -5px;
+    padding-block: 5px;
+  }
   summary::-webkit-details-marker {
     display: none;
   }

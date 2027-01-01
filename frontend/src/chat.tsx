@@ -96,6 +96,7 @@ import {
   formatTime,
   localityLabel,
   type Option,
+  reach,
   SelectMenu,
   Skeleton,
 } from "./ui";
@@ -1192,7 +1193,7 @@ function Composer({
             : t("말버릇을 정리했어요", "Filler words removed")}
           <button
             type="button"
-            className="rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink"
+            className={`${reach} rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={swapSpoken}
           >

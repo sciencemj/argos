@@ -8,6 +8,7 @@ import {
 } from "react";
 import { t } from "./i18n";
 import { CloseIcon } from "./icons";
+import { reach } from "./ui";
 
 type Toast = {
   text: string;
@@ -190,7 +191,7 @@ export function Toaster() {
                 key={a.label}
                 data-choice
                 type="button"
-                className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
+                className={`${reach} shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]`}
                 onClick={() => close(a.run)}
               >
                 {a.label}
@@ -204,7 +205,7 @@ export function Toaster() {
       {shown?.undo && (
         <button
           type="button"
-          className="shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]"
+          className={`${reach} shrink-0 cursor-pointer font-semibold underline underline-offset-[3px]`}
           title={t("되돌리기 (⌘Z)", "Undo (⌘Z)")}
           onClick={takeBack}
         >

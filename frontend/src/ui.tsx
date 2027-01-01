@@ -28,6 +28,10 @@ export const btn = {
   danger: `${press} h-9 gap-1.5 rounded-full border border-danger-line bg-danger-bg px-4 text-[13.5px] font-medium text-danger disabled:opacity-50`,
 };
 
+/** A line of text as a button or a link: 12px more height to press, none of it seen. */
+export const reach =
+  "relative before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-['']";
+
 export const card = "rounded-3xl border border-line-soft bg-card shadow-sm";
 
 /** Every floating menu (select, context menu, model picker, slash menu): one surface. */

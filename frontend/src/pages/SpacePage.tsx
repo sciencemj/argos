@@ -41,6 +41,7 @@ import {
   field,
   PageHeader,
   page,
+  reach,
   Skeleton,
   TabPanel,
   Tabs,
@@ -182,7 +183,7 @@ function Delegation({ task }: { task: Task }) {
       {linked && (
         <Link
           to={`/s/${task.space_id}${task.source_message_id ? `?m=${task.source_message_id}` : ""}`}
-          className="forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink"
+          className={`${reach} forward-link text-[12px] whitespace-nowrap text-text-3 hover:text-ink`}
         >
           {task.artifact_step_id
             ? t("초안 보기", "View draft")
@@ -218,7 +219,7 @@ function TaskItem({
           done ? update.mutate({ id: task.id, status: "todo" }) : onFinish(task)
         }
       />
-      <TaskTitle task={task} className="truncate" />
+      <TaskTitle task={task} className="h-7 truncate" />
       <Delegation task={task} />
       {!done && (
         <button
@@ -278,7 +279,7 @@ function BoardCard({
       className={`lift-card flex cursor-grab flex-col gap-1.5 rounded-xl border border-line-soft bg-card p-3 active:cursor-grabbing ${dragged ? "opacity-40" : ""}`}
     >
       <div className="flex items-start gap-1">
-        <TaskTitle task={task} className="break-words" />
+        <TaskTitle task={task} className={`${reach} break-words`} />
         <DeleteButton
           label={t(`${task.title} 지우기`, `Delete ${task.title}`)}
           onClick={() => remove.mutate(task.id)}

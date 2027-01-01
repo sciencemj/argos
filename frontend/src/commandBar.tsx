@@ -18,7 +18,7 @@ import { hideQuickWindow, inDesktopApp, openMainWindow } from "./desktop";
 import { t } from "./i18n";
 import { CloseIcon, MicIcon, StopIcon } from "./icons";
 import { setThemePref, type ThemePref } from "./theme";
-import { btn, Chip, ErrorText, popover } from "./ui";
+import { btn, Chip, ErrorText, popover, reach } from "./ui";
 import { UNSUPPORTED, useVoice } from "./voice";
 
 // One open/closed state for the app: the shortcut, the sidebar button and the phone header.
@@ -506,7 +506,7 @@ function Bar({ quick }: { quick?: Quick }) {
               : t("말버릇을 정리했어요", "Filler words removed")}
             <button
               type="button"
-              className="rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink"
+              className={`${reach} rounded-md px-1.5 py-0.5 text-[12px] text-text-2 underline underline-offset-2 hover:bg-inset hover:text-ink`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={swapSpoken}
             >
