@@ -114,6 +114,52 @@
   color-scheme: dark;
 }
 
+/* Increase Contrast in the system settings: text reaches 7:1, lines and control borders 3:1,
+   on every surface of the theme. */
+@media (prefers-contrast: more) {
+  :root {
+    --line: #767676;
+    --line-soft: #828282;
+    --text-2: #2e2d3a;
+    --text-3: #40404e;
+    --meta: #4a4a4a;
+    --hash: #4a4a4a;
+    --step-2: #828282;
+    --step-3: #5a5a5a;
+    --step-4: #2e2d3a;
+    --danger: #843643;
+    --danger-line: #b0606b;
+    --warn: #684505;
+    --hermes-text: #4f4087;
+    --claude-text: #763c29;
+    --codex-text: #264d7b;
+    --tutor: #2c5930;
+  }
+  :root[data-theme="dark"] {
+    --line: #8a8a9a;
+    --line-soft: #7a7a8a;
+    --text-2: #dcdce4;
+    --text-3: #cacad4;
+    --meta: #bcbcc8;
+    --hash: #bcbcc8;
+    --step-2: #7a7a8a;
+    --step-3: #a6a6b2;
+    --step-4: #dcdce4;
+    --danger: #ecb4bb;
+    --danger-line: #b07480;
+  }
+  :root,
+  :root[data-theme="dark"] {
+    --private-line: #8a8a9a;
+    --private-line-soft: #7a7a8a;
+    --private-text-2: #dcdce4;
+    --private-text-3: #cacad4;
+    --private-meta: #bcbcc8;
+    --private-danger: #ecb4bb;
+    --private-danger-line: #b07480;
+  }
+}
+
 /* Inside the private layer the usual utilities (bg-card, text-text…) take the private
    palette. */
 .private-scope {
