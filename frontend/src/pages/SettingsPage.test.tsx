@@ -230,6 +230,40 @@ test("settings come in four tabs; the tab lives in the address", async () => {
   expect(screen.queryByRole("region", { name: "모델 연결" })).toBeNull();
 });
 
+test("arrow keys, Home and End move between tabs; only the chosen one is a Tab stop", async () => {
+  stubApi(base);
+  renderApp("/settings?tab=models");
+  const tabs = await screen.findAllByRole("tab");
+  const press = (key: string, more = {}) =>
+    fireEvent.keyDown(document.activeElement as Element, { key, ...more });
+  const chosen = (at: number) => {
+    expect(tabs[at]).toHaveFocus();
+    expect(tabs.map((t) => t.tabIndex)).toEqual(
+      tabs.map((_, i) => (i === at ? 0 : -1)),
+    );
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName(
+      tabs[at].textContent ?? "",
+    );
+  };
+  tabs[0].focus();
+  press("ArrowRight");
+  chosen(1);
+  press("End");
+  chosen(3);
+  press("ArrowRight");
+  chosen(0);
+  press("ArrowLeft");
+  chosen(3);
+  press("Home");
+  chosen(0);
+  press("ArrowRight", { metaKey: true }); // the browser's own shortcut
+  chosen(0);
+  expect(tabs[0]).toHaveAttribute(
+    "aria-controls",
+    screen.getByRole("tabpanel").id,
+  );
+});
+
 test("every settings card has a title of the same style, and none is a fieldset", async () => {
   stubApi(base);
   renderApp("/settings");

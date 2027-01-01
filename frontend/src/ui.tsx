@@ -132,16 +132,19 @@ export function PageHeader({
   );
 }
 
-/** Tabs with one underline that slides to the chosen one. */
+/** Tabs with one underline that slides to the chosen one. One Tab stop: ← → Home End move
+ * and choose. `panel` is the id of the TabPanel they fill. */
 export function Tabs<T extends string>({
   label: name,
   value,
   tabs,
+  panel,
   onChange,
 }: {
   label: string;
   value: T;
   tabs: readonly (readonly [T, ReactNode])[];
+  panel?: string;
   onChange: (value: T) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -161,11 +164,28 @@ export function Tabs<T extends string>({
     for (const tab of root.children) observer.observe(tab);
     return () => observer.disconnect();
   }, [value]);
+  const onKey = (event: KeyboardEvent) => {
+    const at = tabs.findIndex(([id]) => id === value);
+    const moves: Record<string, number> = {
+      ArrowLeft: (at - 1 + tabs.length) % tabs.length,
+      ArrowRight: (at + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    // ⌘← and the like stay the browser's.
+    if (!(event.key in moves) || event.metaKey || event.ctrlKey || event.altKey)
+      return;
+    event.preventDefault();
+    const to = moves[event.key];
+    (list.current?.children[to] as HTMLElement | undefined)?.focus();
+    onChange(tabs[to][0]);
+  };
   return (
     <div
       ref={list}
       role="tablist"
       aria-label={name}
+      onKeyDown={onKey}
       className="relative flex shrink-0 gap-5 overflow-x-auto border-b border-line-soft [scrollbar-width:none]"
     >
       {tabs.map(([id, text]) => (
@@ -173,7 +193,10 @@ export function Tabs<T extends string>({
           key={id}
           type="button"
           role="tab"
+          id={panel && `${panel}-${id}`}
+          aria-controls={panel}
           aria-selected={value === id}
+          tabIndex={value === id ? 0 : -1}
           className={`h-10 shrink-0 cursor-pointer text-[13.5px] whitespace-nowrap transition-colors duration-150 ${
             value === id ? "font-medium text-ink" : "text-text-3 hover:text-ink"
           }`}
@@ -189,6 +212,28 @@ export function Tabs<T extends string>({
           style={{ width: line.width, translate: `${line.left}px 0` }}
         />
       )}
+    </div>
+  );
+}
+
+/** What the chosen tab shows; lays its parts out as the page does. */
+export function TabPanel({
+  id,
+  tab,
+  children,
+}: {
+  id: string;
+  tab: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="tabpanel"
+      id={id}
+      aria-labelledby={`${id}-${tab}`}
+      className="flex grow flex-col gap-6"
+    >
+      {children}
     </div>
   );
 }

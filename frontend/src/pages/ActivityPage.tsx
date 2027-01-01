@@ -21,6 +21,7 @@ import {
   SelectMenu,
   Skeleton,
   segment,
+  TabPanel,
   Tabs,
 } from "../ui";
 
@@ -420,11 +421,14 @@ export function ActivityPage() {
         label={t("활동 보기", "Activity views")}
         value={tab}
         tabs={TABS}
+        panel="activity-panel"
         onChange={(id) =>
           setParams(id === "processes" ? {} : { tab: id }, { replace: true })
         }
       />
-      {tab === "processes" ? <Processes /> : <Ledger />}
+      <TabPanel id="activity-panel" tab={tab}>
+        {tab === "processes" ? <Processes /> : <Ledger />}
+      </TabPanel>
     </div>
   );
 }

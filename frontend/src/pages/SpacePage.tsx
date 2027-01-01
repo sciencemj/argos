@@ -42,6 +42,7 @@ import {
   PageHeader,
   page,
   Skeleton,
+  TabPanel,
   Tabs,
   TaskCheck,
 } from "../ui";
@@ -769,6 +770,7 @@ export function SpacePage() {
       </PageHeader>
       <Tabs
         label={t("스페이스 보기", "Space views")}
+        panel="space-panel"
         value={tab}
         tabs={TABS.map(
           ([id, name]) =>
@@ -790,50 +792,52 @@ export function SpacePage() {
           setParams(id === "chat" ? {} : { tab: id }, { replace: true })
         }
       />
-      {tab === "chat" && (
-        <DraftOpener.Provider value={openDraft}>
-          {draftId ? (
-            <>
-              <div className="md:hidden">
-                <Tabs
-                  label={t("대화와 초안", "Conversation and draft")}
-                  value={mobileView}
-                  tabs={[
-                    ["chat", t("대화", "Conversation")],
-                    ["draft", t("초안", "Draft")],
-                  ]}
-                  onChange={setMobileView}
-                />
-              </div>
-              <div
-                data-testid="draft-split"
-                className="grid grow gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
-              >
-                <div
-                  className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
-                >
-                  <SpaceChat space={space} beside={mobileView} />
-                </div>
-                <aside
-                  aria-label={t("초안 패널", "Draft panel")}
-                  className={`panel-in min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
-                >
-                  <DraftPanel
-                    draftId={draftId}
-                    onClose={() => setParams({}, { replace: true })}
+      <TabPanel id="space-panel" tab={tab}>
+        {tab === "chat" && (
+          <DraftOpener.Provider value={openDraft}>
+            {draftId ? (
+              <>
+                <div className="md:hidden">
+                  <Tabs
+                    label={t("대화와 초안", "Conversation and draft")}
+                    value={mobileView}
+                    tabs={[
+                      ["chat", t("대화", "Conversation")],
+                      ["draft", t("초안", "Draft")],
+                    ]}
+                    onChange={setMobileView}
                   />
-                </aside>
-              </div>
-            </>
-          ) : (
-            <SpaceChat space={space} />
-          )}
-        </DraftOpener.Provider>
-      )}
-      {tab === "tasks" && <TasksTab space={space} />}
-      {tab === "events" && <EventsTab space={space} />}
-      {tab === "memories" && <MemoriesTab space={space} />}
-      {tab === "knowledge" && <KnowledgeTab space={space} />}
+                </div>
+                <div
+                  data-testid="draft-split"
+                  className="grid grow gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+                >
+                  <div
+                    className={`flex min-w-0 flex-col ${mobileView === "draft" ? "max-md:hidden" : ""}`}
+                  >
+                    <SpaceChat space={space} beside={mobileView} />
+                  </div>
+                  <aside
+                    aria-label={t("초안 패널", "Draft panel")}
+                    className={`panel-in min-w-0 self-start rounded-3xl border border-line-soft bg-card p-5 md:sticky md:top-4 md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto max-md:p-4 ${mobileView === "chat" ? "max-md:hidden" : ""}`}
+                  >
+                    <DraftPanel
+                      draftId={draftId}
+                      onClose={() => setParams({}, { replace: true })}
+                    />
+                  </aside>
+                </div>
+              </>
+            ) : (
+              <SpaceChat space={space} />
+            )}
+          </DraftOpener.Provider>
+        )}
+        {tab === "tasks" && <TasksTab space={space} />}
+        {tab === "events" && <EventsTab space={space} />}
+        {tab === "memories" && <MemoriesTab space={space} />}
+        {tab === "knowledge" && <KnowledgeTab space={space} />}
+      </TabPanel>
     </div>
   );
 }

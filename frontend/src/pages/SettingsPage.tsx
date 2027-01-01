@@ -12,6 +12,7 @@ import {
   SectionTitle,
   Skeleton,
   segment,
+  TabPanel,
   Tabs,
 } from "../ui";
 import { AutomationsSection } from "./settings/AutomationsSection";
@@ -55,35 +56,38 @@ export function SettingsPage() {
         label={t("설정 분류", "Settings sections")}
         value={tab}
         tabs={TABS}
+        panel="settings-panel"
         onChange={(id) =>
           setParams(id === "models" ? {} : { tab: id }, { replace: true })
         }
       />
-      {tab === "models" && (
-        <>
-          <ProvidersSection />
-          <MlxModelsSection />
-          <VoiceSection />
-          <RouterSection />
-          <BudgetSection />
-        </>
-      )}
-      {tab === "knowledge" && (
-        <>
-          <KnowledgeSection />
-          <MemorySection />
-          <ConnectorsSection />
-        </>
-      )}
-      {tab === "automation" && (
-        <>
-          <PermissionSection />
-          <DreamSection />
-          <AutomationsSection />
-          <NotificationsSection />
-        </>
-      )}
-      {tab === "system" && <SystemTab />}
+      <TabPanel id="settings-panel" tab={tab}>
+        {tab === "models" && (
+          <>
+            <ProvidersSection />
+            <MlxModelsSection />
+            <VoiceSection />
+            <RouterSection />
+            <BudgetSection />
+          </>
+        )}
+        {tab === "knowledge" && (
+          <>
+            <KnowledgeSection />
+            <MemorySection />
+            <ConnectorsSection />
+          </>
+        )}
+        {tab === "automation" && (
+          <>
+            <PermissionSection />
+            <DreamSection />
+            <AutomationsSection />
+            <NotificationsSection />
+          </>
+        )}
+        {tab === "system" && <SystemTab />}
+      </TabPanel>
     </div>
   );
 }
